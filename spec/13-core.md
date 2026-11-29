@@ -297,8 +297,16 @@ r[core.check.accessor]
 An accessor call in place position, `g(args; ts)`, is checked as a call. The
 place it yields has the accessor's result type and a fresh content variable
 constrained by the accessor's `gives`. The arguments stay borrowed until
-the enclosing statement ends. If the result mode is `&mut`, then at that
-point each `final e` in the `gives` block is the yielded place's content.
+the access ends: at the end of the enclosing statement, or, where the place
+is bound by an alias, at the end of the alias's block and at each earlier
+exit from it. If the result mode is `&mut`, then at that point each
+`final e` in the `gives` block is the yielded place's content.
+
+r[core.check.alias]
+An alias of a place that is not an accessor call is the path itself: `G`
+is unchanged and the name stands for the path. The surface rules that the
+overlapping places are unused while it lasts are checked by elaboration and
+are not needed for the soundness of the core.
 
 r[core.check.case]
 

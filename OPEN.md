@@ -11,11 +11,9 @@ are provisional, and areas with no design.
 | O-2 | How a type obtains structural implementations of `Eq`, `Ord`, `Hash`, `Clone`, and what the declaration looks like | `design/derivation.md` |
 | O-4 | Whether class declarations use a colon (`struct P: Copy`) or an attribute (`#[derive(Copy)]`) | `types.class.syntax`, `design/derivation.md` |
 | O-5 | `for x in &xs` over built-in slices and arrays | |
-| O-6 | A scoped place binding, `let s = &mut v[1..];`, that names a place to the end of the block (decisions P1 to P4) | [design/place-aliases.md](design/place-aliases.md) |
 | O-7 | Threads: a thread-bound property of types, or no threads until invariants are designed | `spec/12-deferred.md` |
 | O-8 | Pure helpers are written twice, once for the logic and once for run time. Is there a sound single form? | |
 | O-9 | Concurrent I/O as a library: tasks with their own stacks, an `io` argument, and `move` closures that own their captures (decisions C1 to C6) | [design/async.md](design/async.md) |
-| O-12 | Nothing can be proved about the place an accessor yields after the call, because a place cannot be bound to a name. `Arena::get` works around it by passing the expected value in. Related to O-6 | [examples/arena.prvb](examples/arena.prvb) |
 | O-13 | Should the authoritative-set resource be a generic library type, so its laws are proved once? The arena and the allocator record both use it, and `assoc` is long by hand | [examples/arena.prvb](examples/arena.prvb) |
 
 ## Provisional rules
@@ -26,6 +24,8 @@ been confirmed.
 | Rule | What to confirm |
 |---|---|
 | `logic.forms` | `snap(x)`, `model(x)`, `final(x)`, `prove(P)` spelled without `!` |
+| `values.alias.exclusive` | The root of a `&mut` alias is unreadable in logical code too |
+| `values.alias.tuple` | Tuple patterns for an alias of a tuple of places |
 | `logic.eq.use` | Equalities are used through `sym`, `trans`, `congr`, `subst`; a hole does not rewrite |
 | `logic.match.refine` | A `match` on a logical variable replaces it in the goal and in the facts in scope |
 | `logic.rewrite.compare` | The order of evaluation and replacement when comparing under active rewrites |

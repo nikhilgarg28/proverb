@@ -75,4 +75,4 @@ snap(x)  model(x)                    // capture a place's snapshot or model
 The three modes are: unmarked (by value), `&` (read-only borrow), `&mut`
 (exclusive borrow). They are written in declarations and at call sites.
 They are passing conventions, not reference types: a borrow cannot be
-stored.
+stored. A place may be given a name for the rest of a block.

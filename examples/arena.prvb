@@ -216,10 +216,10 @@ impl<a: ArenaId, T> Arena<a, T> {
         let here = auth_has() # (&self.auth, &h.tok);
         let has = Map::keys_has(self.vals, h.idx, here);                  // vals.has(idx)
         let (inb, some) = self.live(h.idx, has);                          // slots[idx] === Some(vals[idx])
-        // Option::get<v>(&self) -> (r: &T) needs(@(self === Some(v))) gives(@(r === v)).
-        // The expected value goes in, because nothing can be proved about a
-        // yielded place after the call: a place cannot be bound to a name.
-        self.slots[h.idx as usize].get() # (some)
+        rewrite model(self.slots)[h.idx] => Some(self.vals[h.idx]) using some;
+        let r = &self.slots[h.idx as usize].get();                        // gives slots[idx] === Some(r)
+        prove(r === self.vals[h.idx]) by Option::some_inj(sym(_));
+        r
     }
 
     // Takes an index out of circulation: in range, not live, and no longer in the free list.

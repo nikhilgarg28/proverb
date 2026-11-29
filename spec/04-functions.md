@@ -113,6 +113,7 @@ The place an accessor yields must come from its caller. The result
 expression of an accessor body must be rooted in one of:
 
 - a parameter taken by `&` or `&mut`, or a part of one;
+- an alias of a place so rooted ([values.alias.result](03-values-and-places.md));
 - the place yielded by another accessor call whose borrowed arguments are
   themselves so rooted;
 - storage reached through a permission that the accessor holds by `&` or

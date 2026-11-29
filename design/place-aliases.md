@@ -1,7 +1,7 @@
 # Naming a place
 
 A study of a binding that gives a name to a place for the rest of a block.
-Nothing here is in the specification.
+The rules are in chapter 3 of the specification (`values.alias`).
 
 ## The need
 
@@ -184,24 +184,31 @@ for i in 0..n {
 - **No cursors.** A5 rules out walking a structure by re-pointing an alias.
   That stays where it is today: ownership passed through the loop, handles,
   or the lifetime library.
-- **One place per binding.** An accessor that yields two places at once
-  (two halves of a slice) is not covered, because accessors yield one place
-  today (`fn.accessor.one`).
 
-## Decisions needed
+## Decisions
 
-| # | Decision | Recommendation |
-|---|---|---|
-| P1 | `let x = &p;` and `let x = &mut p;` bind an alias with rules A1 to A8 | Yes |
-| P2 | Extent is the enclosing block, never inferred | Yes |
-| P3 | An alias may be an accessor's result (A7) | Yes; it is what the proof case needs |
-| P4 | `Arena::get` and `Option::get` return to their natural contracts | Yes, once P1 is in |
+| # | Decision |
+|---|---|
+| P1 | `let x = &p;` and `let x = &mut p;` bind an alias with rules A1 to A8 |
+| P2 | Extent is the enclosing block, never inferred |
+| P3 | An alias may be an accessor's result (A7) |
+| P4 | `Arena::get` and `Option::get` have their natural contracts |
+
+## Cases examined after the rules were fixed
+
+- **A `match` place expression.** `let r = &mut match &mut e { A(x) => x, B(y) => y };`
+  holds the scrutinee `e` for the block. Nothing new is needed.
+- **A union payload.** The variant must be known at the binding. Changing
+  the variant means assigning the union as a whole, which overlaps the
+  alias and is rejected while it lasts.
+- **Facts about the root.** A `&` alias leaves the root readable and
+  unwritten, so facts about it stand. Under a `&mut` alias of an accessor's
+  result, the root's value is not determined until the access ends, so the
+  root is unreadable in logical code as well as runtime code; facts are
+  stated about the alias, or about a model captured before the binding.
+- **A tuple of places.** An accessor that yields two places is bound with a
+  tuple pattern.
 
 ## Not done
 
-- The rule is not in the core calculus beyond the paragraph above, and
-  nothing has been checked mechanically.
-- Aliases of `match` place expressions and of union payloads are not
-  examined.
-- Whether a `&` alias and a kept fact about its root interact badly inside
-  a loop is not examined.
+- Nothing has been checked mechanically.

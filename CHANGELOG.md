@@ -5,6 +5,15 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Naming a place
+
+- `let x = &p;` and `let x = &mut p;` bind an alias of a place that lasts
+  to the end of the enclosing block. Before, a place could be used only in
+  the expression that wrote it, so an accessor's result could not be named
+  and nothing could be proved about it after the call. (`values.alias`,
+  `core.check.alias`)
+- `Option::get` in the arena example has its natural contract again.
+
 ### Equality and the arena proofs
 
 - Equalities are used through four library lemmas, and a `match` on a

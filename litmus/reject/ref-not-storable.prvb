@@ -1,7 +1,4 @@
 // rule: values.second-class
 // expect: reject
 
-fn main() {
-    let x = 5u32;
-    let r = &x;              // a borrow is not a value
-}
+struct Holder { r: &u32 }       // no type contains a reference

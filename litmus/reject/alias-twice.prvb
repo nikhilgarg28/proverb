@@ -1,0 +1,9 @@
+// rule: values.alias.exclusive
+// expect: reject
+
+fn f(p: &mut Pair) {
+    let a = &mut p.x;
+    let b = &mut p.x;           // overlaps a
+    a = 1;
+    b = 2;
+}

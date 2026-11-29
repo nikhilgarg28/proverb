@@ -1,0 +1,8 @@
+// rule: values.exclusive.fields
+// expect: accept
+
+fn f(p: &mut Pair) {
+    let a = &mut p.x;
+    let b = &mut p.y;
+    a = b + 1;
+}

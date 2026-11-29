@@ -30,6 +30,10 @@ is the authority on what a rule says; this file records that it was chosen.
 | Three modes: unmarked is by value, `&` is a read-only borrow, `&mut` an exclusive one; written Rust's way in declarations and at call sites | A bare name always means the value; the spelling is the one the intended users already read |
 | `&T` and `&mut T` annotate parameters and results only; they are not types | References stay second-class |
 | References are second-class | No lifetimes or borrow checker in the core |
+| `let x = &p;` and `let x = &mut p;` name a place to the end of the block, with the rules of an argument held during a call | Several statements on one sub-place, and a name for an accessor's result to prove things about. No reference type and no lifetime |
+| An alias's extent is the enclosing block and is never inferred | Inferring the end of a borrow is where a borrow checker starts |
+| An alias is fixed and cannot be re-pointed | A cursor needs regions to check; it stays with ownership, handles and the lifetime library |
+| An alias may be an accessor's result | Otherwise nothing can be proved about a yielded place inside the function that returns it |
 | No value contains a reference; no confined or non-escapable types | That would be a borrow checker under another name |
 | An access to a `Copy` value ends with its expression | `v.push(v.len())` |
 | Accessors return places: `-> &T`, `-> &mut T` | Indexing and dereference without first-class references |

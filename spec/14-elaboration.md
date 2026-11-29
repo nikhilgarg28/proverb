@@ -102,8 +102,9 @@ dictionary and inlines its members. It does not change the checked program.
 
 r[elab.accessor-extent]
 An accessor call's borrow extends to the end of the smallest statement
-that uses the yielded place. Elaboration places the `final` facts of a `&mut`
-accessor after that statement.
+that uses the yielded place, or, where the place is bound by an alias, to
+the end of the alias's block. Elaboration places the `final` facts of a
+`&mut` accessor there and before each earlier exit from the block.
 
 r[elab.drop-order]
 At the end of a block, locals are dropped newest first. Inside a `Drop`

@@ -47,9 +47,11 @@ copied.
 ## References are second-class
 
 r[values.second-class]
-A borrow is not a value. `&x` and `&mut x` may be passed as arguments and
-returned by accessors. They cannot be stored in a variable, a field, or a
-collection. `let r = &x;` is an error. No type contains a reference.
+A borrow is not a value. `&x` and `&mut x` may be passed as arguments,
+returned by accessors, and given a name for the rest of a block
+([values.alias](#naming-a-place)). They cannot be stored in a field or a
+collection, and no expression has a borrow as its value. No type contains
+a reference.
 
 r[values.second-class.consequence]
 There is therefore no `Option<&T>`, no iterator whose items are
@@ -74,8 +76,8 @@ During a `&mut` access to a place, no other access to that place or any part
 of it is allowed. During a `&` access, no `&mut` access is.
 
 r[values.exclusive.extent]
-An access lasts as long as the call it is an argument to, or the accessor
-access it belongs to. A read of a `Copy` value ends with its expression, so
+An access lasts as long as the call it is an argument to, the accessor
+access it belongs to, or the alias that names it. A read of a `Copy` value ends with its expression, so
 `v.push(v.len())` is accepted.
 
 r[values.exclusive.fields]
@@ -200,6 +202,74 @@ method would never run.
 r[values.drop.union]
 A union value cannot be dropped implicitly unless its variant is known at
 that point ([ops.union](06-operations.md)).
+
+## Naming a place
+
+r[values.alias]
+`let x = &p;` and `let x = &mut p;` bind `x` as an *alias* of the place `p`.
+The place expression is evaluated once. From the binding to the end of the
+enclosing block, `x` is used as a parameter of that mode is used inside a
+function: it is read, its methods are called, it is passed on as `&x` or
+`&mut x`, and through a `&mut` alias it and its parts are assigned.
+
+```
+let s = &mut v[1..];
+s.sort();
+s.reverse();
+```
+
+r[values.alias.meaning]
+The rest of the block behaves as the body of a function that takes `p` by
+that mode, called where the binding stands. Every rule for an alias is the
+rule for an argument held for the duration of a call.
+
+r[values.alias.extent]
+An alias lasts to the end of the enclosing block. It is not ended earlier
+and its extent is not inferred. A shorter extent is written by opening a
+block.
+
+r[values.alias.exclusive]
+While a `&mut` alias lasts, no place that overlaps `p` is used except
+through the alias, in runtime code or in logical code. A snapshot or model
+captured before the binding remains usable. While a `&` alias lasts,
+overlapping places may be read and not written.
+
+```
+let s = &mut v[1..];
+v.push(0);                      // reject: v overlaps s
+```
+
+r[values.alias.whole]
+The place of a `&mut` alias is whole when the block ends and at every
+earlier exit from it ([values.open.borrowed](#open-and-whole)).
+
+r[values.alias.fixed]
+An alias names one place for its whole extent. `x = e;` assigns through a
+`&mut` alias. Nothing makes `x` name another place.
+
+```
+let cur = &mut list.head;
+cur = &mut cur.next;            // reject: not an expression, and an alias is fixed
+```
+
+r[values.alias.not-value]
+An alias has the type of its place and a mode. It has no type that can be
+written in a field, a parameter, a result or a generic argument. Where a
+value is wanted, `x` reads or moves the value at the place, as a parameter
+does.
+
+r[values.alias.result]
+An alias may be the result expression of an accessor body when its place
+is rooted as [fn.accessor.origin](04-functions.md) requires.
+
+r[values.alias.tuple]
+Where `p` is a tuple of places, the binding may be a tuple pattern:
+`let (a, b) = &mut v.split_at_mut(k);`.
+
+r[values.alias.dependent]
+Binding a `&mut` alias of a field that a sibling's type mentions opens the
+struct, as assigning or borrowing that field does
+([values.open.dependent](#open-and-whole)).
 
 ## Locals
 
