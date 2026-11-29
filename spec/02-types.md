@@ -96,7 +96,11 @@ r[types.logical.held]
 without its data. The compiler derives it from `T`. A permission field is
 kept. A primitive or pointer field holds nothing. A struct, tuple, array or
 enum is taken part by part. `Held<T>` is linear if `T` is declared linear or
-any part of it is, and a `Held<T>` that holds nothing may be discarded.
+any part of it is. Declared linearity is an obligation of its own: the
+`Held` of a declared-linear type is linear even when it holds no permission
+and no memory, and it is ended only where a value of the type could be, by
+taking it apart where its fields are visible. A `Held<T>` in which nothing
+is linear may be discarded.
 `Snap<T>` and `Held<T>` are complementary: one describes the value and
 grants nothing, the other grants and describes nothing.
 

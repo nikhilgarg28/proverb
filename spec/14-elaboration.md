@@ -146,16 +146,18 @@ fn push<T>(self: &mut Vec<T>, x: val T; ) -> (val (); g: @(model(final self) ===
         //           spare -> k3 : UninitRange<T>(b.addr, n0, c0) }
         var n: usize;
         n := copy self.len;
-        step cell, rest := split_first(self.spare, room);  // self.spare is now moved-out
+        take k3 := self.spare;                             // self.spare is now moved-out
+        step cell, rest := split_first(k3, room);
         var q: Ptr<T>;
-        q := offset<T>(copy self.buf, copy n; in_block(k1, room));
+        q := offset<T>(copy self.buf, copy n; in_block(&self.block, room));
         () := init<T>(copy q, move x; cell) -> (filled, hf);
-        step grown := append(self.init, filled);
+        take k2 := self.init;
+        step grown := append(k2, filled);
         self.len := add_usize(copy n, 1);                  // may abort
         step grown2 := cast(grown, e1);                    // e1 : n0 + 1 === the new len
-        self.init := grown2;
+        put self.init := grown2;
         step rest2 := cast(rest, e2);
-        self.spare := rest2;
+        put self.spare := rest2;
         pack self using (e3, e4);                          // self -> s2
         end q; end n; end c;
         return ((); t)                                     // t : model(s2) === model(s0).push(model(x))

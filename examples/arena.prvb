@@ -6,32 +6,33 @@
 // what lets `remove` delete a key after taking back one handle.
 
 enum AuthSet: Logical {
-    Auth(Set<Nat>),                  // the full set of live keys
-    Frag(Set<Nat>),                  // ownership of some keys
-    Both(Set<Nat>, Set<Nat>),        // the two combined
+    Parts(Option<Set<Nat>>, Set<Nat>),   // the full set of live keys, if held here; and the keys owned
     Bad,
 }
 
+// One representation for every combination, so that joining with the empty
+// piece changes nothing.
+logic fn auth(s: Set<Nat>) -> AuthSet { Parts(Some(s), Set::empty()) }      // the full set, owning no key
+logic fn frag(f: Set<Nat>) -> AuthSet { Parts(None, f) }                    // ownership of some keys
+logic fn both(s: Set<Nat>, f: Set<Nat>) -> AuthSet { Parts(Some(s), f) }    // the two combined
+
 impl Resource for AuthSet {
-    logic fn empty() -> AuthSet { Frag(Set::empty()) }
+    logic fn empty() -> AuthSet { Parts(None, Set::empty()) }
 
     logic fn join(a: AuthSet, b: AuthSet) -> AuthSet {
         match (a, b) {
-            (Frag(f), Frag(g))    => if f.disjoint(g) { Frag(f.union(g)) } else { Bad },
-            (Auth(s), Frag(f))    => Both(s, f),
-            (Frag(f), Auth(s))    => Both(s, f),
-            (Both(s, f), Frag(g)) => if f.disjoint(g) { Both(s, f.union(g)) } else { Bad },
-            (Frag(g), Both(s, f)) => if f.disjoint(g) { Both(s, f.union(g)) } else { Bad },
-            _                     => Bad,          // two authoritative parts, or anything with Bad
+            (Parts(Some(_), _), Parts(Some(_), _)) => Bad,                  // two authoritative parts
+            (Parts(s, f), Parts(t, g)) =>
+                if f.disjoint(g) { Parts(s.or(t), f.union(g)) } else { Bad },
+            _ => Bad,
         }
     }
 
     logic fn valid(a: AuthSet) -> Prop {
         match a {
-            Auth(_)    => True,
-            Frag(_)    => True,
-            Both(s, f) => f.subset(s),             // every owned key is live
-            Bad        => False,
+            Parts(None, _)    => True,
+            Parts(Some(s), f) => f.subset(s),      // every owned key is live
+            Bad               => False,
         }
     }
 
@@ -42,7 +43,7 @@ impl Resource for AuthSet {
 }
 
 // "I own key i of arena a."
-perm Live(a: ArenaId, i: Nat) = Token<AuthSet>(a.loc, Frag(Set::one(i)));
+perm Live(a: ArenaId, i: Nat) = Token<AuthSet>(a.loc, frag(Set::one(i)));
 
 struct Handle<a: ArenaId> { idx: u32, tok: Live(a, idx) }       // move-only: it owns its slot
 
@@ -50,15 +51,16 @@ struct Arena<a: ArenaId, T> {
     slots: Vec<Option<T>>,
     free: Vec<u32>,
     keys: Set<Nat>,                                              // logical
-    auth: Token<AuthSet>(a.loc, Auth(keys)),
+    auth: Token<AuthSet>(a.loc, auth(keys)),
     live: @(forall |i: Nat| keys.has(i) ==> i < slots.len() && slots[i].is_some()),
     idle: @(forall |j: Nat| j < free.len() ==> free[j] < slots.len() && !keys.has(free[j])),
+    once: @(forall |j: Nat, k: Nat| j < k && k < free.len() ==> free[j] !== free[k]),
 }
 
 // A key held as a fragment is in the authoritative set.
 // Join the two, Validate, and split them apart again.
 logic fn auth_has<a: ArenaId, s: Set<Nat>, i: Nat>()
-    needs(&Token<AuthSet>(a.loc, Auth(s)), &Live(a, i))
+    needs(&Token<AuthSet>(a.loc, auth(s)), &Live(a, i))
     gives(@(s.has(i)))
 { .. }
 
@@ -84,16 +86,18 @@ impl<a: ArenaId, T> Arena<a, T> {
         let fresh: @(!self.keys.has(idx) && idx < self.slots.len()) = ..;
         self.slots[idx as usize] = Some(x);
 
-        // Update: Auth(keys) becomes Both(keys + idx, {idx}).
-        // Allowed because any fragment that can coexist with Auth(keys) lies
+        // Update: auth(keys) becomes both(keys + idx, {idx}).
+        // Allowed because any fragment that can coexist with auth(keys) lies
         // inside keys, so it cannot contain idx.
         let grown = self.keys.insert(idx);
-        let both = update(self.auth, Both(grown, Set::one(idx)), ..);
-        let (auth, frag) = split(both);                    // Both(s, f) is join(Auth(s), Frag(f))
+        let both = update(self.auth, both(grown, Set::one(idx)), ..);
+        let (auth, frag) = split(both);                    // both(s, f) === join(auth(s), frag(f))
         self.keys = grown;
         self.auth = auth;
         self.live = ..;                                    // one more key, and its slot is Some
-        self.idle = ..;                                    // idx left the free list, or was never in it
+        self.idle = ..;                                    // idx left the free list, or was never in it;
+                                                           // it is not still there, by `once`
+        self.once = ..;
         Handle { idx, tok: frag }
     }
 
@@ -106,18 +110,19 @@ impl<a: ArenaId, T> Arena<a, T> {
             None => unreachable(_),
         };
 
-        // Join the handle's fragment back, then Update: Both(keys, {idx}) becomes
-        // Auth(keys - idx). Allowed because fragments are exclusive: any other
-        // fragment that can coexist with Both(keys, {idx}) is disjoint from {idx},
+        // Join the handle's fragment back, then Update: both(keys, {idx}) becomes
+        // auth(keys - idx). Allowed because fragments are exclusive: any other
+        // fragment that can coexist with both(keys, {idx}) is disjoint from {idx},
         // so it still lies inside keys - idx. No other handle for idx can exist.
         let both = join(self.auth, tok);
         let shrunk = self.keys.remove(idx);
-        let auth = update(both, Auth(shrunk), ..);
+        let auth = update(both, auth(shrunk), ..);
         self.keys = shrunk;
         self.auth = auth;
         self.free.push(idx);
         self.live = ..;
         self.idle = ..;
+        self.once = ..;                                    // idx was live, so by `idle` it was not in `free`
         x
     }
 }

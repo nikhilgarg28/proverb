@@ -70,6 +70,10 @@ p ::= x                                       a local
 o ::= copy p | move p | c                     operands; c a constant
 
 arg ::= o | &p | &mut p                     arguments
+
+a ::= t                                       logical arguments: a term,
+    | k | &k | &mut k                         a permission variable, by value or borrowed,
+    | &p | &mut p                             or a permission held in a place, borrowed
 ```
 
 r[core.syntax.statements]
@@ -78,7 +82,9 @@ r[core.syntax.statements]
 s ::= var x: T; s                             declare a place, uninitialized
     | p := r; s                               initialize a moved-out place
     | let x.. := t; s                         bind pure logical values: a term of the logic
-    | step x.. := g<T..; t..>(t..); s         a resource step: takes and gives permissions, may bind fresh names
+    | step x.. := g<T..; t..>(a..); s         a resource step: takes and gives permissions, may bind fresh names
+    | take k := p; s                          move the permission held in the place p into the logical context
+    | put p := k; s                           move the permission k into the moved-out place p
     | unpack p; s                             open a struct place
     | pack p using (t..); s                   close it; t.. prove the dependent fields' index equalities
     | case o of { V(x..) => s | .. }          branch on an enum tag or a bool, by value
@@ -142,7 +148,20 @@ c ::= t                 whole: t is a term of type Snap T describing the value
     | lent(M)           a parameter place held by & or &mut, with its own content beneath
 ```
 
-A place is *whole* when its content is a term. A type is *plain* when a
+A place is *whole* when its content is a term.
+
+r[core.ctx.own]
+A permission is always in exactly one of two homes: a variable in `L`, or a
+whole place in `G`. A whole place of type `T` is the home of everything
+`Held<T>` lists ([types.logical.held](02-types.md)). Its content term
+describes the value and grants nothing
+([types.logical.snapshot.perm](02-types.md)); the permissions come from the
+place being whole, not from the term. An open place is the home of nothing
+itself: each of its whole fields is a home. A moved-out place is the home
+of nothing. A permission moves between homes only by `take`, `put`, a call
+that passes or returns it, and the loss of a place that `end` or `move`
+accounts for.
+ A type is *plain* when a
 value of it may be discarded with no action: a primitive, a pointer, or a
 struct, enum, tuple or array of plain types that is not declared `linear`,
 does not implement `Drop`, and contains no permission. A union is plain
@@ -201,6 +220,31 @@ For a struct with dependent fields, the type of field `fi` in the open
 place is `Ti` with each sibling `fj` replaced by `t.fj`: the values at the
 moment of opening. Writing a sibling afterwards does not change it.
 
+`unpack` divides what the place held among its fields: afterwards each
+field is whole and is the home of its own part of `Held<S>`. Nothing enters
+or leaves `L`.
+
+r[core.check.take]
+
+```
+G(p) = t        p : A,  A a permission type or a logical type that contains one
+k fresh
+----------------------------------------------
+take k := p   leaves  G[p -> _|_]  and  L, k : A        the snapshot of k is t
+```
+
+r[core.check.put]
+
+```
+G(p) = _|_      L(k) = A        p : A', and A equals A' given the proofs in scope
+----------------------------------------------
+put p := k   leaves  G[p -> the snapshot of k]  and  L without k
+```
+
+`take` and `put` are the only ways a permission moves between a place and
+`L`. A place whose type is a permission type is never the operand of `move`
+or the target of `:=`.
+
 r[core.check.pack]
 
 ```
@@ -209,6 +253,10 @@ for each field fi: its content's type equals Ti[fj := tj], given proofs t..
 ----------------------------------------------
 pack p using (t..)   leaves  G[p -> S { fi = ti }]
 ```
+
+`pack` gathers the fields' holdings back into the place. It is the inverse
+of `unpack`, so opening a struct, taking a token out, putting it back and
+packing leaves exactly the permissions there were at the start.
 
 `pack` is the only place where the index equalities of
 [perm.index-eq](08-permissions.md) are checked for fields. A stale field is
@@ -222,10 +270,13 @@ For a call `p0 := f<..>(args; ts) -> (xs)`:
 - Each `&mut p` argument needs `G(p)` whole, with term `t`. After the call,
   `G(p)` is a fresh logical variable `v` of type `Snap T`.
 - No two arguments overlap unless both are `&`.
-- The `needs` terms `ts` are checked by the kernel against the declared
-  types with parameters replaced by argument terms. A permission passed by
-  value is used up in `L`; one passed by `&` or `&mut` is not, and a `&mut`
-  one is rebound to a fresh variable.
+- Each proof in the `needs` arguments is a term, checked by the kernel
+  against the declared type with parameters replaced by argument terms.
+- Each permission in the `needs` arguments is checked as in
+  [core.check.step](#checking-statements), not by the kernel: its type must
+  equal the declared type given the proofs in scope. A variable passed by
+  value is removed from `L`. A variable or a whole place passed by `&` is
+  unchanged. One passed by `&mut` is given a fresh snapshot afterwards.
 - The `gives` entries are added to `L` under the names `xs`, with
   parameters replaced by argument terms, each `final x` replaced by the
   fresh variable for that argument, and the result replaced by the new
@@ -285,10 +336,13 @@ fact that holds at one `break` and not at another is not available after
 the loop unless every `break` passes it.
 
 r[core.check.step]
-For `step x.. := g<..>(t..); s`: each permission argument is a variable in
-`L`. One passed by value is removed from `L`; one passed by `&` stays; one
-passed by `&mut` is replaced by a fresh variable of the type the step
-gives back. The pure arguments are checked by the kernel. Each result is
+For `step x.. := g<..>(a..); s`: a permission argument passed by value is
+a variable in `L` and is removed from it. One passed by `&` is a variable
+in `L` or a whole place, and is unchanged. One passed by `&mut` is a
+variable in `L`, replaced by a fresh variable of the type the step gives
+back, or a whole place, whose content becomes a fresh term. A permission in
+a place is passed by value only after `take`. The pure arguments are
+checked by the kernel. Each result is
 bound to a fresh variable `x`: a permission result enters `L` as a
 permission, and a logical-value result enters as a variable about which
 only the step's `gives` propositions are known. A step is never unfolded
@@ -367,6 +421,12 @@ To state soundness the semantics is extended with a ledger that maps each
 location to the join of all token values that exist for it. The five rules
 of [perm.rules](08-permissions.md) are its only transitions. The ledger is
 not part of the run-time state.
+
+r[core.ghost.homes]
+The tokens that exist are exactly those in the homes of
+[core.ctx.own](#contexts), over all frames, each counted once. Checking
+preserves this: `unpack`, `pack`, `take` and `put` move tokens between
+homes without creating or losing any.
 
 r[core.ghost.heap]
 One location holds the heap resource. Its ledger value determines, for each

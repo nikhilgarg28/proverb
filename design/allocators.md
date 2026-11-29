@@ -41,7 +41,7 @@ token. Today it reads `Block(a, n)`, with the system allocator assumed.
 
 ```
 // "Allocator `by` handed out n bytes at a, and will take them back."
-perm Block(by: AllocId, a: Addr, n: Nat) = Token<AllocMap>(by.loc, Frag(Map::one(a, n)));
+perm Block(by: AllocId, a: Addr, n: Nat) = Token<AllocMap>(by.loc, frag(Map::one(a, n)));
 ```
 
 `AllocId` is an opaque logical type, one value per allocator instance.
@@ -120,15 +120,32 @@ struct System;                                     // zero-sized; anyone may mak
 
 import "stdlib.h" {
     trusted "C aligned_alloc: size bytes aligned to align, or null"
-    fn aligned_alloc(align: usize, size: usize) -> Option<Raw<SYS>>;
+    fn aligned_alloc(align: usize, size: usize) -> (r: Option<Ptr<u8>>)
+        needs(@(size > 0 && is_pow2(align)))
+        gives(Block(SYS, base(r), got(r, size)),
+              UninitRange<u8>(base(r), 0, got(r, size)),
+              @(r.is_some() ==> aligned(base(r), align)));
 
     trusted "C free: releases a block obtained from aligned_alloc"
     fn free(p: Ptr<u8>)
         needs(Block(SYS, p.addr, n), UninitRange<u8>(p.addr, 0, n), @(n > 0));
 }
 
+logic fn base(r: Option<Ptr<u8>>) -> Addr { match r { Some(p) => p.addr, None => Addr::NULL } }
+logic fn got(r: Option<Ptr<u8>>, n: Nat) -> Nat { match r { Some(_) => n, None => 0 } }
+
 impl Allocator<SYS> for System {
-    fn alloc(&mut self, size: usize, align: usize) -> Option<Raw<SYS>> { aligned_alloc(align, size) }
+    fn alloc(&mut self, size: usize, align: usize) -> Option<Raw<SYS>> {
+        let r # (block, bytes, aligned) = aligned_alloc(align, size);
+        match r {
+            Some(ptr) => Some(Raw { ptr, size, align, block, bytes, aligned: aligned(_) }),
+            None => {
+                Block::discard_none(block);                // Block(SYS, _, 0): no allocation
+                UninitRange::discard_empty(bytes);
+                None
+            }
+        }
+    }
     fn free(&mut self, p: Ptr<u8>, size: usize) { free(p) }
 }
 ```
@@ -148,7 +165,7 @@ struct Bump<a: AllocId, up: AllocId> {             // a: its own identity; up: w
     region: Block(up, base.addr, cap),
     rest:   UninitRange<u8>(base.addr, used, cap),
     stash:  UninitCells<u8>(base.addr, returned),  // bytes given back, in any order
-    auth:   Token<AllocMap>(a.loc, Auth(live)),
+    auth:   Token<AllocMap>(a.loc, auth(live)),
     tiles:  @(partition(returned, spans(live, base.addr), cap, used)),
 }
 
@@ -160,9 +177,9 @@ impl<a: AllocId, up: AllocId> Allocator<a> for Bump<a, up> {
         let (bytes, rest) = split_at(tail, start + size);
         let p = self.base.offset(start);
 
-        // Ledger: one more entry. Update Auth(live) to Both(live + p, {p}), then split.
+        // Ledger: one more entry. Update auth(live) to both(live + p, {p}), then split.
         let grown = self.live.insert(p.addr, size);
-        let (auth, block) = split(update(self.auth, Both(grown, Map::one(p.addr, size)), ..));
+        let (auth, block) = split(update(self.auth, both(grown, Map::one(p.addr, size)), ..));
 
         let kept = absorb(self.stash, pad);                     // the padding joins the stash
         self.returned = self.returned.union(span(self.used, start));
@@ -180,7 +197,7 @@ impl<a: AllocId, up: AllocId> Allocator<a> for Bump<a, up> {
         needs(block: Block(a, p.addr, size), bytes: UninitRange<u8>(p.addr, 0, size), @(size > 0))
     {
         let shrunk = self.live.remove(p.addr);
-        let auth = update(join(self.auth, block), Auth(shrunk), ..);
+        let auth = update(join(self.auth, block), auth(shrunk), ..);
         let kept = absorb(self.stash, bytes);
         self.returned = ..;
         self.live = shrunk;

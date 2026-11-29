@@ -5,7 +5,8 @@
 r[mem.model]
 Memory is a set of allocation blocks. An address (`Addr`, opaque) is a block
 and a byte offset within it. A pointer never leaves its block by
-arithmetic. There are no casts between pointers and integers.
+arithmetic. There are no casts between pointers and integers. `Addr::NULL`
+is an address that no pointer has.
 
 r[mem.layout]
 `size_of<T>()` and `align_of<T>()` are constants fixed by C's layout rules.
@@ -107,12 +108,19 @@ of the C allocation functions.
 ```
 import "stdlib.h" {
     trusted "C aligned_alloc: size bytes aligned to align, or null"
-    fn aligned_alloc(align: usize, size: usize) -> Option<Raw<SYS>>;
+    fn aligned_alloc(align: usize, size: usize) -> (r: Option<Ptr<u8>>)
+        needs(@(size > 0 && is_pow2(align)))
+        gives(Block(SYS, base(r), got(r, size)),
+              UninitRange<u8>(base(r), 0, got(r, size)),
+              @(r.is_some() ==> aligned(base(r), align)));
 
     trusted "C free: releases a block obtained from aligned_alloc"
     fn free(p: Ptr<u8>)
         needs(Block(SYS, p.addr, n), UninitRange<u8>(p.addr, 0, n), @(n > 0));
 }
+
+logic fn base(r: Option<Ptr<u8>>) -> Addr { match r { Some(p) => p.addr, None => Addr::NULL } }
+logic fn got(r: Option<Ptr<u8>>, n: Nat) -> Nat { match r { Some(_) => n, None => 0 } }
 
 struct Raw<by: AllocId> {                          // a successful allocation
     ptr: Ptr<u8>,
@@ -123,6 +131,11 @@ struct Raw<by: AllocId> {                          // a successful allocation
     aligned: @(aligned(ptr.addr, align)),
 }
 ```
+
+The imported functions have C's own signatures: what crosses the boundary
+is a nullable pointer, and the permissions a successful call gives are
+indexed by the result ([trust.conditional](11-trust-and-c.md)). `Raw` is
+built on the Proverb side.
 
 r[mem.alloc.interface]
 An allocator is a value of a type that implements `Allocator`. The
@@ -139,7 +152,20 @@ interface Allocator<by: AllocId> {
 }
 
 struct System;                                     // zero-sized
-impl Allocator<SYS> for System { .. }
+impl Allocator<SYS> for System {
+    fn alloc(&mut self, size: usize, align: usize) -> Option<Raw<SYS>> {
+        let r # (block, bytes, aligned) = aligned_alloc(align, size);
+        match r {
+            Some(ptr) => Some(Raw { ptr, size, align, block, bytes, aligned: aligned(_) }),
+            None => {
+                Block::discard_none(block);                // Block(SYS, _, 0): no allocation
+                UninitRange::discard_empty(bytes);
+                None
+            }
+        }
+    }
+    fn free(&mut self, p: Ptr<u8>, size: usize) { free(p) }
+}
 ```
 
 r[mem.alloc.failure]
