@@ -145,6 +145,9 @@ struct Ticket: !Discard { id: u32 }
 enum Option<T: ?Discard> { Some(T), None }      // Option<Ticket> is linear; Option<u32> is not
 ```
 
+A tuple or an array is linear when a component is. The standard `Option`
+and `Result` mark their parameters `?Discard`.
+
 r[types.class.logical]
 A struct or enum declared `Logical` is a logical type. All its fields are
 logical.

@@ -1,0 +1,10 @@
+// rule: mem.cell.owns
+// expect: reject
+
+fn lose<a: AllocId, A: Allocator<a>>(alloc: &mut A, p: Ptr<VecIn<a, u32>>)
+    needs(cell: PointsTo<VecIn<a, u32>>(p.addr, 1),
+          block: Block(a, p.addr, size_of<VecIn<a, u32>>()))
+{
+    let bytes = as_bytes<VecIn<a, u32>>(p, 1) # (cell);     // as_bytes takes uninitialized cells
+    alloc.free(p.cast(), size_of<VecIn<a, u32>>()) # (block, bytes);
+}

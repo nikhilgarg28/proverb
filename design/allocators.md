@@ -86,7 +86,7 @@ covered: reinterpreting a value's bytes is a separate question.
 ## The interface
 
 ```
-struct Raw<by: AllocId> {                          // a successful allocation
+struct Raw<by: AllocId>: !Discard {                        // a successful allocation
     ptr: Ptr<u8>,
     size: usize,
     align: usize,

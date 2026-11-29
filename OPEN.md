@@ -15,6 +15,7 @@ are provisional, and areas with no design.
 | O-8 | Pure helpers are written twice, once for the logic and once for run time. Is there a sound single form? | |
 | O-9 | Concurrent I/O as a library: fibers, an `io` argument, small I/O interfaces with park and wake, library stacks, three standard runtimes, and `move` closures (decisions C1 to C10) | [design/async.md](design/async.md) |
 | O-13 | Should the authoritative-set resource be a generic library type, so its laws are proved once? The arena and the allocator record both use it, and `assoc` is long by hand | [examples/arena.prvb](examples/arena.prvb) |
+| O-14 | Matching a proof to obtain a value binds some witness, not the producer's. Should that have its own spelling, so it does not read as destructuring? | |
 
 ## Provisional rules
 
@@ -24,6 +25,9 @@ been confirmed.
 | Rule | What to confirm |
 |---|---|
 | `logic.forms` | `snap(x)`, `model(x)`, `final(x)`, `prove(P)` spelled without `!` |
+| `core.ctx.own.cell` | An initialized cell is the home of what its value holds |
+| `core.check.drop-def` | A destructor is checked as taking `self` by value |
+| `core.check.accessor.pass` | Returning a yielded place passes the access to the caller |
 | `values.alias.exclusive` | The root of a `&mut` alias is unreadable in logical code too |
 | `values.alias.tuple` | Tuple patterns for an alias of a tuple of places |
 | `logic.eq.use` | Equalities are used through `sym`, `trans`, `congr`, `subst`; a hole does not rewrite |

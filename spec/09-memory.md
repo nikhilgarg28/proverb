@@ -35,12 +35,34 @@ stored value is state ([perm.state](08-permissions.md)).
 r[mem.frac]
 A fraction of 1 allows writing. Any fraction allows reading. A token splits
 into fractions that sum to it, and fractions at one address rejoin. Two
-fractions at one address agree on the value.
+fractions at one address agree on the value. `halves` splits a token in two
+and `whole` rejoins two halves; both are library steps over Split and
+Join.
 
 r[mem.class]
 The five memory permissions are declared `!Discard`, for every `T`. An
 empty range is discharged by `Range::discard_empty` or
 `UninitRange::discard_empty`.
+
+r[mem.class.param]
+The element type of each memory permission and of `Ptr<T>`, and the type
+parameters of the primitives in this chapter, are marked `?Discard`: memory
+may hold values of any type.
+
+r[mem.cell.owns]
+An initialized cell holds what its stored value holds. A `PointsTo` or
+`Range` is the right to reach cells; it does not contain the permissions of
+the values in them. `init` moves a value's holdings into the cell with the
+value, `take` moves them out with it, and `abandon` returns them as a
+`Held`. Splitting a `PointsTo` into fractions leaves them in the cell,
+reachable by `&` through any fraction.
+
+```
+init(p, v) # (slot);            // v owns a buffer; its Block is now in the cell at p
+let (r1, r2) = halves(cell);    // two read fractions; the Block has not moved
+let n = cell_ref(p).len() # (&r1);
+let v = take(p) # (whole(r1, r2));   // the vector and its Block come back together
+```
 
 r[mem.vacate]
 Cells that hold `Copy` values may be treated as empty without reading them.
@@ -63,11 +85,11 @@ Memory that holds nothing may change the type it is viewed at. These two
 resource steps are trusted and have no run-time effect.
 
 ```
-logic fn as_cells<T>(p: Ptr<u8>, n: Nat)
+logic fn as_cells<T: ?Discard>(p: Ptr<u8>, n: Nat)
     needs(UninitRange<u8>(p.addr, 0, n * size_of<T>()), @(aligned(p.addr, align_of<T>())))
     gives(UninitRange<T>(p.addr, 0, n))
 
-logic fn as_bytes<T>(p: Ptr<T>, n: Nat)
+logic fn as_bytes<T: ?Discard>(p: Ptr<T>, n: Nat)
     needs(UninitRange<T>(p.addr, 0, n))
     gives(UninitRange<u8>(p.addr, 0, n * size_of<T>()))
 ```
@@ -80,7 +102,7 @@ resource step with no run-time effect: the cell becomes uninitialized, and
 what the stored value held is returned.
 
 ```
-logic fn abandon<T>(p: Ptr<T>) -> (h: Held<T>)
+logic fn abandon<T: ?Discard>(p: Ptr<T>) -> (h: Held<T>)
     needs(cell: PointsTo<T>(p.addr, 1))
     gives(Uninit<T>(p.addr), @(describes(cell.value, h)))
 ```
@@ -135,7 +157,7 @@ import "stdlib.h" {
 logic fn base(r: Option<Ptr<u8>>) -> Addr { match r { Some(p) => p.addr, None => Addr::NULL } }
 logic fn got(r: Option<Ptr<u8>>, n: Nat) -> Nat { match r { Some(_) => n, None => 0 } }
 
-struct Raw<by: AllocId> {                          // a successful allocation
+struct Raw<by: AllocId>: !Discard {                        // a successful allocation
     ptr: Ptr<u8>,
     size: usize,
     align: usize,
@@ -213,31 +235,31 @@ The trusted memory primitives are the two retyping steps of `mem.retype`,
 contract that is assumed.
 
 ```
-fn init<T>(p: Ptr<T>, x: T)
+fn init<T: ?Discard>(p: Ptr<T>, x: T)
     needs(Uninit<T>(p.addr))
     gives(filled: PointsTo<T>(p.addr, 1), @(filled.value === snap(x)))
-fn take<T>(p: Ptr<T>) -> (x: T)
+fn take<T: ?Discard>(p: Ptr<T>) -> (x: T)
     needs(cell: PointsTo<T>(p.addr, 1))
     gives(Uninit<T>(p.addr), @(snap(x) === cell.value))
 
-fn cell_ref<T>(p: Ptr<T>) -> (e: &T)         needs(&PointsTo<T>(p.addr, f))
-fn cell_mut<T>(p: Ptr<T>) -> (e: &mut T)     needs(&mut PointsTo<T>(p.addr, 1))
+fn cell_ref<T: ?Discard>(p: Ptr<T>) -> (e: &T)         needs(&PointsTo<T>(p.addr, f))
+fn cell_mut<T: ?Discard>(p: Ptr<T>) -> (e: &mut T)     needs(&mut PointsTo<T>(p.addr, 1))
 
-fn range_at<T>(p: Ptr<T>, i: usize) -> (e: &T)
+fn range_at<T: ?Discard>(p: Ptr<T>, i: usize) -> (e: &T)
     needs(r: &Range<T>(p.addr, lo, hi, f), @(lo <= i && i < hi))
     gives(@(snap(e) === r.values[i - lo]))
-fn range_at_mut<T>(p: Ptr<T>, i: usize) -> (e: &mut T)
+fn range_at_mut<T: ?Discard>(p: Ptr<T>, i: usize) -> (e: &mut T)
     needs(r: &mut Range<T>(p.addr, lo, hi, 1), @(lo <= i && i < hi))
     gives(@(final(r).values === r.values.update(i - lo, snap(final(e)))))
 fn range_slice, range_slice_mut             // the same, yielding &[T] and &mut [T]
 
-fn move_range<T>(src: Ptr<T>, dst: Ptr<T>, n: usize)
+fn move_range<T: ?Discard>(src: Ptr<T>, dst: Ptr<T>, n: usize)
     needs(from: Range<T>(src.addr, 0, n, 1), to: UninitRange<T>(dst.addr, 0, n))
     gives(old: UninitRange<T>(src.addr, 0, n), moved: Range<T>(dst.addr, 0, n, 1),
           @(moved.values === from.values))
 
-fn offset<T>(p: Ptr<T>, i: usize) -> Ptr<T>          // i cells on, within the block
-fn cast<T, U>(p: Ptr<T>) -> Ptr<U>                   // the same address
+fn offset<T: ?Discard>(p: Ptr<T>, i: usize) -> Ptr<T>          // i cells on, within the block
+fn cast<T: ?Discard, U: ?Discard>(p: Ptr<T>) -> Ptr<U>                  // the same address
 ```
 
 `lo`, `hi`, `f` and `n` are inferred generic parameters. `move_range` is
@@ -251,7 +273,7 @@ r[mem.lend]
 of a closure.
 
 ```
-fn with_cell<T, R>(x: &mut T, f: |p: Ptr<T>, c: Cell<T>(p.addr)| -> (R, Cell<T>(p.addr))) -> R
+fn with_cell<T: ?Discard, R: ?Discard>(x: &mut T, f: |p: Ptr<T>, c: Cell<T>(p.addr)| -> (R, Cell<T>(p.addr))) -> R
 ```
 
 r[mem.lend.slice]

@@ -5,6 +5,30 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Third review corrections
+
+- A stored value's permissions have a home: the initialized cell. Before,
+  the core named two homes, the logical context and a whole place, and
+  could not say where a vector's buffer token is once the vector is moved
+  into the heap. (`core.ctx.own`, `core.ctx.own.cell`, `mem.cell.owns`)
+- Matching a proof to obtain a value binds some witness, not the one the
+  proof was built with, and never evaluates. Before, two proofs of one
+  proposition built from different witnesses could be told apart, which
+  proves a falsehood. A particular value is returned as a value.
+  (`logic.choice`, `logic.choice.particular`, `logic.match.refine`)
+- An alias fixes the indices of its place at the binding. (`values.alias`,
+  `core.check.alias`)
+- Returning a `&mut` alias from an accessor passes the access to the
+  caller instead of ending it. (`core.check.accessor.pass`)
+- The memory permissions and primitives accept element types that are not
+  `Discard`. Before, `take`, `init` and `move_range` had unmarked
+  parameters, so a vector of linear elements could not be justified.
+  (`mem.class.param`)
+- `Raw` is declared `!Discard`.
+- A destructor is checked as taking `self` by value, so it may leave
+  fields moved out. Before, the core's return rule for `&mut` parameters
+  rejected what the surface allows. (`core.check.drop-def`)
+
 ### Naming a place
 
 - `let x = &p;` and `let x = &mut p;` bind an alias of a place that lasts

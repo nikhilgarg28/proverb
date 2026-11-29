@@ -1,0 +1,17 @@
+// rule: logic.choice
+// expect: reject
+
+prop Among(x: Int, s: Seq<Int>) {
+    At(i: Nat, here: @(i < s.len() && s[i] === x)),
+}
+
+logic fn which() -> @(0 === 1) {
+    let s = seq![5, 5];
+    let p: @Among(5, s) = Among::At(0, _);
+    let q: @Among(5, s) = Among::At(1, _);
+    let Among::At(i, hi) = p;
+    let Among::At(j, hj) = q;
+    let a = prove(i === 0);         // not known: matching a proof binds some index, not the one written
+    let b = prove(j === 1);
+    ..
+}

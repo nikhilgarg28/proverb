@@ -151,9 +151,11 @@ c ::= t                 whole: t is a term of type Snap T describing the value
 A place is *whole* when its content is a term.
 
 r[core.ctx.own]
-A permission is always in exactly one of two homes: a variable in `L`, or a
-whole place in `G`. A whole place of type `T` is the home of everything
-`Held<T>` lists ([types.logical.held](02-types.md)). Its content term
+A permission is always in exactly one of three homes: a variable in `L`, a
+whole place in `G`, or an initialized cell of the heap. A whole place of
+type `T` is the home of everything `Held<T>` lists
+([types.logical.held](02-types.md)), and so is an initialized cell that
+stores a `T`. Its content term
 describes the value and grants nothing
 ([types.logical.snapshot.perm](02-types.md)); the permissions come from the
 place being whole, not from the term. An open place is the home of nothing
@@ -161,7 +163,20 @@ itself: each of its whole fields is a home. A moved-out place is the home
 of nothing. A permission moves between homes only by `take`, `put`, a call
 that passes or returns it, and the loss of a place that `end` or `move`
 accounts for.
- A type is *plain* when a
+
+r[core.ctx.own.cell]
+The permission for a cell and what the cell's value holds are different
+things in different homes. `PointsTo<T>(a, f)` is the right to reach the
+cell at `a`; it is in `L` or in a place like any token. What the stored
+value holds is in the cell. `init` moves it there from the value passed in;
+`take` moves it out with the value returned; `abandon` moves it into the
+`Held` returned. Splitting and joining fractions of `PointsTo` move
+nothing: the stored value's holdings stay in the cell, and a fraction gives
+`&` access to the value and so to what it holds. `move_range` moves each
+cell's holdings to the cell it is copied to. The place that `cell_ref`,
+`cell_mut`, `range_at` or `range_at_mut` yields is the cell.
+
+A type is *plain* when a
 value of it may be discarded with no action: a primitive, a pointer, or a
 struct, enum, tuple or array of plain types that is not declared `!Discard`,
 does not implement `Drop`, and contains no permission. A union is plain
@@ -302,9 +317,20 @@ is bound by an alias, at the end of the alias's block and at each earlier
 exit from it. If the result mode is `&mut`, then at that point each
 `final e` in the `gives` block is the yielded place's content.
 
+r[core.check.accessor.pass]
+An exit that returns the yielded place as the result of the enclosing
+accessor does not end the access. The place's final content is not its
+content at the exit: it is the enclosing result's `final`, which the
+enclosing function's `gives` block is checked against symbolically. The
+obligation to settle it passes to the caller, where the access ends by the
+rule above.
+
 r[core.check.alias]
-An alias of a place that is not an accessor call is the path itself: `G`
-is unchanged and the name stands for the path. The surface rules that the
+An alias of a place that is not an accessor call is a path fixed at the
+binding: each index in it is an immutable temporary that elaboration
+evaluated there, so a later change to the variables the index was computed
+from does not change the place. `G` is unchanged and the name stands for
+that path. The surface rules that the
 overlapping places are unused while it lasts are checked by elaboration and
 are not needed for the soundness of the core.
 
@@ -382,6 +408,15 @@ every linear variable
 in `L` to be used, and `t..` to check against the `gives` block with each
 `final x` replaced by the current content of `x`.
 
+r[core.check.drop-def]
+The `drop` method of a `Drop` implementation is written with `&mut self`
+and checked as a function that takes `self` by value. At each return the
+place `self` is open or whole; elaboration then drops every field that is
+still whole, in declaration order, and a field of a linear type must
+already be moved-out. The return rule for `&mut` parameters does not apply
+to `self` here. An open place whose every field is moved-out is
+moved-out.
+
 r[core.check.end]
 `end x` requires `G(x)` to be moved-out, or `x` to be plain.
 
@@ -443,7 +478,9 @@ not part of the run-time state.
 
 r[core.ghost.homes]
 The tokens that exist are exactly those in the homes of
-[core.ctx.own](#contexts), over all frames, each counted once. Checking
+[core.ctx.own](#contexts), over all frames and all initialized cells, each
+counted once. The ledger's heap value records, for each initialized cell,
+what its stored value holds. Checking
 preserves this: `unpack`, `pack`, `take` and `put` move tokens between
 homes without creating or losing any.
 

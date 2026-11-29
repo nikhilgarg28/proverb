@@ -108,11 +108,15 @@ logical field for the state and a token whose type depends on that field.
 The struct's type has only the stable indices.
 
 ```
-struct PointsTo<T>(a: Addr, frac: Frac): Logical {
+struct PointsTo<T: ?Discard>(a: Addr, frac: Frac): Logical {
     value: Snap<T>,
     tok: Token<Heap>(cell_loc(a), cell(frac, value)),
 }
 ```
+
+`value` describes what is stored and grants nothing. The permissions the
+stored value holds are not in this struct; they are in the cell
+([mem.cell.owns](09-memory.md)).
 
 r[perm.state.why]
 An index names what must stay fixed and must survive being moved through

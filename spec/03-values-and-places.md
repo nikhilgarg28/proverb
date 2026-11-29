@@ -207,7 +207,8 @@ that point ([ops.union](06-operations.md)).
 
 r[values.alias]
 `let x = &p;` and `let x = &mut p;` bind `x` as an *alias* of the place `p`.
-The place expression is evaluated once. From the binding to the end of the
+The place expression is evaluated once, at the binding: an index in it is
+fixed then, whatever happens later to the variables it was computed from. From the binding to the end of the
 enclosing block, `x` is used as a parameter of that mode is used inside a
 function: it is read, its methods are called, it is passed on as `&x` or
 `&mut x`, and through a `&mut` alias it and its parts are assigned.
@@ -260,7 +261,21 @@ does.
 
 r[values.alias.result]
 An alias may be the result expression of an accessor body when its place
-is rooted as [fn.accessor.origin](04-functions.md) requires.
+is rooted as [fn.accessor.origin](04-functions.md) requires. Returning it
+does not end the access: the caller goes on using the place, and what the
+accessor's `gives` block says of `final` is settled when the caller's
+access ends.
+
+```
+fn first_mut(v: &mut Vec<u32>) -> (e: &mut u32)
+    needs(@(v.len() > 0))
+    gives(@(final(v) === v.update(0, final(e))))
+{
+    let e = &mut v[0];
+    e
+}
+first_mut(&mut v) = 7;          // the caller's write is the final value of e
+```
 
 r[values.alias.tuple]
 Where `p` is a tuple of places, the binding may be a tuple pattern:

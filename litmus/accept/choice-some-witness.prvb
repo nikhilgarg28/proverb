@@ -1,0 +1,11 @@
+// rule: logic.choice
+// expect: accept
+
+prop Among(x: Int, s: Seq<Int>) {
+    At(i: Nat, here: @(i < s.len() && s[i] === x)),
+}
+
+logic fn nonempty(x: Int, s: Seq<Int>, found: @Among(x, s)) -> @(s.len() > 0) {
+    let Among::At(i, here) = found;     // some i with i < s.len()
+    _
+}

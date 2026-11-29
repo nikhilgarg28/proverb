@@ -86,19 +86,40 @@ A proof of `forall |x: T| P ==> Q` is a closure `|x, h| ..`, and it is used
 by applying it. The checker never instantiates a `forall` by itself.
 
 r[logic.choice]
-The logic admits the choice principle. In logical code, a `match` on a
-proof of an inductive `prop` may bind what the matching arm carries, and
-the bound values are ordinary logical values: they may appear in types, in
-later statements, and in results. This is sound because every logical value
-is erased; nothing that runs can depend on the choice. A value obtained
-this way is opaque to `compute`.
+The logic admits the choice principle, and any two proofs of one
+proposition are the same proof. A proof of an inductive `prop` is matched
+in two ways, with different guarantees.
+
+- **To build a proof.** Each arm proves the proposition wanted. The arm may
+  use what its pattern binds, because the result is itself a proof and
+  cannot tell two proofs apart.
+- **To obtain a value.** `let Among::At(i, here) = found;` binds *some* `i`
+  for which `here` holds. It is not the `i` the proof was built with: a
+  proof does not remember one. The binding never evaluates, even when the
+  proof is written as a constructor on the spot, and nothing is known of
+  `i` except `here`.
 
 ```
 prop Among(x: Int, s: Seq<Int>) {
     At(i: Nat, here: @(i < s.len() && s[i] === x)),
 }
 
-let Among::At(i, here) = found;        // i is now a logical value in scope
+let p: @Among(5, seq![5, 5]) = Among::At(0, _);
+let Among::At(i, here) = p;            // some index of a 5
+prove(i === 0);                        // reject: either index proves Among, so i may be 1
+```
+
+This is sound because every logical value is erased; nothing that runs can
+depend on the choice.
+
+r[logic.choice.particular]
+When the caller needs the particular value the callee computed, the value
+is returned as a value: a logical result, or a field of a `Logical` struct
+beside the proof about it. A `Logical` struct is data, so its fields are
+what they were built with.
+
+```
+struct Found(x: Int, s: Seq<Int>): Logical { i: Nat, here: @(i < s.len() && s[i] === x) }
 ```
 
 r[logic.eq]
@@ -120,8 +141,8 @@ equal atoms as equal. Rewriting is asked for with `rewrite`
 ([logic.rewrite](#propositions-and-proofs)).
 
 r[logic.match.refine]
-In a `match` or `if` on a logical variable, each arm is checked with the
-variable replaced by that arm's pattern, both in what is to be proved and
+In a `match` or `if` on a logical variable that is not a proof, each arm is
+checked with the variable replaced by that arm's pattern, both in what is to be proved and
 in the types of the facts in scope. A scrutinee that is not a variable is
 not replaced anywhere; the arm is given the fact that it equals the
 pattern.

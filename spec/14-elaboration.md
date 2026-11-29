@@ -104,7 +104,10 @@ r[elab.accessor-extent]
 An accessor call's borrow extends to the end of the smallest statement
 that uses the yielded place, or, where the place is bound by an alias, to
 the end of the alias's block. Elaboration places the `final` facts of a
-`&mut` accessor there and before each earlier exit from the block.
+`&mut` accessor there and before each earlier exit from the block, except
+an exit that returns the place as the enclosing accessor's result
+([core.check.accessor.pass](13-core.md)). Each index in an aliased place is
+copied into an immutable temporary at the binding.
 
 r[elab.drop-order]
 At the end of a block, locals are dropped newest first. Inside a `Drop`

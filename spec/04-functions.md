@@ -34,9 +34,11 @@ The blocks hold only proofs and permissions. They introduce no variables
 other than names for their own entries. A value that a contract must mention
 is an ordinary parameter or result; an index that the caller should not have
 to write is an inferred generic parameter. A witness reaches the caller in
-either of two ways: inside a proof, as what an arm of an inductive `prop`
-carries, to be bound by matching ([logic.choice](05-logic.md)); or as a
-logical result ([fn.result.logical](#declarations)).
+either of two ways. From a proof of an inductive `prop`, matching binds
+some value for which the proposition holds ([logic.choice](05-logic.md)).
+Where the caller needs the particular value the callee computed, it is a
+logical result ([fn.result.logical](#declarations),
+[logic.choice.particular](05-logic.md)).
 
 r[fn.contract.modes]
 A permission in `needs` has a mode with the same meaning as for data:

@@ -85,7 +85,8 @@ is the authority on what a rule says; this file records that it was chosen.
 |---|---|
 | `needs(..)` and `gives(..)` blocks holding only proofs and permissions | They are lists of implicit inputs and outputs, not propositions |
 | The blocks introduce no variables | Values are ordinary parameters and results |
-| The logic admits choice, so matching on a proof may bind its witness as a logical value | Logical values are erased, so nothing that runs depends on the choice; proofs stay interchangeable |
+| The logic admits choice. Matching a proof to obtain a value binds some witness for which the proposition holds, never the one the proof was built with | Two proofs of one proposition are the same proof; telling them apart proves a falsehood |
+| An initialized cell is the home of what its stored value holds; `PointsTo` is only the right to reach the cell | Fractions of the right can be split without splitting what is stored |
 | A witness may also be returned as a logical result | Sometimes the value reads better beside the proof than inside it |
 | A permission with state stays a permission: it may sit in `needs` and `gives` and be found by type | Stating primitives on fully indexed tokens was considered and costs more than it gives |
 | Proofs in `needs` are discharged as holes; permissions are found by exact type | |

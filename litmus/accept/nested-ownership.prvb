@@ -1,0 +1,17 @@
+// rule: mem.cell.owns
+// expect: accept
+
+// A vector that owns a buffer is stored in a cell, read through two
+// fractions, taken back and released. Its Block is accounted for once.
+fn nest<a: AllocId, A: Allocator<a>>(alloc: &mut A, p: Ptr<VecIn<a, u32>>, v: VecIn<a, u32>)
+    needs(slot: Uninit<VecIn<a, u32>>(p.addr))
+    gives(Uninit<VecIn<a, u32>>(p.addr))
+{
+    let () # cell = init(p, v) # (slot);            // v's Block moves into the cell
+    let (r1, r2) = halves(cell);
+    let n = cell_ref(p).len() # (&r1);
+    let m = cell_ref(p).len() # (&r2);
+    let mut back = take(p) # (whole(r1, r2));       // the vector and its Block return together
+    back.reset();
+    back.deinit(alloc);
+}
