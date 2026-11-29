@@ -122,6 +122,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | A byte-level view of memory, with trusted steps between uninitialized bytes and uninitialized cells | Without it an allocator cannot be written in the language |
 | A container takes its allocator per call, carries the allocator's identity in its type, and is linear | A value cannot hold a reference to an arena; linearity makes the explicit style safe |
 | Functions that take an allocator return a `Result` on failure | The caller chose the allocator and can handle its exhaustion |
+| A whole structure in an arena is released by an erased walk: `Held<T>`, `held(x)`, the trusted `abandon`, and a `Dissolve` interface | Following pointers at run time only to return tokens that are not in memory is wasted work |
 | Everyday containers (`Vec<T>`) are wrappers over the allocator-taking form at the system allocator | The two have different interfaces, and a wrapper needs no language rule |
 | A union (an enum with a logical tag) for inline, partly initialized storage | Address-keyed tokens cannot describe storage that moves |
 

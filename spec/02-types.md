@@ -91,6 +91,15 @@ a logical struct or enum that contains permissions, it is the same struct
 or enum with each permission replaced by its snapshot; its logical fields
 are kept. A snapshot can be duplicated freely and grants nothing.
 
+r[types.logical.held]
+`Held<T>` is what a value of the runtime type `T` holds: its permissions
+without its data. The compiler derives it from `T`. A permission field is
+kept. A primitive or pointer field holds nothing. A struct, tuple, array or
+enum is taken part by part. `Held<T>` is linear if `T` is declared linear or
+any part of it is, and a `Held<T>` that holds nothing may be discarded.
+`Snap<T>` and `Held<T>` are complementary: one describes the value and
+grants nothing, the other grants and describes nothing.
+
 r[types.logical.opaque]
 `Lifetime`, `Loc<R>` and `Addr` are opaque logical types: they have equality
 and no other operation visible outside their defining module. A logical

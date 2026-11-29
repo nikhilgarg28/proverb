@@ -182,6 +182,8 @@ bound, combined with other proofs, and returned.
 ## Built-in forms
 
 r[logic.forms]
-`snap(x)`, `model(x)`, `final(x)` and `prove(P)` are built-in forms with call
-syntax. They are not functions: the first two read a place without moving
-it, and `final` names a value that does not exist yet. Proverb has no macros.
+`snap(x)`, `model(x)`, `final(x)`, `held(x)` and `prove(P)` are built-in
+forms with call syntax. They are not functions: the first two read a place
+without moving it, and `final` names a value that does not exist yet.
+`held(x)` consumes the owned value `x` and yields its `Held`; it compiles to
+nothing and runs no destructor. Proverb has no macros.

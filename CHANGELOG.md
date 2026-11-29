@@ -24,6 +24,11 @@ only the current rules; the history lives here.
 - **Everyday containers are wrappers.** `Vec<T>` wraps `VecIn<SYS, T>`,
   takes no allocator, aborts on failure and implements `Drop`.
   (`mem.containers.sys`)
+- **A structure in an arena can be released without a walk.** `Held<T>` is
+  the permissions a value holds, `held(x)` obtains it, the trusted step
+  `abandon` gives up a cell's value without reading it, and a type opts in
+  by implementing `Dissolve`. (`types.logical.held`, `mem.abandon`,
+  `mem.containers.release`)
 - **Interfaces may take a logical parameter.** (`gen.interface.logical`)
 - `UninitCells<T>(a, s)` describes a set of cells that is not an interval.
 

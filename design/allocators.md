@@ -480,13 +480,12 @@ the block token names its allocator; the byte-level view and the retyping
 steps; interfaces with a logical parameter; containers that take their
 allocator per call and are linear; `Result` on allocation failure for
 functions that take an allocator; `UninitCells`; the everyday containers
-as wrappers over the system allocator.
+as wrappers over the system allocator; release by an erased walk.
 
 Open:
 
 | # | Decision | Recommendation |
 |---|---|---|
-| B1 | Whole-arena free by an erased walk: `Held<T>`, `held(x)` and the trusted `abandon` | Yes, after the argument for `abandon` is written out |
 | B3 | Derive `dissolve` with the same mechanism as `Eq` and `Ord` | Yes, once that mechanism is decided |
 
 ## Not done

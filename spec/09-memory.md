@@ -60,6 +60,20 @@ logic fn as_bytes<T>(p: Ptr<T>, n: Nat)
 
 Initialized memory cannot be retyped.
 
+r[mem.abandon]
+`abandon` gives up the value in a cell without reading it. It is a trusted
+resource step with no run-time effect: the cell becomes uninitialized, and
+what the stored value held is returned.
+
+```
+logic fn abandon<T>(p: Ptr<T>) -> (h: Held<T>)
+    needs(cell: PointsTo<T>(p.addr, 1))
+    gives(Uninit<T>(p.addr), @(describes(cell.value, h)))
+```
+
+It has the effect of `take` followed by `held`, without the read. No
+destructor runs for the abandoned value.
+
 ## Allocation
 
 r[mem.alloc.id]
@@ -151,7 +165,7 @@ absorb, cells_to_range    // a range into a set of cells; a set that is an inter
 
 r[mem.trusted]
 The trusted memory primitives are the two retyping steps of `mem.retype`,
-the C allocation functions of `mem.alloc.sys`, and the following. Each has a
+`abandon`, the C allocation functions of `mem.alloc.sys`, and the following. Each has a
 contract that is assumed.
 
 ```
@@ -253,6 +267,26 @@ impl<T> Drop for Vec<T> {
     fn drop(&mut self) { self.inner.deinit(&mut System); }
 }
 ```
+
+r[mem.containers.release]
+A value is returned to its allocator in one of two ways. Its `deinit` runs
+at run time and drops what the value contains. Where the allocator's `free`
+is itself a resource step, as a bump arena's is, the value may instead be
+*released*: its `Held` is taken apart by a resource step that returns each
+allocation, and no code runs. A type offers this by implementing
+`Dissolve`. An allocator accepts any value for `deinit`; only release needs
+`Dissolve`.
+
+```
+interface Dissolve<a: AllocId> {
+    logic fn blocks(h: Snap<Self>) -> Nat;                 // how many allocations the value owns
+    logic fn dissolve(h: Held<Self>, book: &mut Book<a>)
+        gives(@(final(book).outstanding() + blocks(h) === book.outstanding()));
+}
+```
+
+Release runs no destructor for anything the value contains. A value that
+contains something declared linear cannot be released.
 
 See `examples/vec.prvb` and, for an allocator written in Proverb,
 `design/allocators.md`.

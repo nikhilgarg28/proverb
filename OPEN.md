@@ -15,7 +15,6 @@ are provisional, and areas with no design.
 | O-6 | A scoped place binding, `let s = &mut v[1..];`, that names a place to the end of the block | |
 | O-7 | Threads: a thread-bound property of types, or no threads until invariants are designed | `spec/12-deferred.md` |
 | O-8 | Pure helpers are written twice, once for the logic and once for run time. Is there a sound single form? | |
-| O-9 | Whole-arena free by an erased walk (`Held<T>`, `abandon`) | `design/allocators.md` |
 
 ## Provisional rules
 
@@ -39,6 +38,8 @@ been confirmed.
 | `mem.lend.slice` | `with_raw` for slices |
 | `mem.inline.forget` | `forget_empty` as a primitive |
 | `core.*`, `elab.*` | Chapters 13 and 14 are a first statement of the core and the elaboration. The checking rules are given for the main forms, not all; the soundness statement is unproved |
+| `mem.abandon` | The argument that leaving out the read is sound has not been written against the memory model |
+| `mem.containers.release` | `Book<a>` and the block-counting convention are named, not defined |
 | `life.rules` | The eleven rules are named and described; their exact signatures are not written |
 
 ## Not yet designed
