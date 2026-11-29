@@ -14,6 +14,7 @@ are provisional, and areas with no design.
 | O-6 | A scoped place binding, `let s = &mut v[1..];`, that names a place to the end of the block | |
 | O-7 | Threads: a thread-bound property of types, or no threads until invariants are designed | `spec/12-deferred.md` |
 | O-8 | Pure helpers are written twice, once for the logic and once for run time. Is there a sound single form? | |
+| O-9 | Concurrent I/O as a library: tasks with their own stacks, an `io` argument, and `move` closures that own their captures (decisions C1 to C6) | [design/async.md](design/async.md) |
 
 ## Provisional rules
 

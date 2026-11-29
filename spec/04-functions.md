@@ -33,10 +33,10 @@ r[fn.contract.only]
 The blocks hold only proofs and permissions. They introduce no variables
 other than names for their own entries. A value that a contract must mention
 is an ordinary parameter or result; an index that the caller should not have
-to write is an inferred generic parameter. A witness that the caller needs
-as a value is a logical result ([fn.result.logical](#declarations)). A proof
-of `exists |x: T| P` also holds a witness, but that witness can be used
-only to prove another proposition; it cannot be taken out as a value.
+to write is an inferred generic parameter. A witness reaches the caller in
+either of two ways: inside a proof, as what an arm of an inductive `prop`
+carries, to be bound by matching ([logic.choice](05-logic.md)); or as a
+logical result ([fn.result.logical](#declarations)).
 
 r[fn.contract.modes]
 A permission in `needs` has a mode with the same meaning as for data:

@@ -5,6 +5,14 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Witnesses
+
+- The logic admits the choice principle, and a `match` on a proof may bind
+  the witness it carries as a logical value. This restores witnesses
+  inside proofs of inductive props, which the review correction had
+  replaced with logical results; both forms are now available.
+  (`logic.choice`, `fn.contract.only`)
+
 ### Capture
 
 - Capture by model is confirmed as the rule. The alternative, capture by

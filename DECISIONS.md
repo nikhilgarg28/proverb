@@ -70,7 +70,8 @@ is the authority on what a rule says; this file records that it was chosen.
 |---|---|
 | `needs(..)` and `gives(..)` blocks holding only proofs and permissions | They are lists of implicit inputs and outputs, not propositions |
 | The blocks introduce no variables | Values are ordinary parameters and results |
-| A witness the caller needs as a value is a logical result | The logic does not let a witness be taken out of an existential proof |
+| The logic admits choice, so matching on a proof may bind its witness as a logical value | Logical values are erased, so nothing that runs depends on the choice; proofs stay interchangeable |
+| A witness may also be returned as a logical result | Sometimes the value reads better beside the proof than inside it |
 | A permission with state stays a permission: it may sit in `needs` and `gives` and be found by type | Stating primitives on fully indexed tokens was considered and costs more than it gives |
 | Proofs in `needs` are discharged as holes; permissions are found by exact type | |
 | `#` at a call passes or binds entries explicitly | A second, optional channel |

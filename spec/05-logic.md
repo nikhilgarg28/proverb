@@ -85,6 +85,22 @@ r[logic.prop.forall]
 A proof of `forall |x: T| P ==> Q` is a closure `|x, h| ..`, and it is used
 by applying it. The checker never instantiates a `forall` by itself.
 
+r[logic.choice]
+The logic admits the choice principle. In logical code, a `match` on a
+proof of an inductive `prop` may bind what the matching arm carries, and
+the bound values are ordinary logical values: they may appear in types, in
+later statements, and in results. This is sound because every logical value
+is erased; nothing that runs can depend on the choice. A value obtained
+this way is opaque to `compute`.
+
+```
+prop Among(x: Int, s: Seq<Int>) {
+    At(i: Nat, here: @(i < s.len() && s[i] === x)),
+}
+
+let Among::At(i, here) = found;        // i is now a logical value in scope
+```
+
 r[logic.eq]
 `a === b` is equality of logical values. It cannot be overloaded.
 
