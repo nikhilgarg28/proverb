@@ -25,10 +25,11 @@ on paper. Nothing has been checked by a tool.
    turning uninitialized bytes into uninitialized typed cells. Interfaces
    need logical parameters. The memory library needs a token for a set of
    cells that is not an interval.
-5. **Freeing a whole arena while objects in it are still alive is a
-   different mechanism.** It cannot be done with tokens alone, because the
-   objects would keep tokens for freed memory. It needs the lifetime
-   library and a different handle type. That is not worked out here.
+5. **Freeing a whole arena without walking it needs two small additions.**
+   A walk that is erased costs nothing. Making it erasable needs a derived
+   type for "what a value holds" and one trusted step. The alternative,
+   through the lifetime library, would need a second definition of every
+   container.
 
 ## What an allocation is
 
@@ -300,40 +301,172 @@ reference inside every container.
 ## Freeing a whole arena at once
 
 The arena above must have every allocation returned before it is destroyed.
-The returns cost nothing at run time, but each must be written, and a
-container of a million nodes must be walked to return them. The usual reason
-to use an arena is to avoid that walk.
+The returns cost nothing at run time, but a structure of a million nodes
+would have to be walked to make them. The usual reason to use an arena is
+to avoid that walk.
 
-Dropping the walk means freeing memory while objects still hold tokens for
-it, which tokens alone must not allow. The sound form is the lifetime
-library's: the region is lent for a lifetime, objects in it are usable only
-while the lifetime is alive, and when it ends the Reclaim rule returns the
-whole region. Objects would be held through a handle such as
-`ArenaBox<k, T>`, not through raw tokens, so `VecIn` as written would not
-work inside such an arena. Values with destructors could not be abandoned
-there.
+There are two ways to avoid it. The second needs less.
 
-This needs its own study. The open question is whether one container
-definition can serve both kinds of arena.
+### Through the lifetime library
 
-## Decisions needed
+The region is lent for a lifetime. Objects in it are usable only while the
+lifetime is alive, and when it ends the Reclaim rule returns the whole
+region. This is how Rust's arena crates work.
+
+The cost is that an object in such an arena does not hold plain memory
+tokens; it holds tokens wrapped in a borrow, which must be opened with
+`Alive(k)` at every use. `VecIn` as written holds plain tokens, so every
+container would need a second, borrow-wrapped definition. That doubles the
+library.
+
+### By an erased walk
+
+The walk is the problem only because it runs. If it is erased, it is free.
+
+`Bump::free` is already erased: it moves tokens and updates logical fields.
+What is missing is a way to reach the tokens of values that are sitting in
+memory without reading that memory. Two additions give it.
+
+**`Held<T>`: what a value of `T` holds.** A logical type derived from `T` by
+the compiler, as `Snap<T>` is. Where `Snap<T>` keeps the data and describes
+the permissions, `Held<T>` keeps the permissions and drops the data: a
+scalar or pointer field becomes nothing, a permission field stays, and a
+struct or enum is taken field by field. `held(x)` turns an owned runtime
+value into its `Held`, consuming `x`. It compiles to nothing.
+
+**One trusted step, `abandon`.** It takes the permission for an initialized
+cell and gives back the cell as uninitialized, plus what the stored value
+held.
+
+```
+logic fn abandon<T>(p: Ptr<T>) -> (h: Held<T>)
+    needs(cell: PointsTo<T>(p.addr, 1))
+    gives(Uninit<T>(p.addr), @(describes(cell.value, h)))
+```
+
+It is `take` followed by taking the value apart and discarding its data,
+with the read left out. A read whose result is discarded has no effect, so
+leaving it out is sound.
+
+With these, releasing a whole structure is a recursive resource step,
+written once per type:
+
+```
+struct Cell<a: AllocId> { val: u32, next: Option<BoxIn<a, Cell<a>>> }
+
+#[decreases(count(h))]
+logic fn dissolve<a: AllocId>(h: Held<Option<BoxIn<a, Cell<a>>>>, book: &mut Book<a>)
+    gives(@(final(book).outstanding() + count(h) === book.outstanding()))
+{
+    match h {
+        None => {}
+        Some(b) => {
+            let inner = abandon(b.ptr) # (b.cell);         // Held<Cell<a>>; the cell is now Uninit
+            book.free(b.block, as_bytes(..));              // the erased free, on the arena's logical part
+            dissolve(inner.next, book);
+        }
+    }
+}
+
+fn build_and_free(sys: &mut System) {
+    let (a, mut arena) = Bump::new(sys, 1 << 20).or_abort();
+    let mut list: Option<BoxIn<a, Cell<a>>> = None;
+    let mut all: @(arena.outstanding() === count(list)) = _;
+    for i in 0..1000 {
+        list = Some(BoxIn::new(&mut arena, Cell { val: i, next: list }).or_abort());
+        all = _;                                           // both sides grew by one
+    }
+    arena.release(list);        // erased: dissolve(held(list), ..). No code runs.
+    arena.destroy(sys);         // outstanding() === 0, from `all` and dissolve's contract
+}
+```
+
+At run time `build_and_free` allocates a thousand cells by bumping a
+counter and then makes one call to the parent's `free`. The proof that
+nothing is left is checked at compile time.
+
+What this needs:
+
+- `Held<T>` and `held(x)` in the language.
+- `abandon` among the trusted memory primitives.
+- The arena's bookkeeping gathered into one logical part (`Book<a>`) so
+  that `free` is a resource step on it and can be called from erased code.
+- A convention: every method that takes an allocator states how the
+  allocator's outstanding count and the container's own block count moved.
+  That is what lets `all` be re-established by the hole.
+- A `dissolve` for each type. It is structural, so the mechanism that
+  derives `Eq` and `Ord` could derive it.
+
+What it does not do:
+
+- **It skips destructors.** A value with a `Drop` that does more than free
+  memory (closing a file) is abandoned without running it. That is the same
+  as in Zig's and Rust's arenas. A value of a declared-`linear` type cannot
+  be abandoned: its `Held` is linear and nothing discharges it, so the
+  compiler rejects the release.
+- **It is not proved sound here.** The argument for `abandon` is the one
+  sentence above.
+
+The erased walk is the better fit. It keeps one definition of each
+container, keeps the lifetime library out of allocation, and its cost is
+proof text in the library, not machinery in every user's code.
+
+## One vector type or two
+
+The everyday vector, bound to the system allocator and freed by `Drop`, can
+be related to `VecIn<a, T>` in three ways.
+
+| | A wrapper | One generic type | Deref |
+|---|---|---|---|
+| Declaration | `struct Vec<T> { inner: VecIn<SYS, T> }` | `struct Vec<T, a: AllocId = SYS>` | The wrapper, plus `Deref` to the inner vector |
+| Methods without an allocator argument | Forwarders on `Vec<T>` | An `impl<T> Vec<T, SYS>` block | Forwarders for the allocating methods only |
+| `Drop` | On the wrapper | `impl<T> Drop for Vec<T, SYS>` | On the wrapper |
+| A function over any vector | Takes `&VecIn<a, T>`; an everyday vector must be converted | Takes `&Vec<T, a>`; an everyday vector is one | As the wrapper |
+| New language rules | None | A default for a logical parameter; an `impl` at a named constant; a type's class decided per instantiation | None |
+
+`Deref` does not help here: Proverb has no automatic dereference, so every
+read would be written `(*v).len()`.
+
+The generic type is the better design. There is one type to learn and to
+document, and code written over any allocator accepts the everyday vector
+unchanged. The cost is three small rules:
+
+- A logical parameter may have a default: `Vec<T>` means `Vec<T, SYS>`.
+- An `impl` may be given for a type at a named constant: methods with no
+  allocator argument, and `Drop`, exist only for `Vec<T, SYS>`.
+- Whether a type is linear is decided for each instantiation. `Vec<T, a>`
+  holds a linear block and has no `Drop`, so it is linear. `Vec<T, SYS>`
+  implements `Drop`, so it is not. Code generic in `a` sees the linear
+  form.
+
+None of the three changes what is sound. A `Drop` that exists only at `SYS`
+is chosen statically, and generic code never drops a `Vec<T, a>` because it
+is linear there.
+
+The wrapper needs no new rule and can be replaced by the generic type
+later without changing user code that only uses `Vec<T>`.
+
+## Decisions
+
+Adopted, and now in the specification (chapter 9 and `gen.interface.logical`):
+the block token names its allocator; the byte-level view and the retyping
+steps; interfaces with a logical parameter; containers that take their
+allocator per call and are linear; `Result` on allocation failure for
+functions that take an allocator; `UninitCells`.
+
+Open:
 
 | # | Decision | Recommendation |
 |---|---|---|
-| A1 | The block token names its allocator, as a library permission over an authoritative map; `SYS` entries come from the trusted C declarations | Yes. It replaces `mem.block` and `mem.block.authority` |
-| A2 | A byte-level memory model, `size_of` and `align_of`, and the trusted rule between uninitialized bytes and uninitialized cells | Yes. Nothing else lets an allocator be written |
-| A3 | An interface may take a logical parameter of an opaque type | Yes |
-| A4 | Library convention: each container exists as `XIn<a, ..>`, linear, with the allocator passed per call, and as `X<..>`, a wrapper over the system allocator with `Drop` | Yes |
-| A5 | Explicit-allocator methods return a `Result` on allocation failure; the wrappers abort | Yes |
-| A6 | `UninitCells<T>(a, S)`, a token for a set of cells, in the memory library | Yes |
-| A7 | Arenas freed all at once, through the lifetime library | A separate study |
+| B1 | Whole-arena free by an erased walk: `Held<T>`, `held(x)` and the trusted `abandon` | Yes, after the argument for `abandon` is written out |
+| B2 | The everyday vector: a wrapper, or one generic type with a default allocator | One generic type, with the three rules above |
+| B3 | Derive `dissolve` with the same mechanism as `Eq` and `Ord` | Yes, once that mechanism is decided |
 
 ## Not done
 
 - The proofs marked `..`, in particular `tiles`. They are set identities
   and I expect them to be long.
-- `VecIn::push` and `deinit` in full. They are the Vec study's code with
-  `as_cells` and `as_bytes` around the allocator calls.
 - Reallocation in place.
 - How `cap * size_of<T>()` behaves under the hole, which treats a product
   of two unknowns as an atom.
+- The contract convention for counting blocks, stated as an interface.

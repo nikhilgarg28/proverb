@@ -112,7 +112,9 @@ are dropped in declaration order.
 
 ## A worked example
 
-Surface:
+Surface, for a vector bound to one allocator (the allocator argument and
+the failure path of `examples/vec.prvb` are left out to keep the
+translation short):
 
 ```
 fn push(&mut self, x: T)
@@ -139,7 +141,7 @@ fn push<T>(self: &mut Vec<T>, x: val T; ) -> (val (); g: @(model(final self) ===
     join J[self -> s](room: @(s.len < s.cap), same: @(model(s) === model(s0))) =
         unpack self;
         // self -> { buf -> b, len -> n0, cap -> c0,
-        //           block -> k1 : Block(b.addr, c0),
+        //           block -> k1 : Block(a, b.addr, c0 * size_of<T>()),
         //           init  -> k2 : Range<T>(b.addr, 0, n0, 1),
         //           spare -> k3 : UninitRange<T>(b.addr, n0, c0) }
         var n: usize;

@@ -1,27 +1,34 @@
-struct Vec<T> {
+// A growable array over any allocator.
+//
+// The vector does not store its allocator. Its type carries the allocator's
+// identity `a`, and each call that may allocate or free is given an
+// allocator of that identity. It holds a Block and is therefore linear: it
+// is ended by `deinit`.
+
+struct VecIn<a: AllocId, T> {
     buf: Ptr<T>,
     len: usize,
     cap: usize,
-    block: Block(buf.addr, cap),
+    block: Block(a, buf.addr, cap * size_of<T>()),
     init:  Range<T>(buf.addr, 0, len, 1),
     spare: UninitRange<T>(buf.addr, len, cap),
 }
 
-// The model of a Vec is the sequence of its elements' models.
-impl<T> Model for Vec<T> {
+// The model of a vector is the sequence of its elements' models.
+impl<a: AllocId, T> Model for VecIn<a, T> {
     type M = Seq<ModelOf<T>>;
-    logic fn model(s: Snap<Vec<T>>) -> M { s.init.values.map(model_of) }
+    logic fn model(s: Snap<VecIn<a, T>>) -> M { s.init.values.map(model_of) }
 }
 
-impl<T> Vec<T> {
-    fn new() -> (v: Vec<T>)
+impl<a: AllocId, T> VecIn<a, T> {
+    fn new() -> (v: VecIn<a, T>)
         gives(@(v === Seq::empty()))
     {
         let buf = Ptr::dangling();
-        Vec { buf, len: 0, cap: 0,
-              block: Block::empty(buf.addr),
-              init:  Range::empty(buf.addr, 0),
-              spare: UninitRange::empty(buf.addr, 0) }
+        VecIn { buf, len: 0, cap: 0,
+                block: Block::none(buf.addr),              // Block(a, buf.addr, 0): no allocation
+                init:  Range::empty(buf.addr, 0),
+                spare: UninitRange::empty(buf.addr, 0) }
     }
 
     fn len(&self) -> (n: usize)
@@ -38,10 +45,12 @@ impl<T> Vec<T> {
         gives(@(final(self) === self.update(i, final(e))))
     { range_at_mut(self.buf, i) # (&mut self.init) }
 
-    fn push(&mut self, x: T)
-        gives(@(final(self) === self.push(x)))
+    fn push<A: Allocator<a>>(&mut self, alloc: &mut A, x: T) -> (r: Result<(), T>)
+        gives(@(match r { Ok(_) => final(self) === self.push(x), Err(_) => final(self) === self }))
     {
-        if self.len == self.cap { self.grow(); }
+        if self.len == self.cap {
+            if !self.grow(alloc) { return Err(x); }
+        }
         let n = self.len;
         let (cell, rest) = split_first(self.spare);       // self opens
         let () # filled = init(self.buf.offset(n), x) # (cell);
@@ -49,9 +58,10 @@ impl<T> Vec<T> {
         self.len = n + 1;
         self.init = grown;                                // n + 1 === self.len, by the hole
         self.spare = rest;                                // self is whole
+        Ok(())
     }
 
-    fn pop(&mut self) -> (r: Option<T>)
+    fn pop(&mut self) -> (r: Option<T>)                   // needs no allocator
         gives(@(if self.len() == 0 { r === None && final(self) === self }
                 else { r === Some(self.last()) && final(self) === self.drop_last() }))
     {
@@ -66,27 +76,50 @@ impl<T> Vec<T> {
         Some(x)
     }
 
-    fn grow(&mut self)
+    // Returns false, with self unchanged, if the allocator has no room.
+    fn grow<A: Allocator<a>>(&mut self, alloc: &mut A) -> (ok: bool)
         gives(@(final(self) === self),
-              @(snap(final(self)).len < snap(final(self)).cap))
+              @(ok ==> snap(final(self)).len < snap(final(self)).cap))
     {
         let new_cap = if self.cap == 0 { 4 } else { self.cap * 2 };
-        let RawArray { ptr, block, cells } = alloc_array<T>(new_cap).or_abort();
+        let Raw { ptr, block, bytes, aligned, .. } =
+            match alloc.alloc(new_cap * size_of<T>(), align_of<T>()) {
+                Some(m) => m,
+                None => return false,
+            };
+        let new_buf: Ptr<T> = ptr.cast();
+        let cells = as_cells<T>(ptr, new_cap) # (bytes, aligned);
         let (dst, rest) = split_at(cells, self.len);
-        let () # (old, moved) = move_range(self.buf, ptr, self.len) # (self.init, dst);
-        free_array(self.buf, self.cap) # (self.block, join(old, self.spare));
-        self.buf = ptr;
+        let () # (old, moved) = move_range(self.buf, new_buf, self.len) # (self.init, dst);
+        Self::give_back(alloc, self.buf, self.cap) # (self.block, join(old, self.spare));
+        self.buf = new_buf;
         self.cap = new_cap;
         self.block = block;
         self.init = moved;
         self.spare = rest;
+        true
     }
-}
 
-impl<T> Drop for Vec<T> {
-    fn drop(&mut self) {
-        while self.len > 0 { self.pop(); }
-        Range::discard_empty(self.init);
-        free_array(self.buf, self.cap) # (self.block, self.spare);
+    // Returns a buffer of `cap` cells, all uninitialized, to the allocator.
+    fn give_back<A: Allocator<a>>(alloc: &mut A, buf: Ptr<T>, cap: usize)
+        needs(block: Block(a, buf.addr, cap * size_of<T>()),
+              empty: UninitRange<T>(buf.addr, 0, cap))
+    {
+        if cap == 0 {
+            Block::discard_none(block);                   // there was no allocation
+            UninitRange::discard_empty(empty);
+        } else {
+            let bytes = as_bytes<T>(buf, cap) # (empty);
+            alloc.free(buf.cast(), cap * size_of<T>()) # (block, bytes);
+        }
+    }
+
+    // The only way to end a vector.
+    fn deinit<A: Allocator<a>>(self, alloc: &mut A) {
+        let mut v = self;
+        while v.len > 0 { v.pop(); }                      // each popped value is dropped here
+        let VecIn { buf, cap, block, init, spare, .. } = v;
+        Range::discard_empty(init);
+        Self::give_back(alloc, buf, cap) # (block, spare);
     }
 }

@@ -1,0 +1,7 @@
+// rule: mem.containers
+// expect: reject
+
+fn leak<a: AllocId, A: Allocator<a>>(alloc: &mut A) {
+    let mut v: VecIn<a, u32> = VecIn::new();
+    let _ = v.push(alloc, 1);
+}                               // v is linear and was never passed to deinit

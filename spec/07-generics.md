@@ -37,6 +37,12 @@ r[gen.interface.contract]
 A runtime member's contract in the interface is the contract generic code
 relies on. An implementation's member must satisfy it.
 
+r[gen.interface.logical]
+An interface may take a logical parameter of an opaque type, as a struct
+may. `interface Allocator<by: AllocId>` is implemented by an allocator for
+its own identity, and a bound `A: Allocator<a>` asks for an allocator of
+identity `a`.
+
 r[gen.interface.perm]
 An interface may take a type parameter that names a permission its methods
 need.

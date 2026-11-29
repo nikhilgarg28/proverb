@@ -7,9 +7,9 @@ left as `..`.
 | File | What it shows |
 |---|---|
 | `binary_search.prvb` | Kept facts that are `forall`s, proved by closures |
-| `vec.prvb` | A growable array over memory tokens; dependent fields |
+| `vec.prvb` | A growable array over any allocator; dependent fields; linear, ended by `deinit` |
 | `stack.prvb` | An owned linked list; moves in and out of `self` |
-| `chain.prvb` | Freeing a pointer chain; a kept permission whose type changes |
+| `chain.prvb` | Freeing a pointer chain through an allocator; a kept permission whose type changes |
 | `array_vec.prvb` | Inline storage with a union |
 | `arena.prvb` | Handles that cannot dangle: the authoritative-set resource, `insert`, `get`, `remove` |
 | `graph.prvb` | Branded indices: the proof rides in the element type |

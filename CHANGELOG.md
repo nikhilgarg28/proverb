@@ -5,6 +5,25 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Allocators
+
+- **The block token names its allocator.** `Block(a, n)` became
+  `Block(by, a, n)`, a library permission over an authoritative map held by
+  the allocator. This replaces the earlier patch that made `free` refuse an
+  empty block: authority to free is now an entry in one allocator's map.
+  (`mem.alloc.*`)
+- **Memory has a byte-level view.** Addresses count bytes, `size_of` and
+  `align_of` are constants, and two trusted steps convert between
+  uninitialized bytes and uninitialized cells. (`mem.layout`, `mem.retype`)
+- **Allocation goes through an `Allocator<by>` interface.** The typed
+  primitives `alloc`, `alloc_array`, `free` and `free_array` are gone; the
+  trusted base is C's `aligned_alloc` and `free`. (`mem.alloc.interface`,
+  `mem.alloc.sys`)
+- **Containers take their allocator per call and are linear.** The vector
+  example is now `VecIn<a, T>`. (`mem.containers`)
+- **Interfaces may take a logical parameter.** (`gen.interface.logical`)
+- `UninitCells<T>(a, s)` describes a set of cells that is not an interval.
+
 ### Corrections after an external review of the first draft
 
 - **Terms and resource steps are distinct.** The five token rules were

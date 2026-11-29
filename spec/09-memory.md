@@ -4,15 +4,20 @@
 
 r[mem.model]
 Memory is a set of allocation blocks. An address (`Addr`, opaque) is a block
-and an offset within it. A pointer never leaves its block by arithmetic.
-There are no casts between pointers and integers.
+and a byte offset within it. A pointer never leaves its block by
+arithmetic. There are no casts between pointers and integers.
+
+r[mem.layout]
+`size_of<T>()` and `align_of<T>()` are constants fixed by C's layout rules.
+Cell `i` of type `T` from base `a` occupies the `size_of<T>()` bytes
+starting at offset `i * size_of<T>()` from `a`.
 
 r[mem.no-local-ptr]
 There is no address-of operator on a local. A local is lent as a pointer
 and a permission only through `with_cell`
 ([mem.lend](#lending-places-as-pointers)).
 
-## Tokens
+## Tokens for memory
 
 r[mem.tokens]
 The memory module defines these permissions over one heap resource. The
@@ -24,17 +29,12 @@ stored value is state ([perm.state](08-permissions.md)).
 | `Uninit<T>(a)` | One uninitialized cell | none |
 | `Range<T>(a, lo, hi, frac)` | Cells `lo..hi` from base `a`, initialized | `.values: Seq<Snap<T>>`, of length `hi - lo` |
 | `UninitRange<T>(a, lo, hi)` | Cells `lo..hi`, uninitialized | none |
-| `Block(a, n)` | The allocation at `a`, of `n` cells | none |
+| `UninitCells<T>(a, s)` | The cells from base `a` whose indices are in the set `s`, uninitialized | none |
 
 r[mem.frac]
 A fraction of 1 allows writing. Any fraction allows reading. A token splits
 into fractions that sum to it, and fractions at one address rejoin. Two
 fractions at one address agree on the value.
-
-r[mem.block]
-`Block` is linear. Freeing needs the block token and the whole block
-uninitialized, so memory cannot be freed through a pointer into its middle,
-and an allocation cannot be forgotten without an explicit `leak`.
 
 r[mem.class]
 `PointsTo<T>` and `Range<T>` are linear unless `T` is `Copy`. An empty range
@@ -44,43 +44,117 @@ r[mem.empty]
 A range of zero cells may be created from nothing at any address, and an
 empty range may be discarded. Such a range describes no memory.
 
-r[mem.block.authority]
-A `Block` token is the authority to deallocate. `Block(a, n)` with `n > 0`
-comes only from an allocation and is given up only to `free`. `Block(a, 0)`
-may be created from nothing and discarded with `Block::discard_empty`; it
-stands for "no allocation" and `free` does not accept it.
+r[mem.retype]
+Memory that holds nothing may change the type it is viewed at. These two
+resource steps are trusted and have no run-time effect.
+
+```
+logic fn as_cells<T>(p: Ptr<u8>, n: Nat)
+    needs(UninitRange<u8>(p.addr, 0, n * size_of<T>()), @(aligned(p.addr, align_of<T>())))
+    gives(UninitRange<T>(p.addr, 0, n))
+
+logic fn as_bytes<T>(p: Ptr<T>, n: Nat)
+    needs(UninitRange<T>(p.addr, 0, n))
+    gives(UninitRange<u8>(p.addr, 0, n * size_of<T>()))
+```
+
+Initialized memory cannot be retyped.
+
+## Allocation
+
+r[mem.alloc.id]
+`AllocId` is an opaque logical type. Each allocator has one value of it,
+its identity. `SYS` is the identity of the system allocator.
+
+r[mem.alloc.block]
+`Block(by, a, n)` is the authority to return the `n` bytes at `a` to the
+allocator `by`. It is linear. For `n > 0` it is one entry of that
+allocator's record of what it has handed out; it comes only from that
+allocator's allocation and is given up only to that allocator's `free`.
+`Block(by, a, 0)` stands for "no allocation": it may be created from
+nothing and discarded, and no `free` accepts it.
+
+r[mem.alloc.ledger]
+`Block` is a library permission, not a trusted one. An allocator's record
+is an authoritative map from addresses to sizes. The allocator holds the
+authoritative part; `Block(by, a, n)` is the fragment for the entry
+`a -> n`. Fragments for the same address do not combine, so an entry has
+one holder. An allocator adds and removes entries with the Update rule.
+
+r[mem.alloc.guarantees]
+It follows that memory cannot be returned to an allocator it did not come
+from, cannot be returned twice, cannot be returned through a pointer into
+its middle, and cannot be forgotten without an explicit `leak`.
+
+r[mem.alloc.sys]
+The entries of `SYS` are created and consumed by the trusted declarations
+of the C allocation functions.
+
+```
+import "stdlib.h" {
+    trusted "C aligned_alloc: size bytes aligned to align, or null"
+    fn aligned_alloc(align: usize, size: usize) -> Option<Raw<SYS>>;
+
+    trusted "C free: releases a block obtained from aligned_alloc"
+    fn free(p: Ptr<u8>)
+        needs(Block(SYS, p.addr, n), UninitRange<u8>(p.addr, 0, n), @(n > 0));
+}
+
+struct Raw<by: AllocId> {                          // a successful allocation
+    ptr: Ptr<u8>,
+    size: usize,
+    align: usize,
+    block: Block(by, ptr.addr, size),
+    bytes: UninitRange<u8>(ptr.addr, 0, size),
+    aligned: @(aligned(ptr.addr, align)),
+}
+```
+
+r[mem.alloc.interface]
+An allocator is a value of a type that implements `Allocator`. The
+interface is ordinary library code.
+
+```
+interface Allocator<by: AllocId> {
+    fn alloc(&mut self, size: usize, align: usize) -> (r: Option<Raw<by>>)
+        needs(@(size > 0 && is_pow2(align)))
+        gives(@(match r { Some(m) => m.size === size && m.align === align, None => true }));
+
+    fn free(&mut self, p: Ptr<u8>, size: usize)
+        needs(Block(by, p.addr, size), UninitRange<u8>(p.addr, 0, size), @(size > 0));
+}
+
+struct System;                                     // zero-sized
+impl Allocator<SYS> for System { .. }
+```
+
+r[mem.alloc.failure]
+`alloc` returns `None` on failure. A function that takes an allocator
+returns a `Result` when allocation fails. A type bound to the system
+allocator may abort instead.
 
 ## Derived operations
 
 r[mem.derived]
-These are logic fns derived from Split and Join. They cost nothing at run
-time.
+These are resource steps derived from Split and Join. They cost nothing at
+run time.
 
 ```
 split_at, join            // a range at an index, and back
 split_first, split_last   // one cell off either end
 append, prepend           // one cell onto either end
 rebase, unbase            // between a block-relative and a pointer-relative range
+absorb, cells_to_range    // a range into a set of cells; a set that is an interval into a range
 ```
-
-r[mem.free-array]
-`free_array(p, count)` is a library wrapper over `free` that takes the cell
-count at run time. When the count is zero it discards the empty block and
-the empty range and calls nothing; otherwise it calls `free`. A container
-that has never allocated can call it unconditionally.
 
 ## Trusted primitives
 
 r[mem.trusted]
-The trusted memory primitives are the following. Each is a runtime
-operation with a contract that is assumed.
+The trusted memory primitives are the two retyping steps of `mem.retype`,
+the C allocation functions of `mem.alloc.sys`, and the following. Each has a
+contract that is assumed.
 
 ```
-fn alloc<T>() -> Option<RawCell<T>>                  // ptr, Block(.., 1), Uninit
-fn alloc_array<T>(n: usize) -> Option<RawArray<T>>   // ptr, Block(.., n), UninitRange(0, n)
-fn free<T, n: Nat>(p: Ptr<T>)
-    needs(Block(p.addr, n), UninitRange<T>(p.addr, 0, n), @(n > 0))
-
 fn init<T>(p: Ptr<T>, x: T)
     needs(Uninit<T>(p.addr))
     gives(filled: PointsTo<T>(p.addr, 1), @(filled.value === snap(x)))
@@ -88,7 +162,7 @@ fn take<T>(p: Ptr<T>) -> (x: T)
     needs(cell: PointsTo<T>(p.addr, 1))
     gives(Uninit<T>(p.addr), @(snap(x) === cell.value))
 
-fn cell_ref<T>(p: Ptr<T>) -> (e: &T)     needs(&PointsTo<T>(p.addr, f))
+fn cell_ref<T>(p: Ptr<T>) -> (e: &T)         needs(&PointsTo<T>(p.addr, f))
 fn cell_mut<T>(p: Ptr<T>) -> (e: &mut T)     needs(&mut PointsTo<T>(p.addr, 1))
 
 fn range_at<T>(p: Ptr<T>, i: usize) -> (e: &T)
@@ -104,16 +178,13 @@ fn move_range<T>(src: Ptr<T>, dst: Ptr<T>, n: usize)
     gives(old: UninitRange<T>(src.addr, 0, n), moved: Range<T>(dst.addr, 0, n, 1),
           @(moved.values === from.values))
 
-fn offset<T>(p: Ptr<T>, i: usize) -> Ptr<T>          // within the block
+fn offset<T>(p: Ptr<T>, i: usize) -> Ptr<T>          // i cells on, within the block
+fn cast<T, U>(p: Ptr<T>) -> Ptr<U>                   // the same address
 ```
 
 `lo`, `hi`, `f` and `n` are inferred generic parameters. `move_range` is
 `memcpy`: Proverb has no move constructors, so a bitwise move is valid for
 every type.
-
-r[mem.oom]
-`alloc` and `alloc_array` return `None` on failure. Library types abort on
-it in their plain methods and offer `try_` variants that return a `Result`.
 
 ## Lending places as pointers
 
@@ -141,8 +212,30 @@ r[mem.inline.forget]
 `forget_empty` ends the life of an array of unions all proved to be in a
 payload-free variant. It compiles to nothing.
 
-## What a library builds from this
+## Containers and allocators
 
-*(informative)* `Box<T>` is a pointer with a full `PointsTo` and a `Block`.
-`Vec<T>` is a pointer, two counts and three tokens; see `examples/vec.prvb`.
-Neither needs anything beyond this chapter.
+r[mem.containers]
+A container that allocates takes its allocator as an argument of each call
+that may allocate or free. It does not store the allocator. Its type has
+the allocator's identity as a logical parameter, so every call must be
+given an allocator of that identity. It holds a `Block` and is therefore
+linear: it is ended by a method that takes the allocator.
+
+```
+struct VecIn<a: AllocId, T> {
+    buf: Ptr<T>,
+    len: usize,
+    cap: usize,
+    block: Block(a, buf.addr, cap * size_of<T>()),
+    init:  Range<T>(buf.addr, 0, len, 1),
+    spare: UninitRange<T>(buf.addr, len, cap),
+}
+
+impl<a: AllocId, T> VecIn<a, T> {
+    fn push<A: Allocator<a>>(&mut self, alloc: &mut A, x: T) -> Result<(), T>
+    fn deinit<A: Allocator<a>>(self, alloc: &mut A)
+}
+```
+
+See `examples/vec.prvb` and, for an allocator written in Proverb,
+`design/allocators.md`.

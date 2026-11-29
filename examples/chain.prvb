@@ -1,22 +1,20 @@
 struct Node<T> { elem: T, next: Option<Ptr<Node<T>>> }
 
-// The permissions for a null-terminated chain starting at p.
-enum Chain<T>(p: Option<Ptr<Node<T>>>): Logical {
+// The permissions for a null-terminated chain starting at p, allocated by `a`.
+enum Chain<a: AllocId, T>(p: Option<Ptr<Node<T>>>): Logical {
     Nil(@(p === None)),
     Cons {
         q: Ptr<Node<T>>,
         is: @(p === Some(q)),
         cell: PointsTo<Node<T>>(q.addr, 1),
-        block: Block(q.addr, 1),
-        rest: Chain<T>(cell.value.next),
+        block: Block(a, q.addr, size_of<Node<T>>()),
+        rest: Chain<a, T>(cell.value.next),
     },
 }
 
-fn free_chain<T>(head: Option<Ptr<Node<T>>>)
-    needs(chain: Chain<T>(head))
-{
+fn free_chain<a: AllocId, A: Allocator<a>, T>(alloc: &mut A, head: Option<Ptr<Node<T>>>, chain: Chain<a, T>(head)) {
     let mut cur = head;
-    let mut toks: Chain<T>(cur) = chain;          // a kept permission; its type mentions cur
+    let mut toks: Chain<a, T>(cur) = chain;       // a kept permission; its type mentions cur
     loop {
         match cur {
             None => {
@@ -27,9 +25,10 @@ fn free_chain<T>(head: Option<Ptr<Node<T>>>)
                 Nil(_) => unreachable(_),
                 Cons { q, is, cell, block, rest } => {
                     let node # raw = take(p) # (cell);
-                    free(p) # (block, raw);
+                    let bytes = as_bytes<Node<T>>(p, 1) # (as_range(raw));
+                    alloc.free(p.cast(), size_of<Node<T>>()) # (block, bytes);
                     cur = node.next;
-                    toks = rest;                  // checked against Chain<T>(cur) at the new cur
+                    toks = rest;                  // checked against Chain<a, T>(cur) at the new cur
                 }
             },
         }

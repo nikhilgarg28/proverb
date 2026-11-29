@@ -98,6 +98,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | Associated types as sugar for an implicit parameter, never used for selection | |
 | Const parameters: integers, with literal or parameter arguments | |
 | An interface type parameter for a required permission | `Iterator<P = ()>` |
+| An interface may take a logical parameter of an opaque type | `Allocator<a>` |
 | No interface values in the first version | |
 | A runtime type takes logical parameters only of opaque types | Type equality never needs arithmetic |
 | Standard interfaces (`Eq`, `Ord`, `Hash`, ..) carry laws; `Clone` preserves the model | A deep clone has a different representation |
@@ -117,7 +118,10 @@ is the authority on what a rule says; this file records that it was chosen.
 | `Block` is linear | A leaked allocation is a compile error |
 | `free` needs a block of more than zero cells; an empty block is discarded, not freed | An empty block can be made at any address and must not be authority to deallocate |
 | Range place primitives; a bulk `move_range` | |
-| Allocation failure: plain methods abort, `try_` variants return a `Result` | |
+| The block token names its allocator and is a library permission over an authoritative map | Authority to free belongs to a particular allocator; mixing allocators is a type error |
+| A byte-level view of memory, with trusted steps between uninitialized bytes and uninitialized cells | Without it an allocator cannot be written in the language |
+| A container takes its allocator per call, carries the allocator's identity in its type, and is linear | A value cannot hold a reference to an arena; linearity makes the explicit style safe |
+| Functions that take an allocator return a `Result` on failure | The caller chose the allocator and can handle its exhaustion |
 | A union (an enum with a logical tag) for inline, partly initialized storage | Address-keyed tokens cannot describe storage that moves |
 
 ## Trust

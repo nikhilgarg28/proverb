@@ -22,11 +22,11 @@ also read the state of an earlier field that is a permission.
 See [values.open](03-values-and-places.md) for what assignment then means.
 
 ```
-struct Vec<T> {
+struct VecIn<a: AllocId, T> {
     buf: Ptr<T>,
     len: usize,
     cap: usize,
-    block: Block(buf.addr, cap),
+    block: Block(a, buf.addr, cap * size_of<T>()),
     init:  Range<T>(buf.addr, 0, len, 1),
     spare: UninitRange<T>(buf.addr, len, cap),
 }
@@ -136,8 +136,9 @@ parameters.
 r[types.param.logical]
 A runtime struct, enum or union may take a logical parameter only of an
 opaque type. A logical struct that is opaque by privacy qualifies. A logical
-type argument is always a variable, never an expression, so that deciding
-whether two types are equal never needs arithmetic.
+type argument is always a variable or a named constant, never an
+expression, so that deciding whether two types are equal never needs
+arithmetic.
 
 ```
 struct Ref<k: Lifetime, T>: Copy { .. }

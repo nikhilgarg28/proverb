@@ -138,8 +138,8 @@ consumed and cannot be dropped.
 
 - **Exclusive with fractions.** Memory: a full fraction may write, any
   fraction may read, fractions split and rejoin (chapter 9).
-- **Authoritative set.** One holder owns the set of live keys; each key's
-  holder owns a fragment. Validate proves a held key is in the set. See
-  `examples/arena.prvb`.
+- **Authoritative set or map.** One holder owns the whole collection; each
+  entry's holder owns a fragment. Validate proves a held entry is in the
+  collection. See `examples/arena.prvb`, and `Block` in chapter 9.
 - **Alive and dead.** A lifetime's `Alive(k)` is consumed to produce a
   duplicable `@Dead(k)` (chapter 10).
