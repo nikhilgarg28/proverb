@@ -1,0 +1,27 @@
+// "I own key i of arena a": the fragment half of an authoritative set resource.
+perm Live(a: ArenaId, i: Nat) = Token<AuthSet>(a.loc, frag(i));
+
+struct Handle<a: ArenaId> { idx: u32, tok: Live(a, idx) }       // move-only: it owns its slot
+
+struct Arena<a: ArenaId, T> {
+    slots: Vec<Option<T>>,
+    free: Vec<u32>,
+    keys: Set<Nat>,                                              // logical
+    auth: Token<AuthSet>(a.loc, auth(keys)),
+    inv: @(forall |i: Nat| keys.has(i) ==> i < slots.len() && slots[i].is_some()),
+}
+
+impl<a: ArenaId, T> Arena<a, T> {
+    // No run-time check and no failure case: the handle's token proves the slot is live.
+    fn get(ref self, ref h: Handle<a>) -> ref T {
+        let here = auth_has(ref self.auth, ref h.tok);           // Validate: the key is in the set
+        let (inb, some) = self.inv(h.idx, here);
+        match ref self.slots[h.idx as usize] {
+            Some(x) => x,
+            None => unreachable(_),
+        }
+    }
+
+    fn insert(mut self, x: T) -> Handle<a> { .. }                // Update: adds a key, mints its fragment
+    fn remove(mut self, h: Handle<a>) -> T { .. }                // consumes the handle and its key
+}

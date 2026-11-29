@@ -1,0 +1,8 @@
+// rule: values.open.borrowed
+// expect: reject
+
+struct Stack<T> { head: Option<Box<Node<T>>> }
+
+fn steal<T>(mut s: Stack<T>) -> Option<Box<Node<T>>> {
+    s.head                      // moved out and never restored
+}

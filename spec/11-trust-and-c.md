@@ -1,0 +1,89 @@
+# 11. Trust, C, and compilation
+
+## What is trusted
+
+r[trust.base]
+The trusted base of a Minim program is: the kernel that checks proof terms;
+the compiler; the five token rules ([perm.rules](08-permissions.md)); the
+memory primitives ([mem.trusted](09-memory.md)); the lifetime rules
+([life.rules](10-lifetimes.md)) if the program uses that library; and the
+trusted C declarations the program imports.
+
+r[trust.no-assume]
+There is no `assume`, and no way to assert an unproved fact in Minim code.
+The only place a programmer states something unchecked is the contract of
+an imported C function.
+
+## Importing C
+
+r[trust.import]
+A C header is imported by naming it. Its functions, structs, unions and
+constants become Minim declarations with the same layout and ABI.
+
+r[trust.import.contract]
+An imported function may be given a contract. The contract is assumed, not
+checked, and the declaration must carry the keyword `trusted` with a string
+giving the reason.
+
+```
+import "unistd.h" {
+    trusted "POSIX read(2): stores at most n bytes at buf and returns the count, or -1"
+    fn read(fd: c_int, buf: Ptr<u8>, n: usize) -> (r: isize)
+        needs(spare: UninitRange<u8>(buf.addr, 0, n))
+        gives(@(r <= n),
+              got:  Range<u8>(buf.addr, 0, got_len(r), 1),
+              rest: UninitRange<u8>(buf.addr, got_len(r), n));
+}
+
+logic fn got_len(r: Int) -> Nat { if r < 0 { 0 } else { r } }
+```
+
+r[trust.import.no-contract]
+An imported function with no contract can be called only where its
+parameter types need no permission: it cannot be passed a pointer that it
+would read or write through.
+
+r[trust.import.several]
+One C function may be given more than one trusted declaration, under
+different Minim names, when different callers hold different permissions.
+
+r[trust.conditional]
+A resource that a function returns only in some cases is expressed in one
+of two ways: as the payload of an enum in the result, or as a permission
+whose indices are computed from the result, as `got_len(r)` above. A `gives`
+block never contains a `match` over permissions.
+
+## Layout and ABI
+
+r[trust.layout]
+A struct's runtime fields are laid out as C lays out a struct with those
+fields in that order. A union is laid out as a C union of its payloads. An
+enum's layout is implementation-defined, except that `Option<Ptr<T>>` is a
+nullable pointer.
+
+r[trust.abi]
+A Minim function whose signature uses only C-compatible types may be
+exported with the C ABI. Its `needs` and `gives` blocks are erased, so a
+foreign caller is bound by them only by convention.
+
+r[trust.abi.foreign]
+Other languages use Minim code through its exported C functions and
+C-layout types. Generic functions, interfaces and contracts do not cross
+the boundary.
+
+## Compilation
+
+r[compile.c]
+The compiler emits C.
+
+r[compile.modules]
+A module is one file. It is checked against the signatures of the modules
+it imports and never against their bodies, with one exception: a logic fn
+marked `transparent` exposes its body.
+
+r[compile.proofs]
+Proof checking is separate from code generation. A found proof may be
+stored and rechecked without search.
+
+r[compile.overflow]
+Integer overflow is checked in every build mode.

@@ -1,0 +1,142 @@
+# 2. Types
+
+## Runtime types
+
+r[types.primitive]
+The primitive runtime types are the fixed-width integers `i8` to `i64`,
+`u8` to `u64`, `isize`, `usize`; `bool`; and the floats `f32`, `f64`.
+
+r[types.float.opaque]
+Floats are opaque in the logic. No proposition can speak of a float's value
+beyond equality of snapshots, and no law can be stated for float operations.
+
+r[types.struct]
+A struct has named fields. Its layout is C's layout for a struct with the
+same runtime fields in the same order. Logical fields occupy no space.
+Fields are private to the defining module unless marked public.
+
+r[types.struct.dependent]
+A field's type may mention fields declared before it in the same struct, as
+type indices. A runtime field appears there as its model. A field's type may
+also read the state of an earlier field that is a permission.
+See [values.open](03-values-and-places.md) for what assignment then means.
+
+```
+struct Vec<T> {
+    buf: Ptr<T>,
+    len: usize,
+    cap: usize,
+    block: Block(buf.addr, cap),
+    init:  Range<T>(buf.addr, 0, len, 1),
+    spare: UninitRange<T>(buf.addr, len, cap),
+}
+```
+
+r[types.enum]
+An enum has variants with payloads. Its tag is stored at run time. Rust-like
+`match` takes it apart.
+
+r[types.union]
+A union is an enum whose tag is logical. In the logic it is the enum. At run
+time no tag is stored and the value occupies the space of its largest
+payload. No operation may depend on the tag at run time, so each operation
+that would inspect it carries an obligation
+([ops.union](06-operations.md)). A C `union` is imported as a union.
+
+```
+union Slot<T> { Empty, Full(T) }
+```
+
+r[types.tuple]
+Tuples are anonymous structs with positional fields.
+
+r[types.array]
+`[T; N]` is a fixed-size array. `N` is an integer const parameter or a
+literal. It is a value type with C layout, and is `Copy` when `T` is.
+
+r[types.slice]
+`[T]` is a slice: a run of `T` of a length known at run time. It exists only
+behind a borrow, as `ref [T]` or `mut [T]`, and is never a value. A slice's
+length is the same in every version of it.
+
+r[types.ptr]
+`Ptr<T>` is a non-null pointer to a `T`. It is `Copy` and grants nothing: all
+access through it needs a permission (chapter 9). `Option<Ptr<T>>` has the
+layout of a nullable C pointer. There are no casts between pointers and
+integers.
+
+r[types.never]
+`!` is the empty type. A function returning `!` does not return.
+
+## Logical types
+
+r[types.logical]
+The logical types are `Int`; `Nat` (an `Int` with a proof that it is not
+negative); `Prop`; a proof type `@P` for each proposition `P`; permissions;
+logical function types; tuples of logical types; `Seq<A>` and the other
+logical library types; snapshot types; and structs and enums declared
+`Logical`.
+
+r[types.logical.snapshot]
+`Snap<T>` is the snapshot type of the runtime type `T`: the logical value
+that capturing a `T` produces. The snapshot of a fixed-width integer is a
+bounded integer type (`Snap<u16>` is `Nat16`). Bounded integer types have no
+arithmetic operators, only named logic functions, and `==` on them means
+`===`. `ModelOf<u16>` is `Nat`.
+
+r[types.logical.opaque]
+`Lifetime`, `Loc<R>` and `Addr` are opaque logical types: they have equality
+and no other operation visible outside their defining module. A logical
+struct with private fields is opaque outside its module in the same way.
+
+## Classes of types
+
+r[types.class.default]
+A struct, enum or union is *move-only* unless declared otherwise: a value of
+it is used at most once by value, and may be dropped.
+
+r[types.class.copy]
+A type declared `Copy` may be used by value any number of times. All its
+fields must be `Copy` and none may be a permission.
+
+r[types.class.linear]
+A type declared `linear` must be used exactly once by value: it cannot be
+dropped implicitly. Linearity is contagious: a type with a linear field is
+linear, with the one exception in [values.drop.discharges](03-values-and-places.md).
+
+r[types.class.logical]
+A struct or enum declared `Logical` is a logical type. All its fields are
+logical.
+
+r[types.class.syntax]
+A class is declared after a colon, or with the `linear` keyword:
+`struct Ref<k: Lifetime, T>: Copy { .. }`, `struct GraphId: Logical { .. }`,
+`linear struct Lent<k: Lifetime, B> { .. }`.
+
+r[types.class.perms]
+A permission is move-only or linear, never `Copy`.
+
+## Type parameters
+
+r[types.param.type]
+A type parameter ranges over types and may be bounded by interfaces
+(chapter 7).
+
+r[types.param.const]
+A const parameter is an integer. Its arguments are literals or other const
+parameters.
+
+r[types.param.logical]
+A runtime struct, enum or union may take a logical parameter only of an
+opaque type. A logical struct that is opaque by privacy qualifies. A logical
+type argument is always a variable, never an expression, so that deciding
+whether two types are equal never needs arithmetic.
+
+```
+struct Ref<k: Lifetime, T>: Copy { .. }
+struct NodeId<g: GraphId>: Copy { v: u32, ok: @(v < g.n) }
+```
+
+r[types.param.perm]
+A permission type takes value indices in parentheses: `Alive(k)`,
+`Token<R>(loc, v)`, `Range<T>(a, lo, hi, frac)`.

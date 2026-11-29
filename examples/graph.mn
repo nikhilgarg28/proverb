@@ -1,0 +1,37 @@
+struct GraphId: Logical { n: Nat }                 // private field: opaque outside this module
+
+struct NodeId<g: GraphId>: Copy { v: u32, ok: @(v < g.n) }
+
+struct Graph<g: GraphId> {
+    adj: Vec<Vec<NodeId<g>>>,
+    size: @(adj.len() === g.n),
+}
+
+// Every index below is proved from the proof inside a NodeId and the graph's
+// size field. There is no bounds check and no proof term.
+fn reachable<g: GraphId>(ref gr: Graph<g>, from: NodeId<g>) -> (seen: Vec<bool>)
+    gives(@(seen.len() === g.n))
+{
+    let mut seen = Vec::filled(gr.adj.len(), false);
+    let mut size: @(seen.len() === g.n) = _;
+    let mut stack: Vec<NodeId<g>> = Vec::new();
+    seen[from.v as usize] = true;
+    size = _;
+    stack.push(from);
+    loop {
+        match stack.pop() {
+            None => break,
+            Some(u) => {
+                for j in 0..gr.adj[u.v as usize].len() {
+                    let w = gr.adj[u.v as usize][j];
+                    if !seen[w.v as usize] {
+                        seen[w.v as usize] = true;
+                        size = _;
+                        stack.push(w);
+                    }
+                }
+            }
+        }
+    }
+    seen
+}

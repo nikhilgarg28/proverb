@@ -1,0 +1,8 @@
+// rule: fn.contract.discharge
+// expect: accept
+
+fn get(ref xs: [u8], i: usize) -> u8
+    needs(@(i < xs.len()))
+{
+    xs[i]
+}

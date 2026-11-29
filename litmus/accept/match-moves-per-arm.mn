@@ -1,0 +1,13 @@
+// rule: values.match.move
+// expect: accept
+
+fn pop<T>(mut s: Stack<T>) -> Option<T> {
+    match s.head {
+        None => None,           // binds nothing: s.head is untouched
+        Some(b) => {
+            let Node { elem, next } = b.into_inner();
+            s.head = next;
+            Some(elem)
+        }
+    }
+}

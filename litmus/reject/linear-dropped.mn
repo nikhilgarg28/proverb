@@ -1,0 +1,6 @@
+// rule: types.class.linear
+// expect: reject
+
+linear struct Ticket { id: u32 }
+
+fn lose(t: Ticket) { }          // t is never consumed

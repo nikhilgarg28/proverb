@@ -1,0 +1,28 @@
+# 12. Not in this version
+
+Each item below is absent from the language defined by chapters 1 to 11.
+The second column says what a design for it would need.
+
+| Feature | Needs |
+|---|---|
+| Invariants (shared mutable state behind a protocol) | A rule for opening an invariant around an atomic step. `Mutex`, atomics and reference counting all depend on it |
+| Interior mutability | Invariants |
+| Reference-counted pointers | Invariants |
+| Threads | A way for a type to say it must stay on its thread, so that a function running closures on other threads can exclude it |
+| Interface values (dynamic dispatch) | A representation for dictionaries at run time and a rule for laws on erased types |
+| Escaping closures | A closure type that owns its captures |
+| A `for` loop over any `Iterator` | A way for an iterator to state, per step, the fact the loop body may rely on |
+| Iterators over references, lazy adapters | Values that contain references, which the language does not have. The lifetime library covers the cases that need them |
+| Green threads | Threads |
+| Macros | Not planned |
+| `async` | Not planned |
+| Unwinding | Not planned. A failure aborts |
+
+## What works without them
+
+- Exclusivity alone rules out data races among Minim's own types, because
+  with no interior mutability a `ref` is read-only.
+- Shared read access with a later return to exclusive access is expressed
+  with fractional permissions ([mem.frac](09-memory.md)), with no reference
+  count.
+- Recursion over owned structures needs no first-class references.

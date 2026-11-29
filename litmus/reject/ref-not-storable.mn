@@ -1,0 +1,7 @@
+// rule: values.second-class
+// expect: reject
+
+fn main() {
+    let x = 5u32;
+    let r = ref x;              // a borrow is not a value
+}

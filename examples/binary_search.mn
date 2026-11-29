@@ -1,0 +1,31 @@
+logic fn sorted(s: Seq<Int>) -> Prop {
+    forall |i: Nat, j: Nat| i <= j && j < s.len() ==> s[i] <= s[j]
+}
+
+fn search(ref xs: [i64], key: i64) -> (r: Option<usize>)
+    needs(srt: @(sorted(xs)))
+    gives(@(match r {
+        Some(i) => i < xs.len() && xs[i] === key,
+        None    => forall |i: Nat| i < xs.len() ==> xs[i] !== key,
+    }))
+{
+    let mut lo = 0usize;
+    let mut hi = xs.len();
+    let mut rng:   @(lo <= hi && hi <= xs.len()) = _;
+    let mut below: @(forall |i: Nat| i < lo ==> xs[i] < key) = |i, h| unreachable(_);
+    let mut above: @(forall |i: Nat| hi <= i && i < xs.len() ==> key < xs[i]) = |i, h| unreachable(_);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if xs[mid] < key {                               // index: mid < hi <= len, by the hole
+            lo = mid + 1;
+            below = |i, h| lt_of_le_of_lt(srt(i, mid, _), _);
+        } else if key < xs[mid] {
+            hi = mid;
+            above = |i, h| lt_of_lt_of_le(_, srt(mid, i, _));
+        } else {
+            return Some(mid);
+        }
+        rng = _;
+    }
+    None # (|i, h| if i < lo { ne_of_lt(below(i, _)) } else { ne_of_gt(above(i, _)) })
+}

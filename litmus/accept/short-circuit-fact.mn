@@ -1,0 +1,8 @@
+// rule: logic.facts.flow
+// expect: accept
+
+fn prev_is_larger(ref xs: [i64], j: usize) -> bool
+    needs(@(j < xs.len()))
+{
+    j > 0 && xs[j - 1] > xs[j]  // the right operand is checked knowing j > 0
+}

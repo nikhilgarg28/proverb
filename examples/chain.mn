@@ -1,0 +1,37 @@
+struct Node<T> { elem: T, next: Option<Ptr<Node<T>>> }
+
+// The permissions for a null-terminated chain starting at p.
+enum Chain<T>(p: Option<Ptr<Node<T>>>): Logical {
+    Nil(@(p === None)),
+    Cons {
+        q: Ptr<Node<T>>,
+        is: @(p === Some(q)),
+        cell: PointsTo<Node<T>>(q.addr, 1),
+        block: Block(q.addr, 1),
+        rest: Chain<T>(cell.value.next),
+    },
+}
+
+fn free_chain<T>(head: Option<Ptr<Node<T>>>)
+    needs(chain: Chain<T>(head))
+{
+    let mut cur = head;
+    let mut toks: Chain<T>(cur) = chain;          // a kept permission; its type mentions cur
+    loop {
+        match cur {
+            None => {
+                match toks { Nil(_) => {}, Cons { .. } => unreachable(_) }
+                break;
+            }
+            Some(p) => match toks {
+                Nil(_) => unreachable(_),
+                Cons { q, is, cell, block, rest } => {
+                    let node # raw = take(p) # (cell);
+                    free(p) # (block, raw);
+                    cur = node.next;
+                    toks = rest;                  // checked against Chain<T>(cur) at the new cur
+                }
+            },
+        }
+    }
+}

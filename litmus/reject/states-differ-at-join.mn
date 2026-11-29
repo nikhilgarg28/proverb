@@ -1,0 +1,9 @@
+// rule: values.open.join
+// expect: reject
+
+struct Pair { a: Vec<u8>, b: Vec<u8> }
+
+fn f(p: Pair, c: bool) {
+    if c { consume(p.a); }      // p.a is moved on one path only
+    consume(p.b);
+}

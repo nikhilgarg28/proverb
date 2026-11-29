@@ -1,0 +1,16 @@
+// rule: values.open.dependent
+// expect: accept
+
+struct Ring<const N: usize> {
+    buf: [u8; N],
+    head: usize,
+    len: usize,
+    inv: @(head < N && len <= N),
+}
+
+fn drop_one<const N: usize>(mut r: Ring<N>)
+    needs(@(r.len > 0))
+{
+    r.len -= 1;                 // opens r: inv mentions len
+    r.inv = _;                  // r is whole
+}

@@ -1,0 +1,121 @@
+# 8. Permissions
+
+## Permissions are values
+
+r[perm.value]
+A permission is a logical value of a permission type. It is moved, passed,
+returned and stored like data, and erased at run time. It is never `Copy`:
+it is move-only, or linear if declared so.
+
+r[perm.fields]
+A permission may be a field of any struct, enum or union, runtime or
+logical. There are no built-in collections of permissions.
+
+r[perm.find]
+Where a call needs a permission that is not passed explicitly, the checker
+looks for one of exactly that type among the permissions in scope
+([fn.contract.discharge](04-functions.md)). The search does no arithmetic.
+
+r[perm.index-eq]
+Where a named permission is checked against a known type (a field
+assignment, an explicit `#` argument, a return, a typed `let`) and the two
+types differ only in indices, each differing pair becomes an equality that
+must be discharged as a hole. A library function `cast` exists for
+equalities the hole cannot find.
+
+```
+let grown = append(self.init, filled);    // Range<T>(buf.addr, 0, n + 1, 1)
+self.len = n + 1;
+self.init = grown;                        // n + 1 === self.len: discharged as a hole
+```
+
+## Resources
+
+r[perm.resource]
+A resource is a type that says how permissions over one kind of thing
+combine.
+
+```
+interface Resource: Logical {
+    logic fn join(a: Self, b: Self) -> Self;
+    logic fn valid(a: Self) -> Prop;
+    logic fn empty() -> Self;
+
+    logic fn comm(a: Self, b: Self) -> @(join(a, b) === join(b, a));
+    logic fn assoc(a: Self, b: Self, c: Self) -> @(join(join(a, b), c) === join(a, join(b, c)));
+    logic fn unit(a: Self) -> @(join(a, empty()) === a);
+    logic fn valid_part(a: Self, b: Self, v: @(valid(join(a, b)))) -> @(valid(a));
+}
+```
+
+r[perm.loc]
+`Loc<R>` is an opaque logical type: a location that holds a resource of type
+`R`. A location's resource type is fixed.
+
+r[perm.token]
+`Token<R>(loc: Loc<R>, v: R)` is the one primitive permission type. Holding
+it means: of the resource at `loc`, I hold the piece `v`.
+
+r[perm.invariant]
+The system maintains one invariant: for every location, the join of the
+values of all tokens that exist for it is valid.
+
+## The five rules
+
+r[perm.rules]
+These five logic functions are the whole trusted interface to tokens. Each
+preserves `perm.invariant`.
+
+| Rule | Takes | Gives | Condition |
+|---|---|---|---|
+| Create | nothing | a fresh `loc` and `Token<R>(loc, v)` | `valid(v)` |
+| Split | `Token<R>(loc, join(a, b))` | `Token<R>(loc, a)` and `Token<R>(loc, b)` | none |
+| Join | `Token<R>(loc, a)` and `Token<R>(loc, b)` | `Token<R>(loc, join(a, b))` | none |
+| Validate | `ref Token<R>(loc, a)` | `@(valid(a))` | none |
+| Update | `Token<R>(loc, a)` | `Token<R>(loc, b)` | `forall \|f: R\| valid(join(a, f)) ==> valid(join(b, f))` |
+
+r[perm.rules.validate-two]
+From Join and Validate: holding `Token<R>(loc, a)` and `Token<R>(loc, b)`
+together proves `valid(join(a, b))`. This is how two holders learn that
+their pieces agree, or that a situation is impossible.
+
+## Defining permissions
+
+r[perm.define]
+Every other permission is defined from `Token` in a library: by choosing a
+resource, and usually by wrapping a token in a logical struct.
+
+r[perm.state]
+A permission that describes something changeable keeps the changeable part
+as *state*, not as a type index. It is defined as a logical struct with a
+logical field for the state and a token whose type depends on that field.
+The struct's type has only the stable indices.
+
+```
+struct PointsTo<T>(a: Addr, frac: Frac): Logical {
+    value: Snap<T>,
+    tok: Token<Heap>(cell_loc(a), cell(frac, value)),
+}
+```
+
+r[perm.state.why]
+An index names what must stay fixed and must survive being moved through
+generic code: an address, a lifetime, an arena. State is what an operation
+may change through a `mut` borrow of the permission. A write changes
+`final(tok).value` and leaves the type alone.
+
+r[perm.linear]
+A permission type may be declared `linear`. Such a permission must be
+consumed and cannot be dropped.
+
+## Three library patterns
+
+*(informative)*
+
+- **Exclusive with fractions.** Memory: a full fraction may write, any
+  fraction may read, fractions split and rejoin (chapter 9).
+- **Authoritative set.** One holder owns the set of live keys; each key's
+  holder owns a fragment. Validate proves a held key is in the set. See
+  `examples/arena.mn`.
+- **Alive and dead.** A lifetime's `Alive(k)` is consumed to produce a
+  duplicable `@Dead(k)` (chapter 10).

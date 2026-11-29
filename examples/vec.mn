@@ -1,0 +1,92 @@
+struct Vec<T> {
+    buf: Ptr<T>,
+    len: usize,
+    cap: usize,
+    block: Block(buf.addr, cap),
+    init:  Range<T>(buf.addr, 0, len, 1),
+    spare: UninitRange<T>(buf.addr, len, cap),
+}
+
+// The model of a Vec is the sequence of its elements' models.
+impl<T> Model for Vec<T> {
+    type M = Seq<ModelOf<T>>;
+    logic fn model(s: Snap<Vec<T>>) -> M { s.init.values.map(model_of) }
+}
+
+impl<T> Vec<T> {
+    fn new() -> (v: Vec<T>)
+        gives(@(v === Seq::empty()))
+    {
+        let buf = Ptr::dangling();
+        Vec { buf, len: 0, cap: 0,
+              block: Block::empty(buf.addr),
+              init:  Range::empty(buf.addr, 0),
+              spare: UninitRange::empty(buf.addr, 0) }
+    }
+
+    fn len(ref self) -> (n: usize)
+        gives(@(n === self.len()))
+    { self.len }
+
+    fn at(ref self, i: usize) -> (e: ref T)
+        needs(@(i < self.len()))
+        gives(@(e === self[i]))
+    { range_at(self.buf, i) # (ref self.init) }
+
+    fn at_mut(mut self, i: usize) -> (e: mut T)
+        needs(@(i < self.len()))
+        gives(@(final(self) === self.update(i, final(e))))
+    { range_at_mut(self.buf, i) # (mut self.init) }
+
+    fn push(mut self, x: T)
+        gives(@(final(self) === self.push(x)))
+    {
+        if self.len == self.cap { self.grow(); }
+        let n = self.len;
+        let (cell, rest) = split_first(self.spare);       // self opens
+        let () # filled = init(self.buf.offset(n), x) # (cell);
+        let grown = append(self.init, filled);            // Range(buf.addr, 0, n + 1, 1)
+        self.len = n + 1;
+        self.init = grown;                                // n + 1 === self.len, by the hole
+        self.spare = rest;                                // self is whole
+    }
+
+    fn pop(mut self) -> (r: Option<T>)
+        gives(@(if self.len() == 0 { r === None && final(self) === self }
+                else { r === Some(self.last()) && final(self) === self.drop_last() }))
+    {
+        if self.len == 0 { return None; }
+        let n = self.len - 1;
+        let (front, last) = split_last(self.init);
+        let x # empty = take(self.buf.offset(n)) # (last);
+        let spare = prepend(empty, self.spare);
+        self.len = n;
+        self.init = front;
+        self.spare = spare;
+        Some(x)
+    }
+
+    fn grow(mut self)
+        gives(@(final(self) === self),
+              @(snap(final(self)).len < snap(final(self)).cap))
+    {
+        let new_cap = if self.cap == 0 { 4 } else { self.cap * 2 };
+        let RawArray { ptr, block, cells } = alloc_array<T>(new_cap).or_abort();
+        let (dst, rest) = split_at(cells, self.len);
+        let () # (old, moved) = move_range(self.buf, ptr, self.len) # (self.init, dst);
+        free_array(self.buf, self.cap) # (self.block, join(old, self.spare));
+        self.buf = ptr;
+        self.cap = new_cap;
+        self.block = block;
+        self.init = moved;
+        self.spare = rest;
+    }
+}
+
+impl<T> Drop for Vec<T> {
+    fn drop(mut self) {
+        while self.len > 0 { self.pop(); }
+        Range::discard_empty(self.init);
+        free_array(self.buf, self.cap) # (self.block, self.spare);
+    }
+}

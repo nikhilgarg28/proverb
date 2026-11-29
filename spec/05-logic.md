@@ -1,0 +1,156 @@
+# 5. The logical layer
+
+Logical code describes and proves things about runtime code. It is checked
+and then erased.
+
+## Foundations
+
+r[logic.theory]
+The logic is Lean's type theory. A small kernel checks every proof term.
+Procedures and holes produce terms; the kernel trusts none of them.
+
+r[logic.classify]
+Types classify values as runtime or logical. There is no `ghost` keyword: a
+value is logical because its type is. Logical values have no run-time
+representation.
+
+## Logical code
+
+r[logic.fn]
+A `logic fn` is pure and total. It computes only with logical values and
+calls no runtime function. A runtime value enters logical code as its
+capture.
+
+r[logic.fn.lemma]
+There is no separate notion of lemma or law. A lemma is a logic fn whose
+result is a proof.
+
+```
+logic fn lt_trans(a: Int, b: Int, c: Int, ab: @(a < b), bc: @(b < c)) -> @(a < c) { _ }
+```
+
+r[logic.fn.total]
+Every recursive call of a logic fn is on a structurally smaller part of a
+parameter, exposed by a `match`, or it decreases a measure declared with
+`#[decreases(e)]`, where `e` is a `Nat` or an `Int`. At each recursive call
+the measure must be smaller, and for an `Int` non-negative; both are proof
+obligations. There is no mutual recursion for now.
+
+r[logic.fn.opaque]
+The body of a logic fn is not visible outside its module unless the function
+is marked `transparent`.
+
+r[logic.ops.total]
+Logical operators are total. `a / 0` is `0` and `a % 0` is `a`, as in Lean.
+An out-of-range `update` on a sequence leaves it unchanged.
+
+r[logic.runtime-arith]
+A runtime `+`, `-` or `*` either aborts or returns. When it returns, the
+model of its result is the mathematical result. So a fact about `n + 1` in
+runtime code is a fact about the sum.
+
+## Propositions and proofs
+
+r[logic.prop]
+A proposition has type `Prop`. `@P` is the type of proofs of `P`. Proofs are
+values: they are bound, passed, returned and stored in fields like any
+other, and they may be duplicated freely.
+
+r[logic.prop.forms]
+Propositions are built from `===`, `!==`, the comparisons, `&&`, `||`, `!`,
+`==>`, `<==>`, `forall |x: T| P`, `exists |x: T| P`, calls of logic fns
+returning `Prop`, and inductively declared `prop`s.
+
+r[logic.prop.forall]
+A proof of `forall |x: T| P ==> Q` is a closure `|x, h| ..`, and it is used
+by applying it. The checker never instantiates a `forall` by itself.
+
+r[logic.eq]
+`a === b` is equality of logical values. It cannot be overloaded.
+
+## Holes
+
+r[logic.hole]
+`_` in a position that expects a proof asks the checker to find one. It
+tries exactly three things, in order, and nothing else: a fact already known
+at that point, up to evaluation; the procedure `compute`; the procedure
+`linear`.
+
+r[logic.hole.linear]
+`linear` decides linear arithmetic over `Int` and `Nat` with the
+propositional connectives, treating every other subterm as an atom. Facts
+that contradict each other prove anything.
+
+r[logic.hole.narrow]
+The list of procedures is closed. A hole never calls a lemma and never
+instantiates a quantifier. There is no procedure for sequences.
+
+r[logic.hole.store]
+A found proof is a term that calls no procedure. It may be stored so that a
+later build checks it without searching.
+
+r[logic.unreachable]
+`fn unreachable(p: @False) -> !` is a library function whose body is the
+empty match on `p`. Its argument must be a checked proof, which may be a
+hole. It may be called from runtime code, where it compiles to nothing.
+
+## Capture and versions
+
+r[logic.capture]
+Where logical code names a runtime place, it reads a logical image of the
+place's current value. The image is the type's declared model, or its
+snapshot if it declares none. `snap(x)` asks for the snapshot explicitly and
+`model(x)` for the model.
+
+r[logic.version]
+Every write to a place gives it a new version. A proposition is about the
+versions it read. A proof about one version is not a proof about another.
+
+r[logic.facts.flow]
+A condition gives its fact to the branch it guards. The right operand of
+`&&` is checked knowing the left is true; the right operand of `||`, knowing
+it is false. After a loop, the negation of its condition is known.
+
+## Proofs that are kept
+
+r[logic.kept]
+There is no loop-invariant construct. A fact that must hold across
+iterations is a `let mut` binding whose type is written at its declaration,
+as a template over the places it reads. Each assignment is checked against
+the template at the current versions of those places. After one of those
+places is written, the binding still holds a proof about the earlier values
+and must be assigned again before it is used as a proof about the current
+ones.
+
+r[logic.kept.loop]
+A kept binding that a loop assigns must prove its template on the path into
+the loop and on every path back to the top. The body is checked assuming it
+at the top.
+
+r[logic.kept.token]
+A permission may be kept the same way. A permission has no hole: it must be
+assigned explicitly, and its type may differ from the template only in
+indices that are proved equal ([perm.index-eq](08-permissions.md)).
+
+```
+let mut cur = head;
+let mut toks: Chain<T>(cur) = chain;      // the type mentions cur
+loop {
+    ..
+    cur = node.next;
+    toks = rest;                          // checked against Chain<T>(cur) at the new cur
+}
+```
+
+r[logic.final.pending]
+Until an exclusive borrow ends, the value it will end with may appear only
+inside a proof term or the proposition of a proof type. It cannot be bound,
+stored, returned, or passed as a value of its own. A proof about it may be
+bound, combined with other proofs, and returned.
+
+## Built-in forms
+
+r[logic.forms]
+`snap(x)`, `model(x)`, `final(x)` and `prove(P)` are built-in forms with call
+syntax. They are not functions: the first two read a place without moving
+it, and `final` names a value that does not exist yet. Minim has no macros.

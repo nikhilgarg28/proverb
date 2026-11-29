@@ -1,0 +1,7 @@
+// rule: values.exclusive.extent
+// expect: accept
+
+fn main() {
+    let mut v: Vec<usize> = Vec::new();
+    v.push(v.len());            // the read of v.len() ends before the mut access begins
+}

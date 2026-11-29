@@ -1,0 +1,62 @@
+# Open questions
+
+Three lists: questions with a design note, rules in the specification that
+are provisional, and areas with no design.
+
+## Questions under discussion
+
+| # | Question | Where |
+|---|---|---|
+| O-1 | How a `for` loop keeps a fact that mentions its loop variable, using the ordinary `let mut` mechanism | `design/for-loops-and-kept-facts.md` |
+| O-2 | How a type obtains structural implementations of `Eq`, `Ord`, `Hash`, `Clone`, and what the declaration looks like | `design/derivation.md` |
+| O-3 | Capture: the declared model by default (current rule), or always the snapshot with explicit view functions | `logic.capture` |
+| O-4 | Whether class declarations use a colon (`struct P: Copy`) or an attribute (`#[derive(Copy)]`) | `types.class.syntax`, `design/derivation.md` |
+| O-5 | `for ref x in xs` over built-in slices and arrays | |
+| O-6 | A scoped place binding, `mut s = v[1..];`, that names a place to the end of the block | |
+| O-7 | Threads: a thread-bound property of types, or no threads until invariants are designed | `spec/12-deferred.md` |
+| O-8 | Pure helpers are written twice, once for the logic and once for run time. Is there a sound single form? | |
+
+## Provisional rules
+
+These rules are in the specification as the drafter wrote them and have not
+been confirmed.
+
+| Rule | What to confirm |
+|---|---|
+| `logic.forms` | `snap(x)`, `model(x)`, `final(x)`, `prove(P)` spelled without `!` |
+| `logic.unreachable` | Callable from runtime code |
+| `types.param.logical` | A user-declared opaque logical type qualifies; a logical type argument is a variable |
+| `values.modes.operators` | Comparison operators borrow; arithmetic operators take by value |
+| `values.match.assign` | Assigning a `mut` scrutinee in an arm that binds nothing |
+| `fn.result.logical` | A logical value among a function's results |
+| `fn.contract.return` | An explicit proof for a `gives` entry is attached to the returned expression with `#` |
+| `fn.accessor.one` | A tuple of places as an accessor result |
+| `ops.checked.elide` | Dropping overflow checks that `linear` proves dead |
+| `ops.result-facts` | Built-in operators give facts about their results |
+| `ops.index` | The shape of `Index`: a permission parameter and a logic member for the bound |
+| `ops.for.kept` | A `for` keeps no fact about its loop variable (pending O-1) |
+| `mem.class` | `PointsTo` and `Range` are linear unless `T` is `Copy` |
+| `mem.lend.slice` | `with_raw` for slices |
+| `mem.inline.forget` | `forget_empty` as a primitive |
+| `life.rules` | The eleven rules are named and described; their exact signatures are not written |
+
+## Not yet designed
+
+- Module and import syntax; visibility keywords.
+- Strings and text.
+- The `Try` interface behind `?`, and conventions for error types.
+- Whether an unused `Result` is an error.
+- The surface for importing and exporting C: header selection, name
+  mapping, exported functions.
+- The stored-proof format.
+- A mode for an output the callee initializes.
+- The standard library's conventions for handles (the working assumption is
+  `Drop`, with `linear` kept for protocols).
+- Projection of a library reference through an enum payload.
+- The core calculus and the elaboration into it.
+
+## Housekeeping
+
+- The name's availability in package registries and as a domain has not
+  been checked.
+- The file extension `.mn` is provisional.

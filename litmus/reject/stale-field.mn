@@ -1,0 +1,13 @@
+// rule: values.open.dependent
+// expect: reject
+
+struct Ring<const N: usize> {
+    buf: [u8; N],
+    head: usize,
+    len: usize,
+    inv: @(head < N && len <= N),
+}
+
+fn grow_one<const N: usize>(mut r: Ring<N>) {
+    r.len += 1;                 // inv is stale and is never reassigned
+}

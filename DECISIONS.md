@@ -1,0 +1,136 @@
+# Decisions
+
+The design decisions behind the specification, grouped by area. Each line
+is a decision and, where it is not obvious, the reason. The specification
+is the authority on what a rule says; this file records that it was chosen.
+
+## Shape of the language
+
+| Decision | Reason |
+|---|---|
+| No garbage collector, no `async`, no `unsafe` | The whole language is to be formalized |
+| Compiles to C; C ABI and C struct layout; imports C headers | Reach every platform and library C reaches |
+| A failure aborts; no unwinding | An open place is then never observed, and destructors need no failure paths |
+| Integer overflow is always checked; wrapping is explicit | When an operation returns, its model is the mathematical result |
+| No macros | Compile time, and everything stays typed |
+| A module depends only on signatures | Compile time |
+| Generics: dictionary passing in development builds, specialization in release, one ABI | Compile time without a second semantics |
+| The language knows interfaces, never library types | Anything that can be a library is a library |
+| Nothing a function needs is missing from its signature | No ambient capabilities, no effect system |
+
+## Ownership and places
+
+| Decision | Reason |
+|---|---|
+| Structs and enums are move-only by default; `Copy` is declared; `linear` may be declared on any type and is contagious | One small lattice |
+| Three modes: unmarked is by value, `ref`, `mut`; the same words everywhere, including call sites | A bare name always means the value; no asymmetry between parameters and results |
+| References are second-class | No lifetimes or borrow checker in the core |
+| No value contains a reference; no confined or non-escapable types | That would be a borrow checker under another name |
+| An access to a `Copy` value ends with its expression | `v.push(v.len())` |
+| Accessors return places: `-> ref T`, `-> mut T` | Indexing and dereference without first-class references |
+| A tuple of places is a place | Lending two places at once |
+| Struct places are open or whole; partial moves are allowed and restored before use | Replaces `mem::replace` and `Option::take` |
+| States must agree where paths join; no drop flags | No hidden run-time state |
+| Enums have no open state | Simplicity |
+| A by-value `match` moves only in arms that bind by value | The arm that takes nothing should not have to put it back |
+| A `match` with a `ref` or `mut` scrutinee can be a place | `Option` can define its own payload accessor |
+| Distinct fields of a struct borrow independently | Needed by every method that reads one field while lending another |
+| `Drop` interface; destructor, then fields in declaration order | |
+| `drop` may leave fields moved out | A destructor must be able to hand its tokens to `free` |
+| A type implementing `Drop` is not made linear by its fields; `drop` must consume them | Leak-freedom without making every container linear |
+| Prefix `*r`, no automatic dereference | Explicitness |
+| `Ptr<T>` is non-null; `Option<Ptr<T>>` is a nullable pointer | A null test is a `match` |
+
+## Logic
+
+| Decision | Reason |
+|---|---|
+| Lean's type theory; a small kernel checks proof terms | |
+| Types classify; no `ghost` keyword | |
+| `Int` built in, `Nat` a refined `Int`; bounded integer snapshots without arithmetic | |
+| `logic fn` is pure and total; a lemma is a logic fn returning a proof | One notion |
+| Totality: structural recursion or `#[decreases(e)]` | |
+| Logical operators are total (`a / 0` is `0`) | No undefined terms in the logic |
+| Holes try a known fact, `compute`, `linear`, and nothing else | Deterministic, explainable proof search |
+| No procedure for sequences; the procedure list stays narrow | |
+| No loop-invariant construct; kept facts and kept permissions are `let mut` bindings | One general mechanism |
+| Logic fn bodies are opaque across modules unless `transparent` | Compile time and abstraction |
+| `unreachable(p: @False) -> !` is a library function | No special form for contradictions |
+| Final values may appear only inside proofs and propositions until the borrow ends | Soundness of reasoning about values that do not exist yet |
+| Nothing is known of a final value replaced inside a loop | Simplicity over completeness |
+
+## Contracts
+
+| Decision | Reason |
+|---|---|
+| `needs(..)` and `gives(..)` blocks holding only proofs and permissions | They are lists of implicit inputs and outputs, not propositions |
+| The blocks introduce no variables | Values are ordinary parameters and results |
+| Proofs in `needs` are discharged as holes; permissions are found by exact type | |
+| `#` at a call passes or binds entries explicitly | A second, optional channel |
+| Permissions take the same three modes as data | |
+| `final(x)` for a `mut` parameter and for a `mut` accessor result | |
+| Closure types carry no contracts; permissions are ordinary closure parameters | |
+| Contracts are optional per function; verification is not a mode | |
+
+## Operations
+
+| Decision | Reason |
+|---|---|
+| Shape preconditions are proved, magnitude preconditions are checked | Bound facts are usually local; overflow facts are not |
+| `v[i]` carries its bound as an obligation; no bounds checks are emitted | Performance, and the test is usually already there |
+| No checked variants; `assert(c)` gives `@c` | Aborts stay visible in the source |
+| `v[i]` via `Index`/`IndexMut`; fixed arrays `[T; N]` built in | |
+| `?`, bound to an interface, no implicit error conversion, refused while a linear value is live | |
+| `for i in a..b` built in, with the range fact in scope | A general `for` cannot carry bound facts |
+
+## Generics
+
+| Decision | Reason |
+|---|---|
+| Interfaces with laws; nominal, explicit implementations | Laws are what make generic code provable |
+| Conditional implementations; no general blanket implementations; no specialization | Coherence stays simple |
+| Associated types as sugar for an implicit parameter, never used for selection | |
+| Const parameters: integers, with literal or parameter arguments | |
+| An interface type parameter for a required permission | `Iterator<P = ()>` |
+| No interface values in the first version | |
+| A runtime type takes logical parameters only of opaque types | Type equality never needs arithmetic |
+| Standard interfaces (`Eq`, `Ord`, `Hash`, ..) carry laws | |
+
+## Permissions and memory
+
+| Decision | Reason |
+|---|---|
+| Three sorts: data, proofs, permissions | |
+| One primitive, `Token<R>(loc, v)`, over a `Resource` interface, with five rules | Everything else is library |
+| Permissions may be fields of any struct, enum or union | No built-in permission collections |
+| A `linear` variant of permissions | |
+| The stored value is the token's state, not a type index | A write through a `mut` place must not change a type |
+| Struct fields may depend on sibling fields, including a sibling token's state | A container's tokens are typed by its own fields |
+| Index mismatches on named tokens become equality obligations | Exact matching is too strict for arithmetic |
+| Memory is blocks, ranges and offsets; no pointer-integer casts | |
+| `Block` is linear | A leaked allocation is a compile error |
+| Range place primitives; a bulk `move_range` | |
+| Allocation failure: plain methods abort, `try_` variants return a `Result` | |
+| A union (an enum with a logical tag) for inline, partly initialized storage | Address-keyed tokens cannot describe storage that moves |
+
+## Trust
+
+| Decision | Reason |
+|---|---|
+| No `assume` | |
+| Only imported C declarations carry assumed contracts, each `trusted "reason"` | One reviewable place |
+| Conditional resources ride in enum payloads or in result-computed indices | |
+
+## First-class references
+
+| Decision | Reason |
+|---|---|
+| The lifetime library is part of the first version | Cursors and stored references need it |
+| `needs(ref Alive(k))` is always written | Explicit over implied |
+| Eleven trusted rules, stated over any permission | |
+| Closures generic in a logical value; `with_cell`; slices as reference targets | What the library needed from the language |
+
+## Left out of the first version
+
+Invariants (and with them `Mutex`, atomics, reference counting), threads,
+interface values, escaping closures, green threads, a general `for`.

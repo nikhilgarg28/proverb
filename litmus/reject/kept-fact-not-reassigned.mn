@@ -1,0 +1,13 @@
+// rule: logic.kept.loop
+// expect: reject
+
+fn count_up(n: u32) -> (r: u32)
+    gives(@(r === n))
+{
+    let mut i = 0u32;
+    let mut le: @(i <= n) = _;
+    while i < n {
+        i += 1;                 // le still speaks of the old i at the back edge
+    }
+    i
+}
