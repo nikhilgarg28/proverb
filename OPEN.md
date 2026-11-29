@@ -38,6 +38,7 @@ been confirmed.
 | `mem.class` | `PointsTo` and `Range` are linear unless `T` is `Copy` |
 | `mem.lend.slice` | `with_raw` for slices |
 | `mem.inline.forget` | `forget_empty` as a primitive |
+| `core.*`, `elab.*` | Chapters 13 and 14 are a first statement of the core and the elaboration. The checking rules are given for the main forms, not all; the soundness statement is unproved |
 | `life.rules` | The eleven rules are named and described; their exact signatures are not written |
 
 ## Not yet designed
@@ -53,7 +54,8 @@ been confirmed.
 - The standard library's conventions for handles (the working assumption is
   `Drop`, with `linear` kept for protocols).
 - Projection of a library reference through an enum payload.
-- The core calculus and the elaboration into it.
+- In the core: checking rules for closures and accessor extents in full; the
+  model of lifetimes over the ledger; a mechanized version of chapter 13.
 
 ## Housekeeping
 

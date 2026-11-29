@@ -20,6 +20,8 @@ top of the repository and not in the chapters.
 | [10-lifetimes](10-lifetimes.md) | The lifetime library and its trusted rules |
 | [11-trust-and-c](11-trust-and-c.md) | Trusted declarations, C interop, compilation |
 | [12-deferred](12-deferred.md) | What the first version leaves out |
+| [13-core](13-core.md) | The core calculus: syntax, checking, run-time semantics, soundness |
+| [14-elaboration](14-elaboration.md) | The translation from the surface language to the core |
 
 ## Conventions
 

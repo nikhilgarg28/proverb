@@ -29,7 +29,7 @@ Two rules shape the design:
 
 | Path | Contents |
 |---|---|
-| `spec/` | The specification, as numbered rules with examples |
+| `spec/` | The specification, as numbered rules with examples; chapters 13 and 14 define the core calculus and the elaboration into it |
 | `DECISIONS.md` | Every design decision taken so far, with its source |
 | `OPEN.md` | Questions that are undecided or undesigned |
 | `design/` | Design notes: explorations that have not become rules |
