@@ -348,8 +348,32 @@ It is `take` followed by taking the value apart and discarding its data,
 with the read left out. A read whose result is discarded has no effect, so
 leaving it out is sound.
 
-With these, releasing a whole structure is a recursive resource step,
-written once per type:
+Three cases, from simplest to hardest, show what is erased.
+
+**One box of a `u32`.** The ordinary release reads the value out of the
+cell, drops it, and returns the cell to the arena. In a bump arena the last
+step is bookkeeping, and dropping a `u32` is nothing, so the only
+instruction is a read whose result is unused. The erased release has no
+read:
+
+```
+// h = held(b): { block: Block(a, p, 4), cell: PointsTo<u32>(p, 1) }
+let nothing = abandon(b.ptr) # (h.cell);       // Held<u32> is empty; the cell is now Uninit
+book.free(h.block, as_bytes(..));              // the entry leaves the arena's ledger
+```
+
+**A vector of a million `u32`.** The ordinary release pops each element in
+a loop. The erased release is three steps and no loop, because a `u32`
+holds nothing: the initialized range becomes uninitialized as a whole, is
+joined with the spare capacity, and goes back with the block.
+
+**A linked structure.** Each node holds the tokens for the next. The
+ordinary release follows the pointers, which is a loop that reads memory.
+The erased release follows the same structure in the logic. The checker
+already knows what each cell contains, because a cell's token carries the
+stored value as its state; it does not need the machine to read it.
+
+The linked case is a recursive resource step, written once per type:
 
 ```
 struct Cell<a: AllocId> { val: u32, next: Option<BoxIn<a, Cell<a>>> }
@@ -413,38 +437,41 @@ proof text in the library, not machinery in every user's code.
 
 ## One vector type or two
 
-The everyday vector, bound to the system allocator and freed by `Drop`, can
-be related to `VecIn<a, T>` in three ways.
+The everyday vector, bound to the system allocator and freed by `Drop`, is a
+wrapper:
 
-| | A wrapper | One generic type | Deref |
-|---|---|---|---|
-| Declaration | `struct Vec<T> { inner: VecIn<SYS, T> }` | `struct Vec<T, a: AllocId = SYS>` | The wrapper, plus `Deref` to the inner vector |
-| Methods without an allocator argument | Forwarders on `Vec<T>` | An `impl<T> Vec<T, SYS>` block | Forwarders for the allocating methods only |
-| `Drop` | On the wrapper | `impl<T> Drop for Vec<T, SYS>` | On the wrapper |
-| A function over any vector | Takes `&VecIn<a, T>`; an everyday vector must be converted | Takes `&Vec<T, a>`; an everyday vector is one | As the wrapper |
-| New language rules | None | A default for a logical parameter; an `impl` at a named constant; a type's class decided per instantiation | None |
+```
+struct Vec<T> { inner: VecIn<SYS, T> }
 
-`Deref` does not help here: Proverb has no automatic dereference, so every
-read would be written `(*v).len()`.
+impl<T> Vec<T> {
+    fn push(&mut self, x: T) { self.inner.push(&mut System, x).or_abort() }
+    fn as_in(&self) -> &VecIn<SYS, T> { self.inner }
+    fn into_in(self) -> VecIn<SYS, T> { .. }
+}
 
-The generic type is the better design. There is one type to learn and to
-document, and code written over any allocator accepts the everyday vector
-unchanged. The cost is three small rules:
+impl<T> Drop for Vec<T> {
+    fn drop(&mut self) { self.inner.deinit(&mut System); }     // drop may move fields out
+}
+```
 
-- A logical parameter may have a default: `Vec<T>` means `Vec<T, SYS>`.
-- An `impl` may be given for a type at a named constant: methods with no
-  allocator argument, and `Drop`, exist only for `Vec<T, SYS>`.
-- Whether a type is linear is decided for each instantiation. `Vec<T, a>`
-  holds a linear block and has no `Drop`, so it is linear. `Vec<T, SYS>`
-  implements `Drop`, so it is not. Code generic in `a` sees the linear
-  form.
+The alternative was one type generic over the allocator with a default,
+`Vec<T, a: AllocId = SYS>`, as Rust has. Two things decide against it.
 
-None of the three changes what is sound. A `Drop` that exists only at `SYS`
-is chosen statically, and generic code never drops a `Vec<T, a>` because it
-is linear there.
+- **The two vectors have different interfaces, not only different
+  allocators.** `VecIn::push` takes an allocator and returns a `Result`,
+  because its caller chose the allocator and can act on its exhaustion.
+  `Vec::push` takes neither and aborts. One type would carry both sets of
+  methods under different names.
+- **The wrapper needs no language rule.** One generic type needs a default
+  for a logical parameter, an `impl` given at a named constant, and
+  linearity decided per instantiation.
 
-The wrapper needs no new rule and can be replaced by the generic type
-later without changing user code that only uses `Vec<T>`.
+The cost of the wrapper is that a function written over `&VecIn<a, T>` does
+not accept a `Vec<T>` directly. `as_in` converts at no cost, and most
+functions over a vector's contents take a slice, which both provide.
+
+`Deref` from the wrapper to the inner vector would not help: Proverb has no
+automatic dereference, so every read would be written `(*v).len()`.
 
 ## Decisions
 
@@ -452,14 +479,14 @@ Adopted, and now in the specification (chapter 9 and `gen.interface.logical`):
 the block token names its allocator; the byte-level view and the retyping
 steps; interfaces with a logical parameter; containers that take their
 allocator per call and are linear; `Result` on allocation failure for
-functions that take an allocator; `UninitCells`.
+functions that take an allocator; `UninitCells`; the everyday containers
+as wrappers over the system allocator.
 
 Open:
 
 | # | Decision | Recommendation |
 |---|---|---|
 | B1 | Whole-arena free by an erased walk: `Held<T>`, `held(x)` and the trusted `abandon` | Yes, after the argument for `abandon` is written out |
-| B2 | The everyday vector: a wrapper, or one generic type with a default allocator | One generic type, with the three rules above |
 | B3 | Derive `dissolve` with the same mechanism as `Eq` and `Ord` | Yes, once that mechanism is decided |
 
 ## Not done

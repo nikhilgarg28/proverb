@@ -237,5 +237,22 @@ impl<a: AllocId, T> VecIn<a, T> {
 }
 ```
 
+r[mem.containers.sys]
+The everyday form of a container is a separate type that wraps the
+allocator-taking form at the system allocator. Its methods take no
+allocator and abort on allocation failure, and it implements `Drop`.
+
+```
+struct Vec<T> { inner: VecIn<SYS, T> }
+
+impl<T> Vec<T> {
+    fn push(&mut self, x: T) { self.inner.push(&mut System, x).or_abort() }
+}
+
+impl<T> Drop for Vec<T> {
+    fn drop(&mut self) { self.inner.deinit(&mut System); }
+}
+```
+
 See `examples/vec.prvb` and, for an allocator written in Proverb,
 `design/allocators.md`.

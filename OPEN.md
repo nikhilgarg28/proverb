@@ -16,7 +16,6 @@ are provisional, and areas with no design.
 | O-7 | Threads: a thread-bound property of types, or no threads until invariants are designed | `spec/12-deferred.md` |
 | O-8 | Pure helpers are written twice, once for the logic and once for run time. Is there a sound single form? | |
 | O-9 | Whole-arena free by an erased walk (`Held<T>`, `abandon`) | `design/allocators.md` |
-| O-10 | The everyday vector: a wrapper over `VecIn<SYS, T>`, or one generic type with a default allocator | `design/allocators.md` |
 
 ## Provisional rules
 

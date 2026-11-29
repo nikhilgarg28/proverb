@@ -21,6 +21,9 @@ only the current rules; the history lives here.
   `mem.alloc.sys`)
 - **Containers take their allocator per call and are linear.** The vector
   example is now `VecIn<a, T>`. (`mem.containers`)
+- **Everyday containers are wrappers.** `Vec<T>` wraps `VecIn<SYS, T>`,
+  takes no allocator, aborts on failure and implements `Drop`.
+  (`mem.containers.sys`)
 - **Interfaces may take a logical parameter.** (`gen.interface.logical`)
 - `UninitCells<T>(a, s)` describes a set of cells that is not an interval.
 
