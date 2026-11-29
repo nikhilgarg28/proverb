@@ -55,6 +55,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | A snapshot describes permissions and never contains one | A snapshot can be duplicated |
 | Totality: structural recursion or `#[decreases(e)]` | |
 | Logical operators are total (`a / 0` is `0`) | No undefined terms in the logic |
+| Naming a runtime place in logical code reads its model; `snap(x)` asks for the representation | Public contracts should not depend on representation: a deep clone equals its original in model, not in snapshot |
 | Holes try a known fact, `compute`, `linear`, and nothing else | Deterministic, explainable proof search |
 | No procedure for sequences; the procedure list stays narrow | |
 | No loop-invariant construct; kept facts and kept permissions are `let mut` bindings | One general mechanism |

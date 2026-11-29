@@ -9,7 +9,6 @@ are provisional, and areas with no design.
 |---|---|---|
 | O-1 | How a `for` loop keeps a fact that mentions its loop variable, using the ordinary `let mut` mechanism | `design/for-loops-and-kept-facts.md` |
 | O-2 | How a type obtains structural implementations of `Eq`, `Ord`, `Hash`, `Clone`, and what the declaration looks like | `design/derivation.md` |
-| O-3 | Capture: the declared model by default (current rule), or always the snapshot with explicit view functions | `logic.capture` |
 | O-4 | Whether class declarations use a colon (`struct P: Copy`) or an attribute (`#[derive(Copy)]`) | `types.class.syntax`, `design/derivation.md` |
 | O-5 | `for x in &xs` over built-in slices and arrays | |
 | O-6 | A scoped place binding, `let s = &mut v[1..];`, that names a place to the end of the block | |

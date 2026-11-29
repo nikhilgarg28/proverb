@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Capture
+
+- Capture by model is confirmed as the rule. The alternative, capture by
+  snapshot with explicit views, was set aside: a contract such as `Clone`'s
+  must hold across values whose representations differ.
+
 ### Allocators
 
 - **The block token names its allocator.** `Block(a, n)` became
