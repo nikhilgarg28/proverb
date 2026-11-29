@@ -138,6 +138,6 @@ consumed and cannot be dropped.
   fraction may read, fractions split and rejoin (chapter 9).
 - **Authoritative set.** One holder owns the set of live keys; each key's
   holder owns a fragment. Validate proves a held key is in the set. See
-  `examples/arena.prv`.
+  `examples/arena.prvb`.
 - **Alive and dead.** A lifetime's `Alive(k)` is consumed to produce a
   duplicable `@Dead(k)` (chapter 10).

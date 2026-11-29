@@ -43,4 +43,4 @@ Start with `spec/README.md` for conventions, then `spec/01-overview.md`.
 A proverb is a short saying that is true. A checked contract is the same
 thing. The word also has "prove" inside it.
 
-Source files end in `.prv`. Packages and handles use `proverb-lang`.
+Source files end in `.prvb`. Packages and handles use `proverb-lang`.
