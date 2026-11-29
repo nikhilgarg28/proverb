@@ -16,7 +16,6 @@ are provisional, and areas with no design.
 | O-8 | Pure helpers are written twice, once for the logic and once for run time. Is there a sound single form? | |
 | O-9 | Concurrent I/O as a library: tasks with their own stacks, an `io` argument, and `move` closures that own their captures (decisions C1 to C6) | [design/async.md](design/async.md) |
 | O-10 | May generic code drop a value of a type parameter? `VecIn::deinit` and `Vec`'s `Drop` discard popped elements, which is wrong when the element type is linear | |
-| O-11 | Validating two borrowed tokens together (`auth_has` in `examples/arena.prvb`) needs to know they are different tokens; two `&` arguments may be the same one | |
 
 ## Provisional rules
 

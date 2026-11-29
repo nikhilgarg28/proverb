@@ -58,7 +58,8 @@ struct Arena<a: ArenaId, T> {
 }
 
 // A key held as a fragment is in the authoritative set.
-// Join the two, Validate, and split them apart again.
+// Validate-two on the borrowed pair: auth(s) !== frag({i}) since one holds the
+// full set and the other does not, and valid(both(s, {i})) is {i} within s.
 logic fn auth_has<a: ArenaId, s: Set<Nat>, i: Nat>()
     needs(&Token<AuthSet>(a.loc, auth(s)), &Live(a, i))
     gives(@(s.has(i)))

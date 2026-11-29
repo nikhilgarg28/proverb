@@ -111,6 +111,7 @@ is the authority on what a rule says; this file records that it was chosen.
 |---|---|
 | Three sorts: data, proofs, permissions | |
 | One primitive, `Token<R>(loc, v)`, over a `Resource` interface, with five rules | Everything else is library |
+| A sixth rule, Validate-two, for two borrowed tokens with different values | Two `&` arguments may be one token; unequal values show they are not |
 | Permissions may be fields of any struct, enum or union | No built-in permission collections |
 | A `linear` variant of permissions | |
 | The stored value is the token's state, not a type index | A write through a `&mut` place must not change a type |

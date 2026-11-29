@@ -53,7 +53,7 @@ permission type and never mentions a permission variable, except to read
 its snapshot.
 
 r[core.syntax.steps]
-A resource step `g` is one of: the five token rules; the construction or
+A resource step `g` is one of: the token rules; the construction or
 taking apart of a logical struct or enum that contains a permission; `cast`
 on a permission; or a logic fn whose signature mentions a permission. A
 step is checked by the rule `core.check.step`, not by the kernel.
@@ -418,7 +418,7 @@ a tag are stuck. Stuck states are Proverb's undefined behaviour.
 
 r[core.ghost]
 To state soundness the semantics is extended with a ledger that maps each
-location to the join of all token values that exist for it. The five rules
+location to the join of all token values that exist for it. The token rules
 of [perm.rules](08-permissions.md) are its only transitions. The ledger is
 not part of the run-time state.
 
@@ -452,7 +452,7 @@ the heap:
 
 r[core.sound.trusted]
 The proof obligations for the trusted parts are separate and finite: each
-of the five token rules preserves validity; each memory primitive of
+of the token rules preserves validity; each memory primitive of
 [mem.trusted](09-memory.md) preserves heap agreement and satisfies its
 contract; each lifetime rule of [life.rules](10-lifetimes.md) is derivable
 in a model of lifetimes over the ledger.
@@ -461,5 +461,5 @@ r[core.sound.kernel]
 Soundness depends on the kernel only through `L |- t : A`. Holes,
 procedures and stored proofs produce terms that the kernel checks; none is
 trusted. Resource steps are checked by `core.check.step`, and the only
-steps whose effect is assumed are the five token rules and the trusted
+steps whose effect is assumed are the token rules and the trusted
 primitives.

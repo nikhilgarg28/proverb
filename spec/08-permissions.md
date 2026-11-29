@@ -61,10 +61,10 @@ r[perm.invariant]
 The system maintains one invariant: for every location, the join of the
 values of all tokens that exist for it is valid.
 
-## The five rules
+## The token rules
 
 r[perm.rules]
-These five resource steps ([logic.fn.kinds](05-logic.md)) are the whole
+These resource steps, with Validate-two below, ([logic.fn.kinds](05-logic.md)) are the whole
 trusted interface to tokens. Each preserves `perm.invariant`. None is a
 term: Create in particular yields a different location every time it is
 called.
@@ -79,8 +79,21 @@ called.
 
 r[perm.rules.validate-two]
 From Join and Validate: holding `Token<R>(loc, a)` and `Token<R>(loc, b)`
-together proves `valid(join(a, b))`. This is how two holders learn that
+by value proves `valid(join(a, b))`. This is how two holders learn that
 their pieces agree, or that a situation is impossible.
+
+r[perm.rules.validate-two.borrowed]
+A sixth trusted step does the same for two borrowed tokens.
+
+| Rule | Takes | Gives | Condition |
+|---|---|---|---|
+| Validate-two | `&Token<R>(loc, a)` and `&Token<R>(loc, b)` | `@(valid(join(a, b)))` | `a !== b` |
+
+Two `&` arguments may be the same token, and one token says nothing about
+its join with itself. A token has one value, so `a !== b` shows the two are
+different tokens, and different tokens are parts of the whole that
+`perm.invariant` keeps valid. Two tokens with equal values are validated
+together by value.
 
 ## Defining permissions
 

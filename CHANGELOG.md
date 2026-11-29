@@ -25,6 +25,10 @@ only the current rules; the history lives here.
 - The arena's resource has one representation for every combination, so the
   unit law holds. Before, joining the authoritative part with the empty
   piece gave a different constructor. (`examples/arena.prvb`)
+- Validate-two is a sixth trusted token rule, for two borrowed tokens whose
+  values differ. Before, the arena's helper joined two borrowed tokens,
+  which is unsound if both borrows are of one token.
+  (`perm.rules.validate-two.borrowed`)
 - The arena's free list has a no-duplicates invariant. Without it `insert`
   could not prove that the index it took is no longer free.
 
