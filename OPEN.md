@@ -34,7 +34,6 @@ been confirmed.
 | `ops.result-facts` | Built-in operators give facts about their results |
 | `ops.index` | The shape of `Index`: a permission parameter and a logic member for the bound |
 | `ops.for.kept` | A `for` keeps no fact about its loop variable (pending O-1) |
-| `mem.class` | `PointsTo` and `Range` are linear unless `T` is `Copy` |
 | `mem.lend.slice` | `with_raw` for slices |
 | `mem.inline.forget` | `forget_empty` as a primitive |
 | `core.*`, `elab.*` | Chapters 13 and 14 are a first statement of the core and the elaboration. The checking rules are given for the main forms, not all; the soundness statement is unproved |

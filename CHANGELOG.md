@@ -17,6 +17,11 @@ only the current rules; the history lives here.
   an empty vector, and `clear` exists only for `Discard` elements.
   (`types.param.discard`, `mem.containers`)
 
+- The memory permissions are `!Discard` for every element type. Before,
+  `PointsTo` and `Range` were linear unless the element type was `Copy`.
+  `vacate` is the explicit step for cells of `Copy` values. (`mem.class`,
+  `mem.vacate`)
+
 ### Second review corrections
 
 - The core says where a permission is: in the logical context or in a whole

@@ -125,6 +125,19 @@ impl<a: AllocId, T: ?Discard> VecIn<a, T> {
     }
 }
 
+// For plain elements, emptying is free: nothing is read and nothing runs.
+impl<a: AllocId, T: Copy> VecIn<a, T> {
+    fn reset(&mut self)
+        gives(@(final(self).len == 0))
+    {
+        let n = self.len;
+        let cells = vacate(self.buf, 0, n) # (self.init);
+        self.len = 0;
+        self.init = Range::empty(self.buf.addr, 0);
+        self.spare = UninitRange::append(cells, self.spare);     // 0..n then n..cap
+    }
+}
+
 // Available only when elements may be let go.
 impl<a: AllocId, T> VecIn<a, T> {
     fn clear(&mut self)

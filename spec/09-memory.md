@@ -38,8 +38,21 @@ into fractions that sum to it, and fractions at one address rejoin. Two
 fractions at one address agree on the value.
 
 r[mem.class]
-`PointsTo<T>` and `Range<T>` are linear unless `T` is `Copy`. An empty range
-is discharged by `Range::discard_empty`.
+The five memory permissions are declared `!Discard`, for every `T`. An
+empty range is discharged by `Range::discard_empty` or
+`UninitRange::discard_empty`.
+
+r[mem.vacate]
+Cells that hold `Copy` values may be treated as empty without reading them.
+
+```
+logic fn vacate<T: Copy>(p: Ptr<T>, lo: Nat, hi: Nat)
+    needs(Range<T>(p.addr, lo, hi, 1))
+    gives(UninitRange<T>(p.addr, lo, hi))
+```
+
+`vacate` is not trusted. It is `abandon` applied to each cell: what a `Copy`
+value held is nothing, and may be discarded.
 
 r[mem.empty]
 A range of zero cells may be created from nothing at any address, and an
