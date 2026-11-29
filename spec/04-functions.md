@@ -18,7 +18,9 @@ are in scope in the `gives` block.
 
 r[fn.result.logical]
 A function may return a logical value beside runtime ones, as in
-`-> (a: Addr, lead: Lead<a, T>)`. Later results' types may mention it.
+`-> (a: Addr, lead: Lead<a, T>)`. Later results' types, and the `gives`
+block, may mention it. This is how a function hands its caller a witness:
+the value as a result, and the proof about it in `gives`.
 
 ## Contracts
 
@@ -31,9 +33,10 @@ r[fn.contract.only]
 The blocks hold only proofs and permissions. They introduce no variables
 other than names for their own entries. A value that a contract must mention
 is an ordinary parameter or result; an index that the caller should not have
-to write is an inferred generic parameter. A witness is carried inside a
-proof, by an inductive `prop` whose arm holds it, and is obtained by
-matching on the proof.
+to write is an inferred generic parameter. A witness that the caller needs
+as a value is a logical result ([fn.result.logical](#declarations)). A proof
+of `exists |x: T| P` also holds a witness, but that witness can be used
+only to prove another proposition; it cannot be taken out as a value.
 
 r[fn.contract.modes]
 A permission in `needs` has a mode with the same meaning as for data:
@@ -104,6 +107,26 @@ r[fn.accessor.final]
 In the `gives` block of an accessor with result `-> (e: &mut T)`, `final(e)`
 is the value the caller leaves in the yielded place. The block holds when
 the access ends.
+
+r[fn.accessor.origin]
+The place an accessor yields must come from its caller. The result
+expression of an accessor body must be rooted in one of:
+
+- a parameter taken by `&` or `&mut`, or a part of one;
+- the place yielded by another accessor call whose borrowed arguments are
+  themselves so rooted;
+- storage reached through a permission that the accessor holds by `&` or
+  `&mut` in its `needs` block, or borrows from a parameter.
+
+A local of the accessor, including a parameter taken by value, is never a
+root. A `&mut` result needs a root held by `&mut`.
+
+```
+fn bad() -> &u32 { let x = 7u32; x }                       // reject: fn.accessor.origin
+fn pick(p: &Pair, first: bool) -> &u32 {
+    if first { p.a } else { p.b }                          // accept
+}
+```
 
 r[fn.accessor.one]
 An accessor yields one place, or a tuple of places:

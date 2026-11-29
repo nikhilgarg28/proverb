@@ -1,0 +1,63 @@
+# Changelog
+
+What changed in the specification and why. The specification itself states
+only the current rules; the history lives here.
+
+## 2026-11-29
+
+### Corrections after an external review of the first draft
+
+- **Terms and resource steps are distinct.** The five token rules were
+  described as logic functions, and logic functions as pure. A pure
+  `create(v)` would denote the same location on every call. A logic fn with
+  a permission in its signature is now a resource step: an erased action,
+  not a term, whose logical results are fresh names. The core has a `step`
+  statement and a checking rule for it, beside the kernel's judgement for
+  terms. (`logic.fn.kinds`, `perm.rules`, `core.check.step`)
+- **A snapshot describes a permission and does not contain it.** Nothing
+  said so, and `snap(v).init` could be read as a second, spendable token.
+  (`types.logical.snapshot.perm`, `logic.capture.perm`)
+- **Witnesses are logical results.** The rule that a witness is obtained by
+  matching on a proof is not available in the logic: a witness inside an
+  existential can only be used to prove another proposition. A witness the
+  caller needs as a value is returned as a logical result with its proof in
+  `gives`. (`fn.contract.only`, `fn.result.logical`)
+- **An empty block is not authority to free.** `Block(a, 0)` could be made
+  at any address and satisfied `free`'s contract with `n = 0`, so a copy of
+  a live allocation's base pointer was enough to free it. `free` now needs
+  `n > 0`, and an empty block is discarded, not freed.
+  (`mem.block.authority`, `mem.trusted`, `mem.free-array`)
+- **An accessor's result must come from its caller.** No rule rejected an
+  accessor that returned one of its own locals. (`fn.accessor.origin`,
+  `core.check.accessor-def`)
+- **The negated loop condition is known only on the condition-false exit.**
+  "After a loop, the negation of its condition is known" made
+  `while true { break; }` prove `False`. In the core a loop now has an exit
+  signature and `break` passes arguments to it. (`logic.facts.loop-exit`,
+  `core.check.loop`)
+- **By-value parameters are owned locals, and "plain" respects `linear` and
+  `Drop`.** The core's return rule exempted parameters, and its definition
+  of plain admitted a linear struct of plain fields, so the core could not
+  reject a function that drops a linear parameter. (`core.ctx.content`,
+  `core.check.return`)
+- **`Clone` preserves the model, not the snapshot.** A deep clone has a
+  different buffer address. (`gen.std`)
+- **Every imported C function is trusted.** The rule that a function with no
+  contract is safe to call when its parameters need no permission was
+  wrong: a function with no pointer parameters can free storage an earlier
+  call handed out. A declaration now also asserts a frame, and library
+  state is modelled with a permission. (`trust.import.all-trusted`,
+  `trust.import.state`)
+- **The arena example is complete.** It now states the authoritative-set
+  algebra, with exclusive fragments, and defines `insert` and `remove`.
+
+### Earlier the same day
+
+- The source file extension is `.prvb`.
+- The language is named Proverb.
+- The borrow modes are spelled `&` and `&mut`, in Rust's positions. They
+  were `ref` and `mut` written before the parameter name.
+- The contract blocks are named `needs` and `gives`.
+- The core calculus and the elaboration into it were added (chapters 13
+  and 14).
+- First draft of chapters 1 to 12, the examples and the litmus corpus.

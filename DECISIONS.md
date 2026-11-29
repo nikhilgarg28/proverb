@@ -29,6 +29,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | No value contains a reference; no confined or non-escapable types | That would be a borrow checker under another name |
 | An access to a `Copy` value ends with its expression | `v.push(v.len())` |
 | Accessors return places: `-> &T`, `-> &mut T` | Indexing and dereference without first-class references |
+| An accessor's result must be rooted in what the caller lent | A place must not outlive the storage it names |
 | A tuple of places is a place | Lending two places at once |
 | Struct places are open or whole; partial moves are allowed and restored before use | Replaces `mem::replace` and `Option::take` |
 | States must agree where paths join; no drop flags | No hidden run-time state |
@@ -49,7 +50,9 @@ is the authority on what a rule says; this file records that it was chosen.
 | Lean's type theory; a small kernel checks proof terms | |
 | Types classify; no `ghost` keyword | |
 | `Int` built in, `Nat` a refined `Int`; bounded integer snapshots without arithmetic | |
-| `logic fn` is pure and total; a lemma is a logic fn returning a proof | One notion |
+| `logic fn` is total; a lemma is a logic fn returning a proof | One notion |
+| A logic fn with a permission in its signature is a resource step, not a term | Creating a token must give a fresh location each time; the signature decides, so no new keyword |
+| A snapshot describes permissions and never contains one | A snapshot can be duplicated |
 | Totality: structural recursion or `#[decreases(e)]` | |
 | Logical operators are total (`a / 0` is `0`) | No undefined terms in the logic |
 | Holes try a known fact, `compute`, `linear`, and nothing else | Deterministic, explainable proof search |
@@ -65,7 +68,8 @@ is the authority on what a rule says; this file records that it was chosen.
 | Decision | Reason |
 |---|---|
 | `needs(..)` and `gives(..)` blocks holding only proofs and permissions | They are lists of implicit inputs and outputs, not propositions |
-| The blocks introduce no variables | Values are ordinary parameters and results; a witness rides inside a proof |
+| The blocks introduce no variables | Values are ordinary parameters and results |
+| A witness the caller needs as a value is a logical result | The logic does not let a witness be taken out of an existential proof |
 | A permission with state stays a permission: it may sit in `needs` and `gives` and be found by type | Stating primitives on fully indexed tokens was considered and costs more than it gives |
 | Proofs in `needs` are discharged as holes; permissions are found by exact type | |
 | `#` at a call passes or binds entries explicitly | A second, optional channel |
@@ -96,7 +100,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | An interface type parameter for a required permission | `Iterator<P = ()>` |
 | No interface values in the first version | |
 | A runtime type takes logical parameters only of opaque types | Type equality never needs arithmetic |
-| Standard interfaces (`Eq`, `Ord`, `Hash`, ..) carry laws | |
+| Standard interfaces (`Eq`, `Ord`, `Hash`, ..) carry laws; `Clone` preserves the model | A deep clone has a different representation |
 
 ## Permissions and memory
 
@@ -111,6 +115,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | Index mismatches on named tokens become equality obligations | Exact matching is too strict for arithmetic |
 | Memory is blocks, ranges and offsets; no pointer-integer casts | |
 | `Block` is linear | A leaked allocation is a compile error |
+| `free` needs a block of more than zero cells; an empty block is discarded, not freed | An empty block can be made at any address and must not be authority to deallocate |
 | Range place primitives; a bulk `move_range` | |
 | Allocation failure: plain methods abort, `try_` variants return a `Result` | |
 | A union (an enum with a logical tag) for inline, partly initialized storage | Address-keyed tokens cannot describe storage that moves |
@@ -121,6 +126,7 @@ is the authority on what a rule says; this file records that it was chosen.
 |---|---|
 | No `assume` | |
 | Only imported C declarations carry assumed contracts, each `trusted "reason"` | One reviewable place |
+| Every imported function is trusted, and its declaration asserts a frame | A C function can disturb storage it was never passed |
 | Conditional resources ride in enum payloads or in result-computed indices | |
 
 ## First-class references

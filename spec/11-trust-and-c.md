@@ -11,8 +11,8 @@ trusted C declarations the program imports.
 
 r[trust.no-assume]
 There is no `assume`, and no way to assert an unproved fact in Proverb code.
-The only place a programmer states something unchecked is the contract of
-an imported C function.
+The only place a programmer states something unchecked is the declaration
+of an imported C function.
 
 ## Importing C
 
@@ -38,10 +38,34 @@ import "unistd.h" {
 logic fn got_len(r: Int) -> Nat { if r < 0 { 0 } else { r } }
 ```
 
-r[trust.import.no-contract]
-An imported function with no contract can be called only where its
-parameter types need no permission: it cannot be passed a pointer that it
-would read or write through.
+r[trust.import.all-trusted]
+Every imported function that Proverb code calls is declared `trusted`,
+whether or not it has `needs` and `gives` blocks. The declaration asserts
+its contract and also a frame: that the function reads, writes and frees
+nothing for which Proverb code holds a permission, other than what its
+`needs` block takes. A function with no pointer parameters can still break
+that, by freeing or overwriting storage an earlier call handed out, so the
+shape of the parameters is not evidence.
+
+r[trust.import.state]
+Where a C library keeps state that some of its functions invalidate, the
+binding declares a permission for that state and puts it in the `needs`
+block of every function that depends on it, by `&` for those that read it
+and by `&mut` or by value for those that invalidate it.
+
+```
+import "cache.h" {
+    trusted "returns a pointer into the cache, valid until reset_cache"
+    fn lookup(key: u32) -> (p: Option<Ptr<Entry>>)
+        needs(&CacheLive(g))
+        gives(..);
+
+    trusted "frees every entry"
+    fn reset_cache()
+        needs(old: CacheLive(g))
+        gives(CacheLive(next(g)));
+}
+```
 
 r[trust.import.several]
 One C function may be given more than one trusted declaration, under

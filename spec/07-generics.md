@@ -104,7 +104,7 @@ them by proof and not by convention.
 | `Ord` | A total order, consistent with `Eq` |
 | `PartialOrd` | A partial order, consistent with `PartialEq` |
 | `Hash` | Equal values hash equally |
-| `Clone` | The clone's snapshot equals the original's |
+| `Clone` | The clone's model equals the original's |
 
 Each pairs a logic member with a runtime member whose contract ties it to
 the logic member, as `le` and `le_rt` above. Floats implement only the

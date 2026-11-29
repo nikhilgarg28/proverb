@@ -41,7 +41,14 @@ r[mem.class]
 is discharged by `Range::discard_empty`.
 
 r[mem.empty]
-A range or block of zero cells may be created from nothing at any address.
+A range of zero cells may be created from nothing at any address, and an
+empty range may be discarded. Such a range describes no memory.
+
+r[mem.block.authority]
+A `Block` token is the authority to deallocate. `Block(a, n)` with `n > 0`
+comes only from an allocation and is given up only to `free`. `Block(a, 0)`
+may be created from nothing and discarded with `Block::discard_empty`; it
+stands for "no allocation" and `free` does not accept it.
 
 ## Derived operations
 
@@ -58,7 +65,8 @@ rebase, unbase            // between a block-relative and a pointer-relative ran
 
 r[mem.free-array]
 `free_array(p, count)` is a library wrapper over `free` that takes the cell
-count at run time and does nothing when it is zero, so that a container
+count at run time. When the count is zero it discards the empty block and
+the empty range and calls nothing; otherwise it calls `free`. A container
 that has never allocated can call it unconditionally.
 
 ## Trusted primitives
@@ -71,7 +79,7 @@ operation with a contract that is assumed.
 fn alloc<T>() -> Option<RawCell<T>>                  // ptr, Block(.., 1), Uninit
 fn alloc_array<T>(n: usize) -> Option<RawArray<T>>   // ptr, Block(.., n), UninitRange(0, n)
 fn free<T, n: Nat>(p: Ptr<T>)
-    needs(Block(p.addr, n), UninitRange<T>(p.addr, 0, n))
+    needs(Block(p.addr, n), UninitRange<T>(p.addr, 0, n), @(n > 0))
 
 fn init<T>(p: Ptr<T>, x: T)
     needs(Uninit<T>(p.addr))

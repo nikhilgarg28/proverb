@@ -1,5 +1,48 @@
-// "I own key i of arena a": the fragment half of an authoritative set resource.
-perm Live(a: ArenaId, i: Nat) = Token<AuthSet>(a.loc, frag(i));
+// An arena whose handles cannot dangle.
+//
+// The resource is an authoritative set of live keys. The arena holds the
+// authoritative part; each handle holds a fragment for one key. Fragments
+// are exclusive: two fragments that share a key do not combine. That is
+// what lets `remove` delete a key after taking back one handle.
+
+enum AuthSet: Logical {
+    Auth(Set<Nat>),                  // the full set of live keys
+    Frag(Set<Nat>),                  // ownership of some keys
+    Both(Set<Nat>, Set<Nat>),        // the two combined
+    Bad,
+}
+
+impl Resource for AuthSet {
+    logic fn empty() -> AuthSet { Frag(Set::empty()) }
+
+    logic fn join(a: AuthSet, b: AuthSet) -> AuthSet {
+        match (a, b) {
+            (Frag(f), Frag(g))    => if f.disjoint(g) { Frag(f.union(g)) } else { Bad },
+            (Auth(s), Frag(f))    => Both(s, f),
+            (Frag(f), Auth(s))    => Both(s, f),
+            (Both(s, f), Frag(g)) => if f.disjoint(g) { Both(s, f.union(g)) } else { Bad },
+            (Frag(g), Both(s, f)) => if f.disjoint(g) { Both(s, f.union(g)) } else { Bad },
+            _                     => Bad,          // two authoritative parts, or anything with Bad
+        }
+    }
+
+    logic fn valid(a: AuthSet) -> Prop {
+        match a {
+            Auth(_)    => True,
+            Frag(_)    => True,
+            Both(s, f) => f.subset(s),             // every owned key is live
+            Bad        => False,
+        }
+    }
+
+    logic fn comm(a, b) { .. }                     // by cases; each case is a set identity
+    logic fn assoc(a, b, c) { .. }
+    logic fn unit(a) { .. }
+    logic fn valid_part(a, b, v) { .. }
+}
+
+// "I own key i of arena a."
+perm Live(a: ArenaId, i: Nat) = Token<AuthSet>(a.loc, Frag(Set::one(i)));
 
 struct Handle<a: ArenaId> { idx: u32, tok: Live(a, idx) }       // move-only: it owns its slot
 
@@ -7,21 +50,85 @@ struct Arena<a: ArenaId, T> {
     slots: Vec<Option<T>>,
     free: Vec<u32>,
     keys: Set<Nat>,                                              // logical
-    auth: Token<AuthSet>(a.loc, auth(keys)),
-    inv: @(forall |i: Nat| keys.has(i) ==> i < slots.len() && slots[i].is_some()),
+    auth: Token<AuthSet>(a.loc, Auth(keys)),
+    live: @(forall |i: Nat| keys.has(i) ==> i < slots.len() && slots[i].is_some()),
+    idle: @(forall |j: Nat| j < free.len() ==> free[j] < slots.len() && !keys.has(free[j])),
 }
+
+// A key held as a fragment is in the authoritative set.
+// Join the two, Validate, and split them apart again.
+logic fn auth_has<a: ArenaId, s: Set<Nat>, i: Nat>()
+    needs(&Token<AuthSet>(a.loc, Auth(s)), &Live(a, i))
+    gives(@(s.has(i)))
+{ .. }
 
 impl<a: ArenaId, T> Arena<a, T> {
     // No run-time check and no failure case: the handle's token proves the slot is live.
     fn get(&self, h: &Handle<a>) -> &T {
-        let here = auth_has(&self.auth, &h.tok);           // Validate: the key is in the set
-        let (inb, some) = self.inv(h.idx, here);
+        let here = auth_has() # (&self.auth, &h.tok);
+        let (inb, some) = self.live(h.idx, here);
         match &self.slots[h.idx as usize] {
             Some(x) => x,
             None => unreachable(_),
         }
     }
 
-    fn insert(&mut self, x: T) -> Handle<a> { .. }                // Update: adds a key, mints its fragment
-    fn remove(&mut self, h: Handle<a>) -> T { .. }                // consumes the handle and its key
+    fn insert(&mut self, x: T) -> Handle<a> {
+        let idx = match self.free.pop() {
+            Some(i) => i,                                  // in range and not live, by `idle`
+            None => {
+                self.slots.push(None);
+                (self.slots.len() - 1) as u32              // a fresh index is not live, by `live`
+            }
+        };
+        let fresh: @(!self.keys.has(idx) && idx < self.slots.len()) = ..;
+        self.slots[idx as usize] = Some(x);
+
+        // Update: Auth(keys) becomes Both(keys + idx, {idx}).
+        // Allowed because any fragment that can coexist with Auth(keys) lies
+        // inside keys, so it cannot contain idx.
+        let grown = self.keys.insert(idx);
+        let both = update(self.auth, Both(grown, Set::one(idx)), ..);
+        let (auth, frag) = split(both);                    // Both(s, f) is join(Auth(s), Frag(f))
+        self.keys = grown;
+        self.auth = auth;
+        self.live = ..;                                    // one more key, and its slot is Some
+        self.idle = ..;                                    // idx left the free list, or was never in it
+        Handle { idx, tok: frag }
+    }
+
+    fn remove(&mut self, h: Handle<a>) -> T {
+        let here = auth_has() # (&self.auth, &h.tok);
+        let (inb, some) = self.live(h.idx, here);
+        let Handle { idx, tok } = h;                       // the handle is consumed
+        let x = match replace(&mut self.slots[idx as usize], None) {
+            Some(x) => x,
+            None => unreachable(_),
+        };
+
+        // Join the handle's fragment back, then Update: Both(keys, {idx}) becomes
+        // Auth(keys - idx). Allowed because fragments are exclusive: any other
+        // fragment that can coexist with Both(keys, {idx}) is disjoint from {idx},
+        // so it still lies inside keys - idx. No other handle for idx can exist.
+        let both = join(self.auth, tok);
+        let shrunk = self.keys.remove(idx);
+        let auth = update(both, Auth(shrunk), ..);
+        self.keys = shrunk;
+        self.auth = auth;
+        self.free.push(idx);
+        self.live = ..;
+        self.idle = ..;
+        x
+    }
+}
+
+// The sequence the design must support.
+fn demo<a: ArenaId>(arena: &mut Arena<a, u32>) {
+    let h1 = arena.insert(10);
+    let x = arena.get(&h1);              // 10
+    let y = arena.remove(h1);            // 10; h1 is gone
+    let h2 = arena.insert(20);           // may reuse the same slot
+    let z = arena.get(&h2);              // 20
+    // arena.get(&h1);                   // rejected: h1 was moved into remove
+    arena.remove(h2);
 }

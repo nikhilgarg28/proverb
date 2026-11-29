@@ -64,8 +64,10 @@ values of all tokens that exist for it is valid.
 ## The five rules
 
 r[perm.rules]
-These five logic functions are the whole trusted interface to tokens. Each
-preserves `perm.invariant`.
+These five resource steps ([logic.fn.kinds](05-logic.md)) are the whole
+trusted interface to tokens. Each preserves `perm.invariant`. None is a
+term: Create in particular yields a different location every time it is
+called.
 
 | Rule | Takes | Gives | Condition |
 |---|---|---|---|

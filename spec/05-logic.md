@@ -17,9 +17,29 @@ representation.
 ## Logical code
 
 r[logic.fn]
-A `logic fn` is pure and total. It computes only with logical values and
-calls no runtime function. A runtime value enters logical code as its
-capture.
+A `logic fn` is total. It computes only with logical values and calls no
+runtime function. A runtime value enters logical code as its capture.
+
+r[logic.fn.kinds]
+A logic fn is one of two kinds, decided by its signature.
+
+- A logic fn with no permission in its parameters, results, `needs` or
+  `gives` is *pure*. A call of it is a term of the logic: it may appear in
+  propositions and types, and two calls with equal arguments are equal.
+- A logic fn with a permission anywhere in its signature is a *resource
+  step*. A call of it is not a term. It is an erased action that takes
+  permissions from the caller and gives permissions back, and it may
+  produce fresh logical values. It cannot appear in a proposition or a
+  type. Two calls with equal arguments are two actions.
+
+r[logic.fn.step.results]
+A logical value returned by a resource step is bound to a new name where
+the call stands. The name is not equal to the call, and nothing is known of
+it except what the step's `gives` block says.
+
+r[logic.fn.step.calls]
+A resource step may call pure logic fns and other resource steps. A pure
+logic fn may not call a resource step.
 
 r[logic.fn.lemma]
 There is no separate notion of lemma or law. A lemma is a logic fn whose
@@ -102,6 +122,11 @@ place's current value. The image is the type's declared model, or its
 snapshot if it declares none. `snap(x)` asks for the snapshot explicitly and
 `model(x)` for the model.
 
+r[logic.capture.perm]
+Capture never yields a permission. The snapshot of a place that holds
+permissions describes them and does not contain them
+([types.logical.snapshot.perm](02-types.md)).
+
 r[logic.version]
 Every write to a place gives it a new version. A proposition is about the
 versions it read. A proof about one version is not a proof about another.
@@ -109,7 +134,13 @@ versions it read. A proof about one version is not a proof about another.
 r[logic.facts.flow]
 A condition gives its fact to the branch it guards. The right operand of
 `&&` is checked knowing the left is true; the right operand of `||`, knowing
-it is false. After a loop, the negation of its condition is known.
+it is false.
+
+r[logic.facts.loop-exit]
+The negation of a `while` condition is known on the exit taken when the
+condition is false. It is not known on an exit by `break`. After a loop
+that has no `break`, the negation is therefore known. After a loop that has
+one, what is known is what the loop's kept bindings carry.
 
 ## Proofs that are kept
 

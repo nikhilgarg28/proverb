@@ -1,0 +1,7 @@
+// rule: logic.facts.loop-exit
+// expect: reject
+
+fn absurd() -> @False {
+    while true { break; }
+    _                           // the loop exited by break; `!true` is not known
+}

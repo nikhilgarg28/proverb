@@ -84,6 +84,13 @@ bounded integer type (`Snap<u16>` is `Nat16`). Bounded integer types have no
 arithmetic operators, only named logic functions, and `==` on them means
 `===`. `ModelOf<u16>` is `Nat`.
 
+r[types.logical.snapshot.perm]
+The snapshot of a permission is a description, not a permission. For
+`Token<R>(loc, v)` it is the unit value, since the type says everything. For
+a logical struct or enum that contains permissions, it is the same struct
+or enum with each permission replaced by its snapshot; its logical fields
+are kept. A snapshot can be duplicated freely and grants nothing.
+
 r[types.logical.opaque]
 `Lifetime`, `Loc<R>` and `Addr` are opaque logical types: they have equality
 and no other operation visible outside their defining module. A logical

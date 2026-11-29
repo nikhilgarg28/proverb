@@ -13,8 +13,12 @@ places, in which every logical value is an explicit term.
 
 - **Runtime data lives in places.** A local is a place; fields and elements
   are sub-places. Mutation is assignment to a place.
-- **Logical values are immutable terms.** Proofs, permissions and snapshots
-  are bound by `let` and never assigned.
+- **Logical values are immutable.** Proofs, permissions and snapshots are
+  bound once and never assigned.
+- **Terms and resource steps are separate.** A pure logical value is a term
+  of the logic, checked by the kernel. A permission is never produced by a
+  term: it changes hands only in a resource step, which the core checks as
+  a transition of the ownership context.
 - **The checker runs a symbolic store.** For each place it tracks a logical
   term describing the place's current content. A write replaces the term.
   This is what "version" means in the surface language.
@@ -44,7 +48,15 @@ M ::= val | & | &mut                          modes
 r[core.syntax.terms]
 Logical terms `t`, propositions `P` and proof terms are those of the logic
 (chapter 5). The core does not define them; it uses one judgement from the
-kernel, `L |- t : A`, where `L` is a logical context.
+kernel, `L |- t : A`, where `L` is a logical context. A term never has a
+permission type and never mentions a permission variable, except to read
+its snapshot.
+
+r[core.syntax.steps]
+A resource step `g` is one of: the five token rules; the construction or
+taking apart of a logical struct or enum that contains a permission; `cast`
+on a permission; or a logic fn whose signature mentions a permission. A
+step is checked by the rule `core.check.step`, not by the kernel.
 
 r[core.syntax.places]
 
@@ -65,7 +77,8 @@ r[core.syntax.statements]
 ```
 s ::= var x: T; s                             declare a place, uninitialized
     | p := r; s                               initialize a moved-out place
-    | let x.. := t; s                         bind logical values (proofs, permissions, snapshots)
+    | let x.. := t; s                         bind pure logical values: a term of the logic
+    | step x.. := g<T..; t..>(t..); s         a resource step: takes and gives permissions, may bind fresh names
     | unpack p; s                             open a struct place
     | pack p using (t..); s                   close it; t.. prove the dependent fields' index equalities
     | case o of { V(x..) => s | .. }          branch on an enum tag or a bool, by value
@@ -73,8 +86,9 @@ s ::= var x: T; s                             declare a place, uninitialized
     | select p as V using t; s                fix the variant of a union place; t proves it
     | join J[x -> v, ..](y: A, ..) = s in s   a join point
     | jump J(t..)
-    | loop L[x -> v, ..](y: A := t, ..) { s }; s      a loop with logical parameters
-    | continue L(t..) | break L
+    | loop L[x -> v, ..](y: A := t, ..)
+          exit [x -> w, ..](z: A, ..) { s }; s  a loop with logical parameters and an exit signature
+    | continue L(t..) | break L(t..)
     | return (o..; t..)
     | abort
     | end x; s                                the local x leaves scope; it must be moved-out or plain
@@ -128,9 +142,11 @@ c ::= t                 whole: t is a term of type Snap T describing the value
     | lent(M)           a parameter place held by & or &mut, with its own content beneath
 ```
 
-A place is *whole* when its content is a term, and *plain* when its type
-needs no action to discard: a primitive, a pointer, or an aggregate of plain
-types with no permission in it.
+A place is *whole* when its content is a term. A type is *plain* when a
+value of it may be discarded with no action: a primitive, a pointer, or a
+struct, enum, tuple or array of plain types that is not declared `linear`,
+does not implement `Drop`, and contains no permission. A union is plain
+only if every payload is.
 
 r[core.ctx.read]
 The surface notion "the model or snapshot of `x` at this point" is the
@@ -261,12 +277,35 @@ A loop is a join point that its own body may jump to. On entry and at each
 against the parameter types at the places' current contents. The body is
 checked with fresh variables for the listed places and with the parameters
 in `L`. Nothing else about a listed place is known at the top of the body.
-`break L` continues with the statement after the loop, where the listed
-places have the contents they had at the `break`.
+The loop's exit is a join point with its own signature. `break L(t..)`
+requires the exit's listed places to be whole, binds their variables to the
+current contents, and checks `t..` against the exit's parameter types. The
+statement after the loop is checked knowing only the exit's parameters. A
+fact that holds at one `break` and not at another is not available after
+the loop unless every `break` passes it.
+
+r[core.check.step]
+For `step x.. := g<..>(t..); s`: each permission argument is a variable in
+`L`. One passed by value is removed from `L`; one passed by `&` stays; one
+passed by `&mut` is replaced by a fresh variable of the type the step
+gives back. The pure arguments are checked by the kernel. Each result is
+bound to a fresh variable `x`: a permission result enters `L` as a
+permission, and a logical-value result enters as a variable about which
+only the step's `gives` propositions are known. A step is never unfolded
+and two steps are never identified.
+
+r[core.check.accessor-def]
+In the definition of a function whose result has mode `&` or `&mut`, the
+returned place must be rooted as [fn.accessor.origin](04-functions.md)
+requires: in a parameter held by `&` or `&mut`, in the result of an accessor
+call so rooted, or in storage reached through a permission held by `&` or
+`&mut`. A `&mut` result needs a `&mut` root. A local, including a by-value
+parameter, is not a root.
 
 r[core.check.return]
 `return (o; t..)` requires every `&mut` parameter place to be whole, every
-local other than parameters to be moved-out or plain, every linear variable
+local, including each parameter taken by value, to be moved-out or plain,
+every linear variable
 in `L` to be used, and `t..` to check against the `gives` block with each
 `final x` replaced by the current content of `x`.
 
@@ -361,4 +400,6 @@ in a model of lifetimes over the ledger.
 r[core.sound.kernel]
 Soundness depends on the kernel only through `L |- t : A`. Holes,
 procedures and stored proofs produce terms that the kernel checks; none is
-trusted.
+trusted. Resource steps are checked by `core.check.step`, and the only
+steps whose effect is assumed are the five token rules and the trusted
+primitives.

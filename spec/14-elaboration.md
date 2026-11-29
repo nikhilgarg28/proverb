@@ -42,7 +42,8 @@ r[elab.table]
 | `match e { .. }` | `case` by the scrutinee's mode; nested patterns become nested cases |
 | `match` on a union | `select p as V using t` for the one live arm; every other arm must elaborate to `unreachable` |
 | `if c { a } else { b }` followed by more code | `case` with both arms jumping to a join point |
-| `while c { body }` | `loop` whose body tests `c` and breaks |
+| `while c { body }` | `loop` whose body tests `c` and breaks. The loop's exit carries the negated condition when the body has no `break` of its own |
+| A call of a logic fn with a permission in its signature | `step` |
 | `for i in a..b { body }` | A counter local and a `loop`, with `a <= i && i < b` as a fact in the body |
 | A kept binding `let mut h: A = t;` | A logical parameter of each loop and join point it crosses |
 | An assignment `h = t;` to a kept binding | A new logical `let`; the value passed at the next `continue` or `jump` |
@@ -143,14 +144,16 @@ fn push<T>(self: &mut Vec<T>, x: val T; ) -> (val (); g: @(model(final self) ===
         //           spare -> k3 : UninitRange<T>(b.addr, n0, c0) }
         var n: usize;
         n := copy self.len;
-        let cell, rest := split_first(move self.spare, room);
+        step cell, rest := split_first(self.spare, room);  // self.spare is now moved-out
         var q: Ptr<T>;
         q := offset<T>(copy self.buf, copy n; in_block(k1, room));
         () := init<T>(copy q, move x; cell) -> (filled, hf);
-        let grown := append(move self.init, filled);
+        step grown := append(self.init, filled);
         self.len := add_usize(copy n, 1);                  // may abort
-        self.init := cast(grown, e1);                      // e1 : n0 + 1 === n0 + 1, the new len
-        self.spare := cast(rest, e2);
+        step grown2 := cast(grown, e1);                    // e1 : n0 + 1 === the new len
+        self.init := grown2;
+        step rest2 := cast(rest, e2);
+        self.spare := rest2;
         pack self using (e3, e4);                          // self -> s2
         end q; end n; end c;
         return ((); t)                                     // t : model(s2) === model(s0).push(model(x))
@@ -158,7 +161,7 @@ fn push<T>(self: &mut Vec<T>, x: val T; ) -> (val (); g: @(model(final self) ===
     case copy c of {
         true  => () := grow<T>(&mut self; ) -> (g1, g2);    // self -> s1; g1 : model(s1) === model(s0)
                  jump J(g2, g1)
-      | false => let b := range_bounds(&self.spare);    // len <= cap, from the token's validity
+      | false => step b := range_bounds(&self.spare);   // len <= cap, from the token's validity
                  jump J(lt_of_le_ne(b, h_ne), eq::refl(model(s0)))
     }
 }
