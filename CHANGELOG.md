@@ -12,9 +12,9 @@ only the current rules; the history lives here.
   specification gave no way to use a proved equality. (`logic.eq.use`,
   `logic.match.refine`)
 - `rewrite t => u;` makes the checker compare modulo an equality or an
-  equivalence to the end of the block. `by e` gives the proof of a
-  `prove` or `rewrite`; `by compute` and `by linear` name a procedure.
-  (`logic.by`, `logic.rewrite`)
+  equivalence to the end of the block; its proof follows `using`.
+  `prove(P)` is an expression, and `by` after it gives the proof or names
+  a procedure. (`logic.prove`, `logic.rewrite`)
 - The arena has a model, a map from live keys to values, and `insert`,
   `get` and `remove` state their results against it. Its proofs are
   written out except associativity of the resource.

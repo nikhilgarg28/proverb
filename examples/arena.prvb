@@ -59,8 +59,8 @@ impl Resource for AuthSet {
         match a {
             Bad => _,
             Parts(s, f) => {
-                rewrite f.union(Set::empty()) => f by Set::union_empty(f);
-                rewrite f.disjoint(Set::empty()) => true by Set::disjoint_empty(f);
+                rewrite f.union(Set::empty()) => f using Set::union_empty(f);
+                rewrite f.disjoint(Set::empty()) => true using Set::disjoint_empty(f);
                 match s { None => _, Some(x) => _ }        // glue(s, f, true) evaluates to Parts(s, f)
             }
         }
@@ -72,8 +72,8 @@ impl Resource for AuthSet {
             Parts(s, f) => match b {
                 Bad => _,
                 Parts(t, g) => {
-                    rewrite f.union(g) => g.union(f) by Set::union_comm(f, g);
-                    rewrite f.disjoint(g) => g.disjoint(f) by Set::disjoint_comm(f, g);
+                    rewrite f.union(g) => g.union(f) using Set::union_comm(f, g);
+                    rewrite f.disjoint(g) => g.disjoint(f) using Set::disjoint_comm(f, g);
                     match s {
                         None => match t { None => _, Some(y) => _ },
                         Some(x) => match t { None => _, Some(y) => _ },
@@ -119,8 +119,8 @@ logic fn glue_valid(s: Option<Set<Nat>>, f: Set<Nat>, ok: bool, v: @(valid(glue(
 // ---- The three facts the arena needs from the algebra. ----
 
 logic fn both_is_join(s: Set<Nat>, f: Set<Nat>) -> @(join(auth(s), frag(f)) === both(s, f)) {
-    rewrite Set::empty().union(f) => f by Set::empty_union(f);
-    rewrite Set::empty().disjoint(f) => true by Set::empty_disjoint(f);
+    rewrite Set::empty().union(f) => f using Set::empty_union(f);
+    rewrite Set::empty().disjoint(f) => true using Set::empty_disjoint(f);
     _
 }
 
@@ -137,11 +137,11 @@ logic fn grow_ok(keys: Set<Nat>, idx: Nat, absent: @(!keys.has(idx)))
             None => {
                 let one = Set::one(idx);
                 let grown = keys.insert(idx);
-                rewrite Set::empty().union(g) => g by Set::empty_union(g);
-                rewrite Set::empty().disjoint(g) => true by Set::empty_disjoint(g);
+                rewrite Set::empty().union(g) => g using Set::empty_union(g);
+                rewrite Set::empty().disjoint(g) => true using Set::empty_disjoint(g);
                 let gk: @(g.subset(keys)) = v;                                 // what v says, once evaluated
                 let out: @(!g.has(idx)) = |m| absent(Set::subset_has(g, keys, idx, gk, m));
-                rewrite one.disjoint(g) => true by Set::one_disjoint(idx, g, out);
+                rewrite one.disjoint(g) => true using Set::one_disjoint(idx, g, out);
                 Set::union_subset(one, g, grown,
                     Set::one_subset(idx, grown, Set::insert_has(keys, idx)),
                     Set::subset_insert(g, keys, idx, gk))
@@ -164,8 +164,8 @@ logic fn shrink_ok(keys: Set<Nat>, idx: Nat)
                 let one = Set::one(idx);
                 let (apart, sub) = glue_valid(Some(keys), one.union(g), one.disjoint(g), v);
                 let gk = Set::subset_union_right(one, g, keys, sub);           // g within keys
-                rewrite Set::empty().union(g) => g by Set::empty_union(g);
-                rewrite Set::empty().disjoint(g) => true by Set::empty_disjoint(g);
+                rewrite Set::empty().union(g) => g using Set::empty_union(g);
+                rewrite Set::empty().disjoint(g) => true using Set::empty_disjoint(g);
                 Set::subset_remove(g, keys, idx, gk, Set::disjoint_one(idx, g, apart))
             }
         },
@@ -181,8 +181,8 @@ logic fn auth_has<a: ArenaId, s: Set<Nat>, i: Nat>()
     gives(@(s.has(i)))
 {
     let one = Set::one(i);
-    rewrite Set::empty().union(one) => one by Set::empty_union(one);
-    rewrite Set::empty().disjoint(one) => true by Set::empty_disjoint(one);
+    rewrite Set::empty().union(one) => one using Set::empty_union(one);
+    rewrite Set::empty().disjoint(one) => true using Set::empty_disjoint(one);
     let within: @(one.subset(s)) = validate_two(&full, &mine, _);       // auth(s) !== frag(one): Some against None
     Set::subset_has(one, s, i, within, Set::one_has(i))
 }
@@ -241,20 +241,20 @@ impl<a: ArenaId, T> Arena<a, T> {
                 let n = free0.len() - 1;
                 rewrite model(self.free) => free0.take(n);
                 rewrite i => free0[n];
-                rewrite free0.take(n).len() => n by Seq::take_len(free0, n, _);
+                rewrite free0.take(n).len() => n using Seq::take_len(free0, n, _);
                 let (inb, absent) = idle0(n, _);
                 self.idle = |j, h| {                                       // h: j < n
-                    rewrite free0.take(n)[j] => free0[j] by Seq::take_at(free0, n, j, h);
+                    rewrite free0.take(n)[j] => free0[j] using Seq::take_at(free0, n, j, h);
                     idle0(j, _)
                 };
                 self.once = |j, k, h| {
                     let (jk, kn) = h;                                      // j < k and k < n
-                    rewrite free0.take(n)[j] => free0[j] by Seq::take_at(free0, n, j, _);
-                    rewrite free0.take(n)[k] => free0[k] by Seq::take_at(free0, n, k, kn);
+                    rewrite free0.take(n)[j] => free0[j] using Seq::take_at(free0, n, j, _);
+                    rewrite free0.take(n)[k] => free0[k] using Seq::take_at(free0, n, k, kn);
                     once0(j, k, (jk, _))
                 };
                 let unlisted: @(forall |j: Nat| j < n ==> free0.take(n)[j] !== free0[n]) = |j, h| {
-                    rewrite free0.take(n)[j] => free0[j] by Seq::take_at(free0, n, j, h);
+                    rewrite free0.take(n)[j] => free0[j] using Seq::take_at(free0, n, j, h);
                     once0(j, n, (h, _))
                 };
                 return i;
@@ -265,10 +265,10 @@ impl<a: ArenaId, T> Arena<a, T> {
                 let k = slots0.len();
                 self.slots.push(None);
                 rewrite model(self.slots) => slots0.push(None);
-                rewrite slots0.push(None).len() => k + 1 by Seq::push_len(slots0, None);
+                rewrite slots0.push(None).len() => k + 1 using Seq::push_len(slots0, None);
                 self.live = |i, m| {
                     let (b, s) = live0(i, m);                              // i < k and slots0[i] === Some(vals[i])
-                    rewrite slots0.push(None)[i] => slots0[i] by Seq::push_old(slots0, None, i, b);
+                    rewrite slots0.push(None)[i] => slots0[i] using Seq::push_old(slots0, None, i, b);
                     (_, s)
                 };
                 self.idle = |j, h| unreachable(_);                         // h says j < 0
@@ -276,7 +276,7 @@ impl<a: ArenaId, T> Arena<a, T> {
                 let absent: @(!self.vals.has(k)) = |m| { let (b, s) = live0(k, m); unreachable(_) };   // b says k < k
                 let unlisted: @(forall |j: Nat| j < free0.len() ==> free0[j] !== k) = |j, h| unreachable(_);
                 let idx = (self.slots.len() - 1) as u32;
-                rewrite idx => k by linear;
+                rewrite idx => k;
                 return idx;
             }
         }
@@ -299,7 +299,7 @@ impl<a: ArenaId, T> Arena<a, T> {
 
         self.slots[idx as usize] = Some(x);
         rewrite model(self.slots) => slots0.update(idx, Some(xm));
-        rewrite slots0.update(idx, Some(xm)).len() => slots0.len() by Seq::update_len(slots0, idx, Some(xm));
+        rewrite slots0.update(idx, Some(xm)).len() => slots0.len() using Seq::update_len(slots0, idx, Some(xm));
 
         // Update auth(keys) to both(keys + idx, {idx}), then split off the fragment.
         let keys0 = vals0.keys();
@@ -311,24 +311,24 @@ impl<a: ArenaId, T> Arena<a, T> {
 
         let vals1 = vals0.insert(idx, xm);
         self.vals = vals1;
-        rewrite vals1.keys() => grown by Map::keys_insert(vals0, idx, xm);
+        rewrite vals1.keys() => grown using Map::keys_insert(vals0, idx, xm);
         self.auth = full;
         self.live = |i, m| {
             if i == idx {
                 rewrite i => idx;
-                rewrite slots0.update(idx, Some(xm))[idx] => Some(xm) by Seq::update_same(slots0, idx, Some(xm), _);
-                rewrite vals1[idx] => xm by Map::insert_get(vals0, idx, xm);
+                rewrite slots0.update(idx, Some(xm))[idx] => Some(xm) using Seq::update_same(slots0, idx, Some(xm), _);
+                rewrite vals1[idx] => xm using Map::insert_get(vals0, idx, xm);
                 _
             } else {
-                rewrite vals1.has(i) => vals0.has(i) by Map::insert_has_other(vals0, idx, xm, i, _);
-                rewrite slots0.update(idx, Some(xm))[i] => slots0[i] by Seq::update_other(slots0, idx, Some(xm), i, _);
-                rewrite vals1[i] => vals0[i] by Map::insert_get_other(vals0, idx, xm, i, _);
+                rewrite vals1.has(i) => vals0.has(i) using Map::insert_has_other(vals0, idx, xm, i, _);
+                rewrite slots0.update(idx, Some(xm))[i] => slots0[i] using Seq::update_other(slots0, idx, Some(xm), i, _);
+                rewrite vals1[i] => vals0[i] using Map::insert_get_other(vals0, idx, xm, i, _);
                 live0(i, m)
             }
         };
         self.idle = |j, h| {
             rewrite vals1.has(free0[j]) => vals0.has(free0[j])
-                by Map::insert_has_other(vals0, idx, xm, free0[j], unlisted(j, h));
+                using Map::insert_has_other(vals0, idx, xm, free0[j], unlisted(j, h));
             idle0(j, h)
         };
         Handle { idx, tok: mine }
@@ -352,15 +352,15 @@ impl<a: ArenaId, T> Arena<a, T> {
 
         let old = replace(&mut self.slots[idx as usize], None);            // old === slots0[idx]
         rewrite model(self.slots) => slots0.update(idx, None);
-        rewrite slots0.update(idx, None).len() => slots0.len() by Seq::update_len(slots0, idx, None);
-        rewrite model(old) => Some(vals0[idx]) by trans(_, some);
+        rewrite slots0.update(idx, None).len() => slots0.len() using Seq::update_len(slots0, idx, None);
+        rewrite model(old) => Some(vals0[idx]) using trans(_, some);
         let x = old.unwrap();                                              // gives old === Some(x)
         prove(model(x) === vals0[idx]) by Option::some_inj(sym(_));
 
         self.free.push(idx);
         let n = free0.len();
         rewrite model(self.free) => free0.push(idx);
-        rewrite free0.push(idx).len() => n + 1 by Seq::push_len(free0, idx);
+        rewrite free0.push(idx).len() => n + 1 using Seq::push_len(free0, idx);
 
         // Join the handle's fragment back, then update both(keys, {idx}) to auth(keys - idx).
         let keys0 = vals0.keys();
@@ -370,40 +370,40 @@ impl<a: ArenaId, T> Arena<a, T> {
 
         let vals1 = vals0.remove(idx);
         self.vals = vals1;
-        rewrite vals1.keys() => keys0.remove(idx) by Map::keys_remove(vals0, idx);
+        rewrite vals1.keys() => keys0.remove(idx) using Map::keys_remove(vals0, idx);
         self.auth = full;
         self.live = |i, m| {
-            rewrite vals1.has(i) => vals0.has(i) && i !== idx by Map::remove_has(vals0, idx, i);
+            rewrite vals1.has(i) => vals0.has(i) && i !== idx using Map::remove_has(vals0, idx, i);
             let (was, ne) = m;
-            rewrite slots0.update(idx, None)[i] => slots0[i] by Seq::update_other(slots0, idx, None, i, ne);
-            rewrite vals1[i] => vals0[i] by Map::remove_get(vals0, idx, i, ne);
+            rewrite slots0.update(idx, None)[i] => slots0[i] using Seq::update_other(slots0, idx, None, i, ne);
+            rewrite vals1[i] => vals0[i] using Map::remove_get(vals0, idx, i, ne);
             live0(i, was)
         };
         self.idle = |j, h| {                                               // h: j < n + 1
             if j < n {
-                rewrite free0.push(idx)[j] => free0[j] by Seq::push_old(free0, idx, j, _);
+                rewrite free0.push(idx)[j] => free0[j] using Seq::push_old(free0, idx, j, _);
                 rewrite vals1.has(free0[j]) => vals0.has(free0[j]) && free0[j] !== idx
-                    by Map::remove_has(vals0, idx, free0[j]);
+                    using Map::remove_has(vals0, idx, free0[j]);
                 let (b, out) = idle0(j, _);
                 (b, |m| { let (was, ne) = m; out(was) })
             } else {
-                rewrite j => n by linear;
-                rewrite free0.push(idx)[n] => idx by Seq::push_last(free0, idx);
-                rewrite vals1.has(idx) => vals0.has(idx) && idx !== idx by Map::remove_has(vals0, idx, idx);
+                rewrite j => n;
+                rewrite free0.push(idx)[n] => idx using Seq::push_last(free0, idx);
+                rewrite vals1.has(idx) => vals0.has(idx) && idx !== idx using Map::remove_has(vals0, idx, idx);
                 (inb, |m| { let (was, ne) = m; ne(_) })
             }
         };
         self.once = |j, k, h| {
             let (jk, kl) = h;                                              // j < k and k < n + 1
-            rewrite free0.push(idx)[j] => free0[j] by Seq::push_old(free0, idx, j, _);
+            rewrite free0.push(idx)[j] => free0[j] using Seq::push_old(free0, idx, j, _);
             if k < n {
-                rewrite free0.push(idx)[k] => free0[k] by Seq::push_old(free0, idx, k, _);
+                rewrite free0.push(idx)[k] => free0[k] using Seq::push_old(free0, idx, k, _);
                 once0(j, k, (jk, _))
             } else {
-                rewrite k => n by linear;
-                rewrite free0.push(idx)[n] => idx by Seq::push_last(free0, idx);
+                rewrite k => n;
+                rewrite free0.push(idx)[n] => idx using Seq::push_last(free0, idx);
                 let (b, out) = idle0(j, _);                                // free0[j] was not live; idx was
-                |e| { rewrite free0[j] => idx by e; out(has) }
+                |e| { rewrite free0[j] => idx using e; out(has) }
             }
         };
         x
@@ -419,19 +419,19 @@ fn demo<a: ArenaId>(arena: &mut Arena<a, u32>)
     let h1 = arena.insert(10);                             // gives !m0.has(k1); the model is m0.insert(k1, 10)
     let k1 = h1.idx;
     rewrite model(arena) => m0.insert(k1, 10);
-    rewrite m0.insert(k1, 10)[k1] => 10 by Map::insert_get(m0, k1, 10);
+    rewrite m0.insert(k1, 10)[k1] => 10 using Map::insert_get(m0, k1, 10);
 
     let x = arena.get(&h1);
     prove(x == 10);
 
     let y = arena.remove(h1);                              // h1 is gone
     prove(y == 10);
-    rewrite model(arena) => m0 by trans(_, Map::remove_insert(m0, k1, 10, _));
+    rewrite model(arena) => m0 using trans(_, Map::remove_insert(m0, k1, 10, _));
 
     let h2 = arena.insert(20);                             // may reuse the same slot
     let k2 = h2.idx;
     rewrite model(arena) => m0.insert(k2, 20);
-    rewrite m0.insert(k2, 20)[k2] => 20 by Map::insert_get(m0, k2, 20);
+    rewrite m0.insert(k2, 20)[k2] => 20 using Map::insert_get(m0, k2, 20);
 
     let z = arena.get(&h2);
     prove(z == 20);

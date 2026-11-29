@@ -60,8 +60,10 @@ is the authority on what a rule says; this file records that it was chosen.
 | Totality: structural recursion or `#[decreases(e)]` | |
 | Logical operators are total (`a / 0` is `0`) | No undefined terms in the logic |
 | Naming a runtime place in logical code reads its model; `snap(x)` asks for the representation | Public contracts should not depend on representation: a deep clone equals its original in model, not in snapshot |
-| `by e` gives the proof of a claim statement; `by compute` and `by linear` name one procedure | One way to say why, on every statement that claims something |
-| `rewrite t => u;` makes the checker compare modulo one equality or equivalence, to the end of the block | Explicit, directional, and no search. A rewrite changes how things are compared, not the facts, so scoping needs no undoing |
+| `prove(P)` is an expression yielding a proof; `by e` after it gives the proof, and `by compute` or `by linear` names one procedure. `by` is written nowhere else | Producing a proof is one form with one grammar |
+| A procedure is anything that returns a term the kernel checks | No procedure is trusted, so the list can grow without touching soundness |
+| A proof step changes what is left to prove: a closure, a `match`, an `if`, a `rewrite`. There are no tactics that leave unnamed subgoals | The structure of a proof is in its text |
+| `rewrite t => u [using e];` makes the checker compare modulo one equality or equivalence, to the end of the block; both terms are always written | Explicit, directional, and no search. A rewrite changes how things are compared, not the facts, so scoping needs no undoing |
 | No list of chosen facts and no braces form for `rewrite` | `subst` handles one fact; a plain block narrows the extent |
 | Equalities are otherwise used through `sym`, `trans`, `congr`, `subst` | Library lemmas, no language rule |
 | `cast` stays for assigning a token across an index equality | |

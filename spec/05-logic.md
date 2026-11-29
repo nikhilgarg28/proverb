@@ -126,29 +126,37 @@ in the types of the facts in scope. A scrutinee that is not a variable is
 not replaced anywhere; the arm is given the fact that it equals the
 pattern.
 
-r[logic.by]
-A statement that makes a claim is justified in one of two ways. Written
-alone, the claim is a hole ([logic.hole](#holes)). Followed by `by e`, the
-expression `e` is its proof and nothing is searched; `e` may be a block.
-`by compute` and `by linear` name one procedure instead of a proof. The
-claim statements are `prove` and `rewrite`.
+r[logic.prove]
+`prove(P)` is an expression whose value is a proof of `P`. Used as a
+statement, it adds `P` to the facts in scope. Written alone it is a hole
+([logic.hole](#holes)). Followed by `by e`, the expression `e` is the proof
+and nothing is searched; `e` may be a block. `by compute` and `by linear`
+name one procedure instead of a proof. `by` is written only after `prove`.
 
 ```
 prove(x == 10);                                   // a hole
 prove(x == 10) by trans(g, at1);                  // an explicit proof
 prove(j < n) by linear;                           // one named procedure
+let h = prove(a === c) by { let m = mid(a); trans(left(m), right(m)) };
 ```
 
+r[logic.prove.procedure]
+A procedure is anything that, given what is to be proved and the facts in
+scope, returns a proof term or fails. The kernel checks the term, so no
+procedure is trusted. The procedures are `compute` and `linear`.
+
 r[logic.rewrite]
-`rewrite t => u;` claims `t === u`, or `t <==> u` when both are
-propositions. From the statement to the end of the enclosing block, the
-checker compares propositions and types after replacing `t` by `u`.
+`rewrite t => u;` makes the checker compare propositions and types after
+replacing `t` by `u`, from the statement to the end of the enclosing block.
+It needs a proof of `t === u`, or of `t <==> u` when both are propositions.
+The proof follows `using` and is any proof expression; without `using` it
+is a hole.
 
 ```
 self.free.push(idx);
 rewrite model(self.free) => free0.push(idx);                        // a known fact
-rewrite free0.push(idx).len() => n + 1 by Seq::push_len(free0, idx);
-rewrite vals1.has(i) => vals0.has(i) && i !== idx by Map::remove_has(vals0, idx, i);
+rewrite free0.push(idx).len() => n + 1 using Seq::push_len(free0, idx);
+rewrite vals1.has(i) => vals0.has(i) && i !== idx using Map::remove_has(vals0, idx, i);
 ```
 
 r[logic.rewrite.compare]
@@ -259,7 +267,7 @@ bound, combined with other proofs, and returned.
 
 r[logic.forms]
 `snap(x)`, `model(x)`, `final(x)`, `held(x)` and `prove(P)` are built-in
-forms with call syntax. They are not functions: the first two read a place
+forms with call syntax ([logic.prove](#propositions-and-proofs) for the last). They are not functions: the first two read a place
 without moving it, and `final` names a value that does not exist yet.
 `held(x)` consumes the owned value `x` and yields its `Held`; it compiles to
 nothing and runs no destructor. Proverb has no macros.
