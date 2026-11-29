@@ -127,7 +127,7 @@ Memory tokens are keyed by address and cannot describe storage that moves
 with its struct. Storage that is sometimes uninitialized and lives inside a
 struct is a union ([types.union](02-types.md)): `union Slot<T> { Empty,
 Full(T) }`. Its fill state is the logical tag, which moves with the value.
-See `examples/array_vec.pvb`.
+See `examples/array_vec.prv`.
 
 r[mem.inline.forget]
 `forget_empty` ends the life of an array of unions all proved to be in a
@@ -136,5 +136,5 @@ payload-free variant. It compiles to nothing.
 ## What a library builds from this
 
 *(informative)* `Box<T>` is a pointer with a full `PointsTo` and a `Block`.
-`Vec<T>` is a pointer, two counts and three tokens; see `examples/vec.pvb`.
+`Vec<T>` is a pointer, two counts and three tokens; see `examples/vec.prv`.
 Neither needs anything beyond this chapter.
