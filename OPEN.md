@@ -15,6 +15,8 @@ are provisional, and areas with no design.
 | O-7 | Threads: a thread-bound property of types, or no threads until invariants are designed | `spec/12-deferred.md` |
 | O-8 | Pure helpers are written twice, once for the logic and once for run time. Is there a sound single form? | |
 | O-9 | Concurrent I/O as a library: tasks with their own stacks, an `io` argument, and `move` closures that own their captures (decisions C1 to C6) | [design/async.md](design/async.md) |
+| O-12 | Nothing can be proved about the place an accessor yields after the call, because a place cannot be bound to a name. `Arena::get` works around it by passing the expected value in. Related to O-6 | [examples/arena.prvb](examples/arena.prvb) |
+| O-13 | Should the authoritative-set resource be a generic library type, so its laws are proved once? The arena and the allocator record both use it, and `assoc` is long by hand | [examples/arena.prvb](examples/arena.prvb) |
 
 ## Provisional rules
 
@@ -24,6 +26,9 @@ been confirmed.
 | Rule | What to confirm |
 |---|---|
 | `logic.forms` | `snap(x)`, `model(x)`, `final(x)`, `prove(P)` spelled without `!` |
+| `logic.eq.use` | Equalities are used through `sym`, `trans`, `congr`, `subst`; a hole does not rewrite |
+| `logic.match.refine` | A `match` on a logical variable replaces it in the goal and in the facts in scope |
+| `logic.eq.rewrite` | `let Refl = e;` rewrites with an equality from that statement on |
 | `logic.unreachable` | Callable from runtime code |
 | `types.param.logical` | A user-declared opaque logical type qualifies; a logical type argument is a variable |
 | `values.modes.operators` | Comparison operators borrow; arithmetic operators take by value |

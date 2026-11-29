@@ -1,0 +1,16 @@
+// rule: trust.conditional
+// expect: accept
+
+fn grab(size: usize) -> Option<Raw<SYS>>
+    needs(@(size > 0))
+{
+    let r # (block, bytes, aligned) = aligned_alloc(8, size);
+    match r {
+        Some(ptr) => Some(Raw { ptr, size, align: 8, block, bytes, aligned: aligned(_) }),
+        None => {
+            Block::discard_none(block);             // its size index evaluates to 0 in this arm
+            UninitRange::discard_empty(bytes);
+            None
+        }
+    }
+}

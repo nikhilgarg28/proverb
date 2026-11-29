@@ -120,7 +120,7 @@ of the C allocation functions.
 
 ```
 import "stdlib.h" {
-    trusted "C aligned_alloc: size bytes aligned to align, or null"
+    trusted "C17 aligned_alloc: size bytes aligned to align, or null"
     fn aligned_alloc(align: usize, size: usize) -> (r: Option<Ptr<u8>>)
         needs(@(size > 0 && is_pow2(align)))
         gives(Block(SYS, base(r), got(r, size)),
@@ -144,6 +144,11 @@ struct Raw<by: AllocId> {                          // a successful allocation
     aligned: @(aligned(ptr.addr, align)),
 }
 ```
+
+The declaration of `aligned_alloc` is the C17 one, under which a size or
+alignment the implementation does not accept makes the call return null.
+C11 as first published made such a call undefined, so a Proverb toolchain
+requires a C library that conforms to C17 or later.
 
 The imported functions have C's own signatures: what crosses the boundary
 is a nullable pointer, and the permissions a successful call gives are

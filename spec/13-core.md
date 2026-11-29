@@ -165,7 +165,18 @@ accounts for.
 value of it may be discarded with no action: a primitive, a pointer, or a
 struct, enum, tuple or array of plain types that is not declared `!Discard`,
 does not implement `Drop`, and contains no permission. A union is plain
-only if every payload is.
+only if every payload is. A type parameter is never plain.
+
+r[core.ctx.drop]
+`drop<T>(move p)` is a primitive that ends a whole value. It exists for a
+type `T` that is `Discard` and not plain: for a type that implements
+`Drop` it is the call elaboration describes
+([elab.table](14-elaboration.md)), and for a type parameter not marked
+`?Discard` it is a call of the drop function passed for that parameter. No
+`drop` exists for a type declared `!Discard`, for a type that is linear at
+this instantiation ([types.class.discard.param](02-types.md)), or for a
+parameter marked `?Discard`. A value of such a type leaves a function only
+by being moved: into a call, into a result, or apart by a pattern.
 
 r[core.ctx.read]
 The surface notion "the model or snapshot of `x` at this point" is the

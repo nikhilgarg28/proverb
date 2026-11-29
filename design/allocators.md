@@ -119,7 +119,7 @@ linear.
 struct System;                                     // zero-sized; anyone may make one
 
 import "stdlib.h" {
-    trusted "C aligned_alloc: size bytes aligned to align, or null"
+    trusted "C17 aligned_alloc: size bytes aligned to align, or null"
     fn aligned_alloc(align: usize, size: usize) -> (r: Option<Ptr<u8>>)
         needs(@(size > 0 && is_pow2(align)))
         gives(Block(SYS, base(r), got(r, size)),

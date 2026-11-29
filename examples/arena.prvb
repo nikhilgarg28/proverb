@@ -4,6 +4,12 @@
 // authoritative part; each handle holds a fragment for one key. Fragments
 // are exclusive: two fragments that share a key do not combine. That is
 // what lets `remove` delete a key after taking back one handle.
+//
+// The arena's model is a map from live keys to values, so a caller can
+// prove what `get` and `remove` return from the signatures alone.
+//
+// Proofs here use lemmas about Set, Map, Seq and Option from the standard
+// library, and `sym`, `trans`, `congr`, `subst` (logic.eq.use).
 
 enum AuthSet: Logical {
     Parts(Option<Set<Nat>>, Set<Nat>),   // the full set of live keys, if held here; and the keys owned
@@ -16,125 +22,457 @@ logic fn auth(s: Set<Nat>) -> AuthSet { Parts(Some(s), Set::empty()) }      // t
 logic fn frag(f: Set<Nat>) -> AuthSet { Parts(None, f) }                    // ownership of some keys
 logic fn both(s: Set<Nat>, f: Set<Nat>) -> AuthSet { Parts(Some(s), f) }    // the two combined
 
+logic fn glue(s: Option<Set<Nat>>, f: Set<Nat>, ok: bool) -> AuthSet {
+    if ok { Parts(s, f) } else { Bad }
+}
+
 impl Resource for AuthSet {
     logic fn empty() -> AuthSet { Parts(None, Set::empty()) }
 
+    // Each match is on a variable, so a join of known constructors evaluates
+    // down to one `glue`.
     logic fn join(a: AuthSet, b: AuthSet) -> AuthSet {
-        match (a, b) {
-            (Parts(Some(_), _), Parts(Some(_), _)) => Bad,                  // two authoritative parts
-            (Parts(s, f), Parts(t, g)) =>
-                if f.disjoint(g) { Parts(s.or(t), f.union(g)) } else { Bad },
-            _ => Bad,
+        match a {
+            Bad => Bad,
+            Parts(s, f) => match b {
+                Bad => Bad,
+                Parts(t, g) => match s {
+                    None => glue(t, f.union(g), f.disjoint(g)),
+                    Some(x) => match t {
+                        None => glue(Some(x), f.union(g), f.disjoint(g)),
+                        Some(_) => Bad,                    // two authoritative parts
+                    },
+                },
+            },
         }
     }
 
     logic fn valid(a: AuthSet) -> Prop {
         match a {
             Parts(None, _)    => True,
-            Parts(Some(s), f) => f.subset(s),      // every owned key is live
+            Parts(Some(s), f) => f.subset(s),              // every owned key is live
             Bad               => False,
         }
     }
 
-    logic fn comm(a, b) { .. }                     // by cases; each case is a set identity
+    logic fn unit(a: AuthSet) -> @(join(a, empty()) === a) {
+        match a {
+            Bad => _,
+            Parts(s, f) => {
+                let none = Set::empty();
+                let g = glue_ok(s, f.union(none), f.disjoint(none), Set::disjoint_empty(f));
+                let e = congr(Set::union_empty(f), |w| Parts(s, w));    // Parts(s, f + {}) === Parts(s, f)
+                match s { None => trans(g, e), Some(x) => trans(g, e) }
+            }
+        }
+    }
+
+    logic fn comm(a: AuthSet, b: AuthSet) -> @(join(a, b) === join(b, a)) {
+        match a {
+            Bad => match b { Bad => _, Parts(t, g) => _ },
+            Parts(s, f) => match b {
+                Bad => _,
+                Parts(t, g) => {
+                    let u = Set::union_comm(f, g);         // f + g === g + f
+                    let d = Set::disjoint_comm(f, g);      // f.disjoint(g) === g.disjoint(f)
+                    match s {
+                        None => match t {
+                            None => glue_eq(None, u, d),
+                            Some(y) => glue_eq(Some(y), u, d),
+                        },
+                        Some(x) => match t {
+                            None => glue_eq(Some(x), u, d),
+                            Some(y) => _,                  // Bad on both sides
+                        },
+                    }
+                }
+            },
+        }
+    }
+
+    logic fn valid_part(a: AuthSet, b: AuthSet, v: @(valid(join(a, b)))) -> @(valid(a)) {
+        match a {
+            Bad => unreachable(v),
+            Parts(s, f) => match b {
+                Bad => unreachable(v),
+                Parts(t, g) => match s {
+                    None => _,                             // valid(Parts(None, f)) is True
+                    Some(x) => match t {
+                        Some(y) => unreachable(v),
+                        None => {
+                            let (ok, sub) = glue_valid(Some(x), f.union(g), f.disjoint(g), v);
+                            Set::subset_union_left(f, g, x, sub)
+                        }
+                    },
+                },
+            },
+        }
+    }
+
+    // Not written. With three operands there are eight combinations of
+    // held and not-held authoritative parts, each with nested disjointness
+    // tests; the argument in each is associativity of union and
+    // `f.disjoint(g + h) <==> f.disjoint(g) && f.disjoint(h)`.
     logic fn assoc(a, b, c) { .. }
-    logic fn unit(a) { .. }
-    logic fn valid_part(a, b, v) { .. }
+}
+
+// ---- Facts about glue. Each is a match on the variable `ok`. ----
+
+logic fn glue_ok(s: Option<Set<Nat>>, f: Set<Nat>, ok: bool, h: @(ok)) -> @(glue(s, f, ok) === Parts(s, f)) {
+    match ok { true => _, false => unreachable(h) }
+}
+
+logic fn glue_valid(s: Option<Set<Nat>>, f: Set<Nat>, ok: bool, v: @(valid(glue(s, f, ok))))
+    -> @(ok && valid(Parts(s, f)))
+{
+    match ok { true => (_, v), false => unreachable(v) }
+}
+
+logic fn glue_intro(s: Option<Set<Nat>>, f: Set<Nat>, ok: bool, h: @(ok), v: @(valid(Parts(s, f))))
+    -> @(valid(glue(s, f, ok)))
+{
+    match ok { true => v, false => unreachable(h) }
+}
+
+logic fn glue_eq<f1: Set<Nat>, f2: Set<Nat>, o1: bool, o2: bool>(s: Option<Set<Nat>>, e: @(f1 === f2), d: @(o1 === o2))
+    -> @(glue(s, f1, o1) === glue(s, f2, o2))
+{
+    trans(congr(e, |w| glue(s, w, o1)), congr(d, |o| glue(s, f2, o)))
+}
+
+// ---- The three facts the arena needs from the algebra. ----
+
+logic fn both_is_join(s: Set<Nat>, f: Set<Nat>) -> @(join(auth(s), frag(f)) === both(s, f)) {
+    let none = Set::empty();
+    trans(glue_ok(Some(s), none.union(f), none.disjoint(f), Set::empty_disjoint(f)),
+          congr(Set::empty_union(f), |w| Parts(Some(s), w)))
+}
+
+// Adding a key that is not live, and taking its fragment, disturbs no other holder:
+// any fragment that can coexist with auth(keys) lies inside keys, so it does not contain idx.
+logic fn grow_ok(keys: Set<Nat>, idx: Nat, absent: @(!keys.has(idx)))
+    -> @(forall |fr: AuthSet| valid(join(auth(keys), fr))
+             ==> valid(join(both(keys.insert(idx), Set::one(idx)), fr)))
+{
+    |fr, v| match fr {
+        Bad => unreachable(v),
+        Parts(t, g) => match t {
+            Some(y) => unreachable(v),
+            None => {
+                let none = Set::empty();
+                let one = Set::one(idx);
+                let grown = keys.insert(idx);
+                let (ok, sub) = glue_valid(Some(keys), none.union(g), none.disjoint(g), v);
+                let gk = subst(Set::empty_union(g), |w| w.subset(keys), sub);            // g within keys
+                let out: @(!g.has(idx)) = |m| absent(Set::subset_has(g, keys, idx, gk, m));
+                let within = Set::union_subset(one, g, grown,
+                    Set::one_subset(idx, grown, Set::insert_has(keys, idx)),
+                    Set::subset_insert(g, keys, idx, gk));
+                glue_intro(Some(grown), one.union(g), one.disjoint(g), Set::one_disjoint(idx, g, out), within)
+            }
+        },
+    }
+}
+
+// Deleting a key while holding its fragment disturbs no other holder: fragments are
+// exclusive, so any other fragment is disjoint from {idx} and stays inside keys - idx.
+logic fn shrink_ok(keys: Set<Nat>, idx: Nat)
+    -> @(forall |fr: AuthSet| valid(join(both(keys, Set::one(idx)), fr))
+             ==> valid(join(auth(keys.remove(idx)), fr)))
+{
+    |fr, v| match fr {
+        Bad => unreachable(v),
+        Parts(t, g) => match t {
+            Some(y) => unreachable(v),
+            None => {
+                let none = Set::empty();
+                let one = Set::one(idx);
+                let shrunk = keys.remove(idx);
+                let (apart, sub) = glue_valid(Some(keys), one.union(g), one.disjoint(g), v);
+                let gk = Set::subset_union_right(one, g, keys, sub);                     // g within keys
+                let gs = Set::subset_remove(g, keys, idx, gk, Set::disjoint_one(idx, g, apart));
+                glue_intro(Some(shrunk), none.union(g), none.disjoint(g), Set::empty_disjoint(g),
+                           subst(sym(Set::empty_union(g)), |w| w.subset(shrunk), gs))
+            }
+        },
+    }
 }
 
 // "I own key i of arena a."
 perm Live(a: ArenaId, i: Nat) = Token<AuthSet>(a.loc, frag(Set::one(i)));
+
+// A key held as a fragment is in the authoritative set.
+logic fn auth_has<a: ArenaId, s: Set<Nat>, i: Nat>()
+    needs(full: &Token<AuthSet>(a.loc, auth(s)), mine: &Live(a, i))
+    gives(@(s.has(i)))
+{
+    let none = Set::empty();
+    let one = Set::one(i);
+    let v = validate_two(&full, &mine, _);                 // auth(s) !== frag(one): Some against None
+    let (ok, sub) = glue_valid(Some(s), none.union(one), none.disjoint(one), v);
+    let within = subst(Set::empty_union(one), |w| w.subset(s), sub);
+    Set::subset_has(one, s, i, within, Set::one_has(i))
+}
 
 struct Handle<a: ArenaId> { idx: u32, tok: Live(a, idx) }       // move-only: it owns its slot
 
 struct Arena<a: ArenaId, T> {
     slots: Vec<Option<T>>,
     free: Vec<u32>,
-    keys: Set<Nat>,                                              // logical
-    auth: Token<AuthSet>(a.loc, auth(keys)),
-    live: @(forall |i: Nat| keys.has(i) ==> i < slots.len() && slots[i].is_some()),
-    idle: @(forall |j: Nat| j < free.len() ==> free[j] < slots.len() && !keys.has(free[j])),
+    vals: Map<Nat, ModelOf<T>>,                                  // logical: live keys and what each holds
+    auth: Token<AuthSet>(a.loc, auth(vals.keys())),
+    live: @(forall |i: Nat| vals.has(i) ==> i < slots.len() && slots[i] === Some(vals[i])),
+    idle: @(forall |j: Nat| j < free.len() ==> free[j] < slots.len() && !vals.has(free[j])),
     once: @(forall |j: Nat, k: Nat| j < k && k < free.len() ==> free[j] !== free[k]),
 }
 
-// A key held as a fragment is in the authoritative set.
-// Validate-two on the borrowed pair: auth(s) !== frag({i}) since one holds the
-// full set and the other does not, and valid(both(s, {i})) is {i} within s.
-logic fn auth_has<a: ArenaId, s: Set<Nat>, i: Nat>()
-    needs(&Token<AuthSet>(a.loc, auth(s)), &Live(a, i))
-    gives(@(s.has(i)))
-{ .. }
+impl<a: ArenaId, T> Model for Arena<a, T> {
+    type M = Map<Nat, ModelOf<T>>;
+    logic fn model(s: Snap<Arena<a, T>>) -> M { s.vals }
+}
+
+// The private fields as their models, for contracts inside this module.
+logic fn slots_of<a: ArenaId, T>(s: Snap<Arena<a, T>>) -> Seq<Option<ModelOf<T>>> { model_of(s.slots) }
+logic fn free_of<a: ArenaId, T>(s: Snap<Arena<a, T>>) -> Seq<Nat> { model_of(s.free) }
 
 impl<a: ArenaId, T> Arena<a, T> {
     // No run-time check and no failure case: the handle's token proves the slot is live.
-    fn get(&self, h: &Handle<a>) -> &T {
+    fn get(&self, h: &Handle<a>) -> (r: &T)
+        gives(@(self.has(h.idx) && r === self[h.idx]))
+    {
         let here = auth_has() # (&self.auth, &h.tok);
-        let (inb, some) = self.live(h.idx, here);
-        match &self.slots[h.idx as usize] {
-            Some(x) => x,
-            None => unreachable(_),
+        let has = Map::keys_has(self.vals, h.idx, here);                  // vals.has(idx)
+        let (inb, some) = self.live(h.idx, has);                          // slots[idx] === Some(vals[idx])
+        // Option::get<v>(&self) -> (r: &T) needs(@(self === Some(v))) gives(@(r === v)).
+        // The expected value goes in, because nothing can be proved about a
+        // yielded place after the call: a place cannot be bound to a name.
+        self.slots[h.idx as usize].get() # (some)
+    }
+
+    // Takes an index out of circulation: in range, not live, and no longer in the free list.
+    // The model is unchanged.
+    fn fresh_slot(&mut self) -> (idx: u32)
+        gives(@(final(self) === self),
+              @(!self.has(idx)),
+              @(idx < slots_of(snap(final(self))).len()),
+              @(forall |j: Nat| j < free_of(snap(final(self))).len() ==> free_of(snap(final(self)))[j] !== idx))
+    {
+        let slots0 = model(self.slots);
+        let free0 = model(self.free);
+        let live0 = self.live;
+        let idle0 = self.idle;
+        let once0 = self.once;
+        match self.free.pop() {
+            Some(i) => {
+                // pop gives: free0.len() > 0, i === free0[n], and the list is now free0.take(n)
+                let n = free0.len() - 1;
+                let Refl: @(model(self.free) === free0.take(n)) = _;
+                let Refl: @(i === free0[n]) = _;
+                let tl = Seq::take_len(free0, n, _);                       // free0.take(n).len() === n
+                let (inb, absent) = idle0(n, _);
+                self.idle = |j, h| {
+                    let lt: @(j < n) = subst(tl, |m| j < m, h);
+                    let at = Seq::take_at(free0, n, j, lt);                // free0.take(n)[j] === free0[j]
+                    subst(sym(at), |v| v < slots0.len() && !self.vals.has(v), idle0(j, _))
+                };
+                self.once = |j, k, h| {
+                    let (jk, kl) = h;
+                    let kn: @(k < n) = subst(tl, |m| k < m, kl);
+                    let d = once0(j, k, (jk, _));                          // free0[j] !== free0[k]
+                    let aj = Seq::take_at(free0, n, j, _);
+                    let ak = Seq::take_at(free0, n, k, kn);
+                    subst(sym(ak), |v| free0.take(n)[j] !== v, subst(sym(aj), |v| v !== free0[k], d))
+                };
+                let unlisted: @(forall |j: Nat| j < free0.take(n).len() ==> free0.take(n)[j] !== free0[n]) = |j, h| {
+                    let lt: @(j < n) = subst(tl, |m| j < m, h);
+                    let d = once0(j, n, (lt, _));                          // free0[j] !== free0[n]
+                    subst(sym(Seq::take_at(free0, n, j, lt)), |v| v !== free0[n], d)
+                };
+                return i;
+            }
+            None => {
+                // pop gives: free0.len() === 0 and the list is unchanged
+                let Refl: @(model(self.free) === free0) = _;
+                let k = slots0.len();
+                self.slots.push(None);
+                let Refl: @(model(self.slots) === slots0.push(None)) = _;
+                let pl = Seq::push_len(slots0, None);                      // slots0.push(None).len() === k + 1
+                self.live = |i, m| {
+                    let (b, s) = live0(i, m);
+                    let old = Seq::push_old(slots0, None, i, b);           // slots0.push(None)[i] === slots0[i]
+                    (subst(sym(pl), |len| i < len, _), trans(old, s))
+                };
+                self.idle = |j, h| unreachable(_);                         // h says j < 0
+                self.once = |j, kk, h| unreachable(_);
+                let absent: @(!self.vals.has(k)) = |m| { let (b, s) = live0(k, m); unreachable(_) };   // b says k < k
+                let unlisted: @(forall |j: Nat| j < free0.len() ==> free0[j] !== k) = |j, h| unreachable(_);
+                let idx = (self.slots.len() - 1) as u32;
+                let Refl: @(idx === k) = _;                                // by pl
+                return idx;
+            }
         }
     }
 
-    fn insert(&mut self, x: T) -> Handle<a> {
-        let idx = match self.free.pop() {
-            Some(i) => i,                                  // in range and not live, by `idle`
-            None => {
-                self.slots.push(None);
-                (self.slots.len() - 1) as u32              // a fresh index is not live, by `live`
+    fn insert(&mut self, x: T) -> (h: Handle<a>)
+        gives(@(!self.has(h.idx)),
+              @(final(self) === self.insert(h.idx, x)))
+    {
+        let xm = model(x);
+        let vals0 = self.vals;
+        let idx = self.fresh_slot();                       // absent, in range, not in the free list
+        let Refl: @(self.vals === vals0) = _;              // fresh_slot leaves the model alone
+        let slots0 = model(self.slots);
+        let free0 = model(self.free);
+        let live0 = self.live;
+        let idle0 = self.idle;
+        let absent: @(!vals0.has(idx)) = _;
+        let unlisted: @(forall |j: Nat| j < free0.len() ==> free0[j] !== idx) = _;
+
+        self.slots[idx as usize] = Some(x);
+        let Refl: @(model(self.slots) === slots0.update(idx, Some(xm))) = _;
+        let ul = Seq::update_len(slots0, idx, Some(xm));                   // same length
+
+        // Update auth(keys) to both(keys + idx, {idx}), then split off the fragment.
+        let keys0 = vals0.keys();
+        let grown = keys0.insert(idx);
+        let one = Set::one(idx);
+        let not_key: @(!keys0.has(idx)) = |m| absent(Map::keys_has(vals0, idx, m));
+        let pair = update(self.auth, both(grown, one), grow_ok(keys0, idx, not_key));
+        let (full, mine) = split(cast(pair, sym(both_is_join(grown, one))));
+
+        let vals1 = vals0.insert(idx, xm);
+        self.vals = vals1;
+        self.auth = cast(full, congr(sym(Map::keys_insert(vals0, idx, xm)), |k| auth(k)));
+        self.live = |i, m| {
+            if i == idx {
+                let Refl: @(i === idx) = _;
+                let here = Seq::update_same(slots0, idx, Some(xm), _);     // update[idx] === Some(xm)
+                let val = Map::insert_get(vals0, idx, xm);                 // vals1[idx] === xm
+                (subst(sym(ul), |len| idx < len, _), trans(here, congr(sym(val), |v| Some(v))))
+            } else {
+                let was = Map::insert_has_other(vals0, idx, xm, i, _, m);  // vals0.has(i)
+                let (b, s) = live0(i, was);
+                let other = Seq::update_other(slots0, idx, Some(xm), i, _);         // update[i] === slots0[i]
+                let val = Map::insert_get_other(vals0, idx, xm, i, _);              // vals1[i] === vals0[i]
+                (subst(sym(ul), |len| i < len, b), trans(other, trans(s, congr(sym(val), |v| Some(v)))))
             }
         };
-        let fresh: @(!self.keys.has(idx) && idx < self.slots.len()) = ..;
-        self.slots[idx as usize] = Some(x);
-
-        // Update: auth(keys) becomes both(keys + idx, {idx}).
-        // Allowed because any fragment that can coexist with auth(keys) lies
-        // inside keys, so it cannot contain idx.
-        let grown = self.keys.insert(idx);
-        let both = update(self.auth, both(grown, Set::one(idx)), ..);
-        let (auth, frag) = split(both);                    // both(s, f) === join(auth(s), frag(f))
-        self.keys = grown;
-        self.auth = auth;
-        self.live = ..;                                    // one more key, and its slot is Some
-        self.idle = ..;                                    // idx left the free list, or was never in it;
-                                                           // it is not still there, by `once`
-        self.once = ..;
-        Handle { idx, tok: frag }
+        self.idle = |j, h| {
+            let (b, out) = idle0(j, h);                                    // in range, not live before
+            let ne = unlisted(j, h);                                       // free0[j] !== idx
+            let still: @(!vals1.has(free0[j])) = |m| out(Map::insert_has_other(vals0, idx, xm, free0[j], ne, m));
+            (subst(sym(ul), |len| free0[j] < len, b), still)
+        };
+        Handle { idx, tok: mine }
     }
 
-    fn remove(&mut self, h: Handle<a>) -> T {
+    fn remove(&mut self, h: Handle<a>) -> (x: T)
+        gives(@(self.has(h.idx)),
+              @(x === self[h.idx]),
+              @(final(self) === self.remove(h.idx)))
+    {
+        let vals0 = self.vals;
+        let slots0 = model(self.slots);
+        let free0 = model(self.free);
+        let live0 = self.live;
+        let idle0 = self.idle;
+        let once0 = self.once;
         let here = auth_has() # (&self.auth, &h.tok);
-        let (inb, some) = self.live(h.idx, here);
-        let Handle { idx, tok } = h;                       // the handle is consumed
-        let x = match replace(&mut self.slots[idx as usize], None) {
-            Some(x) => x,
-            None => unreachable(_),
-        };
+        let has = Map::keys_has(vals0, h.idx, here);
+        let (inb, some) = live0(h.idx, has);
+        let Handle { idx, tok } = h;                                       // the handle is consumed
 
-        // Join the handle's fragment back, then Update: both(keys, {idx}) becomes
-        // auth(keys - idx). Allowed because fragments are exclusive: any other
-        // fragment that can coexist with both(keys, {idx}) is disjoint from {idx},
-        // so it still lies inside keys - idx. No other handle for idx can exist.
-        let both = join(self.auth, tok);
-        let shrunk = self.keys.remove(idx);
-        let auth = update(both, auth(shrunk), ..);
-        self.keys = shrunk;
-        self.auth = auth;
+        let old = replace(&mut self.slots[idx as usize], None);            // old === slots0[idx]
+        let Refl: @(model(self.slots) === slots0.update(idx, None)) = _;
+        let was: @(model(old) === Some(vals0[idx])) = trans(_, some);
+        let x = old.unwrap() # (subst(sym(was), |o| o.is_some(), _));      // gives old === Some(x)
+        let same: @(model(x) === vals0[idx]) = Option::some_inj(trans(sym(_), was));
+
         self.free.push(idx);
-        self.live = ..;
-        self.idle = ..;
-        self.once = ..;                                    // idx was live, so by `idle` it was not in `free`
+        let Refl: @(model(self.free) === free0.push(idx)) = _;
+
+        // Join the handle's fragment back, then update both(keys, {idx}) to auth(keys - idx).
+        let keys0 = vals0.keys();
+        let one = Set::one(idx);
+        let pair = cast(join(self.auth, tok), both_is_join(keys0, one));
+        let full = update(pair, auth(keys0.remove(idx)), shrink_ok(keys0, idx));
+
+        let vals1 = vals0.remove(idx);
+        self.vals = vals1;
+        self.auth = cast(full, congr(sym(Map::keys_remove(vals0, idx)), |k| auth(k)));
+        let ul = Seq::update_len(slots0, idx, None);
+        let n = free0.len();
+        let fl = Seq::push_len(free0, idx);                                // free0.push(idx).len() === n + 1
+        let gone: @(!vals1.has(idx)) = |m| { let (w, ne) = Map::remove_has(vals0, idx, idx, m); ne(_) };
+        self.live = |i, m| {
+            let (w, ne) = Map::remove_has(vals0, idx, i, m);               // vals0.has(i) && i !== idx
+            let (b, s) = live0(i, w);
+            let other = Seq::update_other(slots0, idx, None, i, ne);
+            let val = Map::remove_get(vals0, idx, i, ne);                  // vals1[i] === vals0[i]
+            (subst(sym(ul), |len| i < len, b), trans(other, trans(s, congr(sym(val), |v| Some(v)))))
+        };
+        self.idle = |j, h| {
+            if j < n {
+                let (b, out) = idle0(j, _);
+                let at = Seq::push_old(free0, idx, j, _);                  // push[j] === free0[j]
+                let still: @(!vals1.has(free0[j])) = |m| { let (w, ne) = Map::remove_has(vals0, idx, free0[j], m); out(w) };
+                subst(sym(at), |v| v < slots0.update(idx, None).len() && !vals1.has(v),
+                      (subst(sym(ul), |len| free0[j] < len, b), still))
+            } else {
+                let Refl: @(j === n) = _;                                  // h and fl leave only n
+                subst(sym(Seq::push_last(free0, idx)), |v| v < slots0.update(idx, None).len() && !vals1.has(v),
+                      (subst(sym(ul), |len| idx < len, inb), gone))
+            }
+        };
+        self.once = |j, k, h| {
+            let (jk, kl) = h;
+            let aj = Seq::push_old(free0, idx, j, _);                      // j < k <= n
+            if k < n {
+                let ak = Seq::push_old(free0, idx, k, _);
+                subst(sym(ak), |v| free0.push(idx)[j] !== v, subst(sym(aj), |v| v !== free0[k], once0(j, k, (jk, _))))
+            } else {
+                let Refl: @(k === n) = _;
+                let (b, out) = idle0(j, _);                                // free0[j] was not live; idx was
+                let ne: @(free0[j] !== idx) = |e| out(subst(sym(e), |v| vals0.has(v), has));
+                subst(sym(Seq::push_last(free0, idx)), |v| free0.push(idx)[j] !== v, subst(sym(aj), |v| v !== idx, ne))
+            }
+        };
         x
     }
 }
 
-// The sequence the design must support.
-fn demo<a: ArenaId>(arena: &mut Arena<a, u32>) {
-    let h1 = arena.insert(10);
-    let x = arena.get(&h1);              // 10
-    let y = arena.remove(h1);            // 10; h1 is gone
-    let h2 = arena.insert(20);           // may reuse the same slot
-    let z = arena.get(&h2);              // 20
-    // arena.get(&h1);                   // rejected: h1 was moved into remove
+// The sequence the design must support, with what a caller can prove from the signatures.
+fn demo<a: ArenaId>(arena: &mut Arena<a, u32>)
+    gives(@(final(arena) === arena))
+{
+    let m0 = model(arena);
+
+    let h1 = arena.insert(10);                             // gives !m0.has(k1) and m1 === m0.insert(k1, 10)
+    let k1 = h1.idx;
+    let m1 = model(arena);
+    let e1: @(m1 === m0.insert(k1, 10)) = _;
+    let at1 = trans(congr(e1, |m| m[k1]), Map::insert_get(m0, k1, 10));    // m1[k1] === 10
+
+    let x = arena.get(&h1);                                // gives x === m1[k1]
+    prove(x == 10);                                        // linear, through the atom m1[k1]
+
+    let y = arena.remove(h1);                              // gives y === m1[k1] and m2 === m1.remove(k1); h1 is gone
+    prove(y == 10);
+    let m2 = model(arena);
+    let back: @(m2 === m0) = trans(_, trans(congr(e1, |m| m.remove(k1)), Map::remove_insert(m0, k1, 10, _)));
+
+    let h2 = arena.insert(20);                             // may reuse the same slot
+    let k2 = h2.idx;
+    let m3 = model(arena);
+    let absent2: @(!m0.has(k2)) = subst(back, |m| !m.has(k2), _);
+    let e3: @(m3 === m0.insert(k2, 20)) = trans(_, congr(back, |m| m.insert(k2, 20)));
+    let at3 = trans(congr(e3, |m| m[k2]), Map::insert_get(m0, k2, 20));    // m3[k2] === 20
+
+    let z = arena.get(&h2);
+    prove(z == 20);
+    // arena.get(&h1);                                     // rejected: h1 was moved into remove
+
     arena.remove(h2);
+    let done: @(model(arena) === m0) =
+        trans(_, trans(congr(e3, |m| m.remove(k2)), Map::remove_insert(m0, k2, 20, absent2)));
 }

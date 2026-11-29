@@ -28,7 +28,7 @@ r[elab.table]
 | `let mut x = e;` | The same; mutability is a surface check |
 | `p = e;` on an initialized place | The drop of `p`'s old value, then `p := r` |
 | A place going out of scope | Its drop, then `end x` |
-| A drop of a value of type `T` | Nothing if `T` is plain; a call of `T`'s `drop` and then the drops of its fields in order if `T` implements `Drop`; otherwise the drops of its fields |
+| A drop of a value of type `T` | Nothing if `T` is plain; a call of `T`'s `drop` and then the drops of its fields in order if `T` implements `Drop`; a call of the drop function passed for `T` if `T` is a type parameter not marked `?Discard`; otherwise the drops of its fields. An error if `T` is linear or is a parameter marked `?Discard` |
 | A move of, or assignment to, a field of a whole place | `unpack p` first |
 | A use of an open place as a whole | `pack p using (..)` first, with a hole for each index equality |
 | `x.m(args)` | `m<..>(M x, args)` for the implementation chosen by type; `M` is the mode of `self` |

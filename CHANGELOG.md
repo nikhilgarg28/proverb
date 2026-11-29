@@ -5,6 +5,22 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Equality and the arena proofs
+
+- Equalities are used through four library lemmas, a `match` on a logical
+  variable refines the goal and the facts in scope, and `let Refl = e;`
+  rewrites with an equality. Before, the specification gave no way to use
+  a proved equality. (`logic.eq.use`, `logic.match.refine`,
+  `logic.eq.rewrite`)
+- The arena has a model, a map from live keys to values, and `insert`,
+  `get` and `remove` state their results against it. Its proofs are
+  written out except associativity of the resource.
+  (`examples/arena.prvb`)
+- `drop` in the core is defined for `Discard` types only, and a type
+  parameter is never plain. (`core.ctx.drop`)
+- The `aligned_alloc` declaration is the C17 one; a C17 library is
+  required. (`mem.alloc.sys`)
+
 ### Discard
 
 - The `linear` keyword is replaced by a class. `Discard` is held by every

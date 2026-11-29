@@ -104,6 +104,40 @@ let Among::At(i, here) = found;        // i is now a logical value in scope
 r[logic.eq]
 `a === b` is equality of logical values. It cannot be overloaded.
 
+r[logic.eq.use]
+An equality is used through library lemmas, not by the checker. The
+standard ones are:
+
+```
+logic fn sym<A, x: A, y: A>(e: @(x === y)) -> @(y === x)
+logic fn trans<A, x: A, y: A, z: A>(e: @(x === y), f: @(y === z)) -> @(x === z)
+logic fn congr<A, B, x: A, y: A>(e: @(x === y), f: A -> B) -> @(f(x) === f(y))
+logic fn subst<A, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y))
+```
+
+A hole does not rewrite with a known equality, except that `linear` treats
+equal atoms as equal.
+
+r[logic.match.refine]
+In a `match` or `if` on a logical variable, each arm is checked with the
+variable replaced by that arm's pattern, both in what is to be proved and
+in the types of the facts in scope. A scrutinee that is not a variable is
+not replaced anywhere; the arm is given the fact that it equals the
+pattern.
+
+r[logic.eq.rewrite]
+Equality is an inductive `prop` with one arm, `Refl`. Binding a proof of
+`t === u` to the pattern `Refl` replaces `t` by `u`, from that statement to
+the end of the block, in what is to be proved and in the types of the
+facts and permissions in scope.
+
+```
+let Refl: @(model(self.free) === free0.push(idx)) = _;     // from here the list is free0.push(idx)
+```
+
+This is the only rewriting the checker does, and it does it only where
+written.
+
 ## Holes
 
 r[logic.hole]
