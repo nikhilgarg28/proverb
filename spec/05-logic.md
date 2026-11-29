@@ -116,7 +116,8 @@ logic fn subst<A, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y)
 ```
 
 A hole does not rewrite with a known equality, except that `linear` treats
-equal atoms as equal.
+equal atoms as equal. Rewriting is asked for with `rewrite`
+([logic.rewrite](#propositions-and-proofs)).
 
 r[logic.match.refine]
 In a `match` or `if` on a logical variable, each arm is checked with the
@@ -125,18 +126,43 @@ in the types of the facts in scope. A scrutinee that is not a variable is
 not replaced anywhere; the arm is given the fact that it equals the
 pattern.
 
-r[logic.eq.rewrite]
-Equality is an inductive `prop` with one arm, `Refl`. Binding a proof of
-`t === u` to the pattern `Refl` replaces `t` by `u`, from that statement to
-the end of the block, in what is to be proved and in the types of the
-facts and permissions in scope.
+r[logic.by]
+A statement that makes a claim is justified in one of two ways. Written
+alone, the claim is a hole ([logic.hole](#holes)). Followed by `by e`, the
+expression `e` is its proof and nothing is searched; `e` may be a block.
+`by compute` and `by linear` name one procedure instead of a proof. The
+claim statements are `prove` and `rewrite`.
 
 ```
-let Refl: @(model(self.free) === free0.push(idx)) = _;     // from here the list is free0.push(idx)
+prove(x == 10);                                   // a hole
+prove(x == 10) by trans(g, at1);                  // an explicit proof
+prove(j < n) by linear;                           // one named procedure
 ```
 
-This is the only rewriting the checker does, and it does it only where
-written.
+r[logic.rewrite]
+`rewrite t => u;` claims `t === u`, or `t <==> u` when both are
+propositions. From the statement to the end of the enclosing block, the
+checker compares propositions and types after replacing `t` by `u`.
+
+```
+self.free.push(idx);
+rewrite model(self.free) => free0.push(idx);                        // a known fact
+rewrite free0.push(idx).len() => n + 1 by Seq::push_len(free0, idx);
+rewrite vals1.has(i) => vals0.has(i) && i !== idx by Map::remove_has(vals0, idx, i);
+```
+
+r[logic.rewrite.compare]
+A rewrite changes no fact. It changes how two propositions, or two types,
+are compared while it is active: each side is evaluated, then every
+occurrence of `t` is replaced by `u` for each active rewrite in the order
+written, then the result is evaluated again. This applies to the types of
+facts in scope and of facts that arrive later, to what is to be proved,
+and to the indices of permission types.
+
+r[logic.rewrite.limits]
+`t` and `u` are terms, not patterns: a rewrite is one instance, applied
+where written. `t` may not occur in `u`. The checker looks for no other
+equality to apply. A narrower extent is written by opening a block.
 
 ## Holes
 

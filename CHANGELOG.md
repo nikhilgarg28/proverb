@@ -7,11 +7,14 @@ only the current rules; the history lives here.
 
 ### Equality and the arena proofs
 
-- Equalities are used through four library lemmas, a `match` on a logical
-  variable refines the goal and the facts in scope, and `let Refl = e;`
-  rewrites with an equality. Before, the specification gave no way to use
-  a proved equality. (`logic.eq.use`, `logic.match.refine`,
-  `logic.eq.rewrite`)
+- Equalities are used through four library lemmas, and a `match` on a
+  logical variable refines the goal and the facts in scope. Before, the
+  specification gave no way to use a proved equality. (`logic.eq.use`,
+  `logic.match.refine`)
+- `rewrite t => u;` makes the checker compare modulo an equality or an
+  equivalence to the end of the block. `by e` gives the proof of a
+  `prove` or `rewrite`; `by compute` and `by linear` name a procedure.
+  (`logic.by`, `logic.rewrite`)
 - The arena has a model, a map from live keys to values, and `insert`,
   `get` and `remove` state their results against it. Its proofs are
   written out except associativity of the resource.
