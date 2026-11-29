@@ -38,7 +38,7 @@ T ::= int(w, sign) | bool | float(w)          primitive
 
 A ::= Int | Prop | @P | Snap T | K<T..>(t..)  | ..     the logic's types; K ranges over permission types
 
-M ::= val | ref | mut                         modes
+M ::= val | & | &mut                          modes
 ```
 
 r[core.syntax.terms]
@@ -57,7 +57,7 @@ p ::= x                                       a local
 
 o ::= copy p | move p | c                     operands; c a constant
 
-arg ::= o | ref p | mut p                     arguments
+arg ::= o | &p | &mut p                     arguments
 ```
 
 r[core.syntax.statements]
@@ -84,7 +84,7 @@ r ::= o                                       a moved or copied value, or a cons
     | f<T..; t..>(arg..; t..) -> (x..)        a call; logical results are bound to x..
     | S { f = o, .. ; f = t, .. }             a struct value; runtime and logical fields
     | S::V(o..; t..)                          an enum or union value
-    | |M x: T, ..; y: A, ..| s                a closure
+    | |x: M T, ..; y: A, ..| s                a closure
 ```
 
 A call statement binds its logical results; its runtime result is the value
@@ -93,13 +93,13 @@ assigned. A function with no runtime result is called as `() := f(..) -> (x..)`.
 r[core.syntax.functions]
 
 ```
-fn f<a.., y: A..>(M x: T, ..; z: A, ..) -> (M T; w: A, ..) { s }
+fn f<a.., y: A..>(x: M T, ..; z: A, ..) -> (M T; w: A, ..) { s }
 ```
 
 The first logical group `y: A` is generic (it may appear in types). The
 group after the semicolon is the `needs` block; a permission there has a
 mode. The result's logical group is the `gives` block, whose types may
-mention the parameters, the result, and `final x` for each `mut x`.
+mention the parameters, the result, and `final x` for each `&mut x`.
 
 r[core.syntax.none]
 The core has no methods, no interfaces, no operators with implicit
@@ -125,7 +125,7 @@ The content of a place is one of:
 c ::= t                 whole: t is a term of type Snap T describing the value
     | { f -> c, .. }    open: one content per field
     | _|_               moved-out
-    | lent(M)           a parameter place held by ref or mut, with its own content beneath
+    | lent(M)           a parameter place held by & or &mut, with its own content beneath
 ```
 
 A place is *whole* when its content is a term, and *plain* when its type
@@ -202,13 +202,13 @@ r[core.check.call]
 For a call `p0 := f<..>(args; ts) -> (xs)`:
 
 - Each `val` argument is a move or copy as above.
-- Each `ref p` argument needs `G(p)` whole, with term `t`. `G` is unchanged.
-- Each `mut p` argument needs `G(p)` whole, with term `t`. After the call,
+- Each `&p` argument needs `G(p)` whole, with term `t`. `G` is unchanged.
+- Each `&mut p` argument needs `G(p)` whole, with term `t`. After the call,
   `G(p)` is a fresh logical variable `v` of type `Snap T`.
-- No two arguments overlap unless both are `ref`.
+- No two arguments overlap unless both are `&`.
 - The `needs` terms `ts` are checked by the kernel against the declared
   types with parameters replaced by argument terms. A permission passed by
-  value is used up in `L`; one passed by `ref` or `mut` is not, and a `mut`
+  value is used up in `L`; one passed by `&` or `&mut` is not, and a `&mut`
   one is rebound to a fresh variable.
 - The `gives` entries are added to `L` under the names `xs`, with
   parameters replaced by argument terms, each `final x` replaced by the
@@ -219,7 +219,7 @@ r[core.check.accessor]
 An accessor call in place position, `g(args; ts)`, is checked as a call. The
 place it yields has the accessor's result type and a fresh content variable
 constrained by the accessor's `gives`. The arguments stay borrowed until
-the enclosing statement ends. If the result mode is `mut`, then at that
+the enclosing statement ends. If the result mode is `&mut`, then at that
 point each `final e` in the `gives` block is the yielded place's content.
 
 r[core.check.case]
@@ -265,7 +265,7 @@ in `L`. Nothing else about a listed place is known at the top of the body.
 places have the contents they had at the `break`.
 
 r[core.check.return]
-`return (o; t..)` requires every `mut` parameter place to be whole, every
+`return (o; t..)` requires every `&mut` parameter place to be whole, every
 local other than parameters to be moved-out or plain, every linear variable
 in `L` to be used, and `t..` to check against the `gives` block with each
 `final x` replaced by the current content of `x`.
@@ -308,7 +308,7 @@ The remaining forms step as follows.
 | `move p`, `copy p` | Read the cells at `p`. Neither changes the heap |
 | `case` | Read the tag cell and continue with the matching arm |
 | `jump`, `continue`, `break` | Transfer control |
-| A call | Push a frame; bind `val` parameters to fresh blocks holding the argument values and `ref`/`mut` parameters to the argument places' addresses |
+| A call | Push a frame; bind `val` parameters to fresh blocks holding the argument values and `&`/`&mut` parameters to the argument places' addresses |
 | An accessor call | As a call; the result is an address |
 | `return` | Pop the frame; deliver the result |
 | `end x` | Free the block of `x` |

@@ -2,7 +2,7 @@ logic fn sorted(s: Seq<Int>) -> Prop {
     forall |i: Nat, j: Nat| i <= j && j < s.len() ==> s[i] <= s[j]
 }
 
-fn search(ref xs: [i64], key: i64) -> (r: Option<usize>)
+fn search(xs: &[i64], key: i64) -> (r: Option<usize>)
     needs(srt: @(sorted(xs)))
     gives(@(match r {
         Some(i) => i < xs.len() && xs[i] === key,

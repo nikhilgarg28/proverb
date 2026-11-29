@@ -21,7 +21,7 @@ The second column says what a design for it would need.
 ## What works without them
 
 - Exclusivity alone rules out data races among Minim's own types, because
-  with no interior mutability a `ref` is read-only.
+  with no interior mutability a `&` is read-only.
 - Shared read access with a later return to exclusive access is expressed
   with fractional permissions ([mem.frac](09-memory.md)), with no reference
   count.

@@ -58,7 +58,7 @@ is accepted.
 ## Notation used in this specification
 
 ```
-fn name<T>(mode x: T) -> (r: R)      // a function; results may be named
+fn name<T>(x: T, y: &U, z: &mut V) -> (r: R)   // results may be named
     needs(..)                        // proofs and permissions taken
     gives(..)                        // proofs and permissions returned
 { .. }
@@ -68,9 +68,11 @@ a === b                              // logical equality
 _                                    // a hole: the checker finds the proof
 f(x) # (h, tok)                      // pass proofs or permissions explicitly
 let y # tok = f(x)                   // bind returned ones explicitly
-final(x)                             // the value a `mut` parameter has on return
+final(x)                             // the value a `&mut` parameter has on return
 snap(x)  model(x)                    // capture a place's snapshot or model
 ```
 
-The three modes are: unmarked (by value), `ref` (read-only borrow), `mut`
+The three modes are: unmarked (by value), `&` (read-only borrow), `&mut`
 (exclusive borrow). They are written in declarations and at call sites.
+They are passing conventions, not reference types: a borrow cannot be
+stored.

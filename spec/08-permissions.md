@@ -5,7 +5,8 @@
 r[perm.value]
 A permission is a logical value of a permission type. It is moved, passed,
 returned and stored like data, and erased at run time. It is never `Copy`:
-it is move-only, or linear if declared so.
+it is move-only, or linear if declared so. Formally a permission is a proof
+of a resource proposition that may be used at most once.
 
 r[perm.fields]
 A permission may be a field of any struct, enum or union, runtime or
@@ -71,7 +72,7 @@ preserves `perm.invariant`.
 | Create | nothing | a fresh `loc` and `Token<R>(loc, v)` | `valid(v)` |
 | Split | `Token<R>(loc, join(a, b))` | `Token<R>(loc, a)` and `Token<R>(loc, b)` | none |
 | Join | `Token<R>(loc, a)` and `Token<R>(loc, b)` | `Token<R>(loc, join(a, b))` | none |
-| Validate | `ref Token<R>(loc, a)` | `@(valid(a))` | none |
+| Validate | `&Token<R>(loc, a)` | `@(valid(a))` | none |
 | Update | `Token<R>(loc, a)` | `Token<R>(loc, b)` | `forall \|f: R\| valid(join(a, f)) ==> valid(join(b, f))` |
 
 r[perm.rules.validate-two]
@@ -101,8 +102,29 @@ struct PointsTo<T>(a: Addr, frac: Frac): Logical {
 r[perm.state.why]
 An index names what must stay fixed and must survive being moved through
 generic code: an address, a lifetime, an arena. State is what an operation
-may change through a `mut` borrow of the permission. A write changes
+may change through a `&mut` borrow of the permission. A write changes
 `final(tok).value` and leaves the type alone.
+
+r[perm.state.choose]
+Two permissions of one type may differ in state. A function says which it
+needs by naming the entry and stating propositions about its state. At a
+call, the permission is first found by type, and exactly one must match;
+then the propositions are checked against that one. The checker does not
+try another candidate if they fail.
+
+```
+struct Budget(pool: PoolId): Logical {
+    left: Nat,
+    tok: Token<Credits>(pool.loc, share(left)),
+}
+
+fn spend(pool: &Pool, k: u32)
+    needs(b: &mut Budget(pool.id), @(b.left >= k))
+    gives(@(final(b).left === b.left - k))
+
+spend(&pool, 5);                  // one Budget in scope: found, then b.left >= 5 is checked
+spend(&pool, 5) # (&mut b2);      // two in scope: the caller chooses
+```
 
 r[perm.linear]
 A permission type may be declared `linear`. Such a permission must be

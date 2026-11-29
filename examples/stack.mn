@@ -6,14 +6,14 @@ impl<T> Stack<T> {
         gives(@(s === Seq::empty()))
     { Stack { head: None } }
 
-    fn push(mut self, x: T)
+    fn push(&mut self, x: T)
         gives(@(final(self) === self.push_front(x)))
     {
         let old = self.head;                                       // self opens
         self.head = Some(Box::new(Node { elem: x, next: old }));   // and closes
     }
 
-    fn pop(mut self) -> (r: Option<T>)
+    fn pop(&mut self) -> (r: Option<T>)
         gives(@(if self.len() == 0 { r === None && final(self) === self }
                 else { r === Some(self.first()) && final(self) === self.drop_first() }))
     {
@@ -27,11 +27,11 @@ impl<T> Stack<T> {
         }
     }
 
-    fn top(ref self) -> (e: ref T)
+    fn top(&self) -> (e: &T)
         needs(@(self.len() > 0))
         gives(@(e === self.first()))
     {
-        match ref self.head {
+        match &self.head {
             Some(b) => (*b).elem,
             None => unreachable(_),
         }
@@ -40,7 +40,7 @@ impl<T> Stack<T> {
 
 // Without this, the derived destructor recurses once per node.
 impl<T> Drop for Stack<T> {
-    fn drop(mut self) {
+    fn drop(&mut self) {
         let mut cur = self.head;
         loop {
             match cur {

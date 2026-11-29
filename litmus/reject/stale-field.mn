@@ -8,6 +8,6 @@ struct Ring<const N: usize> {
     inv: @(head < N && len <= N),
 }
 
-fn grow_one<const N: usize>(mut r: Ring<N>) {
+fn grow_one<const N: usize>(r: &mut Ring<N>) {
     r.len += 1;                 // inv is stale and is never reassigned
 }

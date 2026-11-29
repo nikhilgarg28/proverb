@@ -2,7 +2,7 @@
 // expect: reject
 
 fn read_one(p: Ptr<u8>) -> u8
-    needs(ref PointsTo<u8>(p.addr, f))
+    needs(&PointsTo<u8>(p.addr, f))
 { .. }
 
 fn f(p: Ptr<u8>)

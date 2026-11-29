@@ -1,7 +1,7 @@
 // rule: values.match.move
 // expect: accept
 
-fn pop<T>(mut s: Stack<T>) -> Option<T> {
+fn pop<T>(s: &mut Stack<T>) -> Option<T> {
     match s.head {
         None => None,           // binds nothing: s.head is untouched
         Some(b) => {

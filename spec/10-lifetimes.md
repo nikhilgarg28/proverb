@@ -25,16 +25,16 @@ linear struct Lent<k: Lifetime, B> { .. }  // what the lender holds while its B 
 
 r[life.alive-explicit]
 Every operation that reads or writes through a reference takes
-`ref Alive(k)` in its `needs` block. This is always written; a lifetime
+`&Alive(k)` in its `needs` block. This is always written; a lifetime
 parameter does not imply it.
 
 ```
 impl<k: Lifetime, T> Ref<k, T> {
     fn get(self) -> (x: T) where T: Copy
-        needs(ref Alive(k))
+        needs(&Alive(k))
         gives(@(x === self))
-    fn deref(self) -> ref T
-        needs(ref Alive(k))
+    fn deref(self) -> &T
+        needs(&Alive(k))
 }
 ```
 
@@ -50,9 +50,9 @@ primitive with an assumed contract.
 | End | `Alive(k)` is consumed and gives `@Dead(k)` |
 | Lend | Ownership of a place is exchanged for a `RefMut<k, T>` and a `Lent<k, ..>` |
 | Reclaim | A `Lent<k, B>` and `@Dead(k)` give the place back |
-| Open | A `RefMut<k, T>` with `ref Alive(k)` yields the place it refers to |
+| Open | A `RefMut<k, T>` with `&Alive(k)` yields the place it refers to |
 | Freeze | A `RefMut<k, T>` becomes a `Ref<k, T>` |
-| Read | A `Ref<k, T>` with `ref Alive(k)` yields a read-only place |
+| Read | A `Ref<k, T>` with `&Alive(k)` yields a read-only place |
 | Project | A `Ref<k, T>` gives a `Ref<k, U>` to a part of what it refers to |
 | Split | A `RefMut<k, T>` gives `RefMut`s to disjoint parts |
 | Shorten | With a proof that `k` outlives `j`, a reference at `k` becomes one at `j` |
@@ -66,7 +66,7 @@ ends. It is subject to [logic.final.pending](05-logic.md).
 
 ```
 fn smaller_mut<k: Lifetime>(a: RefMut<k, u32>, b: RefMut<k, u32>) -> (r: RefMut<k, u32>)
-    needs(ref Alive(k))
+    needs(&Alive(k))
     gives(@(if a <= b { r === a && final(a) === final(r) && final(b) === b }
             else      { r === b && final(b) === final(r) && final(a) === a }))
 { if *a <= *b { a } else { b } }
@@ -87,13 +87,13 @@ result type cannot mention `k` and no reference escapes.
 
 ```
 impl<T> Box<T> {
-    fn shared<R>(ref self, f: |k: Lifetime, r: Ref<k, T>, ref alive: Alive(k)| -> R) -> R
-    fn exclusive<R>(mut self, f: |k: Lifetime, r: RefMut<k, T>, ref alive: Alive(k)| -> R) -> R
+    fn shared<R>(&self, f: |k: Lifetime, r: Ref<k, T>, alive: &Alive(k)| -> R) -> R
+    fn exclusive<R>(&mut self, f: |k: Lifetime, r: RefMut<k, T>, alive: &Alive(k)| -> R) -> R
 }
 
 let mut x = 5u32;
 let mut y = 9u32;
-(mut x, mut y).exclusive(|k, rx, ry, ref alive| {
+(&mut x, &mut y).exclusive(|k, rx, ry, alive| {
     let mut m = smaller_mut(rx, ry);
     *m += 100;
 });

@@ -8,20 +8,36 @@ There are three modes.
 | Written | Meaning |
 |---|---|
 | (unmarked) | By value: the value is moved, or copied if its type is `Copy` |
-| `ref` | A read-only borrow of a place |
-| `mut` | An exclusive borrow of a place |
+| `&` | A read-only borrow of a place |
+| `&mut` | An exclusive borrow of a place |
+
+r[values.modes.meaning]
+The modes are passing conventions. `f(&mut x)` means that the value of `x`
+goes in and a value comes back to the same place, and nothing else can
+touch `x` in between. `f(&x)` means the same with the promise that what
+comes back is what went in; because of that promise, any number of `&`
+accesses may overlap, the place need not be mutable, and every fact about
+`x` still holds afterwards. Whether a pointer or a copy is passed is not
+observable.
 
 r[values.modes.where]
-The same three words are used for parameters, for arguments at call sites,
+The same three modes are used for parameters, for arguments at call sites,
 for results, for closure captures, for a `match` scrutinee, and for
 permissions in a `needs` block.
 
+r[values.modes.syntax]
+In a declaration the mode is written before the type: `xs: &[u32]`,
+`v: &mut Vec<T>`, `-> &T`. A receiver is `self`, `&self` or `&mut self`.
+`&T` and `&mut T` are annotations of a parameter or a result. They are not
+types: they cannot appear inside another type or as the type of a local or
+a field.
+
 r[values.modes.call-site]
-An argument is marked with the mode of its parameter: `f(x, ref y, mut z)`.
+An argument is marked with the mode of its parameter: `f(x, &y, &mut z)`.
 A method receiver takes no marker: `v.push(x)`.
 
 r[values.modes.operators]
-The comparison operators take both operands by `ref`. The arithmetic
+The comparison operators take both operands by `&`. The arithmetic
 operators take both by value.
 
 r[values.modes.bare]
@@ -31,12 +47,12 @@ copied.
 ## References are second-class
 
 r[values.second-class]
-A borrow is not a value. `ref x` and `mut x` may be passed as arguments and
+A borrow is not a value. `&x` and `&mut x` may be passed as arguments and
 returned by accessors. They cannot be stored in a variable, a field, or a
-collection. `let r = ref x;` is an error. No type contains a reference.
+collection. `let r = &x;` is an error. No type contains a reference.
 
 r[values.second-class.consequence]
-There is therefore no `Option<ref T>`, no iterator whose items are
+There is therefore no `Option<&T>`, no iterator whose items are
 references, and no struct holding a closure. First-class references are a
 library (chapter 10).
 
@@ -47,15 +63,15 @@ A place is a local variable, a field of a place, an element of an array or
 slice place, the place an accessor yields, or a tuple of places.
 
 r[values.place.tuple]
-A tuple of places is a place: `(mut x, mut y)` may be passed where one place
+A tuple of places is a place: `(&mut x, &mut y)` may be passed where one place
 of tuple type is expected. It is defined as moving the parts into a tuple and
 moving them back when the access ends.
 
 ## Exclusivity
 
 r[values.exclusive]
-During a `mut` access to a place, no other access to that place or any part
-of it is allowed. During a `ref` access, no `mut` access is.
+During a `&mut` access to a place, no other access to that place or any part
+of it is allowed. During a `&` access, no `&mut` access is.
 
 r[values.exclusive.extent]
 An access lasts as long as the call it is an argument to, or the accessor
@@ -66,7 +82,7 @@ r[values.exclusive.fields]
 Accesses to distinct fields of one struct do not conflict.
 
 r[values.exclusive.elements]
-Two `mut` accesses to elements of one built-in slice or array are allowed
+Two `&mut` accesses to elements of one built-in slice or array are allowed
 when their indices are proved different. The obligation is discharged as a
 hole. For any other type, indexing is an accessor that borrows the whole
 receiver.
@@ -96,7 +112,7 @@ method on it, returning it, or dropping it. Closing is implicit and requires
 every field to be initialized.
 
 r[values.open.borrowed]
-A place held by `mut` must be whole when the borrow ends.
+A place held by `&mut` must be whole when the borrow ends.
 
 r[values.open.owned]
 An owned place may go out of scope open. Its initialized fields are dropped
@@ -108,7 +124,7 @@ For a struct with dependent fields, opening binds each field with its type
 fixed at that moment: indices that mention sibling fields refer to the
 values those fields had when the place opened. Two things open such a place
 besides a move: assigning a field that another field's type mentions, and
-taking a `mut` borrow of such a field. Closing checks each field against its
+taking a `&mut` borrow of such a field. Closing checks each field against its
 declared type under the current values of its siblings. Index mismatches
 become equality obligations ([perm.index-eq](08-permissions.md)). A field
 that fails this check is reported as *stale*.
@@ -129,31 +145,31 @@ An enum place has no open state. A payload leaves an enum only through a
 by-value `match`.
 
 r[values.open.sound]
-An open place is never observed: a failure aborts without unwinding, a `mut`
+An open place is never observed: a failure aborts without unwinding, a `&mut`
 borrow is exclusive, and by `values.open.close` no callee receives one.
 
 ## Match
 
 r[values.match.modes]
 A `match` scrutinee has a mode. By value, the arm's bindings are moved out.
-With `ref` or `mut`, the arm's bindings are borrows that last for the arm.
+With `&` or `&mut`, the arm's bindings are borrows that last for the arm.
 
 r[values.match.move]
 A by-value `match` on a place moves the scrutinee only in arms whose pattern
 binds something by value. In other arms the place is untouched.
 
 r[values.match.assign]
-In an arm of a `match mut` that binds nothing, the scrutinee may be assigned.
+In an arm of a `match &mut` that binds nothing, the scrutinee may be assigned.
 
 r[values.match.place]
-A `match` with a `ref` or `mut` scrutinee is a place expression when every
+A `match` with a `&` or `&mut` scrutinee is a place expression when every
 arm that does not diverge is a place expression.
 
 ```
-fn top(ref self) -> (e: ref T)
+fn top(&self) -> (e: &T)
     needs(@(self.len() > 0))
 {
-    match ref self.head {
+    match &self.head {
         Some(b) => (*b).elem,
         None => unreachable(_),
     }
@@ -169,7 +185,7 @@ method runs, and then its fields are dropped in declaration order. Locals
 are dropped newest first.
 
 r[values.drop.interface]
-`interface Drop { fn drop(mut self); }`
+`interface Drop { fn drop(&mut self); }`
 
 r[values.drop.fields-out]
 Inside `drop`, `self` need not be whole at the end. Fields still initialized
@@ -187,4 +203,4 @@ that point ([ops.union](06-operations.md)).
 
 r[values.local]
 `let x = e;` binds an immutable local. `let mut x = e;` binds one that may be
-assigned and borrowed by `mut`.
+assigned and borrowed by `&mut`.

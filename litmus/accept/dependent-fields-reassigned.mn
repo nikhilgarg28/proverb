@@ -8,7 +8,7 @@ struct Ring<const N: usize> {
     inv: @(head < N && len <= N),
 }
 
-fn drop_one<const N: usize>(mut r: Ring<N>)
+fn drop_one<const N: usize>(r: &mut Ring<N>)
     needs(@(r.len > 0))
 {
     r.len -= 1;                 // opens r: inv mentions len

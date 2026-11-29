@@ -11,7 +11,7 @@ impl<T, const N: usize> ArrayVec<T, N> {
         ArrayVec { slots: [Empty; N], len: 0, inv: (_, |i, h| _) }     // writes nothing at run time
     }
 
-    fn push(mut self, x: T) -> Result<(), T> {
+    fn push(&mut self, x: T) -> Result<(), T> {
         if self.len == N { return Err(x); }
         let n = self.len;
         let was = self.inv;
@@ -22,12 +22,12 @@ impl<T, const N: usize> ArrayVec<T, N> {
         Ok(())
     }
 
-    fn pop(mut self) -> Option<T> {
+    fn pop(&mut self) -> Option<T> {
         if self.len == 0 { return None; }
         let n = self.len - 1;
         let was = self.inv;
         let full = was.1(n, _);                   // slots[n] is Full
-        let x = match replace(mut self.slots[n], Empty) {
+        let x = match replace(&mut self.slots[n], Empty) {
             Full(x) => x,
             Empty => unreachable(_),
         };
@@ -36,16 +36,16 @@ impl<T, const N: usize> ArrayVec<T, N> {
         Some(x)
     }
 
-    fn at(ref self, i: usize) -> (e: ref T)
+    fn at(&self, i: usize) -> (e: &T)
         needs(@(i < self.len))
     {
         let full = self.inv.1(i, _);
-        match ref self.slots[i] { Full(x) => x, Empty => unreachable(_) }
+        match &self.slots[i] { Full(x) => x, Empty => unreachable(_) }
     }
 }
 
 impl<T, const N: usize> Drop for ArrayVec<T, N> {
-    fn drop(mut self) {
+    fn drop(&mut self) {
         while self.len > 0 { self.pop(); }
         forget_empty(self.slots) # (|i, h| ..);   // every slot is Empty
     }

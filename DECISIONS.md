@@ -23,17 +23,18 @@ is the authority on what a rule says; this file records that it was chosen.
 | Decision | Reason |
 |---|---|
 | Structs and enums are move-only by default; `Copy` is declared; `linear` may be declared on any type and is contagious | One small lattice |
-| Three modes: unmarked is by value, `ref`, `mut`; the same words everywhere, including call sites | A bare name always means the value; no asymmetry between parameters and results |
+| Three modes: unmarked is by value, `&` is a read-only borrow, `&mut` an exclusive one; written Rust's way in declarations and at call sites | A bare name always means the value; the spelling is the one the intended users already read |
+| `&T` and `&mut T` annotate parameters and results only; they are not types | References stay second-class |
 | References are second-class | No lifetimes or borrow checker in the core |
 | No value contains a reference; no confined or non-escapable types | That would be a borrow checker under another name |
 | An access to a `Copy` value ends with its expression | `v.push(v.len())` |
-| Accessors return places: `-> ref T`, `-> mut T` | Indexing and dereference without first-class references |
+| Accessors return places: `-> &T`, `-> &mut T` | Indexing and dereference without first-class references |
 | A tuple of places is a place | Lending two places at once |
 | Struct places are open or whole; partial moves are allowed and restored before use | Replaces `mem::replace` and `Option::take` |
 | States must agree where paths join; no drop flags | No hidden run-time state |
 | Enums have no open state | Simplicity |
 | A by-value `match` moves only in arms that bind by value | The arm that takes nothing should not have to put it back |
-| A `match` with a `ref` or `mut` scrutinee can be a place | `Option` can define its own payload accessor |
+| A `match` with a `&` or `&mut` scrutinee can be a place | `Option` can define its own payload accessor |
 | Distinct fields of a struct borrow independently | Needed by every method that reads one field while lending another |
 | `Drop` interface; destructor, then fields in declaration order | |
 | `drop` may leave fields moved out | A destructor must be able to hand its tokens to `free` |
@@ -64,11 +65,12 @@ is the authority on what a rule says; this file records that it was chosen.
 | Decision | Reason |
 |---|---|
 | `needs(..)` and `gives(..)` blocks holding only proofs and permissions | They are lists of implicit inputs and outputs, not propositions |
-| The blocks introduce no variables | Values are ordinary parameters and results |
+| The blocks introduce no variables | Values are ordinary parameters and results; a witness rides inside a proof |
+| A permission with state stays a permission: it may sit in `needs` and `gives` and be found by type | Stating primitives on fully indexed tokens was considered and costs more than it gives |
 | Proofs in `needs` are discharged as holes; permissions are found by exact type | |
 | `#` at a call passes or binds entries explicitly | A second, optional channel |
 | Permissions take the same three modes as data | |
-| `final(x)` for a `mut` parameter and for a `mut` accessor result | |
+| `final(x)` for a `&mut` parameter and for a `&mut` accessor result | |
 | Closure types carry no contracts; permissions are ordinary closure parameters | |
 | Contracts are optional per function; verification is not a mode | |
 
@@ -104,7 +106,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | One primitive, `Token<R>(loc, v)`, over a `Resource` interface, with five rules | Everything else is library |
 | Permissions may be fields of any struct, enum or union | No built-in permission collections |
 | A `linear` variant of permissions | |
-| The stored value is the token's state, not a type index | A write through a `mut` place must not change a type |
+| The stored value is the token's state, not a type index | A write through a `&mut` place must not change a type |
 | Struct fields may depend on sibling fields, including a sibling token's state | A container's tokens are typed by its own fields |
 | Index mismatches on named tokens become equality obligations | Exact matching is too strict for arithmetic |
 | Memory is blocks, ranges and offsets; no pointer-integer casts | |
@@ -126,7 +128,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | Decision | Reason |
 |---|---|
 | The lifetime library is part of the first version | Cursors and stored references need it |
-| `needs(ref Alive(k))` is always written | Explicit over implied |
+| `needs(&Alive(k))` is always written | Explicit over implied |
 | Eleven trusted rules, stated over any permission | |
 | Closures generic in a logical value; `with_cell`; slices as reference targets | What the library needed from the language |
 

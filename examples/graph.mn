@@ -9,7 +9,7 @@ struct Graph<g: GraphId> {
 
 // Every index below is proved from the proof inside a NodeId and the graph's
 // size field. There is no bounds check and no proof term.
-fn reachable<g: GraphId>(ref gr: Graph<g>, from: NodeId<g>) -> (seen: Vec<bool>)
+fn reachable<g: GraphId>(gr: &Graph<g>, from: NodeId<g>) -> (seen: Vec<bool>)
     gives(@(seen.len() === g.n))
 {
     let mut seen = Vec::filled(gr.adj.len(), false);

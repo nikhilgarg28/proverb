@@ -15,7 +15,7 @@ Generic code uses a law by calling it: `T::trans(a, b, c, ab, bc)`.
 ```
 interface Ord: Model {
     logic fn le(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
-    fn le_rt(ref self, ref other: Self) -> (r: bool)
+    fn le_rt(&self, other: &Self) -> (r: bool)
         gives(@(r <==> le(self, other)));
 
     logic fn refl(a: ModelOf<Self>) -> @(le(a, a));
@@ -26,7 +26,7 @@ interface Ord: Model {
 
 impl Ord for u32 {
     logic fn le(a: Nat, b: Nat) -> Prop { a <= b }
-    fn le_rt(ref self, ref other: u32) -> bool { self <= other }
+    fn le_rt(&self, other: &u32) -> bool { self <= other }
     logic fn refl(a) { _ }
     logic fn trans(a, b, c, ab, bc) { _ }
     logic fn total(a, b) { _ }
@@ -44,7 +44,7 @@ need.
 ```
 interface Iterator<P = ()> {
     type Item;
-    fn next(mut self) -> Option<Item> needs(ref P);
+    fn next(&mut self) -> Option<Item> needs(&P);
 }
 ```
 

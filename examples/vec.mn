@@ -24,21 +24,21 @@ impl<T> Vec<T> {
               spare: UninitRange::empty(buf.addr, 0) }
     }
 
-    fn len(ref self) -> (n: usize)
+    fn len(&self) -> (n: usize)
         gives(@(n === self.len()))
     { self.len }
 
-    fn at(ref self, i: usize) -> (e: ref T)
+    fn at(&self, i: usize) -> (e: &T)
         needs(@(i < self.len()))
         gives(@(e === self[i]))
-    { range_at(self.buf, i) # (ref self.init) }
+    { range_at(self.buf, i) # (&self.init) }
 
-    fn at_mut(mut self, i: usize) -> (e: mut T)
+    fn at_mut(&mut self, i: usize) -> (e: &mut T)
         needs(@(i < self.len()))
         gives(@(final(self) === self.update(i, final(e))))
-    { range_at_mut(self.buf, i) # (mut self.init) }
+    { range_at_mut(self.buf, i) # (&mut self.init) }
 
-    fn push(mut self, x: T)
+    fn push(&mut self, x: T)
         gives(@(final(self) === self.push(x)))
     {
         if self.len == self.cap { self.grow(); }
@@ -51,7 +51,7 @@ impl<T> Vec<T> {
         self.spare = rest;                                // self is whole
     }
 
-    fn pop(mut self) -> (r: Option<T>)
+    fn pop(&mut self) -> (r: Option<T>)
         gives(@(if self.len() == 0 { r === None && final(self) === self }
                 else { r === Some(self.last()) && final(self) === self.drop_last() }))
     {
@@ -66,7 +66,7 @@ impl<T> Vec<T> {
         Some(x)
     }
 
-    fn grow(mut self)
+    fn grow(&mut self)
         gives(@(final(self) === self),
               @(snap(final(self)).len < snap(final(self)).cap))
     {
@@ -84,7 +84,7 @@ impl<T> Vec<T> {
 }
 
 impl<T> Drop for Vec<T> {
-    fn drop(mut self) {
+    fn drop(&mut self) {
         while self.len > 0 { self.pop(); }
         Range::discard_empty(self.init);
         free_array(self.buf, self.cap) # (self.block, self.spare);

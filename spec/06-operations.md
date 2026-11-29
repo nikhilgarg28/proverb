@@ -25,7 +25,7 @@ facts from control flow.
 ```
 if i < v.len() { use(v[i]) }                      // accept
 while i < v.len() { sum += v[i]; i += 1; }        // accept
-fn get(ref v: [u8], i: usize) -> u8 { v[i] }      // reject: ops.split (no fact gives i < v.len())
+fn get(v: &[u8], i: usize) -> u8 { v[i] }      // reject: ops.split (no fact gives i < v.len())
 ```
 
 r[ops.assert]
@@ -56,8 +56,8 @@ member that says what "in bounds" means for the implementer.
 interface Index<I, P = ()> {
     type Out;
     logic fn in_bounds(self: ModelOf<Self>, i: ModelOf<I>) -> Prop;
-    fn at(ref self, i: I) -> ref Out
-        needs(@(in_bounds(self, i)), ref P);
+    fn at(&self, i: I) -> &Out
+        needs(@(in_bounds(self, i)), &P);
 }
 ```
 
@@ -71,7 +71,7 @@ r[ops.union]
 An operation on a union that would inspect its tag needs the variant to be
 known by proof.
 
-- A `match` on a union, by value, `ref` or `mut`, must have every arm but
+- A `match` on a union, by value, `&` or `&mut`, must have every arm but
   one shown unreachable.
 - Assigning to a union place needs its current variant known, so that the
   old value is dropped as the right variant.
@@ -79,7 +79,7 @@ known by proof.
   payload-free variant drops as nothing.
 
 ```
-let x = match replace(mut self.slots[n], Empty) {
+let x = match replace(&mut self.slots[n], Empty) {
     Full(x) => x,
     Empty => unreachable(_),
 };

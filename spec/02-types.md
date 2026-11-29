@@ -56,7 +56,7 @@ literal. It is a value type with C layout, and is `Copy` when `T` is.
 
 r[types.slice]
 `[T]` is a slice: a run of `T` of a length known at run time. It exists only
-behind a borrow, as `ref [T]` or `mut [T]`, and is never a value. A slice's
+behind a borrow, as `&[T]` or `&mut [T]`, and is never a value. A slice's
 length is the same in every version of it.
 
 r[types.ptr]

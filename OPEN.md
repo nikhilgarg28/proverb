@@ -11,8 +11,8 @@ are provisional, and areas with no design.
 | O-2 | How a type obtains structural implementations of `Eq`, `Ord`, `Hash`, `Clone`, and what the declaration looks like | `design/derivation.md` |
 | O-3 | Capture: the declared model by default (current rule), or always the snapshot with explicit view functions | `logic.capture` |
 | O-4 | Whether class declarations use a colon (`struct P: Copy`) or an attribute (`#[derive(Copy)]`) | `types.class.syntax`, `design/derivation.md` |
-| O-5 | `for ref x in xs` over built-in slices and arrays | |
-| O-6 | A scoped place binding, `mut s = v[1..];`, that names a place to the end of the block | |
+| O-5 | `for x in &xs` over built-in slices and arrays | |
+| O-6 | A scoped place binding, `let s = &mut v[1..];`, that names a place to the end of the block | |
 | O-7 | Threads: a thread-bound property of types, or no threads until invariants are designed | `spec/12-deferred.md` |
 | O-8 | Pure helpers are written twice, once for the logic and once for run time. Is there a sound single form? | |
 
@@ -27,7 +27,7 @@ been confirmed.
 | `logic.unreachable` | Callable from runtime code |
 | `types.param.logical` | A user-declared opaque logical type qualifies; a logical type argument is a variable |
 | `values.modes.operators` | Comparison operators borrow; arithmetic operators take by value |
-| `values.match.assign` | Assigning a `mut` scrutinee in an arm that binds nothing |
+| `values.match.assign` | Assigning a `&mut` scrutinee in an arm that binds nothing |
 | `fn.result.logical` | A logical value among a function's results |
 | `fn.contract.return` | An explicit proof for a `gives` entry is attached to the returned expression with `#` |
 | `fn.accessor.one` | A tuple of places as an accessor result |

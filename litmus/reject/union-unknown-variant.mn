@@ -3,8 +3,8 @@
 
 union Slot<T> { Empty, Full(T) }
 
-fn peek<T: Copy>(ref s: Slot<T>) -> Option<T> {
-    match ref s {               // no tag exists at run time to branch on
+fn peek<T: Copy>(s: &Slot<T>) -> Option<T> {
+    match &s {               // no tag exists at run time to branch on
         Full(x) => Some(x),
         Empty => None,
     }

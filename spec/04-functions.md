@@ -31,12 +31,14 @@ r[fn.contract.only]
 The blocks hold only proofs and permissions. They introduce no variables
 other than names for their own entries. A value that a contract must mention
 is an ordinary parameter or result; an index that the caller should not have
-to write is an inferred generic parameter.
+to write is an inferred generic parameter. A witness is carried inside a
+proof, by an inductive `prop` whose arm holds it, and is obtained by
+matching on the proof.
 
 r[fn.contract.modes]
 A permission in `needs` has a mode with the same meaning as for data:
-unmarked is consumed, `ref` is read-only use, `mut` is exclusive use. A
-permission taken by `ref` or `mut` is back with the caller when the function
+unmarked is consumed, `&` is read-only use, `&mut` is exclusive use. A
+permission taken by `&` or `&mut` is back with the caller when the function
 returns.
 
 r[fn.contract.discharge]
@@ -58,11 +60,11 @@ each permission is found by exact type. An explicit proof is attached to the
 returned expression with `#`.
 
 r[fn.contract.final]
-In a `gives` block, `final(x)` names the value that the `mut` parameter `x`
+In a `gives` block, `final(x)` names the value that the `&mut` parameter `x`
 has when the function returns, and `x` alone names its value at entry.
 
 ```
-fn bump(mut n: u32)
+fn bump(n: &mut u32)
     needs(@(n < 100))
     gives(@(final(n) === n + 1))
 { n += 1; }
@@ -79,33 +81,33 @@ function with a `needs` block must discharge it whatever the caller is.
 ## Accessors
 
 r[fn.accessor]
-A function whose result has a mode is an accessor. `-> ref T` yields a
-read-only place; `-> mut T` yields an exclusive one; a plain `-> T` returns
+A function whose result has a mode is an accessor. `-> &T` yields a
+read-only place; `-> &mut T` yields an exclusive one; a plain `-> T` returns
 an owned value. The places the accessor borrowed stay borrowed for as long
 as the yielded place is in use.
 
 ```
 impl<T> Vec<T> {
-    fn at(ref self, i: usize) -> (e: ref T)
+    fn at(&self, i: usize) -> (e: &T)
         needs(@(i < self.len()))
         gives(@(e === self[i]))
-    { range_at(self.buf, i) # (ref self.init) }
+    { range_at(self.buf, i) # (&self.init) }
 
-    fn at_mut(mut self, i: usize) -> (e: mut T)
+    fn at_mut(&mut self, i: usize) -> (e: &mut T)
         needs(@(i < self.len()))
         gives(@(final(self) === self.update(i, final(e))))
-    { range_at_mut(self.buf, i) # (mut self.init) }
+    { range_at_mut(self.buf, i) # (&mut self.init) }
 }
 ```
 
 r[fn.accessor.final]
-In the `gives` block of an accessor with result `-> (e: mut T)`, `final(e)`
+In the `gives` block of an accessor with result `-> (e: &mut T)`, `final(e)`
 is the value the caller leaves in the yielded place. The block holds when
 the access ends.
 
 r[fn.accessor.one]
 An accessor yields one place, or a tuple of places:
-`fn split_at_mut(mut self, mid: usize) -> (mut [T], mut [T])`.
+`fn split_at_mut(&mut self, mid: usize) -> (&mut [T], &mut [T])`.
 
 ## Methods
 
@@ -117,7 +119,8 @@ A function in an `impl` block whose first parameter is `self` is a method.
 
 r[fn.closure]
 A closure is written `|params| body`. It may capture places from its
-environment by `ref` or `mut`, and values by move.
+environment by `&` or `&mut`, and values by move. Its parameters take no
+mode markers; their modes come from the closure type it is checked against.
 
 r[fn.closure.second-class]
 A closure does not escape. It may be passed to a function and called. It
@@ -125,13 +128,13 @@ cannot be stored in a field, returned, or kept after the call it was passed
 to returns.
 
 r[fn.closure.type]
-A closure type is written `|A, ref B, mut C| -> R`. It carries no contract
+A closure type is written `|A, &B, &mut C| -> R`. It carries no contract
 blocks. A permission a closure needs is an ordinary parameter of it, and a
 permission it gives back is part of its result.
 
 r[fn.closure.generic]
 A closure type may take a logical generic parameter:
-`|k: Lifetime, r: Ref<k, T>, ref alive: Alive(k)| -> R`. The caller of the
+`|k: Lifetime, r: Ref<k, T>, alive: &Alive(k)| -> R`. The caller of the
 closure chooses the value.
 
 r[fn.closure.result]

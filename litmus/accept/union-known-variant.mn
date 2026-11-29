@@ -3,10 +3,10 @@
 
 union Slot<T> { Empty, Full(T) }
 
-fn take_full<T>(mut s: Slot<T>) -> T
+fn take_full<T>(s: &mut Slot<T>) -> T
     needs(@(s.is_full()))
 {
-    match replace(mut s, Empty) {
+    match replace(&mut s, Empty) {
         Full(x) => x,
         Empty => unreachable(_),
     }

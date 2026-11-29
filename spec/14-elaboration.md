@@ -101,7 +101,7 @@ dictionary and inlines its members. It does not change the checked program.
 
 r[elab.accessor-extent]
 An accessor call's borrow extends to the end of the smallest statement
-that uses the yielded place. Elaboration places the `final` facts of a `mut`
+that uses the yielded place. Elaboration places the `final` facts of a `&mut`
 accessor after that statement.
 
 r[elab.drop-order]
@@ -114,7 +114,7 @@ are dropped in declaration order.
 Surface:
 
 ```
-fn push(mut self, x: T)
+fn push(&mut self, x: T)
     gives(@(final(self) === self.push(x)))
 {
     if self.len == self.cap { self.grow(); }
@@ -131,7 +131,7 @@ fn push(mut self, x: T)
 Core, with `s0` the content of `self` at entry:
 
 ```
-fn push<T>(mut self: Vec<T>, val x: T; ) -> (val (); g: @(model(final self) === model(s0).push(model(x))))
+fn push<T>(self: &mut Vec<T>, x: val T; ) -> (val (); g: @(model(final self) === model(s0).push(model(x))))
 {
     var c: bool;
     c := eq_usize(copy self.len, copy self.cap);
@@ -156,9 +156,9 @@ fn push<T>(mut self: Vec<T>, val x: T; ) -> (val (); g: @(model(final self) === 
         return ((); t)                                     // t : model(s2) === model(s0).push(model(x))
     in
     case copy c of {
-        true  => () := grow<T>(mut self; ) -> (g1, g2);    // self -> s1; g1 : model(s1) === model(s0)
+        true  => () := grow<T>(&mut self; ) -> (g1, g2);    // self -> s1; g1 : model(s1) === model(s0)
                  jump J(g2, g1)
-      | false => let b := range_bounds(ref self.spare);    // len <= cap, from the token's validity
+      | false => let b := range_bounds(&self.spare);    // len <= cap, from the token's validity
                  jump J(lt_of_le_ne(b, h_ne), eq::refl(model(s0)))
     }
 }
