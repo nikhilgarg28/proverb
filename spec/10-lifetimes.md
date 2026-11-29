@@ -18,7 +18,7 @@ prop Dead(k: Lifetime)                     // it has; a proof, so it can be dupl
 
 struct Ref<k: Lifetime, T>: Copy { .. }    // a shared reference, valid while k is alive
 struct RefMut<k: Lifetime, T> { .. }       // an exclusive reference; move-only
-linear struct Lent<k: Lifetime, B> { .. }  // what the lender holds while its B is lent out
+struct Lent<k: Lifetime, B>: !Discard { .. }  // what the lender holds while its B is lent out
 ```
 
 `T` may be a slice type: `Ref<k, [u8]>`.

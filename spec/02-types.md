@@ -95,12 +95,12 @@ r[types.logical.held]
 `Held<T>` is what a value of the runtime type `T` holds: its permissions
 without its data. The compiler derives it from `T`. A permission field is
 kept. A primitive or pointer field holds nothing. A struct, tuple, array or
-enum is taken part by part. `Held<T>` is linear if `T` is declared linear or
-any part of it is. Declared linearity is an obligation of its own: the
-`Held` of a declared-linear type is linear even when it holds no permission
-and no memory, and it is ended only where a value of the type could be, by
-taking it apart where its fields are visible. A `Held<T>` in which nothing
-is linear may be discarded.
+enum is taken part by part. `Held<T>` is linear if `T` is declared
+`!Discard` or any part of it is linear. The declaration is an obligation of
+its own: the `Held` of a type declared `!Discard` is linear even when it
+holds no permission and no memory, and it is ended only where a value of
+the type could be, by taking it apart where its fields are visible. A
+`Held<T>` in which nothing is linear may be discarded.
 `Snap<T>` and `Held<T>` are complementary: one describes the value and
 grants nothing, the other grants and describes nothing.
 
@@ -119,19 +119,41 @@ r[types.class.copy]
 A type declared `Copy` may be used by value any number of times. All its
 fields must be `Copy` and none may be a permission.
 
-r[types.class.linear]
-A type declared `linear` must be used exactly once by value: it cannot be
-dropped implicitly. Linearity is contagious: a type with a linear field is
-linear, with the one exception in [values.drop.discharges](03-values-and-places.md).
+r[types.class.discard]
+`Discard` is the class of types whose values may go out of scope without
+being consumed. A type has it unless its declaration says `!Discard`. A
+type without it is called *linear*: each value of it must be used exactly
+once by value, which in the end means being taken apart by a pattern where
+its fields are visible, or being passed to something that does so.
+
+r[types.class.discard.fields]
+A struct or enum with a field of a linear type must do one of two things:
+declare itself `!Discard`, or implement `Drop` and consume those fields
+there ([values.drop.discharges](03-values-and-places.md)). Doing neither is
+an error at the declaration, and so is doing both. Linearity is never
+inferred from fields.
+
+r[types.class.discard.param]
+A field whose type is a parameter marked `?Discard`
+([types.param.discard](#type-parameters)) does not count as linear for
+`types.class.discard.fields`. A type with such a field, not declared
+`!Discard`, is `Discard` for exactly the instantiations in which those
+parameters are.
+
+```
+struct Ticket: !Discard { id: u32 }
+enum Option<T: ?Discard> { Some(T), None }      // Option<Ticket> is linear; Option<u32> is not
+```
 
 r[types.class.logical]
 A struct or enum declared `Logical` is a logical type. All its fields are
 logical.
 
 r[types.class.syntax]
-A class is declared after a colon, or with the `linear` keyword:
+A class is declared after a colon:
 `struct Ref<k: Lifetime, T>: Copy { .. }`, `struct GraphId: Logical { .. }`,
-`linear struct Lent<k: Lifetime, B> { .. }`.
+`struct Lent<k: Lifetime, B>: !Discard { .. }`. `!` is written only here,
+before `Discard`; it is not a form of bound.
 
 r[types.class.perms]
 A permission is move-only or linear, never `Copy`.
@@ -141,6 +163,22 @@ A permission is move-only or linear, never `Copy`.
 r[types.param.type]
 A type parameter ranges over types and may be bounded by interfaces
 (chapter 7).
+
+r[types.param.discard]
+A type parameter is `Discard` unless it is marked `T: ?Discard`. A marked
+parameter may be instantiated with a linear type, and the code it scopes
+over must treat every value of it as linear: it cannot let one go out of
+scope, overwrite one, or ignore a result that contains one. An unmarked
+parameter cannot be instantiated with a linear type.
+
+```
+impl<a: AllocId, T: ?Discard> VecIn<a, T> {
+    fn pop(&mut self) -> Option<T>;              // hands the element to the caller
+}
+impl<a: AllocId, T> VecIn<a, T> {
+    fn clear(&mut self);                         // lets elements go: T is Discard here
+}
+```
 
 r[types.param.const]
 A const parameter is an integer. Its arguments are literals or other const

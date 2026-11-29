@@ -1,0 +1,8 @@
+// rule: values.drop.discharges
+// expect: reject
+
+struct Ticket: !Discard { id: u32 }
+
+impl Drop for Ticket {          // a !Discard value never goes out of scope implicitly
+    fn drop(&mut self) { }
+}

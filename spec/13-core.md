@@ -163,7 +163,7 @@ that passes or returns it, and the loss of a place that `end` or `move`
 accounts for.
  A type is *plain* when a
 value of it may be discarded with no action: a primitive, a pointer, or a
-struct, enum, tuple or array of plain types that is not declared `linear`,
+struct, enum, tuple or array of plain types that is not declared `!Discard`,
 does not implement `Drop`, and contains no permission. A union is plain
 only if every payload is.
 

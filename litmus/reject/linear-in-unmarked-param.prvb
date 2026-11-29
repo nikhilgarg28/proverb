@@ -1,0 +1,9 @@
+// rule: types.param.discard
+// expect: reject
+
+struct Ticket: !Discard { id: u32 }
+
+fn f(t: Ticket) {
+    let mut v: Vec<Ticket> = Vec::new();    // Vec<T> does not mark T as ?Discard
+    v.push(t);
+}

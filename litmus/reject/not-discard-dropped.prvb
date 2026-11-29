@@ -1,6 +1,6 @@
-// rule: types.class.linear
+// rule: types.class.discard
 // expect: reject
 
-linear struct Ticket { id: u32 }
+struct Ticket: !Discard { id: u32 }
 
 fn lose(t: Ticket) { }          // t is never consumed

@@ -94,7 +94,8 @@ success value. There is no implicit conversion of the error type.
 
 r[ops.try.linear]
 `?` is rejected where a linear value is live, since returning would skip its
-consumption.
+consumption. A value whose type is a parameter marked `?Discard` counts as
+linear.
 
 r[ops.try.fact]
 After `let x = e?;`, the fact that `e` was a success with payload `x` is

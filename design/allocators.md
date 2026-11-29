@@ -240,7 +240,7 @@ What this shows:
 ## A container over any allocator
 
 ```
-struct VecIn<a: AllocId, T> {
+struct VecIn<a: AllocId, T: ?Discard>: !Discard {
     buf: Ptr<T>,
     len: usize,
     cap: usize,
@@ -249,7 +249,7 @@ struct VecIn<a: AllocId, T> {
     spare: UninitRange<T>(buf.addr, len, cap),
 }
 
-impl<a: AllocId, T> VecIn<a, T> {
+impl<a: AllocId, T: ?Discard> VecIn<a, T> {
     fn new() -> VecIn<a, T> { .. }                             // allocates nothing
 
     fn push<A: Allocator<a>>(&mut self, alloc: &mut A, x: T) -> Result<(), T> { .. }
@@ -259,13 +259,16 @@ impl<a: AllocId, T> VecIn<a, T> {
     { .. }
 
     // The only way to end a VecIn.
-    fn deinit<A: Allocator<a>>(self, alloc: &mut A) { .. }
+    fn deinit<A: Allocator<a>>(self, alloc: &mut A) needs(@(self.len == 0)) { .. }
+}
+impl<a: AllocId, T> VecIn<a, T> {
+    fn clear(&mut self) gives(@(final(self).len == 0)) { .. }      // only where elements may be let go
 }
 ```
 
-`VecIn` holds a linear token and has no `Drop`, so it is linear: every one
-must be passed to `deinit`. It is three words, the same as a vector that
-knows nothing of allocators.
+`VecIn` holds a linear token and has no `Drop`, so it is declared
+`!Discard`: every one must be passed to `deinit`. It is three words, the
+same as a vector that knows nothing of allocators.
 
 The vector for everyday use wraps it and needs no new rule:
 
@@ -277,7 +280,7 @@ impl<T> Vec<T> {
 }
 
 impl<T> Drop for Vec<T> {
-    fn drop(&mut self) { self.inner.deinit(&mut System); }     // drop may move fields out
+    fn drop(&mut self) { self.inner.clear(); self.inner.deinit(&mut System); }     // drop may move fields out
 }
 ```
 
@@ -295,6 +298,7 @@ fn demo() {
     v.push(&mut other, 2);          // reject: Bump<b, SYS> is not an Allocator<a>
     arena.destroy(&mut sys);        // reject: outstanding() is 1; v still holds its block
 
+    v.clear();
     v.deinit(&mut arena);           // accept; for u32 this compiles to nothing
     v.push(&mut arena, 3);          // reject: v was moved into deinit
 
@@ -442,7 +446,7 @@ What it does not do:
 
 - **It skips destructors.** A value with a `Drop` that does more than free
   memory (closing a file) is abandoned without running it. That is the same
-  as in Zig's and Rust's arenas. A value of a declared-`linear` type cannot
+  as in Zig's and Rust's arenas. A value of a type declared `!Discard` cannot
   be abandoned: its `Held` is linear and nothing discharges it, so the
   compiler rejects the release.
 - **It is not proved sound here.** The argument for `abandon` is the one
@@ -467,7 +471,7 @@ impl<T> Vec<T> {
 }
 
 impl<T> Drop for Vec<T> {
-    fn drop(&mut self) { self.inner.deinit(&mut System); }     // drop may move fields out
+    fn drop(&mut self) { self.inner.clear(); self.inner.deinit(&mut System); }     // drop may move fields out
 }
 ```
 

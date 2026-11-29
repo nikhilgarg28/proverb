@@ -258,11 +258,13 @@ r[mem.containers]
 A container that allocates takes its allocator as an argument of each call
 that may allocate or free. It does not store the allocator. Its type has
 the allocator's identity as a logical parameter, so every call must be
-given an allocator of that identity. It holds a `Block` and is therefore
-linear: it is ended by a method that takes the allocator.
+given an allocator of that identity. It holds a `Block`, so it is declared
+`!Discard`: it is ended by a method that takes the allocator. That method
+requires the container to be empty; emptying it by letting elements go is
+offered only where the element type is `Discard`.
 
 ```
-struct VecIn<a: AllocId, T> {
+struct VecIn<a: AllocId, T: ?Discard>: !Discard {
     buf: Ptr<T>,
     len: usize,
     cap: usize,
@@ -271,9 +273,12 @@ struct VecIn<a: AllocId, T> {
     spare: UninitRange<T>(buf.addr, len, cap),
 }
 
-impl<a: AllocId, T> VecIn<a, T> {
+impl<a: AllocId, T: ?Discard> VecIn<a, T> {
     fn push<A: Allocator<a>>(&mut self, alloc: &mut A, x: T) -> Result<(), T>
-    fn deinit<A: Allocator<a>>(self, alloc: &mut A)
+    fn deinit<A: Allocator<a>>(self, alloc: &mut A) needs(@(self.len == 0))
+}
+impl<a: AllocId, T> VecIn<a, T> {
+    fn clear(&mut self) gives(@(final(self).len == 0))
 }
 ```
 
@@ -290,7 +295,7 @@ impl<T> Vec<T> {
 }
 
 impl<T> Drop for Vec<T> {
-    fn drop(&mut self) { self.inner.deinit(&mut System); }
+    fn drop(&mut self) { self.inner.clear(); self.inner.deinit(&mut System); }
 }
 ```
 
@@ -312,7 +317,7 @@ interface Dissolve<a: AllocId> {
 ```
 
 Release runs no destructor for anything the value contains. A value that
-contains something declared linear cannot be released.
+contains something declared `!Discard` cannot be released.
 
 See `examples/vec.prvb` and, for an allocator written in Proverb,
 `design/allocators.md`.

@@ -22,7 +22,11 @@ is the authority on what a rule says; this file records that it was chosen.
 
 | Decision | Reason |
 |---|---|
-| Structs and enums are move-only by default; `Copy` is declared; `linear` may be declared on any type and is contagious | One small lattice |
+| Structs and enums are move-only by default; `Copy` is declared | One small lattice |
+| `Discard` is a class every type has unless declared `!Discard`; a type without it is linear | A class names something a type can do. Being let go is the ability; a linear type is one that gave it up |
+| A type with a linear field must declare `!Discard` or implement `Drop`, never neither or both; linearity is not inferred from fields | A private field must not change how clients treat a type. `Drop` is how linear contents are wrapped into something that can be let go |
+| A type parameter is `Discard` unless marked `?Discard` | Ordinary generic code pays nothing; a `Drop` impl never needs to be conditional |
+| `!` is written only on a declaration, before `Discard` | No negative bounds in the interface system |
 | Three modes: unmarked is by value, `&` is a read-only borrow, `&mut` an exclusive one; written Rust's way in declarations and at call sites | A bare name always means the value; the spelling is the one the intended users already read |
 | `&T` and `&mut T` annotate parameters and results only; they are not types | References stay second-class |
 | References are second-class | No lifetimes or borrow checker in the core |
@@ -113,7 +117,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | One primitive, `Token<R>(loc, v)`, over a `Resource` interface, with five rules | Everything else is library |
 | A sixth rule, Validate-two, for two borrowed tokens with different values | Two `&` arguments may be one token; unequal values show they are not |
 | Permissions may be fields of any struct, enum or union | No built-in permission collections |
-| A `linear` variant of permissions | |
+| A permission may be declared `!Discard` | |
 | The stored value is the token's state, not a type index | A write through a `&mut` place must not change a type |
 | Struct fields may depend on sibling fields, including a sibling token's state | A container's tokens are typed by its own fields |
 | Index mismatches on named tokens become equality obligations | Exact matching is too strict for arithmetic |
@@ -123,7 +127,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | Range place primitives; a bulk `move_range` | |
 | The block token names its allocator and is a library permission over an authoritative map | Authority to free belongs to a particular allocator; mixing allocators is a type error |
 | A byte-level view of memory, with trusted steps between uninitialized bytes and uninitialized cells | Without it an allocator cannot be written in the language |
-| A container takes its allocator per call, carries the allocator's identity in its type, and is linear | A value cannot hold a reference to an arena; linearity makes the explicit style safe |
+| A container takes its allocator per call, carries the allocator's identity in its type, and is `!Discard` | A value cannot hold a reference to an arena; linearity makes the explicit style safe |
 | Functions that take an allocator return a `Result` on failure | The caller chose the allocator and can handle its exhaustion |
 | A whole structure in an arena is released by an erased walk: `Held<T>`, `held(x)`, the trusted `abandon`, and a `Dissolve` interface | Following pointers at run time only to return tokens that are not in memory is wasted work |
 | Everyday containers (`Vec<T>`) are wrappers over the allocator-taking form at the system allocator | The two have different interfaces, and a wrapper needs no language rule |

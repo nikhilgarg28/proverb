@@ -50,7 +50,7 @@ interface Entry<W> {                               // what a task runs
     fn run(self, y: &mut Yielder<W>) -> Out;
 }
 
-linear struct Fiber<W, R> { .. }                   // a computation on its own stack
+struct Fiber<W, R>: !Discard { .. }                  // a computation on its own stack
 
 impl<W, R> Fiber<W, R> {
     fn new<F: Entry<W, Out = R>>(stack: Stack, f: F) -> Fiber<W, R>

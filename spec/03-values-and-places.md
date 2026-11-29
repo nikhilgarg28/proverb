@@ -192,8 +192,10 @@ Inside `drop`, `self` need not be whole at the end. Fields still initialized
 are dropped in declaration order; fields moved out are not.
 
 r[values.drop.discharges]
-A type that implements `Drop` is not made linear by its fields. Its `drop`
-must consume every linear field.
+A type that implements `Drop` is `Discard`, whatever its fields are. Its
+`drop` must consume every linear field. A type declared `!Discard` cannot
+implement `Drop`: its values never go out of scope implicitly, so the
+method would never run.
 
 r[values.drop.union]
 A union value cannot be dropped implicitly unless its variant is known at

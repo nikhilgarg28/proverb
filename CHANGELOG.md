@@ -5,6 +5,18 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Discard
+
+- The `linear` keyword is replaced by a class. `Discard` is held by every
+  type unless it is declared `!Discard`. (`types.class.discard`)
+- Linearity is no longer inferred from fields: a type with a linear field
+  declares `!Discard` or implements `Drop`. (`types.class.discard.fields`)
+- A type parameter is `Discard` unless marked `?Discard`. Before, nothing
+  said whether generic code could drop a value of a type parameter, and the
+  vector's `deinit` discarded elements of any type. `deinit` now requires
+  an empty vector, and `clear` exists only for `Discard` elements.
+  (`types.param.discard`, `mem.containers`)
+
 ### Second review corrections
 
 - The core says where a permission is: in the logical context or in a whole

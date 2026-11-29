@@ -1,7 +1,7 @@
 // rule: ops.try.linear
 // expect: reject
 
-linear struct Ticket { id: u32 }
+struct Ticket: !Discard { id: u32 }
 
 fn f(t: Ticket) -> Result<u32, Error> {
     let n = step()?;            // would return with t unconsumed

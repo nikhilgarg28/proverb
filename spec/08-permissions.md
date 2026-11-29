@@ -5,7 +5,7 @@
 r[perm.value]
 A permission is a logical value of a permission type. It is moved, passed,
 returned and stored like data, and erased at run time. It is never `Copy`:
-it is move-only, or linear if declared so. Formally a permission is a proof
+it is move-only, or linear if declared `!Discard`. Formally a permission is a proof
 of a resource proposition that may be used at most once.
 
 r[perm.fields]
@@ -142,7 +142,7 @@ spend(&pool, 5) # (&mut b2);      // two in scope: the caller chooses
 ```
 
 r[perm.linear]
-A permission type may be declared `linear`. Such a permission must be
+A permission type may be declared `!Discard`. Such a permission must be
 consumed and cannot be dropped.
 
 ## Three library patterns

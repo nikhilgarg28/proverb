@@ -2,10 +2,10 @@
 //
 // The vector does not store its allocator. Its type carries the allocator's
 // identity `a`, and each call that may allocate or free is given an
-// allocator of that identity. It holds a Block and is therefore linear: it
-// is ended by `deinit`.
+// allocator of that identity. It holds a Block, so it is declared `!Discard`:
+// it is ended by `deinit`. Its elements may themselves be linear.
 
-struct VecIn<a: AllocId, T> {
+struct VecIn<a: AllocId, T: ?Discard>: !Discard {
     buf: Ptr<T>,
     len: usize,
     cap: usize,
@@ -15,12 +15,12 @@ struct VecIn<a: AllocId, T> {
 }
 
 // The model of a vector is the sequence of its elements' models.
-impl<a: AllocId, T> Model for VecIn<a, T> {
+impl<a: AllocId, T: ?Discard> Model for VecIn<a, T> {
     type M = Seq<ModelOf<T>>;
     logic fn model(s: Snap<VecIn<a, T>>) -> M { s.init.values.map(model_of) }
 }
 
-impl<a: AllocId, T> VecIn<a, T> {
+impl<a: AllocId, T: ?Discard> VecIn<a, T> {
     fn new() -> (v: VecIn<a, T>)
         gives(@(v === Seq::empty()))
     {
@@ -114,12 +114,22 @@ impl<a: AllocId, T> VecIn<a, T> {
         }
     }
 
-    // The only way to end a vector.
-    fn deinit<A: Allocator<a>>(self, alloc: &mut A) {
-        let mut v = self;
-        while v.len > 0 { v.pop(); }                      // each popped value is dropped here
-        let VecIn { buf, cap, block, init, spare, .. } = v;
+    // The only way to end a vector. It must be empty: the vector cannot end
+    // elements it does not know how to consume.
+    fn deinit<A: Allocator<a>>(self, alloc: &mut A)
+        needs(@(self.len == 0))
+    {
+        let VecIn { buf, cap, block, init, spare, .. } = self;
         Range::discard_empty(init);
         Self::give_back(alloc, buf, cap) # (block, spare);
+    }
+}
+
+// Available only when elements may be let go.
+impl<a: AllocId, T> VecIn<a, T> {
+    fn clear(&mut self)
+        gives(@(final(self).len == 0))
+    {
+        while self.len > 0 { self.pop(); }                // each popped value is dropped here
     }
 }
