@@ -122,7 +122,8 @@ is the authority on what a rule says; this file records that it was chosen.
 | Struct fields may depend on sibling fields, including a sibling token's state | A container's tokens are typed by its own fields |
 | Index mismatches on named tokens become equality obligations | Exact matching is too strict for arithmetic |
 | Memory is blocks, ranges and offsets; no pointer-integer casts | |
-| `Block` is linear | A leaked allocation is a compile error |
+| The memory permissions are `!Discard` for every `T`; `vacate` empties cells of `Copy` values without reading them | No class that depends on `Copy`; a dropped token would strand its allocation anyway |
+| `Block` is `!Discard` | A leaked allocation is a compile error |
 | `free` needs a block of more than zero cells; an empty block is discarded, not freed | An empty block can be made at any address and must not be authority to deallocate |
 | Range place primitives; a bulk `move_range` | |
 | The block token names its allocator and is a library permission over an authoritative map | Authority to free belongs to a particular allocator; mixing allocators is a type error |
