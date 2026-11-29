@@ -59,6 +59,8 @@ been confirmed.
 
 ## Housekeeping
 
-- The name's availability in package registries and as a domain has not
-  been checked.
-- The file extension `.mn` is provisional.
+- The domain, the `proverb-lang` GitHub organization, and trademarks have
+  not been checked. On crates.io the bare name `proverb` is taken by an
+  unrelated utility; `proverb-lang` is free on npm, PyPI and crates.io.
+- The file extension `.pvb` is provisional. `.pv` and `.prv` are used by
+  other tools in this field.

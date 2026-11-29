@@ -1,4 +1,4 @@
-# The Minim specification
+# The Proverb specification
 
 The specification states the language as rules. Questions that are not
 settled, and rules that are provisional, are tracked in `OPEN.md` at the
@@ -33,7 +33,7 @@ top of the repository and not in the chapters.
 Identifiers are stable. Text may be revised; an identifier is never reused
 for a different rule.
 
-**Examples.** Code blocks are Minim unless marked. A block may end with a
+**Examples.** Code blocks are Proverb unless marked. A block may end with a
 verdict comment: `// accept` or `// reject: rule.id`. The `litmus/` directory
 holds the same kind of program as separate files.
 

@@ -3,14 +3,14 @@
 ## What is trusted
 
 r[trust.base]
-The trusted base of a Minim program is: the kernel that checks proof terms;
+The trusted base of a Proverb program is: the kernel that checks proof terms;
 the compiler; the five token rules ([perm.rules](08-permissions.md)); the
 memory primitives ([mem.trusted](09-memory.md)); the lifetime rules
 ([life.rules](10-lifetimes.md)) if the program uses that library; and the
 trusted C declarations the program imports.
 
 r[trust.no-assume]
-There is no `assume`, and no way to assert an unproved fact in Minim code.
+There is no `assume`, and no way to assert an unproved fact in Proverb code.
 The only place a programmer states something unchecked is the contract of
 an imported C function.
 
@@ -18,7 +18,7 @@ an imported C function.
 
 r[trust.import]
 A C header is imported by naming it. Its functions, structs, unions and
-constants become Minim declarations with the same layout and ABI.
+constants become Proverb declarations with the same layout and ABI.
 
 r[trust.import.contract]
 An imported function may be given a contract. The contract is assumed, not
@@ -45,7 +45,7 @@ would read or write through.
 
 r[trust.import.several]
 One C function may be given more than one trusted declaration, under
-different Minim names, when different callers hold different permissions.
+different Proverb names, when different callers hold different permissions.
 
 r[trust.conditional]
 A resource that a function returns only in some cases is expressed in one
@@ -62,12 +62,12 @@ enum's layout is implementation-defined, except that `Option<Ptr<T>>` is a
 nullable pointer.
 
 r[trust.abi]
-A Minim function whose signature uses only C-compatible types may be
+A Proverb function whose signature uses only C-compatible types may be
 exported with the C ABI. Its `needs` and `gives` blocks are erased, so a
 foreign caller is bound by them only by convention.
 
 r[trust.abi.foreign]
-Other languages use Minim code through its exported C functions and
+Other languages use Proverb code through its exported C functions and
 C-layout types. Generic functions, interfaces and contracts do not cross
 the boundary.
 

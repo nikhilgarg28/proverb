@@ -319,7 +319,7 @@ r[core.dyn.stuck]
 A state is *stuck* when no step applies and it is neither a return from the
 entry function nor the abort state. Reading an empty cell, addressing
 outside a block, using a freed block, and branching on a value that is not
-a tag are stuck. Stuck states are Minim's undefined behaviour.
+a tag are stuck. Stuck states are Proverb's undefined behaviour.
 
 ## Ghost state
 

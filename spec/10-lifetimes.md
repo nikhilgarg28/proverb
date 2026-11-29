@@ -3,7 +3,7 @@
 References in the language are second-class
 ([values.second-class](03-values-and-places.md)). A reference that can be
 stored, returned and kept in a collection is provided by the lifetime
-library. The library is ordinary Minim code over a small set of trusted
+library. The library is ordinary Proverb code over a small set of trusted
 rules. The language knows nothing about it.
 
 ## Types

@@ -153,4 +153,4 @@ bound, combined with other proofs, and returned.
 r[logic.forms]
 `snap(x)`, `model(x)`, `final(x)` and `prove(P)` are built-in forms with call
 syntax. They are not functions: the first two read a place without moving
-it, and `final` names a value that does not exist yet. Minim has no macros.
+it, and `final` names a value that does not exist yet. Proverb has no macros.

@@ -3,11 +3,11 @@
 ## The problem
 
 A user struct needs `Eq`, `Ord`, `Hash` and `Clone`, and writing them by
-hand is tedious. In Minim it is worse than tedious: each of these
+hand is tedious. In Proverb it is worse than tedious: each of these
 interfaces has laws, so a hand-written implementation includes proofs (for
 `Ord`, that the lexicographic order on the fields is a total order).
 
-Minim has no macros. So where do structural implementations come from?
+Proverb has no macros. So where do structural implementations come from?
 
 ## What other languages do
 
@@ -56,7 +56,7 @@ A `derive impl` is a blanket implementation that applies only to a type
 that asks for it. Coherence is unaffected, because nothing is implemented
 for a type that did not ask.
 
-## Why this fits Minim better than a closed list
+## Why this fits Proverb better than a closed list
 
 1. **The proofs are written once, in the library.** With a closed list the
    compiler must generate, for every struct, a proof that its lexicographic

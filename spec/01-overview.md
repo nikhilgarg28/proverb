@@ -3,7 +3,7 @@
 ## Goals
 
 r[overview.goals]
-Minim is a systems language whose whole definition can be formalized: the
+Proverb is a systems language whose whole definition can be formalized: the
 language, its memory model, and its interface to C. It has no garbage
 collector, no `async`, and no `unsafe` escape. It compiles to C.
 
@@ -41,7 +41,7 @@ A runtime struct may hold logical fields; they occupy no space.
 ## What can go wrong at run time
 
 r[overview.aborts]
-A Minim program can stop abnormally in exactly four ways: an arithmetic
+A Proverb program can stop abnormally in exactly four ways: an arithmetic
 overflow, an allocation failure in a function that chose to abort on it, a
 failed `assert`, and an explicit `abort`. All four terminate the process.
 There is no unwinding and no recoverable panic.

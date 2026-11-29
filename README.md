@@ -1,13 +1,13 @@
-# Minim
+# Proverb
 
-Minim is a small systems language with proofs. This repository holds its
+Proverb is a small systems language with proofs. This repository holds its
 specification, the design record behind it, and a corpus of small programs
 that the specification must accept or reject.
 
 There is no compiler or checker yet. The programs in `examples/` and
 `litmus/` are written against the specification and have not been run.
 
-## What Minim is
+## What Proverb is
 
 - No garbage collector, no `async`, no `unsafe`.
 - Compiles to C, with the C ABI and C struct layout, and imports C headers.
@@ -40,6 +40,7 @@ Start with `spec/README.md` for conventions, then `spec/01-overview.md`.
 
 ## Name
 
-"Minim": the short downstroke in calligraphy, and Latin for "smallest". File
-extension `.mn` is provisional. Registry and domain availability have not
-been checked.
+A proverb is a short saying that is true. A checked contract is the same
+thing. The word also has "prove" inside it.
+
+Source files end in `.pvb`. Packages and handles use `proverb-lang`.
