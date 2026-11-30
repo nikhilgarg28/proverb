@@ -1,5 +1,8 @@
 # Handles
 
+Superseded. Iteration and lookups use references from the lifetime library
+(chapter 10); there are no handle interfaces. The text below is kept for
+its reasoning.
 A study of the interfaces behind "check, then access" and behind
 `for x in &xs` ([optional-places](optional-places.md)). Nothing here is in
 the specification, and none of the code has been checked.

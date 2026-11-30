@@ -1,5 +1,8 @@
 # A place, or nothing
 
+Superseded. A lookup that may fail returns `Option<Ref<k, V>>` under a
+`using` scope (chapter 10, Lookups); the language has no optional place.
+The text below is kept for its reasoning.
 A study of how Proverb writes what Rust writes as `Option<&T>` and
 `Result<&T, E>`. Nothing here is in the specification, and none of the code
 has been checked.

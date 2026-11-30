@@ -153,6 +153,29 @@ r[life.lend.final]
 When a `LendingMut` scope exits, the value then in the place is the final
 value of the `RefMut` it lent.
 
+## Lookups
+
+*(informative)* The standard library's conventions for a function whose
+result may be absent.
+
+| Case | Form |
+|---|---|
+| Always present: indexing, `get_or_insert`, `first` of a collection proved non-empty | An accessor that returns a place. No scope |
+| May be absent, read | `fn get<k: Lifetime>(self: Ref<k, Self>, key: &K) -> Option<Ref<k, V>>` |
+| May be absent, written | `fn get_mut<k: Lifetime>(self: RefMut<k, Self>, key: &K) -> Result<RefMut<k, V>, RefMut<k, Self>>`: a miss returns the reference it was given |
+| A `Copy` value, or a quick read | `get_copy(&key) -> Option<V>`; `with(&key, \|v\| ..) -> Option<R>`. No scope |
+| A position | An index returned with a fact about it, as `str::find` does |
+
+```
+using m = map.lend();
+match m.get(&id) {
+    Some(u) => u.score,
+    None    => 0,
+}
+```
+
+There is no optional place in the language.
+
 ## Where the library is needed
 
 *(informative)* Recursion over an owned structure needs only second-class
