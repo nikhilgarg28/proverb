@@ -1,0 +1,77 @@
+name: restack
+
+# After a pull request is merged into main, move the open pull requests
+# stacked on it onto main, so that each holds only its own commits and
+# merges cleanly, whichever way the merge was made. Then run CI on each
+# one moved, since a push made by this workflow starts no workflow itself.
+#
+# The work is done by .github/scripts/restack.sh, read from main.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      old:
+        description: "The head the merged branch had (default: found from the pull request of the last commit on main)"
+        required: false
+
+permissions:
+  contents: write
+  actions: write
+  pull-requests: write
+
+concurrency:
+  group: restack
+  cancel-in-progress: false
+
+jobs:
+  restack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move the stacked pull requests onto main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          AFTER: ${{ github.sha }}
+          OLD: ${{ inputs.old }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -z "${OLD:-}" ]; then
+            # the pull request this push merged, and the head its branch had
+            pr=$(gh api "repos/$REPO/commits/$AFTER/pulls" \
+              --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].number // empty')
+            if [ -z "$pr" ]; then
+              echo "This push is not the merge of a pull request; nothing to move."
+              exit 0
+            fi
+            OLD=$(gh api "repos/$REPO/pulls/$pr" --jq .head.sha)
+            # the branch may have been deleted; the pull request keeps its head
+            git fetch -q origin "+refs/pull/$pr/head:refs/merged-head"
+          fi
+          branches=$(gh api "repos/$REPO/pulls?state=open&base=main&per_page=100" \
+            --jq '.[] | select(.head.repo.full_name == env.REPO) | .head.ref')
+          if [ -z "$branches" ]; then
+            echo "No open pull requests."
+            exit 0
+          fi
+          git checkout -q --detach origin/main
+          for b in $branches; do git branch -f "$b" "origin/$b"; done
+          out=$(.github/scripts/restack.sh "$OLD" origin/main $branches)
+          echo "$out"
+          echo "$out" | while read -r b before after; do
+            [ -n "$b" ] || continue
+            if [ "$b" = conflict ]; then
+              branch=$before   # a conflict line is `conflict <branch>`
+              number=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$branch" --jq '.[0].number')
+              gh api "repos/$REPO/issues/$number/comments" -f body="This pull request could not be moved onto main after the last merge: a commit of it conflicts. It needs a rebase by hand." >/dev/null
+              continue
+            fi
+            git push --quiet --force-with-lease="refs/heads/$b:$before" origin "$b"
+            gh workflow run ci.yml --ref "$b"
+          done
