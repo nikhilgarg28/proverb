@@ -7,3 +7,7 @@ name = "Proverb"
 [[lean_exe]]
 name = "litmus"
 root = "Main"
+
+[[lean_exe]]
+name = "export"
+root = "Export"
