@@ -29,3 +29,15 @@ Each is a choice the parser has already made one way.
 ### 2026-11-30, the parser
 
 Raised with the parser, which had to choose.
+
+### 2026-11-30, the examples in the specification
+
+Of the 99 code fences in `spec/`, 41 parse as files and 23 more parse inside a function or an interface. The other 35 were read one by one:
+
+- 16 are signatures with a contract and no `;` or body, one after another.
+- 15 are the core's notation and inference rules in chapters 13 and 14, which are not source.
+- 2 are lists of names or of declarations in prose.
+- 1 is `impl static mut NAME: T { .. }` in chapter 3, a way of saying what every `static mut` provides; it is not source either.
+- 1, in chapter 15, writes a quantifier as `forall j: Nat. body`. Everywhere else the specification and the litmus programs write `forall |j: Nat| body`, which is what the parser accepts. One of the two spellings is a slip.
+
+So no construct the examples use is missing from the parser, and the specification has one inconsistency of syntax to settle.
