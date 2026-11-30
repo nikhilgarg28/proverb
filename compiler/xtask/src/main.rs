@@ -1,5 +1,6 @@
 //! Repository checks for Proverb. See `AGENTS.md` for when to run each.
 
+mod bench;
 mod repo;
 
 use repo::{Example, Outcome};
@@ -28,6 +29,14 @@ fn main() -> ExitCode {
                 .unwrap_or(20000);
             diff_core(&root, fuzz)
         }
+        Some("bench") => bench::launch(&root, &args[1..]),
+        Some("bench-run") => bench::run(
+            &root,
+            args.iter().any(|a| a == "--record"),
+            &flag(&args, "--note").unwrap_or_default(),
+            flag(&args, "--only").as_deref(),
+        ),
+        Some("bench-one") => bench::one(&args[1..]),
         _ => usage(),
     };
     if ok {
@@ -51,7 +60,9 @@ fn usage() -> bool {
          \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
          \x20 coverage [--all]          rules without examples, examples without error lines\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
-         \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker"
+         \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
+         \x20 bench [--record] [--note <text>] [--only <program>]\n\
+         \x20                           time the core checker; --record adds to perf/log.jsonl"
     );
     false
 }
