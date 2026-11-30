@@ -1,5 +1,4 @@
-# A key has no name in the surface language but needs one in the
-core
+# A key has no name in the surface language but needs one in the core
 
 - **Kind:** decision
 - **Status:** open

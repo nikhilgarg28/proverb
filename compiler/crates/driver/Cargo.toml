@@ -3,10 +3,10 @@ name = "proverb-driver"
 version = "0.0.0"
 edition.workspace = true
 publish.workspace = true
-description = "The `prvb` command"
+description = "The `proverb` command"
 
 [[bin]]
-name = "prvb"
+name = "proverb"
 path = "src/main.rs"
 
 [dependencies]

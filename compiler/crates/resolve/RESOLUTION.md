@@ -24,7 +24,7 @@ The output says, for every name used, what it refers to:
 | a standard name | from a provisional list; see [Standard names](#standard-names) |
 | a member | any later part of a path whose meaning depends on types: a field, a method, an associated item. Type checking finds it |
 
-`prvb resolve --names <dir>` prints this for every name.
+`proverb resolve --names <dir>` prints this for every name.
 
 ## How a name is found
 

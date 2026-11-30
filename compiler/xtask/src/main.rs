@@ -1,6 +1,7 @@
 //! Repository checks for Proverb. See `AGENTS.md` for when to run each.
 
 mod bench;
+mod questions;
 pub(crate) mod repo;
 
 use repo::{Example, Outcome};
@@ -19,6 +20,7 @@ fn main() -> ExitCode {
             None => usage(),
         },
         Some("coverage") => coverage(&root, args.iter().any(|a| a == "--all")),
+        Some("questions") => questions::write(&root),
         Some("pr-check") => {
             let base = flag(&args, "--base").unwrap_or_else(|| "origin/main".to_string());
             pr_check(&root, &base)
@@ -71,6 +73,7 @@ fn usage() -> bool {
          \x20 check                     every repository check\n\
          \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
          \x20 coverage [--all]          rules without examples, examples without error lines\n\
+         \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 check-core <file>         both core checkers on one serialized program\n\
@@ -391,6 +394,15 @@ fn check(root: &Path) -> bool {
                 "no stage reports this code, and the page is not marked retired",
             );
         }
+    }
+
+    // The list of open questions is what the issues say.
+    let questions = fs::read_to_string(root.join("QUESTIONS.md")).unwrap_or_default();
+    if questions != questions::render(root) {
+        r.error(
+            "QUESTIONS.md",
+            "out of date with issues/: run `cargo xtask questions`",
+        );
     }
 
     // Design records.

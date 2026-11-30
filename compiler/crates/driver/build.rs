@@ -1,4 +1,4 @@
-//! Collects the pages of `diagnostics/` so that `prvb explain` can print them.
+//! Collects the pages of `diagnostics/` so that `proverb explain` can print them.
 
 use std::fmt::Write;
 use std::path::PathBuf;
