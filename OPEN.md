@@ -9,7 +9,7 @@ are provisional, and areas with no design.
 |---|---|---|
 | O-1 | How a `for` loop keeps a fact that mentions its loop variable, using the ordinary `let mut` mechanism | `design/for-loops-and-kept-facts.md` |
 | O-7 | Threads: a thread-bound property of types, or no threads until invariants are designed | `spec/12-deferred.md` |
-| O-8 | Functions callable in a constant, and whether one function can serve as both a runtime helper and a logic function . Two designs wait on it: `static mut` becoming a library cell `Slot<T>`, and the set-once cell `Once<T>` (`static.mut.model`) | [design/compile-time.md](design/compile-time.md) |
+| O-8 | Functions callable in a constant, and whether one function can serve as both a runtime helper and a logic function. Two designs wait on it: `static mut` becoming a library cell `Slot<T>`, and the set-once cell `Once<T>` (`static.mut.model`) | [design/compile-time.md](design/compile-time.md) |
 | O-9 | Concurrent I/O as a library: fibers, an `io` argument, small I/O interfaces with park and wake, library stacks, three standard runtimes (decisions C2 to C10; C1 is adopted as `fn.closure.move`) | [design/async.md](design/async.md) |
 | O-13 | Should the authoritative-set resource be a generic library type, so its laws are proved once? The arena and the allocator record both use it, and `assoc` is long by hand | [examples/arena.prvb](examples/arena.prvb) |
 | O-15 | Cleanup on early exit: `?` is refused while a linear value is live, so fallible code over linear containers nests `match`. `using` does not answer it, because its exit takes no arguments; `defer` would | [design/c-and-zig-audit.md](design/c-and-zig-audit.md), [design/scopes.md](design/scopes.md) |
