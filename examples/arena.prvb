@@ -102,10 +102,18 @@ impl Resource for AuthSet {
         }
     }
 
-    // Not written. With three operands there are eight combinations of
-    // held and not-held authoritative parts, each with nested disjointness
-    // tests; the argument in each is associativity of union and
-    // `f.disjoint(g + h) <==> f.disjoint(g) && f.disjoint(h)`.
+    // Not written. The argument, for three valid-shaped operands
+    // Parts(s, f), Parts(t, g), Parts(u, h):
+    //   1. join(Parts(s, f), Parts(t, g)) === glue(s.or(t), f + g, one(s, t) && f.disjoint(g)),
+    //      where one(s, t) says that s and t are not both Some.
+    //   2. Joining a glue on either side with Parts gives a glue whose flag
+    //      is the conjunction of the two flags.
+    //   3. Both sides are then one glue. Their first parts agree because
+    //      `or` is associative, their sets because union is, and their
+    //      flags because one(s, t) && one(s.or(t), u) === one(t, u) && one(s, t.or(u))
+    //      and (f + g).disjoint(h) === f.disjoint(h) && g.disjoint(h).
+    // A Bad operand makes both sides Bad. Step 3's flag identity is eight
+    // cases on the options and a rearrangement of five booleans.
     logic fn assoc(a, b, c) { .. }
 }
 

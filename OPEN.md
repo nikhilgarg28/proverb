@@ -15,7 +15,6 @@ are provisional, and areas with no design.
 | O-8 | Pure helpers are written twice, once for the logic and once for run time. Is there a sound single form? | |
 | O-9 | Concurrent I/O as a library: fibers, an `io` argument, small I/O interfaces with park and wake, library stacks, three standard runtimes, and `move` closures (decisions C1 to C10) | [design/async.md](design/async.md) |
 | O-13 | Should the authoritative-set resource be a generic library type, so its laws are proved once? The arena and the allocator record both use it, and `assoc` is long by hand | [examples/arena.prvb](examples/arena.prvb) |
-| O-14 | Matching a proof to obtain a value binds some witness, not the producer's. Should that have its own spelling, so it does not read as destructuring? | |
 
 ## Provisional rules
 

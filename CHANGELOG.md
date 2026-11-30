@@ -11,11 +11,15 @@ only the current rules; the history lives here.
   the core named two homes, the logical context and a whole place, and
   could not say where a vector's buffer token is once the vector is moved
   into the heap. (`core.ctx.own`, `core.ctx.own.cell`, `mem.cell.owns`)
-- Matching a proof to obtain a value binds some witness, not the one the
-  proof was built with, and never evaluates. Before, two proofs of one
-  proposition built from different witnesses could be told apart, which
-  proves a falsehood. A particular value is returned as a value.
-  (`logic.choice`, `logic.choice.particular`, `logic.match.refine`)
+- A match on a proof produces a proof, and a witness does not leave it as
+  a value. Before, matching bound a witness as a logical value, so two
+  proofs of one proposition built from different witnesses could be told
+  apart, which proves a falsehood. A witness needed as a value is a
+  logical result. Choice is a library function. (`logic.prop.match.proof`,
+  `logic.prop.witness`, `logic.choice`)
+- A `prop` arm is written `Arm(witnesses) => { condition }`, and a proof is
+  built with `Name::Arm(witnesses) @ proof`. (`logic.prop.decl`,
+  `logic.prop.build`)
 - An alias fixes the indices of its place at the binding. (`values.alias`,
   `core.check.alias`)
 - Returning a `&mut` alias from an accessor passes the access to the
@@ -100,14 +104,6 @@ only the current rules; the history lives here.
   (`perm.rules.validate-two.borrowed`)
 - The arena's free list has a no-duplicates invariant. Without it `insert`
   could not prove that the index it took is no longer free.
-
-### Witnesses
-
-- The logic admits the choice principle, and a `match` on a proof may bind
-  the witness it carries as a logical value. This restores witnesses
-  inside proofs of inductive props, which the review correction had
-  replaced with logical results; both forms are now available.
-  (`logic.choice`, `fn.contract.only`)
 
 ### Capture
 

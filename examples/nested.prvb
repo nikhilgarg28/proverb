@@ -1,0 +1,51 @@
+// A vector of vectors: where each permission is at each step.
+//
+// A permission is in exactly one of three homes: the logical context, a
+// whole place, or an initialized cell (core.ctx.own). The comments follow
+// the inner vector's Block through all three.
+
+fn nested() {
+    let mut outer: Vec<Vec<u32>> = Vec::new();
+
+    let mut inner: Vec<u32> = Vec::new();
+    inner.push(1);
+    inner.push(2);
+    // `inner` is a whole local place. It is the home of Held<Vec<u32>>:
+    // the Block for its buffer and the Range over its two cells.
+
+    outer.push(inner);
+    // `inner` is moved-out. Its holdings are now in the cell outer.buf[0],
+    // put there by `init` inside push. `outer` holds a Block for its own
+    // buffer and a Range<Vec<u32>> over one cell. That Range is the right to
+    // reach the cell; it does not contain the inner Block.
+
+    let n = outer[0].len();
+    // Index yields the place of cell 0 by `&`. Reading through it reaches the
+    // inner vector's fields, and its permissions by `&` only. Nothing moved.
+    prove(n == 2);
+
+    {
+        let row = &mut outer[0];
+        row.push(3);
+        // `row` is the cell. The inner vector's Block and Range are borrowed
+        // from the cell for this block; push may replace them when it grows
+        // the buffer, and the new ones are in the cell when the block ends.
+    }
+
+    let back = outer.pop().unwrap();
+    // `take` inside pop moves the value and its holdings out of the cell
+    // together. `back` is a whole local and their home again. The cell is
+    // uninitialized and holds nothing.
+    prove(back.len() == 3);
+
+    outer.push(back);
+    // Back in a cell.
+}
+// `outer` goes out of scope. Vec<T> implements Drop:
+//   - drop is checked as taking the vector by value (core.check.drop-def);
+//   - clear() pops each element: `take` moves the inner vector out of its
+//     cell into a local, which is then dropped, and its own drop frees its
+//     buffer, consuming the inner Block;
+//   - deinit() then holds an empty Range, which is discarded, and gives the
+//     outer buffer and its Block back to the allocator.
+// Each Block was created once by an allocation and consumed once by a free.

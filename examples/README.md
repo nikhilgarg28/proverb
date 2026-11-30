@@ -11,5 +11,6 @@ left as `..`.
 | `stack.prvb` | An owned linked list; moves in and out of `self` |
 | `chain.prvb` | Freeing a pointer chain through an allocator; a kept permission whose type changes |
 | `array_vec.prvb` | Inline storage with a union |
+| `nested.prvb` | A vector of vectors, with where each permission is at every step: local place, heap cell, and back |
 | `arena.prvb` | Handles that cannot dangle: the authoritative-set resource and its laws, a map model, `insert`, `get`, `remove` with value postconditions, and the proofs written out |
 | `graph.prvb` | Branded indices: the proof rides in the element type |

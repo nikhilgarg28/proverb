@@ -85,7 +85,10 @@ is the authority on what a rule says; this file records that it was chosen.
 |---|---|
 | `needs(..)` and `gives(..)` blocks holding only proofs and permissions | They are lists of implicit inputs and outputs, not propositions |
 | The blocks introduce no variables | Values are ordinary parameters and results |
-| The logic admits choice. Matching a proof to obtain a value binds some witness for which the proposition holds, never the one the proof was built with | Two proofs of one proposition are the same proof; telling them apart proves a falsehood |
+| A `prop` is declared by arms, each with witnesses and a condition; a proof is built with `Name::Arm(w) @ proof` and used by matching | Building is constructive: a witness must be given |
+| A match on a proof produces a proof; a witness does not leave it as a value | Two proofs of one proposition are the same proof, so a proof does not record its witness |
+| A witness needed as a value is a logical result, a logical field or a kept binding | The dependency is then visible in the signature |
+| Choice is the library functions `choose` and `choose_spec`, not a form of matching | A call does not read as taking a proof apart |
 | An initialized cell is the home of what its stored value holds; `PointsTo` is only the right to reach the cell | Fractions of the right can be split without splitting what is stored |
 | A witness may also be returned as a logical result | Sometimes the value reads better beside the proof than inside it |
 | A permission with state stays a permission: it may sit in `needs` and `gives` and be found by type | Stating primitives on fully indexed tokens was considered and costs more than it gives |

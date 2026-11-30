@@ -85,42 +85,91 @@ r[logic.prop.forall]
 A proof of `forall |x: T| P ==> Q` is a closure `|x, h| ..`, and it is used
 by applying it. The checker never instantiates a `forall` by itself.
 
-r[logic.choice]
-The logic admits the choice principle, and any two proofs of one
-proposition are the same proof. A proof of an inductive `prop` is matched
-in two ways, with different guarantees.
-
-- **To build a proof.** Each arm proves the proposition wanted. The arm may
-  use what its pattern binds, because the result is itself a proof and
-  cannot tell two proofs apart.
-- **To obtain a value.** `let Among::At(i, here) = found;` binds *some* `i`
-  for which `here` holds. It is not the `i` the proof was built with: a
-  proof does not remember one. The binding never evaluates, even when the
-  proof is written as a constructor on the spot, and nothing is known of
-  `i` except `here`.
+r[logic.prop.decl]
+A `prop` declaration defines a proposition by the ways it can be proved, as
+an `enum` defines a type by its variants. Each arm has a name, optional
+*witnesses*, and after `=>` a block ending in a `Prop`: the arm's
+*condition*. A witness's type may mention the parameters and earlier
+witnesses; the condition may mention all of them.
 
 ```
-prop Among(x: Int, s: Seq<Int>) {
-    At(i: Nat, here: @(i < s.len() && s[i] === x)),
+prop Reachable(from: State, to: State) {
+    Same => { from === to }
+    Via(middle: State) => { transition(from, middle) && Reachable(middle, to) }
 }
 
-let p: @Among(5, seq![5, 5]) = Among::At(0, _);
-let Among::At(i, here) = p;            // some index of a 5
-prove(i === 0);                        // reject: either index proves Among, so i may be 1
+prop Among(x: Int, s: Seq<Int>) {
+    At(i: Nat) => { i < s.len() && s[i] === x }
+}
 ```
 
-This is sound because every logical value is erased; nothing that runs can
-depend on the choice.
+`Reachable(a, b)` is a `Prop`. A proof of it shows that some arm's condition
+holds for some witnesses. Arms are alternatives; they may overlap. A
+recursive declaration is the least proposition closed under its arms, and
+its references to itself are strictly positive. Every parameter is shared
+by all arms: an arm that holds only at particular values says so with an
+equality in its condition, as `Same` does.
 
-r[logic.choice.particular]
-When the caller needs the particular value the callee computed, the value
-is returned as a value: a logical result, or a field of a `Logical` struct
-beside the proof about it. A `Logical` struct is data, so its fields are
-what they were built with.
+r[logic.prop.build]
+`Name::Arm(witnesses) @ proof` proves `Name(arguments)`: it takes the
+witnesses, and after `@` a proof of the arm's condition for them. The `@`
+part is always written. The parameters are inferred from the proposition
+expected.
 
 ```
-struct Found(x: Int, s: Seq<Int>): Logical { i: Nat, here: @(i < s.len() && s[i] === x) }
+let p: @Among(5, s) = Among::At(0) @ _;
+let r = Reachable::Via(m) @ (step, rest);
 ```
+
+r[logic.prop.match]
+A `match` on a proof of a declared proposition covers every arm. Each arm
+binds its witnesses and a proof of its condition. A declaration with one
+arm may be taken apart with `let`.
+
+```
+logic fn nonempty(x: Int, s: Seq<Int>, found: @Among(x, s)) -> @(s.len() > 0) {
+    let Among::At(i) @ here = found;
+    _                                   // i < s.len(), so the sequence is not empty
+}
+```
+
+r[logic.prop.match.proof]
+A match on a proof produces a proof. A witness is available inside the
+match and does not leave it as a value: it cannot be the result of a logic
+fn that is not a proof, be bound for use after the match, or appear in a
+type outside it. The one exception is the empty match on a proof of
+`False`, which is `unreachable` ([logic.unreachable](#holes)).
+
+Any two proofs of one proposition are the same proof, so a proof does not
+record which witness it was built with. `Among::At(0) @ _` and
+`Among::At(1) @ _` are one proof of `Among(5, [5, 5])`; a function that
+returned "the" index would have to return both.
+
+r[logic.prop.witness]
+When a caller needs a witness as a value, the value is returned as a value:
+a logical result ([fn.result.logical](04-functions.md)), a logical field, or
+a kept logical binding. The proof about it travels beside it.
+
+```
+fn find(xs: &[u32], key: u32) -> (found: bool, i: Nat)
+    gives(@(found ==> i < xs.len() && xs[i] === key))
+```
+
+r[logic.prop.exists]
+`exists |x: T| P` is the library proposition `Exists` with one arm,
+`Witness(x: T) => { P }`. It is built and matched like any other.
+
+r[logic.choice]
+The logic admits the choice principle. It is exposed as a library function
+and not as a form of matching:
+
+```
+logic fn choose<T>(p: T -> Prop, h: @(exists |x: T| p(x))) -> T
+logic fn choose_spec<T>(p: T -> Prop, h: @(exists |x: T| p(x))) -> @(p(choose(p, h)))
+```
+
+`choose` yields some value for which the proposition holds, and nothing
+else is known of it.
 
 r[logic.eq]
 `a === b` is equality of logical values. It cannot be overloaded.
