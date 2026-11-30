@@ -4,6 +4,10 @@ A study of the interfaces behind "check, then access" and behind
 `for x in &xs` ([optional-places](optional-places.md)). Nothing here is in
 the specification, and none of the code has been checked.
 
+Iteration no longer uses handles ([iteration](iteration.md)); `Walk` and
+`Scan` below are superseded. What remains is the pattern for lookups that
+carry a proof about a position.
+
 ## What a handle is
 
 A handle is a small `Copy` value that names one element of one collection.

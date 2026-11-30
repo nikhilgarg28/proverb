@@ -18,7 +18,7 @@ are provisional, and areas with no design.
 | O-18 | Function pointers and global state | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
 | O-19 | Constants attached to fields in a type's shape, for per-field options in derived code | [design/derivation.md](design/derivation.md) |
 | O-20 | A struct of one place as a place: views such as `map.keys()` (decisions V1, V2) | [design/views.md](design/views.md) |
-| O-21 | The forms of `for`, `Scan`, `IntoIter`, and iterators with adapters (decisions I1 to I5) | [design/iteration.md](design/iteration.md) |
+| O-21 | Iteration: one `Iterator` over references under a `using` scope, `Needs` permissions for stored closures, `.` through `Deref`. Direction accepted; open points A to F in the note | [design/iteration.md](design/iteration.md) |
 
 ## Provisional rules
 
