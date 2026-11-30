@@ -122,6 +122,8 @@ inductive Ty where
   | named (n : String)
   /-- A permission type `K(idx)`. -/
   | perm (k : String) (idx : Term)
+  /-- `Ref<k, T>` or, with `mut`, `RefMut<k, T>` (chapter 10). -/
+  | ref (k : Term) (excl : Bool) (t : Ty)
   deriving Repr, BEq, DecidableEq, Inhabited
 
 namespace Ty
@@ -169,6 +171,8 @@ inductive RVal where
   | call (f : String) (args : List Arg) (largs : List LArg) (binds : List String)
   | struct (n : String) (fields : List (String × Operand))
   | enum (n : String) (v : String) (args : List Operand)
+  /-- read through a reference; `alive` is the lifetime's token, borrowed -/
+  | deref (r : String) (alive : String)
   deriving Repr, Inhabited
 
 mutual
@@ -195,6 +199,15 @@ inductive Stmt where
   | prove (p : Term)
   /-- `assert(c)`: aborts when `c` is false; afterwards `c` is known. -/
   | assert (o : Operand)
+  /-- What `using r = x.lend()` does on entry (ops.using, life.lend): a fresh
+  lifetime, the local `r` bound to a reference to `x`, the token `alive`,
+  and `x` held until `unlend`. -/
+  | lend (r x alive : String) (excl : Bool)
+  /-- What `using` inserts at each exit: the token is consumed and `x` is
+  released. -/
+  | unlend (x alive : String)
+  /-- write through a `RefMut` -/
+  | store (r : String) (o : Operand) (alive : String)
 inductive Arms where
   | nil
   | cons (v : String) (binds : List String) (s : Stmt) (rest : Arms)

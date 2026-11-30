@@ -18,6 +18,8 @@ inductive Val where
   | ptr (b : Nat)
   | struct (fs : List (String × Val))
   | enum (v : String) (ps : List Val)
+  /-- a reference to a place of a frame -/
+  | ref (frame : Nat) (x : String)
   /-- a cell that holds nothing -/
   | empty
   deriving Inhabited
@@ -29,6 +31,7 @@ partial def Val.show : Val → String
   | .ptr b => s!"ptr#{b}"
   | .struct fs => "{" ++ ", ".intercalate (fs.map fun (f, v) => s!"{f}: {v.show}") ++ "}"
   | .enum v ps => v ++ "(" ++ ", ".intercalate (ps.map Val.show) ++ ")"
+  | .ref f x => s!"&{x}@{f}"
   | .empty => "<empty>"
 
 def Val.isEmpty : Val → Bool
@@ -94,8 +97,8 @@ def resolve (st : MState) : Nat → Nat → Place → Run (Nat × Place)
           | .field _ f, .loc y => resolve st n fj (.field y f)
           | .field _ _, .field _ _ => stuck "a field of a field (outside this model)"
 
-def readPlace (st : MState) (p : Place) : Run Val := do
-  let (fi, q) ← resolve st (st.stack.size + 1) st.cur p
+def readPlaceAt (st : MState) (frame : Nat) (p : Place) : Run Val := do
+  let (fi, q) ← resolve st (st.stack.size + 1) frame p
   match ← st.slot fi q.root with
   | .ref _ _ => stuck "unresolved reference"
   | .own v =>
@@ -108,8 +111,10 @@ def readPlace (st : MState) (p : Place) : Run Val := do
             | _ => stuck "field of a value that is not a struct"
       if r.isEmpty then stuck s!"read of an empty cell at {repr p}" else pure r
 
-def writePlace (st : MState) (p : Place) (v : Val) : Run MState := do
-  let (fi, q) ← resolve st (st.stack.size + 1) st.cur p
+def readPlace (st : MState) (p : Place) : Run Val := readPlaceAt st st.cur p
+
+def writePlaceAt (st : MState) (frame : Nat) (p : Place) (v : Val) : Run MState := do
+  let (fi, q) ← resolve st (st.stack.size + 1) frame p
   match ← st.slot fi q.root with
   | .ref _ _ => stuck "unresolved reference"
   | .own old =>
@@ -124,6 +129,8 @@ def writePlace (st : MState) (p : Place) (v : Val) : Run MState := do
               pure (st.setSlot fi x (.own (.struct fs')))
           | .empty => pure (st.setSlot fi x (.own (.struct [(f, v)])))
           | _ => stuck "field of a value that is not a struct"
+
+def writePlace (st : MState) (p : Place) (v : Val) : Run MState := writePlaceAt st st.cur p v
 
 def evalOperand (st : MState) : Operand → Run Val
   | .copy p | .move p => readPlace st p
@@ -206,7 +213,18 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
   | 0, _, _ => .error .fuel
   | n + 1, s, st =>
     match s with
-    | .skip | .step _ _ _ | .take _ _ | .put _ _ | .unpack _ | .pack _ | .prove _ => pure (.next, st)
+    | .skip | .step _ _ _ | .take _ _ | .put _ _ | .unpack _ | .pack _ | .prove _ | .unlend _ _ =>
+        pure (.next, st)
+    | .lend r x _ _ => do
+        let (fi, q) ← resolve st (st.stack.size + 1) st.cur (.loc x)
+        pure (.next, { st with stack := st.stack.modify st.cur fun fr => (r, Slot.own (.ref fi q.root)) :: fr })
+    | .store r o _ => do
+        let v ← evalOperand st o
+        match ← readPlace st (.loc r) with
+        | .ref fi x => do
+            let st1 ← writePlaceAt st fi (.loc x) v
+            pure (.next, st1)
+        | _ => stuck "write through a value that is not a reference"
     | .assert o => do
         match ← evalOperand st o with
         | .bool true => pure (.next, st)
@@ -269,6 +287,10 @@ def evalRV (prog : Program) : Nat → RVal → MState → Run (Val × MState)
     | .enum _ v args => do
         let vs ← evalOperands st args
         pure (.enum v vs, st)
+    | .deref r _ => do
+        match ← readPlace st (.loc r) with
+        | .ref fi x => do let v ← readPlaceAt st fi (.loc x); pure (v, st)
+        | _ => stuck "read through a value that is not a reference"
     | .call f args _ _ =>
         match prog.fn? f with
         | none => stuck s!"call of unknown function {f}"

@@ -82,6 +82,30 @@ parameter `v` found by matching the permission passed. The specification
 has it as state of the permission (`.value`). Both work; the index form
 needed no notion of permission state in the checker.
 
+**11. The core chapter has no rules for `using`.** Chapter 6 defines it,
+and chapter 13 was not extended. The model adds two statements: `lend`,
+which makes a fresh lifetime, binds a reference to a local, puts the token
+`Alive(k)` in `L`, and marks the local as lent; and `unlend`, which
+consumes the token and releases the local. A lent local can be read if lent
+shared and cannot be moved, assigned, borrowed by `&mut`, opened or ended.
+The surface `using` is `lend` at the start of its block and `unlend` before
+each exit. Chapter 13 needs these as rules, and a content form for "lent
+for a lifetime" beside the existing `lent(M)` of parameters.
+
+**12. A lifetime's key must be new at every entry.** `ops.using.key` says
+the key is local to the block. It must also differ from every key made
+before, including by an earlier pass through the same statement in a loop.
+Otherwise a reference from an ended lifetime could be read with the token
+of a later one that happens to have the same key. The model takes the key
+from its counter of fresh names. The rule should say "fresh".
+
+**13. What a program may do with a reference is limited by what it can
+name.** With keys that no program text can write, a reference in this
+model lives only in the local `lend` bound it to: no other local can be
+declared with its type, and no function can take it. Passing references to
+functions needs functions generic in a lifetime, which the fragment does
+not have.
+
 ## Limits of the model
 
 These are restrictions of the first fragment, not findings.
@@ -118,8 +142,12 @@ These are restrictions of the first fragment, not findings.
   something still points into are therefore not represented.
 - Memory is one-cell blocks with five primitives: `alloc`, `init`, `read`,
   `take`, `free`. No ranges, fractions or `Raw`.
-- Lifetimes, `using`, references, interfaces, models and text are not
-  modelled.
+- Lifetimes are modelled only as far as entry 11 to 13 describe: lending a
+  local, shared or exclusive; reading and writing through the reference
+  with the token; ending the lifetime. Of the eleven trusted rules this
+  covers New, End, Lend, Reclaim, Open, Read and Final value in one
+  combined form. Freeze, Project and Split are not modelled.
+- Interfaces, models and text are not modelled.
 
 ## What is checked by Lean
 
@@ -134,8 +162,8 @@ Everything below is accepted by Lean's kernel with no `sorry` and no
 | `Ledger.lean` | For every `Resource`: Create, Split, Join and Update preserve the token invariant; Validate and Validate-two follow from it; so does any sequence of rules |
 | `AuthSet.lean` | The arena's authoritative-set resource satisfies every law of `Resource`, including associativity; the updates for inserting and removing a key are frame-preserving; a fragment beside the full set proves its key is live |
 | `Memory.lean` | Each memory primitive of the interpreter, called with the permission its contract needs, is not stuck, and leaves the heap in agreement with the permissions its contract gives |
-| `Litmus.lean` | 34 programs in the core with required verdicts; each accepted one is run |
-| `Fuzz.lean` | 20,000 random programs with planted mistakes (use after move, use after free, double free, a permission for the wrong pointer, a stale permission packed into a struct, branches that disagree, leaks), using branches, loops and structs that hold permissions, plus division by numbers the checker knows nothing about, guarded by a test, by an assert, by the wrong test or by nothing: 13,963 accepted, none of which reaches a stuck state |
+| `Litmus.lean` | 44 programs in the core with required verdicts; each accepted one is run |
+| `Fuzz.lean` | 20,000 random programs with planted mistakes (use after move, use after free, double free, a permission for the wrong pointer, a stale permission packed into a struct, branches that disagree, leaks), using branches, loops and structs that hold permissions, plus division by numbers the checker knows nothing about, guarded by a test, by an assert, by the wrong test or by nothing, and lifetimes with reads through references in and out of them: 15,522 accepted, none of which reaches a stuck state |
 
 ## Whether the tests can fail
 
@@ -151,6 +179,8 @@ tests notice an unsound checker.
 | Where branches meet, only facts from both survive | 0 at first, 1 after a program was added | 37 |
 | A precondition is checked at the call | 1 | 0 |
 | A postcondition is checked at `return` | 1 | 0 |
+| A lent local may not go out of scope | 0 at first, 1 after the program was corrected | 2 |
+| Reading through a reference needs its lifetime's token | 2 | 0 |
 
 The first row was 0 and 0 before a wrong-pointer mistake was added to the
 random programs, so the litmus set has a hole there: its one program for
@@ -171,7 +201,8 @@ and four random programs divided by zero after being accepted.
 - That the checker in `Check.lean` implements the rules of chapter 13. The
   chapter gives rules for selected forms in prose; the model is one reading
   of them.
-- Anything about lifetimes: the eleven rules remain assumptions.
+- Anything about lifetimes: the eleven rules remain assumptions. The model
+  implements some of them and tests them; it does not derive them.
 - Erasure, and contracts holding on return.
 
 ## How to run

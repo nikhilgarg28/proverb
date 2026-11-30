@@ -49,6 +49,8 @@ structure Sym where
   /-- propositions known to hold; they are about terms, so a later write
   does not affect them (core.ctx.read) -/
   facts : List Term := []
+  /-- locals lent for a lifetime: the key, and whether exclusively -/
+  lent : List (String × Term × Bool) := []
   deriving Repr, Inhabited
 
 /-- Agreement of two states at a join (core.check.join, values.open.join). -/
@@ -56,6 +58,7 @@ def Sym.shapeEq (a b : Sym) : Bool :=
   a.G.length == b.G.length
   && (a.G.zip b.G).all (fun ((x, t, c), (y, u, d)) => x == y && t == u && c.shapeEq d)
   && a.L.all (fun e => b.L.contains e) && b.L.all (fun e => a.L.contains e)
+  && a.lent == b.lent
 
 /-- State that is not part of the symbolic store. -/
 structure Aux where
@@ -89,6 +92,7 @@ def isCopy (prog : Program) : Ty → Bool
       | _, some d => d.copy
       | _, _ => false
   | .perm _ _ => false
+  | .ref _ m _ => !m
 
 /-- core.ctx.own.cell: a type whose values may be discarded with no action. -/
 def isPlain (prog : Program) : Ty → Bool
@@ -99,6 +103,7 @@ def isPlain (prog : Program) : Ty → Bool
       | _, some d => d.plain
       | _, _ => false
   | .perm _ _ => false
+  | .ref _ _ _ => true
 
 def permLinear (prog : Program) : Ty → Bool
   | .perm k _ => (prog.perms.lookup k).getD true
@@ -185,6 +190,14 @@ def addPerm (s : Sym) (k : String) (t : Ty) : Chk Sym :=
   if (s.L.lookup k).isSome then err s!"permission name {k} is already in use"
   else pure { s with L := s.L ++ [(k, t)] }
 
+/-- A place that is lent may be read if lent shared, and nothing else. -/
+def lentCheck (s : Sym) (x : String) (reading : Bool) : Chk Unit :=
+  match s.lent.lookup x with
+  | none => pure ()
+  | some (_, m) =>
+      if reading && !m then pure ()
+      else err s!"{x} is lent for a lifetime and cannot be used this way until it ends"
+
 def Place.overlaps : Place → Place → Bool
   | .loc x, q => x == q.root
   | p, .loc y => p.root == y
@@ -198,6 +211,7 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
   | .copy p => do
       let ty ← placeTy env.prog s p
       if !isCopy env.prog ty then err s!"copy of a place whose type is not Copy" else
+      lentCheck s p.root true
       match ← readFC s p with
       | .whole t => pure (t, ty, s)
       | _ => err s!"copy of a place that is not whole: {repr p}"
@@ -205,6 +219,7 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
       let ty ← placeTy env.prog s p
       if ty.isPerm then err "a permission place is not moved; use take" else
       if env.paramMode p.root == some .shr then err s!"move out of a place held by &: {repr p}" else
+      lentCheck s p.root false
       match ← ownFC s p with
       | .whole t => do
           let s' ← setFC env.prog s p .moved
@@ -261,6 +276,7 @@ def passArgs (env : Env) : List Param → List Arg → Sym → Aux →
           if pm.mode != .shr then err s!"argument for {pm.name} is not taken by &" else
           let ty ← placeTy env.prog s p
           if ty != pm.ty then err s!"argument for {pm.name} has the wrong type" else
+          lentCheck s p.root true
           match ← readFC s p with
           | .whole t => passArgs env ps as s a ((pm.name, t) :: m) muts (p :: all)
           | _ => err s!"&{repr p}: the place is not whole"
@@ -269,6 +285,7 @@ def passArgs (env : Env) : List Param → List Arg → Sym → Aux →
           if env.paramMode p.root == some .shr then err s!"&mut of a place held by &" else
           let ty ← placeTy env.prog s p
           if ty != pm.ty then err s!"argument for {pm.name} has the wrong type" else
+          lentCheck s p.root false
           match ← ownFC s p with
           | .whole t =>
               let (v, a') := freshT a
@@ -331,6 +348,16 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       let s' ← checkOperands env tys args s
       let (t, a') := freshT a
       pure (t, .named n, s', a')
+  | .deref r alive => do
+      let (rty, c) ← getLocal s r
+      match rty, c with
+      | .ref k _ t, .flat (.whole _) =>
+          if !isCopy env.prog t then err s!"read through {r}: the referent's type is not Copy" else
+          if (← lookupPerm s alive) != .perm "Alive" k then
+            err s!"read through {r}: {alive} is not the token of its lifetime" else
+          let (v, a') := freshT a
+          pure (v, t, s, a')
+      | _, _ => err s!"{r} is not a whole reference"
 
 /-- Keep what two states agree on; name the rest afresh. -/
 def mergeFC (x y : FC) (a : Aux) : FC × Aux :=
@@ -439,6 +466,7 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
         give gs ks (removePerm s k)
     | _, _, _ => err "wrong number of returned permissions"
   let s2 ← give env.fn.gives gives s1
+  if !s2.lent.isEmpty then err "at return, a local is still lent" else
   let finals := s2.G.filterMap fun (x, _, c) =>
     match env.paramMode x, c.norm with
     | some .mut, .flat (.whole t) => some ("final " ++ x, t)
@@ -481,6 +509,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let ty ← placeTy env.prog s p
       if ty.isPerm then err "a permission place is not assigned; use put" else
       if env.paramMode p.root == some .shr then err s!"assignment to a place held by &" else
+      lentCheck s p.root false
       match ← readFC s p with
       | .moved => do
           let (t, rty, s1, a1) ← evalR env s a r
@@ -496,6 +525,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let (_, _, s1, a1) ← checkCall env s a g [] largs binds
       pure (some s1, a1)
   | .take k p, s, a => do
+      lentCheck s p.root false
       match ← ownFC s p with
       | .held ty => do
           let s1 ← setFC env.prog s p .moved
@@ -517,7 +547,44 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
           let s1 ← setFC env.prog s p (.held kty)
           pure (some (removePerm s1 k), a)
       | _ => err s!"put into {repr p}: the place is not moved-out"
+  | .lend r x alive m, s, a => do
+      let (ty, c) ← getLocal s x
+      if (s.lent.lookup x).isSome then err s!"{x} is already lent" else
+      if (env.paramMode x).isSome && env.paramMode x != some .val then
+        err s!"lending a borrowed parameter is outside this model" else
+      if (s.G.lookup r).isSome then err s!"{r} is already declared" else
+      match c with
+      | .flat (.whole _) => do
+          -- a fresh lifetime: no name in the program can denote it (ops.using.key)
+          let (k, a1) := freshT a
+          let (rv, a2) := freshT a1
+          let s1 ← addPerm s alive (.perm "Alive" k)
+          pure (some { s1 with
+            G := s1.G ++ [(r, .ref k m ty, .flat (.whole rv))],
+            lent := (x, k, m) :: s1.lent }, a2)
+      | _ => err s!"{x} is not whole, so it cannot be lent"
+  | .unlend x alive, s, a => do
+      let some (k, m) := s.lent.lookup x | err s!"{x} is not lent"
+      if (← lookupPerm s alive) != .perm "Alive" k then
+        err s!"{alive} is not the token of the lifetime {x} is lent for" else
+      let s1 := { removePerm s alive with lent := s.lent.filter (·.1 != x) }
+      if m then
+        -- life.lend.final: the place now holds whatever the reference last held
+        let (v, a1) := freshT a
+        pure (some (setLocal s1 x (.flat (.whole v))), a1)
+      else pure (some s1, a)
+  | .store r o alive, s, a => do
+      let (rty, c) ← getLocal s r
+      match rty, c with
+      | .ref k true t, .flat (.whole _) =>
+          if !isPlain env.prog t then err s!"write through {r}: the old value could not be discarded" else
+          if (← lookupPerm s alive) != .perm "Alive" k then
+            err s!"write through {r}: {alive} is not the token of its lifetime" else
+          let (_, ty, s1) ← evalOp env s o
+          if ty != t then err s!"write through {r}: wrong type" else pure (some s1, a)
+      | _, _ => err s!"{r} is not a whole exclusive reference"
   | .unpack x, s, a => do
+      lentCheck s x false
       let (ty, c) ← getLocal s x
       match c with
       | .flat (.whole t) => do
@@ -600,6 +667,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let (ty, c) ← getLocal s x
       if (env.paramMode x).isSome && env.paramMode x != some .val then
         err s!"end {x}: a borrowed parameter does not leave scope" else
+      lentCheck s x false
       if discardable env.prog ty c then
         pure (some { s with G := s.G.filter (·.1 != x) }, a)
       else err s!"end {x}: it still holds a value that cannot be discarded"

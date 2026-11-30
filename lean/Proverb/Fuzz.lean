@@ -26,6 +26,9 @@ structure Gen where
   deadPtrs : List (String × String × PState) := []
   /-- locals holding a number the checker knows nothing about -/
   ints : List String := []
+  /-- a lent local, its reference and its token -/
+  lends : List (String × String × String) := []
+  deadLends : List (String × String × String) := []
   out : List Stmt := []
   deriving Inhabited
 
@@ -109,7 +112,7 @@ def Gen.sub (g : Gen) (slip n : Nat) : List Stmt × Gen :=
 once, and a pointer packed into a struct with its permission and taken out
 again. -/
 def Gen.step (g : Gen) (slip : Nat) : Gen :=
-  let (kind, g) := g.rand 14
+  let (kind, g) := g.rand 19
   let (bad, g) := g.rand slip
   let (i, g) := g.rand 1000
   match kind with
@@ -129,6 +132,33 @@ def Gen.step (g : Gen) (slip : Nat) : Gen :=
       if bad == 1 then g.emit [divide]
       else if i % 2 == 0 then g.emit [test, .ite (cp c) (blk [divide, .end_ d]) .skip]
       else g.emit [test, .assert (cp c), divide]
+  | 14 =>
+      let free := g.ints.filter fun x => !(g.lends.any (·.1 == x))
+      if free.isEmpty then g else
+      let x := pick free i
+      let (r, g) := g.name "ref"
+      let (a, g) := g.name "alive"
+      { g.emit [.lend r x a false] with lends := (x, r, a) :: g.lends }
+  | 15 | 16 =>
+      -- the slip: a reference whose lifetime has ended
+      let pool := if bad == 0 then g.deadLends else g.lends
+      if pool.isEmpty then g else
+      let (_, r, a) := pick pool i
+      let (v, g) := g.name "v"
+      g.emit [letv v u32 (.deref r a)]
+  | 17 =>
+      if g.lends.isEmpty then g else
+      let (x, r, a) := pick g.lends i
+      { g.emit [.unlend x a] with
+        lends := g.lends.filter (·.1 != x), deadLends := (x, r, a) :: g.deadLends }
+  | 18 =>
+      -- a number goes out of scope; the slip is to do it while the number is lent
+      let lentNow := g.ints.filter fun x => g.lends.any (·.1 == x)
+      let free := g.ints.filter fun x => !(g.lends.any (·.1 == x))
+      let pool := if bad == 0 then lentNow else free
+      if pool.isEmpty then g else
+      let x := pick pool i
+      { g.emit [.end_ x] with ints := g.ints.filter (· != x) }
   | 7 =>
       let (body, g) := g.sub slip (i % 3 + 1)
       -- the slip: one branch does the work and the other does nothing
@@ -167,6 +197,7 @@ def Gen.steps (g : Gen) (slip : Nat) : Nat → Gen
 skipped, which plants a leak. -/
 def Gen.cleanup (g : Gen) (slip : Nat) : Gen :=
   let (skip, g) := g.rand slip
+  let g := g.lends.foldl (fun g (x, _, a) => g.emit [.unlend x a]) g
   let tickets := if skip == 0 then g.tickets.drop 1 else g.tickets
   let g := tickets.foldl (fun g t =>
     let (r, g) := g.name "r"
