@@ -48,6 +48,11 @@ is the authority on what a rule says; this file records that it was chosen.
 | A `move` closure's class follows from its captures | It has no declaration to carry one |
 | A mention of a field captures that field | The same as a partial move |
 | A `move` closure's type has no name and cannot be a declared result | Result types given only by an interface are a feature of their own |
+| `using name = e;` enters a `Scope` to the end of the block, or of its own block when one follows; exit is inserted on every way out | A lifetime, a lock or a transaction needs an extent tied to the caller's code, where `return` and `?` still work; a closure scope does not give that |
+| `Scope`'s `enter` and `exit` are callable only by `using` | Entry and exit cannot be separated |
+| An associated type may take logical parameters | `Scope` relates what is bound and what is held to the key of one entry |
+| Lending a held place for a lifetime is a library implementation of `Scope`, with one trusted rule | The language knows no lifetimes |
+| No `defer` or `errdefer` | `using` covers entry paired with exit; cleanup that names locals stays an open question |
 | A formatting sink is a closure taking text; `Display`, `Debug` and the radix interfaces take it and a `Spec` | No value can hold a reference to a file or a runtime |
 | `f".."` is sugar for a closure, with Rust's grammar in holes | One piece of syntax bound to interfaces, as `?` and indexing are |
 | `debug(f"..")` writes to standard error with nothing in scope; all other printing takes the runtime | A debugging print should not change signatures; program output must be capturable and visible in signatures |

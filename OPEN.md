@@ -19,7 +19,6 @@ are provisional, and areas with no design.
 | O-19 | Constants attached to fields in a type's shape, for per-field options in derived code | [design/derivation.md](design/derivation.md) |
 | O-20 | A struct of one place as a place: views such as `map.keys()` (decisions V1, V2) | [design/views.md](design/views.md) |
 | O-21 | The forms of `for`, `Scan`, `IntoIter`, and iterators with adapters (decisions I1 to I5) | [design/iteration.md](design/iteration.md) |
-| O-23 | `using`: a statement that enters a scope for a block and is guaranteed to leave it, so that a stored closure can read a local through the lifetime library (decisions U1 to U5) | [design/scopes.md](design/scopes.md) |
 
 ## Provisional rules
 
@@ -32,6 +31,9 @@ been confirmed.
 | `text.lit.interface` | A string literal as a value of a type that implements `Literal` |
 | `text.fmt.holes` | The grammar of holes |
 | `fn.closure.forward` | Passing a received closure on |
+| `ops.using.order` | Exits and drops interleaved in reverse order of declaration |
+| `ops.using.key` | The key named by a tuple pattern, `using (k, name) = e;` |
+| `life.lend` | `lend` and `lend_mut` trusted rather than written with one-field views; the rule *Lend held* is stated in words |
 | `gen.interface.assoc-bound` | A bound on an associated type of an interface built on |
 | `gen.derive.shape` | The shape types and the view of a value as its shape |
 | `const.expr` | What a constant's initializer may contain |

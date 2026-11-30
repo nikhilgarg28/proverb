@@ -1,0 +1,8 @@
+// rule: ops.using
+// expect: accept
+
+fn ok(set: &Set<u32>) -> u32 {
+    using r = set.lend();
+    if set.is_empty() { return 0; }     // set is readable; exit runs before the return
+    r.len()
+}

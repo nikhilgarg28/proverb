@@ -87,7 +87,8 @@ There is no specialization: no implementation overrides another.
 
 r[gen.assoc]
 An associated type is sugar for an implicit type parameter of the interface
-that the implementation determines. It takes no parameters. It is never
+that the implementation determines. It may take logical parameters
+(`type Inside<k: Key>`) and takes no type parameters. It is never
 used to select an implementation. It may be constrained equal to an ordinary
 type, or bounded as [gen.interface.assoc-bound](#interfaces) allows.
 

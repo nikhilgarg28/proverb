@@ -1,0 +1,7 @@
+// rule: ops.using.token
+// expect: reject
+
+fn bad(set: &Set<u32>) {
+    using (k, r) = set.lend();
+    end(take Alive(k));         // the exit at the end of the block has no token
+}

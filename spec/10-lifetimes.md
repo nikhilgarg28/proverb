@@ -41,7 +41,7 @@ impl<k: Lifetime, T> Ref<k, T> {
 ## Trusted rules
 
 r[life.rules]
-The library rests on eleven trusted rules. Each is a logic fn or a runtime
+The library rests on twelve trusted rules. Each is a logic fn or a runtime
 primitive with an assumed contract.
 
 | Rule | Statement |
@@ -57,6 +57,7 @@ primitive with an assumed contract.
 | Split | A `RefMut<k, T>` gives `RefMut`s to disjoint parts |
 | Shorten | With a proof that `k` outlives `j`, a reference at `k` becomes one at `j` |
 | Final value | When a `RefMut` is given up, its final value is the value then in the place |
+| Lend held | A place held by `&` gives a `Ref<k, T>` for a fresh `k`, and one held by `&mut` a `RefMut<k, T>`, provided `Alive(k)` is consumed while the place is still held |
 
 The rules are stated over any permission, not only memory.
 
@@ -99,6 +100,44 @@ let mut y = 9u32;
 });
 // x is 105 and y is 9
 ```
+
+r[life.lend]
+A lifetime is also introduced by `using` ([ops.using](06-operations.md))
+over a lent place. The body is ordinary code of the enclosing function, so
+`return`, `break` and `?` behave as usual.
+
+```
+struct Lending<T: ?Discard> { .. }         // T, seen as something to lend
+struct LendingMut<T: ?Discard> { .. }
+
+interface Lend    { fn lend(&self) -> &Lending<Self>; }            // one implementation, for every type
+interface LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
+
+impl<T: ?Discard> Scope for Lending<T> {
+    type Key = Lifetime;
+    type Inside<k> = Ref<k, T>;
+    type Token<k> = Alive(k);
+
+    fn enter(&self) -> (k: Lifetime, r: Ref<k, T>) gives(Alive(k));
+    fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }
+}
+
+let mut n = 5u32;
+{
+    using r = n.lend_mut();                // r: RefMut<k, u32>; n cannot be touched
+    bump(r);
+}                                          // k ends; n is whatever r last held
+```
+
+`Lend` and `LendMut` are derived interfaces
+([gen.impl.no-blanket](07-generics.md)). `lend`, `lend_mut` and the two
+`enter` functions are trusted; they are the rule *Lend held*. Its condition
+holds because `using` holds the place for the block and consumes
+`Alive(k)` at every exit from it.
+
+r[life.lend.final]
+When a `LendingMut` scope exits, the value then in the place is the final
+value of the `RefMut` it lent.
 
 ## Where the library is needed
 

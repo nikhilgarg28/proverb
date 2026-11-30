@@ -1,0 +1,6 @@
+// rule: ops.using.only
+// expect: reject
+
+fn bad(set: &Set<u32>) {
+    let r = Scope::enter(set.lend());   // enter is called only by using
+}

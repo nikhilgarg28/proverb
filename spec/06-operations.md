@@ -124,6 +124,74 @@ over an ordinary `let mut` counter.
 r[ops.for.general]
 A `for` over an arbitrary `Iterator` is not in the first version.
 
+## Scopes
+
+r[ops.using]
+`using name = e;` enters a scope that lasts to the end of the enclosing
+block. `e` is a place whose type implements `Scope`. The statement
+
+1. evaluates `e`;
+2. calls `enter` on it, binds `name` to the value `enter` returns, and
+   brings the key and the permission `enter` gives into scope;
+3. holds the place `e` shared for the rest of the block, as `let _ = &e;`
+   would ([values.alias](03-values-and-places.md));
+4. calls `exit` on the place at the end of the block and before every
+   `return`, `break`, `continue` and `?` that leaves the block.
+
+```
+interface Scope {
+    type Key: Logical;                 // names one entry
+    type Inside<k: Key>;               // what the name is bound to
+    type Token<k: Key>;                // the permission held while inside
+
+    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Token<k>);
+    fn exit<k: Key>(&self) needs(Token<k>);
+}
+```
+
+r[ops.using.block]
+`using name = e { body }` means `{ using name = e; body }` and has the
+value of `body`. A struct literal directly before the `{` is parenthesized,
+as in the head of an `if`.
+
+r[ops.using.only]
+`enter` and `exit` of `Scope` are called only by `using`. A program cannot
+call them, as it cannot call a destructor.
+
+r[ops.using.key]
+The key is a logical variable local to the block. A type that mentions it
+cannot be written outside the block, so no value of such a type is
+returned from the block or assigned to a variable declared outside it. The
+key has no name in the source unless the pattern gives one:
+`using (k, name) = e;`.
+
+r[ops.using.token]
+The permission `enter` gives is an ordinary permission in the block's
+context. Every inserted `exit` consumes it. A block in which it has been
+moved away or consumed at any exit is rejected.
+
+r[ops.using.pattern]
+`using (a, b) = (e1, e2);` enters `e1` and then `e2`.
+
+r[ops.using.order]
+Scopes are exited and locals are dropped in the reverse of the order in
+which they were entered and declared.
+
+*(informative)* The language knows the interface and nothing about what
+implements it. Lending a place for a lifetime is one implementation
+([life.lend](10-lifetimes.md)); a lock and a transaction are others.
+
+```
+fn pick(xs: &Vec<User>, allowed: &Set<Id>) -> u32 {
+    using allowed = allowed.lend();            // allowed: Ref<k, Set<Id>>
+    let mut total = 0;
+    for u in xs.iter().filter(move |u| allowed.contains(&u.id)) {
+        total += u.score;
+    }
+    total
+}                                              // exit ends k here
+```
+
 ## Termination and abort
 
 r[ops.abort]

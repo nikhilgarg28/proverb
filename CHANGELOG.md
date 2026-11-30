@@ -5,6 +5,16 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Scopes
+
+- `using name = e;` and `using name = e { .. }` enter a `Scope` and leave
+  it on every way out of the block. (`ops.using`)
+- An associated type may take logical parameters. Before, it took none.
+  (`gen.assoc`)
+- The lifetime library gains `Lend` and `LendMut`, and a twelfth trusted
+  rule, so a lifetime can be opened over ordinary code as well as over a
+  closure. (`life.lend`)
+
 ### Owning closures
 
 - `move |x| body` is a closure that owns its captures, is a value, and
