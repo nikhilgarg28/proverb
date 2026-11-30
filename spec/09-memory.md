@@ -242,15 +242,20 @@ fn take<T: ?Discard>(p: Ptr<T>) -> (x: T)
     needs(cell: PointsTo<T>(p.addr, 1))
     gives(Uninit<T>(p.addr), @(snap(x) === cell.value))
 
-fn cell_ref<T: ?Discard>(p: Ptr<T>) -> (e: &T)         needs(&PointsTo<T>(p.addr, f))
-fn cell_mut<T: ?Discard>(p: Ptr<T>) -> (e: &mut T)     needs(&mut PointsTo<T>(p.addr, 1))
+fn cell_ref<T: ?Discard>(p: Ptr<T>) -> (e: &T)
+    needs(c: &PointsTo<T>(p.addr, f))
+    gives(@(snap(e) === c.value))
+fn cell_mut<T: ?Discard>(p: Ptr<T>) -> (e: &mut T)
+    needs(c: &mut PointsTo<T>(p.addr, 1))
+    gives(@(snap(e) === c.value), @(final(c).value === snap(final(e))))
 
 fn range_at<T: ?Discard>(p: Ptr<T>, i: usize) -> (e: &T)
     needs(r: &Range<T>(p.addr, lo, hi, f), @(lo <= i && i < hi))
     gives(@(snap(e) === r.values[i - lo]))
 fn range_at_mut<T: ?Discard>(p: Ptr<T>, i: usize) -> (e: &mut T)
     needs(r: &mut Range<T>(p.addr, lo, hi, 1), @(lo <= i && i < hi))
-    gives(@(final(r).values === r.values.update(i - lo, snap(final(e)))))
+    gives(@(snap(e) === r.values[i - lo]),
+          @(final(r).values === r.values.update(i - lo, snap(final(e)))))
 fn range_slice, range_slice_mut             // the same, yielding &[T] and &mut [T]
 
 fn move_range<T: ?Discard>(src: Ptr<T>, dst: Ptr<T>, n: usize)

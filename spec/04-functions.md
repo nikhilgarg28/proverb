@@ -99,15 +99,22 @@ impl<T> Vec<T> {
 
     fn at_mut(&mut self, i: usize) -> (e: &mut T)
         needs(@(i < self.len()))
-        gives(@(final(self) === self.update(i, final(e))))
+        gives(@(e === self[i]),
+              @(final(self) === self.update(i, final(e))))
     { range_at_mut(self.buf, i) # (&mut self.init) }
 }
 ```
 
 r[fn.accessor.final]
-In the `gives` block of an accessor with result `-> (e: &mut T)`, `final(e)`
-is the value the caller leaves in the yielded place. The block holds when
-the access ends.
+In the `gives` block of an accessor with result `-> (e: &mut T)`, `e` is the
+value in the yielded place when the caller receives it, and `final(e)` is
+the value the caller leaves there.
+
+r[fn.accessor.yield]
+A fact in that block that mentions no `final` holds when the caller
+receives the place, and the caller may use it at once. A fact that mentions
+`final` holds when the access ends. An accessor that does not state what
+the yielded place first holds promises nothing about it.
 
 r[fn.accessor.origin]
 The place an accessor yields must come from its caller. The result

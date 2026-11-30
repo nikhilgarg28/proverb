@@ -110,8 +110,8 @@ named logic functions:
 snapshot has no `==`.
 
 r[types.logical.model]
-A model is the logical value a type is reasoned about as. A type declares
-one by implementing `Model`:
+A model is the logical value a type is reasoned about as. Every type has
+exactly one. A type declares its own by implementing `Model`:
 
 ```
 interface Model {
@@ -127,7 +127,30 @@ type and meaning are part of the type's public interface. The model of a
 fixed-width integer is `Nat` or `Int`, of `bool` is `Bool`, of a pointer is
 the pointer, and of a
 collection is built from its elements' models: `ModelOf<Vec<T>>` is
-`Seq<ModelOf<T>>`. A type has at most one model.
+`Seq<ModelOf<T>>`.
+
+r[types.logical.model.structural]
+A type that does not implement `Model` has its *structural model*:
+
+| Type | Structural model |
+|---|---|
+| A struct, tuple or enum | A logical struct, tuple or enum with the same field and variant names, each field its type's model. Proof fields are left out |
+| An array or slice | `Seq` of the element type's model |
+| A raw pointer | Its address |
+| A permission, a function pointer | `Unit` |
+| A float, a union | Its snapshot |
+
+`ModelOf<T>` for a type parameter `T` is an abstract logical type: generic
+code may hold it and compare it with `===`, and no more unless a bound says
+more.
+
+r[types.logical.model.visibility]
+A field of a structural model is visible where the field of the type is. A
+client may hold and compare a whole model without seeing private fields.
+
+r[types.logical.model.replace]
+Implementing `Model` for a type replaces its structural model. Contracts
+written against the type then mean the declared model.
 
 r[types.logical.snapshot.perm]
 The snapshot of a permission is a description, not a permission. For

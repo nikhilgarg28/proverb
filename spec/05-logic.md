@@ -284,9 +284,9 @@ hole. It may be called from runtime code, where it compiles to nothing.
 r[logic.capture]
 Where logical code names a runtime place, it reads the model of the place's
 current value. `model(x)` says the same explicitly, and `snap(x)` asks for
-the snapshot. There is no fallback: naming a place whose type has no model
-is an error that points to `#[derive(Model)]`, an implementation of `Model`,
-or `snap(x)`. A field path is selected as a place first, so `h.idx` is the
+the snapshot. Every type has a model
+([types.logical.model.structural](02-types.md)), so a place of any type may
+be named. A field path is selected as a place first, so `h.idx` is the
 model of the field. A value that is already logical is itself.
 
 | Written in logical code | Means | Type |

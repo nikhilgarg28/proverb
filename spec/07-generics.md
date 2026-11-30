@@ -253,15 +253,14 @@ derive impl<T: Shaped> Clone for T where ShapeOf<T>: Clone {
 ```
 
 r[gen.derive.model]
-`#[derive(Model)]` is provided by the compiler. It declares a distinct
-logical struct or enum with the same field and variant names, whose fields
-are the fields' models, and the function that maps a snapshot to it. It
-needs each field's type to have a model.
+`#[derive(Model)]` states that a type's model is its structural model
+([types.logical.model.structural](02-types.md)). It changes nothing: a type
+without it and without an implementation of `Model` has the same model. It
+is written to make the choice visible, and before `#[model(derive(..))]`.
 
 r[gen.derive.model.relations]
 `#[model(derive(PartialEquiv, Equiv))]` asks for those implementations on
-the type that `#[derive(Model)]` declared. Without it the derived model has
-no `==`. A type with a hand-written model uses the implementations its
+the structural model. Without it the structural model has no `==`. A type with a hand-written model uses the implementations its
 model type already has.
 
 ```

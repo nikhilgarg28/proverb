@@ -30,7 +30,8 @@ is the authority on what a rule says; this file records that it was chosen.
 | Three modes: unmarked is by value, `&` is a read-only borrow, `&mut` an exclusive one; written Rust's way in declarations and at call sites | A bare name always means the value; the spelling is the one the intended users already read |
 | `&T` and `&mut T` annotate parameters and results only; they are not types | References stay second-class |
 | References are second-class | No lifetimes or borrow checker in the core |
-| A runtime place in logical code means its model; `snap(x)` asks for the snapshot; there is no fallback to the snapshot | Adding a model later must not change what existing code means |
+| A runtime place in logical code means its model; `snap(x)` asks for the snapshot | A name has one meaning in logical code |
+| Every type has a model: the structural one unless it implements `Model` | A generic container's contract must be writable for every element type, including types whose author declared nothing; a bound or a derive on every type does not survive other people's types |
 | Snapshot types belong to the compiler: no implementations on them, bounded integers with named functions only | The snapshot is the one image of a value that nobody can redefine |
 | `===` is sameness and permits substitution; `==` in logic is the type's own equivalence and does not | Two values may be equivalent without being interchangeable |
 | The standard interfaces state their contracts against the model's relations, and the laws are proved on the model type | One proof per relation, and a runtime comparison is tied to what proofs speak about |

@@ -14,3 +14,5 @@ left as `..`.
 | `nested.prvb` | A vector of vectors, with where each permission is at every step: local place, heap cell, and back |
 | `arena.prvb` | Handles that cannot dangle: the authoritative-set resource and its laws, a map model, `insert`, `get`, `remove` with value postconditions, and the proofs written out |
 | `graph.prvb` | Branded indices: the proof rides in the element type |
+
+- `increment.prvb`: what a caller proves about `v[0] += 1` from the accessor's two facts.

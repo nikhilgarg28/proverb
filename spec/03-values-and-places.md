@@ -270,7 +270,7 @@ access ends.
 ```
 fn first_mut(v: &mut Vec<u32>) -> (e: &mut u32)
     needs(@(v.len() > 0))
-    gives(@(final(v) === v.update(0, final(e))))
+    gives(@(e === v[0]), @(final(v) === v.update(0, final(e))))
 {
     let e = &mut v[0];
     e

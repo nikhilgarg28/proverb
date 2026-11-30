@@ -1,0 +1,19 @@
+// What a caller can prove about v[0] += 1 from signatures alone.
+//
+// at_mut gives two facts about the place e it yields:
+//     e === v[0]                                   usable when e is received
+//     final(v) === v.update(0, final(e))           usable when the access ends
+
+fn bump(v: &mut Vec<u32>)
+    needs(@(v === [10]))
+    gives(@(final(v) === [11]))
+{
+    {
+        let e = &mut v[0];                          // at_mut(0); 0 < v.len() since v === [10]
+        prove(*e == 10);                            // e === v[0], and v[0] is 10
+        *e += 1;                                    // no overflow: 10 + 1 fits in u32
+        prove(*e == 11);
+    }                                               // the access ends; final(e) is 11
+    // v is now [10].update(0, 11), which computes to [11].
+    prove(v === [11]) by compute;
+}

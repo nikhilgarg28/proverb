@@ -15,7 +15,7 @@ struct VecIn<a: AllocId, T: ?Discard>: !Discard {
 }
 
 // The model of a vector is the sequence of its elements' models.
-impl<a: AllocId, T: ?Discard + Model> Model for VecIn<a, T> {
+impl<a: AllocId, T: ?Discard> Model for VecIn<a, T> {
     type M = Seq<ModelOf<T>>;
     logic fn model(s: Snap<VecIn<a, T>>) -> M { s.init.values.map(model_of) }
 }
@@ -42,7 +42,8 @@ impl<a: AllocId, T: ?Discard> VecIn<a, T> {
 
     fn at_mut(&mut self, i: usize) -> (e: &mut T)
         needs(@(i < self.len()))
-        gives(@(final(self) === self.update(i, final(e))))
+        gives(@(e === self[i]),
+              @(final(self) === self.update(i, final(e))))
     { range_at_mut(self.buf, i) # (&mut self.init) }
 
     fn push<A: Allocator<a>>(&mut self, alloc: &mut A, x: T) -> (r: Result<(), T>)
