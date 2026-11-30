@@ -22,6 +22,12 @@ fn main() -> ExitCode {
             let base = flag(&args, "--base").unwrap_or_else(|| "origin/main".to_string());
             pr_check(&root, &base)
         }
+        Some("diff-core") => {
+            let fuzz = flag(&args, "--fuzz")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(20000);
+            diff_core(&root, fuzz)
+        }
         _ => usage(),
     };
     if ok {
@@ -44,7 +50,8 @@ fn usage() -> bool {
          \x20 check                     every repository check\n\
          \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
          \x20 coverage [--all]          rules without examples, examples without error lines\n\
-         \x20 pr-check [--base <ref>]   the guards on a pull request"
+         \x20 pr-check [--base <ref>]   the guards on a pull request\n\
+         \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker"
     );
     false
 }
@@ -359,7 +366,12 @@ fn context(root: &Path, id: &str) -> bool {
             None => "not in the model".to_string(),
         };
         println!("  model:    {model_line}");
-        println!("  compiler: no stage reads source yet");
+        let compiler_line = if model.contains_key(&rule.id) && rule.id.starts_with("core.") {
+            "the core checker implements it and is compared with the model (cargo xtask diff-core); no stage reads source yet"
+        } else {
+            "no stage reads source yet"
+        };
+        println!("  compiler: {compiler_line}");
         for (label, outcome) in [
             ("accept", Outcome::Accept),
             ("reject", Outcome::Reject),
@@ -649,4 +661,97 @@ fn pr_check(root: &Path, base: &str) -> bool {
         expectation.len()
     );
     errors.is_empty() && expectation.is_empty()
+}
+
+/// Compare the compiler's core checker with the Lean checker: on the exported
+/// litmus programs, and on random programs if the Lean exporter has been built.
+fn diff_core(root: &Path, fuzz: usize) -> bool {
+    let mut disagreements = 0usize;
+    let mut total = 0usize;
+    for path in repo::files(&root.join("litmus-core"), "json") {
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        let fixture = match proverb_core::Fixture::from_json(&text) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("error: {}: {e}", repo::rel(root, &path));
+                disagreements += 1;
+                continue;
+            }
+        };
+        total += 1;
+        let ours = proverb_core::check_program(&fixture.program);
+        let accepted = ours.is_ok();
+        if accepted != (fixture.lean.verdict == "accept")
+            || accepted != (fixture.expect == "accept")
+        {
+            disagreements += 1;
+            eprintln!(
+                "disagreement: {}\n  expected: {}\n  lean:     {} {}\n  compiler: {}",
+                repo::rel(root, &path),
+                fixture.expect,
+                fixture.lean.verdict,
+                fixture.lean.error.as_deref().unwrap_or(""),
+                match &ours {
+                    Ok(()) => "accept".to_string(),
+                    Err(e) => format!("reject ({e})"),
+                }
+            );
+        }
+    }
+    println!("litmus-core: {total} programs, {disagreements} disagreements");
+
+    let exporter = root.join("lean/.lake/build/bin/export");
+    if !exporter.is_file() {
+        println!(
+            "random programs: skipped; build the exporter with `cd lean && lake build export`"
+        );
+        return disagreements == 0;
+    }
+    let out = root.join("compiler/target/fuzz-core.jsonl");
+    let _ = fs::create_dir_all(out.parent().unwrap());
+    let status = Command::new(&exporter)
+        .arg("fuzz")
+        .arg(fuzz.to_string())
+        .arg(&out)
+        .status();
+    if !status.is_ok_and(|s| s.success()) {
+        eprintln!("error: the exporter failed");
+        return false;
+    }
+    let text = fs::read_to_string(&out).unwrap_or_default();
+    let (mut n, mut accepted_n, mut bad) = (0usize, 0usize, 0usize);
+    for line in text.lines() {
+        let case = match proverb_core::FuzzCase::from_json(line) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("error: random program {n}: {e}");
+                bad += 1;
+                continue;
+            }
+        };
+        n += 1;
+        let ours = proverb_core::check_program(&case.program);
+        if ours.is_ok() {
+            accepted_n += 1;
+        }
+        if ours.is_ok() != (case.verdict == "accept") {
+            bad += 1;
+            if bad <= 5 {
+                eprintln!(
+                    "disagreement: random program with seed {}: lean {} {}, compiler {}",
+                    case.seed,
+                    case.verdict,
+                    case.error.as_deref().unwrap_or(""),
+                    match &ours {
+                        Ok(()) => "accept".to_string(),
+                        Err(e) => format!("reject ({e})"),
+                    }
+                );
+            }
+        }
+    }
+    println!(
+        "random programs: {n} compared, {accepted_n} accepted by the compiler, {bad} disagreements"
+    );
+    disagreements == 0 && bad == 0
 }
