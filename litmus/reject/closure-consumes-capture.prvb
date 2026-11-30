@@ -1,0 +1,10 @@
+// rule: fn.closure.no-consume
+// expect: reject
+
+struct Ticket: !Discard {}
+fn redeem(t: Ticket) { let Ticket {} = t; }
+fn twice(f: ||) { f(); f(); }
+
+fn bad(t: Ticket) {
+    twice(|| redeem(t));        // the body moves out of a captured place
+}

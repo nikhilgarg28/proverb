@@ -50,7 +50,7 @@ r[elab.table]
 | An assignment `h = t;` to a kept binding | A new logical `let`; the value passed at the next `continue` or `jump` |
 | `e?` | `case` on the value; the failure arm returns |
 | `assert(c)` | A call of the library function |
-| A closure | A core closure; its captures are found by its uses of enclosing places |
+| A closure | A core closure; its captures are borrows of the enclosing places it uses, and its body is checked to leave each whole |
 | A generic function with interface bounds | A function with a dictionary parameter per bound |
 | An interface | A struct type of function values, logic functions and law proofs |
 | An implementation | A value of that struct type |

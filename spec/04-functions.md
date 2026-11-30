@@ -196,9 +196,18 @@ a nullable pointer.
 ## Closures and callbacks
 
 r[fn.closure]
-A closure is written `|params| body`. It may capture places from its
-environment by `&` or `&mut`, and values by move. Its parameters take no
+A closure is written `|params| body`. It captures places from its
+environment by `&` or `&mut`, as its body uses them. Its parameters take no
 mode markers; their modes come from the closure type it is checked against.
+
+r[fn.closure.no-consume]
+The body of a closure written without `move` does not move out of a
+captured place, consume a captured permission, or otherwise leave a capture
+less than whole. Each call therefore finds the captures as the one before
+left them, and the closure may be called any number of times, including
+none. Code that must consume something when called is a `move` closure
+passed through an interface whose method takes `self`
+([fn.closure.move.interface](#closures-and-callbacks)).
 
 r[fn.closure.second-class]
 A closure written without `move` does not escape. It may be passed to a function and called. It

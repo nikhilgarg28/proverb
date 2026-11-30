@@ -202,6 +202,8 @@ is the authority on what a rule says; this file records that it was chosen.
 | The lifetime library is part of the first version | Cursors and stored references need it |
 | `needs(&Alive(k))` is always written | Explicit over implied |
 | Eleven trusted rules, stated over any permission | |
+| A closure without `move` cannot consume a capture | Its type does not say how often it is called |
+| Shapes by value and by `&` only; a borrowed shape is projections into the original place | A shape's layout differs from the type's, and a mutable shape could break a struct's dependent fields |
 | `static` is an immutable global read without a permission; its type is `Discard` | Nothing writes it, and nothing could consume a linear value in it |
 | `static mut` is guarded by the ordinary memory permission, handed out by `acquire` and returned by `release` | Static memory is memory from another source, not another kind of permission |
 | `acquire` promises a value of the type, not the initial value | It may be acquired again after a release |

@@ -63,7 +63,8 @@ starts. It cannot fail.
 ```
 fn decode_at(&self, i: usize) -> (c: char, width: usize)
     needs(@(i < self.len() && boundary(self, i)))
-    gives(@(1 <= width && width <= 4 && i + width <= self.len() && boundary(self, i + width)));
+    gives(@(width === c.len_utf8() && i + width <= self.len() && boundary(self, i + width)
+            && self[i..i + width] === encode_utf8(c)));
 ```
 
 r[text.search]
@@ -73,9 +74,15 @@ facts that they are boundaries, so that slicing at them needs nothing more.
 ```
 fn find(&self, c: char) -> (r: Option<usize>)
     gives(@(match r {
-        Some(i) => i < self.len() && boundary(self, i) && boundary(self, i + c.len_utf8()),
-        None    => true,
+        Some(i) => occurs(self, i, c) && forall j: Nat. j < i ==> !occurs(self, j, c),
+        None    => forall j: Nat. !occurs(self, j, c),
     }));
+
+logic fn encode_utf8(c: char) -> Seq<u8>;              // one to four bytes; its length is c.len_utf8()
+logic fn occurs(s: str, i: Nat, c: char) -> Prop {
+    i + c.len_utf8() <= s.len() && s[i..i + c.len_utf8()] === encode_utf8(c)
+}
+logic fn occurs_bounds(s: str, i: Nat, c: char) -> @(occurs(s, i, c) ==> boundary(s, i) && boundary(s, i + c.len_utf8()));
 
 let eq = line.find('=')?;
 let key = &line[..eq];

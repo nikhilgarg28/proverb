@@ -5,6 +5,20 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Corrections after review
+
+- A closure written without `move` cannot consume a capture. Before, it
+  could capture a value by move, and a function that called it twice ran
+  the consuming body twice. (`fn.closure.no-consume`)
+- A borrowed shape is used through projections into the original place, and
+  there is no mutable shape. Before, a shape by `&` or `&mut` was said to
+  be an accessor over the same memory, which the layouts do not allow.
+  (`gen.derive.shape.borrowed`, `gen.derive.shape.no-mut`)
+- `find` says that the character occurs at the position returned and
+  nowhere earlier, and that `None` means nowhere. `decode_at` relates the
+  character to the bytes. Before, both contracts admitted wrong results.
+  (`text.search`, `text.decode`)
+
 ### Statics
 
 - `static` declares an immutable global with an address, and `static mut`

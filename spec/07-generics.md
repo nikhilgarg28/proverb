@@ -220,9 +220,18 @@ The compiler gives each struct and enum a *shape*: a type built from `Unit`,
 `Pair<A, B>` for one field and then the rest, `Either<A, B>` for one variant
 or the others, and wrappers `Field<name, A>` and `Variant<name, A>` that
 carry names as constants. It gives a view of a value as its shape, by
-value, by `&` and by `&mut`, with a proof that nothing is lost either way.
-The view by `&` or `&mut` is an accessor over the same memory; no copy is
-made.
+value and by `&`, with a proof that nothing is lost either way.
+
+r[gen.derive.shape.borrowed]
+A shape's layout is not the layout of the type it describes, so a shape by
+`&` is not a place of the shape type. It is used only through projections
+the compiler supplies, each an accessor into the original place: the first
+field and the rest of a `Pair`, the content of a `Field` or a `Variant`,
+and a test with the two contents of an `Either`. No copy is made.
+
+r[gen.derive.shape.no-mut]
+There is no shape by `&mut`. An interface whose method takes `&mut self` is
+not derived.
 
 ```
 struct Point { x: i32, y: i32 }
