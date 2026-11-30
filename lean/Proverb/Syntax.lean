@@ -133,12 +133,26 @@ def substIdx (m : List (String × Term)) : Ty → Ty
 def isPerm : Ty → Bool
   | perm _ _ => true
   | _ => false
+
+/-- Substitute in every logical index, including the key of a reference. -/
+def substKeys (m : List (String × Term)) : Ty → Ty
+  | perm k i => perm k (i.substMany m)
+  | ref k e t => ref (k.substMany m) e t
+  | t => t
 end Ty
 
 inductive Place where
   | loc (x : String)
   | field (x : String) (f : String)
   deriving Repr, BEq, DecidableEq, Inhabited
+
+/-- Match a parameter's type against an argument's. Only the key of a
+reference may be a variable of the pattern. -/
+def Ty.matchT (vars : List String) (pat t : Ty) (b : List (String × Term)) :
+    Option (List (String × Term)) :=
+  match pat, t with
+  | .ref k e u, .ref k' e' u' => if e == e' && u == u' then Term.matchT vars k k' b else none
+  | _, _ => if pat == t then some b else none
 
 def Place.root : Place → String
   | .loc x => x

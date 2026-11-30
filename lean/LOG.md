@@ -99,12 +99,15 @@ Otherwise a reference from an ended lifetime could be read with the token
 of a later one that happens to have the same key. The model takes the key
 from its counter of fresh names. The rule should say "fresh".
 
-**13. What a program may do with a reference is limited by what it can
-name.** With keys that no program text can write, a reference in this
-model lives only in the local `lend` bound it to: no other local can be
-declared with its type, and no function can take it. Passing references to
-functions needs functions generic in a lifetime, which the fragment does
-not have.
+**13. A key has no name in the surface language but needs one in the
+core.** In the surface, `ops.using.key` leaves the key unnamed. In the core
+every logical value is an explicit variable, so `var r2: Ref<k, T>` can be
+written there. The model generates keys and so cannot write that type; a
+local declared with type `_` takes the type of its first value instead.
+The core chapter should say that `lend` binds the key as a logical
+variable, which is what makes such a declaration possible. Functions
+generic in a lifetime are modelled: the lifetime parameter is bound by
+matching the type of a reference passed.
 
 ## Limits of the model
 
@@ -144,7 +147,9 @@ These are restrictions of the first fragment, not findings.
   `take`, `free`. No ranges, fractions or `Raw`.
 - Lifetimes are modelled only as far as entry 11 to 13 describe: lending a
   local, shared or exclusive; reading and writing through the reference
-  with the token; ending the lifetime. Of the eleven trusted rules this
+  with the token; ending the lifetime; passing a reference to a function
+  generic in the lifetime and returning one at the same lifetime. Of the
+  eleven trusted rules this
   covers New, End, Lend, Reclaim, Open, Read and Final value in one
   combined form. Freeze, Project and Split are not modelled.
 - Interfaces, models and text are not modelled.
@@ -161,8 +166,9 @@ Everything below is accepted by Lean's kernel with no `sorry` and no
 | `Dyn.lean` | The interpreter as a total function with a step budget; stuck states reported with a reason |
 | `Ledger.lean` | For every `Resource`: Create, Split, Join and Update preserve the token invariant; Validate and Validate-two follow from it; so does any sequence of rules |
 | `AuthSet.lean` | The arena's authoritative-set resource satisfies every law of `Resource`, including associativity; the updates for inserting and removing a key are frame-preserving; a fragment beside the full set proves its key is live |
+| `MemSound.lean` | Soundness for a small language of its own: a straight-line program of memory operations that a permission checker accepts is never stuck when run by the interpreter's primitives, and with no permission left at the end nothing is leaked |
 | `Memory.lean` | Each memory primitive of the interpreter, called with the permission its contract needs, is not stuck, and leaves the heap in agreement with the permissions its contract gives |
-| `Litmus.lean` | 44 programs in the core with required verdicts; each accepted one is run |
+| `Litmus.lean` | 49 programs in the core with required verdicts; each accepted one is run |
 | `Fuzz.lean` | 20,000 random programs with planted mistakes (use after move, use after free, double free, a permission for the wrong pointer, a stale permission packed into a struct, branches that disagree, leaks), using branches, loops and structs that hold permissions, plus division by numbers the checker knows nothing about, guarded by a test, by an assert, by the wrong test or by nothing, and lifetimes with reads through references in and out of them: 15,522 accepted, none of which reaches a stuck state |
 
 ## Whether the tests can fail
@@ -196,8 +202,12 @@ and four random programs divided by zero after being accepted.
 
 ## What is not proved
 
-- Soundness of the checker. `Fuzz.lean` tests the first clause; nothing
-  proves it.
+- Soundness of the checker in `Check.lean`. `Fuzz.lean` tests the first
+  clause. `MemSound.lean` proves it for a much smaller language with its
+  own checker, to show the shape of the argument: an invariant relating the
+  checker's state to the machine's, preserved by every accepted step, that
+  rules out stuck states. The same argument for `Check.lean` needs that
+  invariant extended to locals, frames, structs and references.
 - That the checker in `Check.lean` implements the rules of chapter 13. The
   chapter gives rules for selected forms in prose; the model is one reading
   of them.

@@ -261,7 +261,7 @@ def bindGives (m : List (String × Term)) : List (String × Ty) → List String 
 
 /-- The runtime arguments of a call. Returns the substitution for parameter
 names, the places passed by `&mut`, and all places passed. -/
-def passArgs (env : Env) : List Param → List Arg → Sym → Aux →
+def passArgs (env : Env) (lps : List String) : List Param → List Arg → Sym → Aux →
     List (String × Term) → List Place → List Place →
     Chk (List (String × Term) × List Place × List Place × Sym × Aux)
   | [], [], s, a, m, muts, all => pure (m, muts, all, s, a)
@@ -270,15 +270,17 @@ def passArgs (env : Env) : List Param → List Arg → Sym → Aux →
       | .val o =>
           if pm.mode != .val then err s!"argument for {pm.name} must be borrowed" else
           let (t, ty, s') ← evalOp env s o
-          if ty != pm.ty then err s!"argument for {pm.name} has the wrong type" else
-          passArgs env ps as s' a ((pm.name, t) :: m) muts all
+          -- a lifetime parameter of the callee is bound by the type of a reference passed
+          match pm.ty.matchT lps ty m with
+          | none => err s!"argument for {pm.name} has the wrong type"
+          | some m' => passArgs env lps ps as s' a ((pm.name, t) :: m') muts all
       | .shr p =>
           if pm.mode != .shr then err s!"argument for {pm.name} is not taken by &" else
           let ty ← placeTy env.prog s p
           if ty != pm.ty then err s!"argument for {pm.name} has the wrong type" else
           lentCheck s p.root true
           match ← readFC s p with
-          | .whole t => passArgs env ps as s a ((pm.name, t) :: m) muts (p :: all)
+          | .whole t => passArgs env lps ps as s a ((pm.name, t) :: m) muts (p :: all)
           | _ => err s!"&{repr p}: the place is not whole"
       | .mut p =>
           if pm.mode != .mut then err s!"argument for {pm.name} is not taken by &mut" else
@@ -290,7 +292,7 @@ def passArgs (env : Env) : List Param → List Arg → Sym → Aux →
           | .whole t =>
               let (v, a') := freshT a
               let s' ← setFC env.prog s p (.whole v)
-              passArgs env ps as s' a' (("final " ++ pm.name, v) :: (pm.name, t) :: m) (p :: muts) (p :: all)
+              passArgs env lps ps as s' a' (("final " ++ pm.name, v) :: (pm.name, t) :: m) (p :: muts) (p :: all)
           | _ => err s!"&mut {repr p}: the place is not whole"
   | _, _, _, _, _, _, _ => err "wrong number of arguments"
 
@@ -301,10 +303,10 @@ def noOverlap (muts all : List Place) : Bool :=
 def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
     (largs : List LArg) (binds : List String) : Chk (Term × Ty × Sym × Aux) := do
   let some d := env.prog.fn? f | err s!"unknown function {f}"
-  let (m, muts, all, s1, a1) ← passArgs env d.params args s a [] [] []
+  let (m, muts, all, s1, a1) ← passArgs env d.lparams d.params args s a [] [] []
   if !noOverlap muts all then err s!"call of {f}: a place passed by &mut overlaps another argument" else
   let (s2, lb) ← passPerms env d.lparams m d.needs largs s1 []
-  if !(d.lparams.all fun x => (lb.lookup x).isSome) then
+  if !(d.lparams.all fun x => ((lb ++ m).lookup x).isSome) then
     err s!"call of {f}: a logical parameter is not determined by the permissions passed" else
   let m2 := lb ++ m
   for p in d.needsP do
@@ -313,7 +315,7 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
   let (r, a2) := freshT a1
   let m3 := ("result", r) :: m2
   let s3 ← bindGives m3 d.gives binds s2
-  pure (r, d.ret, { s3 with facts := s3.facts ++ d.givesP.map (·.substMany m3) }, a2)
+  pure (r, d.ret.substKeys m3, { s3 with facts := s3.facts ++ d.givesP.map (·.substMany m3) }, a2)
 
 def checkOperands (env : Env) : List Ty → List Operand → Sym → Chk Sym
   | [], [], s => pure s
@@ -513,7 +515,13 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       match ← readFC s p with
       | .moved => do
           let (t, rty, s1, a1) ← evalR env s a r
-          if rty != ty then err s!"assignment to {repr p}: wrong type" else
+          -- a local declared with type `_` takes the type of its first value;
+          -- this is how a reference, whose key has no name, gets a local
+          let infer := ty == .named "_" && p == .loc p.root
+          let s1 := if infer then
+            { s1 with G := s1.G.map fun (y, t0, c) => if y == p.root then (y, rty, c) else (y, t0, c) }
+            else s1
+          if !infer && rty != ty then err s!"assignment to {repr p}: wrong type" else
           -- the target is checked again: the right side may not have filled it
           match ← readFC s1 p with
           | .moved => do

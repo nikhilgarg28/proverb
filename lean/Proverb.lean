@@ -6,3 +6,4 @@ import Proverb.Ledger
 import Proverb.AuthSet
 import Proverb.Memory
 import Proverb.Fuzz
+import Proverb.MemSound

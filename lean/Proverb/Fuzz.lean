@@ -145,7 +145,9 @@ def Gen.step (g : Gen) (slip : Nat) : Gen :=
       if pool.isEmpty then g else
       let (_, r, a) := pick pool i
       let (v, g) := g.name "v"
-      g.emit [letv v u32 (.deref r a)]
+      -- directly, or by a function that takes the reference and the token
+      if i % 2 == 0 then g.emit [letv v u32 (.deref r a)]
+      else g.emit [letv v u32 (call "get" [.val (cp r)] [.shr a])]
   | 17 =>
       if g.lends.isEmpty then g else
       let (x, r, a) := pick g.lends i

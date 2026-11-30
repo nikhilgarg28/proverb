@@ -37,8 +37,9 @@ theorem agree_bound {heap : Array (Option Val)} {ps : Perms} (h : Agree heap ps)
 /-- `alloc` needs nothing and gives `Uninit` for the new block. -/
 theorem alloc_ok (st : MState) (ps : Perms) (h : Agree st.heap ps) :
     ∃ st', callTrusted "alloc" [] st = .ok (.ptr st.heap.size, st')
-      ∧ Agree st'.heap (ps.set st.heap.size (some .uninit)) := by
-  refine ⟨{ st with heap := st.heap.push (some .empty) }, rfl, ?_⟩
+      ∧ Agree st'.heap (ps.set st.heap.size (some .uninit))
+      ∧ st'.heap.size = st.heap.size + 1 := by
+  refine ⟨{ st with heap := st.heap.push (some .empty) }, rfl, ?_, by simp⟩
   intro b k hb
   by_cases e : b = st.heap.size
   · subst e
@@ -71,9 +72,10 @@ theorem agree_set {heap : Array (Option Val)} {ps : Perms} (h : Agree heap ps)
 theorem init_ok (st : MState) (ps : Perms) (h : Agree st.heap ps) (b : Nat) (v : Val)
     (hp : ps b = some .uninit) (hv : v.isEmpty = false) :
     ∃ st', callTrusted "init" [.ptr b, v] st = .ok (.unit, st')
-      ∧ Agree st'.heap (ps.set b (some .pointsTo)) := by
+      ∧ Agree st'.heap (ps.set b (some .pointsTo))
+      ∧ st'.heap.size = st.heap.size := by
   obtain ⟨w, hw, _⟩ := h b _ hp
-  refine ⟨{ st with heap := st.heap.set! b (some v) }, by simp [callTrusted, hw]; rfl, ?_⟩
+  refine ⟨{ st with heap := st.heap.set! b (some v) }, by simp [callTrusted, hw]; rfl, ?_, by simp [Array.set!]⟩
   apply agree_set h b (agree_bound h hp)
   intro k hk
   cases hk
@@ -94,13 +96,14 @@ theorem read_ok (st : MState) (ps : Perms) (h : Agree st.heap ps) (b : Nat)
 theorem take_ok (st : MState) (ps : Perms) (h : Agree st.heap ps) (b : Nat)
     (hp : ps b = some .pointsTo) :
     ∃ v st', callTrusted "take" [.ptr b] st = .ok (v, st')
-      ∧ Agree st'.heap (ps.set b (some .uninit)) := by
+      ∧ Agree st'.heap (ps.set b (some .uninit))
+      ∧ st'.heap.size = st.heap.size := by
   obtain ⟨w, hw, hk⟩ := h b _ hp
   have ne : w.isEmpty = false := by
     cases hwe : w.isEmpty
     · rfl
     · have := hk.mp hwe; cases this
-  refine ⟨w, { st with heap := st.heap.set! b (some .empty) }, by simp [callTrusted, hw, ne]; rfl, ?_⟩
+  refine ⟨w, { st with heap := st.heap.set! b (some .empty) }, by simp [callTrusted, hw, ne]; rfl, ?_, by simp [Array.set!]⟩
   apply agree_set h b (agree_bound h hp)
   intro k hk'
   cases hk'
@@ -111,9 +114,10 @@ remains, so nothing can reach it again. -/
 theorem free_ok (st : MState) (ps : Perms) (h : Agree st.heap ps) (b : Nat)
     (hp : ps b = some .uninit) :
     ∃ st', callTrusted "free" [.ptr b] st = .ok (.unit, st')
-      ∧ Agree st'.heap (ps.set b none) := by
+      ∧ Agree st'.heap (ps.set b none)
+      ∧ st'.heap.size = st.heap.size := by
   obtain ⟨w, hw, _⟩ := h b _ hp
-  refine ⟨{ st with heap := st.heap.set! b none }, by simp [callTrusted, hw]; rfl, ?_⟩
+  refine ⟨{ st with heap := st.heap.set! b none }, by simp [callTrusted, hw]; rfl, ?_, by simp [Array.set!]⟩
   apply agree_set h b (agree_bound h hp)
   intro k hk
   cases hk

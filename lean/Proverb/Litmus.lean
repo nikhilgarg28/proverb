@@ -47,6 +47,13 @@ def base : Program := {
     { name := "take", params := [⟨"p", .val, ptrT⟩], lparams := ["v"],
       needs := [⟨"pt", .val, PointsTo (tv "p") (tv "v")⟩],
       ret := u32, gives := [("u", Uninit (tv "p"))], givesP := [eq (tv "result") (tv "v")] },
+    -- reads through a reference of any lifetime, given that lifetime's token
+    { name := "get", params := [⟨"r", .val, .ref (tv "k") false u32⟩], lparams := ["k"],
+      needs := [⟨"a", .shr, .perm "Alive" (tv "k")⟩], ret := u32,
+      body := some (blk [letv "v" u32 (.deref "r" "a"), .ret (mv "v") []]) },
+    -- returns the reference it was given, at the same lifetime
+    { name := "same", params := [⟨"r", .val, .ref (tv "k") false u32⟩], lparams := ["k"],
+      ret := .ref (tv "k") false u32, body := some (.ret (.move (.loc "r")) []) },
     -- returns its argument; its contract says nothing, so the result is unknown to the checker
     { name := "opaque", params := [⟨"x", .val, u32⟩], ret := u32, body := some (.ret (.move (.loc "x")) []) },
     { name := "free", params := [⟨"p", .val, ptrT⟩], needs := [⟨"u", .val, Uninit (tv "p")⟩] },
@@ -365,6 +372,46 @@ def tests : List Test := [
         .end_ "v", .end_ "r",
         .brk "L" ]),
       .ret (mv "x") [] ] },
+  { name := "a reference passed to a function", rule := "life.alive-explicit", accept := true, run := some (.returned "5"),
+    prog := prog u32 [
+      letv "x" u32 (.use (.nat 5)),
+      .lend "r" "x" "a" false,
+      letv "v" u32 (call "get" [.val (cp "r")] [.shr "a"]),
+      .unlend "x" "a",
+      .ret (mv "v") [] ] },
+  { name := "a reference returned at the lifetime it came in with", rule := "life.one-lifetime", accept := true, run := some (.returned "5"),
+    prog := prog u32 [
+      letv "x" u32 (.use (.nat 5)),
+      .lend "r" "x" "a" false,
+      letv "r2" (.named "_") (call "same" [.val (cp "r")]),
+      letv "v" u32 (.deref "r2" "a"),
+      .unlend "x" "a",
+      .ret (mv "v") [] ] },
+  { name := "a function returns a reference to its own local", rule := "ops.using.key", accept := false,
+    prog := withFns [
+      { name := "dangle", lparams := ["k"], ret := .ref (tv "k") false u32, body := some (blk [
+          letv "x" u32 (.use (.nat 5)),
+          .lend "r" "x" "a" false,
+          .unlend "x" "a",
+          .ret (cp "r") [] ]) },
+      mainFn .unit [ retU ]] },
+  { name := "a reference passed after its lifetime", rule := "life.alive-explicit", accept := false,
+    prog := prog u32 [
+      letv "x" u32 (.use (.nat 5)),
+      .lend "r" "x" "a" false,
+      .unlend "x" "a",
+      letv "v" u32 (call "get" [.val (cp "r")] [.shr "a"]),
+      .ret (mv "v") [] ] },
+  { name := "a reference passed with another lifetime's token", rule := "life.alive-explicit", accept := false,
+    prog := prog u32 [
+      letv "x" u32 (.use (.nat 5)),
+      letv "y" u32 (.use (.nat 6)),
+      .lend "r" "x" "a" false,
+      .lend "s" "y" "b" false,
+      letv "v" u32 (call "get" [.val (cp "r")] [.shr "b"]),
+      .unlend "x" "a",
+      .unlend "y" "b",
+      .ret (mv "v") [] ] },
   { name := "field moved without unpack", rule := "core.check.move", accept := false,
     prog := withFns [makeBox, mainFn .unit [
       letv "b" Box (call "make" []),
