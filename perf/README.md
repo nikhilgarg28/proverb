@@ -19,6 +19,7 @@ program and configuration.
 | `check_ms` | best time of up to five runs of the checker alone |
 | `stmts_per_s` | `stmts` divided by `check_ms` |
 | `rss_kb` | peak memory of the measuring process, which holds the parsed program and nothing else |
+| `instructions` | instructions executed by one check, counted by valgrind; only for a compiler's checker on one thread, and `null` where valgrind is not installed |
 
 The programs are described at the top of `compiler/xtask/src/bench.rs`.
 `small`, `medium` and `large` have short functions and differ in how many;
@@ -28,4 +29,27 @@ that grows faster than the length of a function.
 
 Times from different machines are not comparable. Compare lines with the
 same `machine`, and when a change is measured, record the run before it and
-the run after it on the same machine.
+the run after it on the same machine. On a shared machine a time moves by a
+fifth from one run to the next; a count of instructions does not move, which
+is why the gate below uses counts.
+
+## The gate
+
+`cargo xtask bench-gate --base <ref>` checks out the base beside the working
+tree, builds both, and counts the instructions the core checker executes on
+`small` and `long` in each. It fails if either costs over 5% more here
+(`--limit` changes the figure). Both sides are built and counted on the
+machine that runs the gate, so the comparison does not depend on which
+machine or compiler that is. If the base cannot be measured on these
+programs, because it predates the bench or reads another serialized form,
+the gate says so and passes.
+
+## What the log does not show
+
+Reading the serialized program takes longer than checking it: the second
+column of times against the third. The serialized form is what the model
+and the compiler exchange in tests, and what a certifying build would hand
+to the Lean checker; a normal build will pass the core between stages in
+memory. About two fifths of the instructions the checker executes are
+spent turning the names of a function body from text into numbers, which
+is also work a stage that hands over a body in memory will not repeat.

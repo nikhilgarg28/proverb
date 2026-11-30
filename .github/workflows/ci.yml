@@ -52,3 +52,17 @@ jobs:
       - name: The compiler's core checker against the model
         working-directory: compiler
         run: cargo xtask diff-core --fuzz 20000
+
+  compile-time:
+    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'compile-time-change')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install valgrind
+        run: sudo apt-get update && sudo apt-get install -y valgrind
+      - name: Instructions executed by the core checker, against the base
+        working-directory: compiler
+        run: cargo xtask bench-gate --base origin/${{ github.base_ref }}

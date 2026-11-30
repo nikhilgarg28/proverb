@@ -1,7 +1,8 @@
 # A running log of compile times
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the pull request that added `cargo xtask bench`, `cargo xtask bench-gate` and `perf/log.jsonl`
 
 ## Goal
 
@@ -26,3 +27,11 @@ Raised by the owner.
 ### 2026-11-30, the compile-time record accepted
 
 The owner accepted decisions T1 to T5 of [design/performance.md](../design/performance.md). This task is to be done before milestone M1.
+
+### 2026-11-30, the bench and the gate
+
+`cargo xtask bench` generates five programs, measures each checker on each in a process of its own, and with `--record` adds a line to `perf/log.jsonl`: time to read the program, time to check it, statements a second, peak memory, on one thread and on all, and for the compiler's checker the instructions executed. `perf/README.md` describes the fields.
+
+`cargo xtask bench-gate` builds the base beside the working tree and compares instruction counts on the same machine. Continuous integration runs it on every pull request with a limit of 5%; the label `compile-time-change` skips it.
+
+Not done: per-stage figures, since there is one stage; and budgets, which the record says are set once there is a first measurement. The first measurement is now in the log.

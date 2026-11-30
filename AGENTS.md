@@ -109,6 +109,14 @@ item is the unit of parallel work, nothing unchanged is recomputed, terms
 and types are interned, state is not copied, and every stage is in the
 compile-time log.
 
+A change to a measured stage is measured: run `cargo xtask bench --record`
+before it and after it on the same machine, and say in the pull request
+what the two lines show ([perf/README.md](perf/README.md)). Continuous
+integration runs `cargo xtask bench-gate` on every pull request and fails
+if the core checker executes over 5% more instructions than the base
+does; a pull request that is meant to cost more carries the label
+`compile-time-change` and says why.
+
 ## Writing
 
 - Documents are canonical. They describe the language as it is, not how it
@@ -128,7 +136,10 @@ cargo xtask check                 # every repository check; run before each pull
 cargo xtask context <rule-id>     # one rule with its examples and issues; a prefix lists every rule under it
 cargo xtask coverage              # rules without examples, examples without error lines
 cargo xtask pr-check --base origin/main
-cargo xtask diff-core             # the compiler's core checker against the Lean checker
+cargo xtask diff-core             # both core checkers against the Lean checker (needs `lake build export`)
+cargo xtask check-core <file>     # both core checkers on one serialized program
+cargo xtask bench                 # time the core checker; --record --note "<what changed>" adds a line to perf/log.jsonl
+cargo xtask bench-gate --base origin/main   # instructions the core checker executes, against a base (needs valgrind)
 cargo test --workspace
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
 
