@@ -1,7 +1,9 @@
 # Viewing a place as another type
 
 A study of how a place of one type is used as a place of another type over
-the same memory. Nothing here is in the specification.
+the same memory. Nothing here is in the specification. The question is
+parked: the need is real but narrow, and the cost is a general account of
+unsized types. Iteration no longer depends on it ([iteration](iteration.md)).
 
 ## The need
 
