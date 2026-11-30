@@ -110,7 +110,7 @@ Everything below is accepted by Lean's kernel with no `sorry` and no
 | `Ledger.lean` | For every `Resource`: Create, Split, Join and Update preserve the token invariant; Validate and Validate-two follow from it; so does any sequence of rules |
 | `AuthSet.lean` | The arena's authoritative-set resource satisfies every law of `Resource`, including associativity; the updates for inserting and removing a key are frame-preserving; a fragment beside the full set proves its key is live |
 | `Memory.lean` | Each memory primitive of the interpreter, called with the permission its contract needs, is not stuck, and leaves the heap in agreement with the permissions its contract gives |
-| `Litmus.lean` | 23 programs in the core with required verdicts; each accepted one is run |
+| `Litmus.lean` | 24 programs in the core with required verdicts; each accepted one is run |
 | `Fuzz.lean` | 20,000 random programs with planted mistakes (use after move, use after free, double free, a permission for the wrong pointer, a stale permission packed into a struct, branches that disagree, leaks), using branches, loops and structs that hold permissions: 13,407 accepted, none of which reaches a stuck state |
 
 ## Whether the tests can fail
@@ -126,8 +126,10 @@ tests notice an unsound checker.
 
 The first row was 0 and 0 before a wrong-pointer mistake was added to the
 random programs, so the litmus set has a hole there: its one program for
-that rule is also rejected for a leak. A litmus program should be rejected
-for one reason only.
+that rule was also rejected for a leak. A program rejected for exactly that
+reason has been added, and the first row is now 1 and 109. A litmus program
+should be rejected for one reason only; the corpus in `litmus/` has not
+been audited for this.
 
 ## What is not proved
 

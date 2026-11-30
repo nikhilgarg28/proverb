@@ -129,6 +129,13 @@ def tests : List Test := [
       letv "q" ptrT (call "alloc" [] [] ["v"]),
       letv "r" .unit (call "init" [.val (cp "q"), .val (.nat 7)] [.own "u"] ["pt"]),
       retU ] },
+  { name := "two frees with the permissions swapped", rule := "core.check.call", accept := false,
+    prog := prog .unit [
+      letv "p" ptrT (call "alloc" [] [] ["u"]),
+      letv "q" ptrT (call "alloc" [] [] ["v"]),
+      letv "r" .unit (call "free" [.val (cp "p")] [.own "v"]),
+      letv "r2" .unit (call "free" [.val (cp "q")] [.own "u"]),
+      retU ] },
   { name := "leaked allocation", rule := "core.check.return", accept := false,
     prog := prog .unit [ letv "p" ptrT (call "alloc" [] [] ["u"]), retU ] },
   { name := "a struct that owns its cell", rule := "core.check.pack", accept := true, run := some (.returned "5"),
