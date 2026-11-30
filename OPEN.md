@@ -9,14 +9,13 @@ What a first release for single-threaded systems software needs, in the
 order it is to be taken. Each line names the entry below that holds it.
 
 1. Cleanup on early exit (O-15).
-2. Binary data and machine arithmetic (O-17).
-3. Modules, visibility and the C boundary (not yet designed, below).
-4. Functions callable in a constant (O-8).
-5. A worked example that needs all four: a package that decodes a
+2. Modules, visibility and the C boundary (not yet designed, below).
+3. Functions callable in a constant (O-8).
+4. A worked example that needs these and the binary operations of chapter 6: a package that decodes a
    length-prefixed column of `f32`, rejects truncated input, round-trips
    every bit pattern, releases its buffer on every error path, and is
    callable from C.
-6. Text, second pass: an owned string and borrowing interfaces; iteration
+5. Text, second pass: an owned string and borrowing interfaces; iteration
    leftovers (O-21).
 
 After the first release, in no fixed order: threads (O-7), interface
@@ -34,7 +33,6 @@ deferred table of the specification says what each waits on.
 | O-9 | Concurrent I/O as a library: fibers, an `io` argument, small I/O interfaces with park and wake, library stacks, three standard runtimes (decisions C2 to C10; C1 is adopted as `fn.closure.move`) | [design/async.md](design/async.md) |
 | O-13 | Should the authoritative-set resource be a generic library type, so its laws are proved once? The arena and the allocator record both use it, and `assoc` is long by hand | [examples/arena.prvb](examples/arena.prvb) |
 | O-15 | Cleanup on early exit: `?` is refused while a linear value is live, so fallible code over linear containers nests `match`. `using` does not answer it, because its exit takes no arguments; `defer` would | [design/c-and-zig-audit.md](design/c-and-zig-audit.md), [design/scopes.md](design/scopes.md) |
-| O-17 | Viewing plain data as bytes and back; wrapping and bit-level operations at run time | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
 | O-19 | Constants attached to fields in a type's shape, for per-field options in derived code | [design/derivation.md](design/derivation.md) |
 | O-25 | Layout: mutable shapes, and how a borrowed shape's projections are typed. To be taken with views (O-20) | [design/derivation.md](design/derivation.md) |
 | O-20 | Parked: a struct of one place as a place (views), for user-defined types like `str` and `Path`. Its cost is a general account of unsized types. Until then, a proof argument beside `&[u8]`, or a struct around a `Ref` | [design/views.md](design/views.md) |

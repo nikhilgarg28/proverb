@@ -34,7 +34,7 @@ implicit conversions, variable-length arrays.
 | `defer`, `errdefer` | Neither; `?` is refused while a linear value is live | Fallible code over linear containers |
 | Printing a value | No mechanism | Everything |
 | `for` over a slice | Integer ranges only | Daily use |
-| Wrapping and saturating operators, any-width integers, bit casts | None specified | Low-level code |
+| Wrapping and saturating operators, any-width integers, bit casts | Wrapping, checked and saturating methods, bit methods and float bits are specified (`ops.int.variants`, `ops.float.bits`); other widths are not | Low-level code |
 | Packed structs, explicit enum tags | Enum layout is implementation-defined | Protocols, foreign interfaces |
 | Sentinel-terminated slices | No strings | C strings |
 | SIMD vectors | None | Performance |

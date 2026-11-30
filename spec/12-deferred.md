@@ -15,6 +15,8 @@ The second column says what a design for it would need.
 | Function pointer types with contracts | A named signature, so that such types are compared by name. A pointer generic in a lifetime waits on the same |
 | `Slot<T>` and `Once<T>` as library cells in a `static`, replacing `static mut` | A function callable in a constant expression, to build a value with private fields |
 | Mutable global state reached without a permission | Invariants |
+| Seeing plain data as bytes in place; packed layouts and bit-fields; integers of other widths | A class of types with no padding and no invalid values, and rules for alignment |
+| A proof procedure for equalities of fixed-width bit operations | The procedure itself; proofs about masks and shifts are by lemma until then |
 | Green threads | Threads |
 | Macros | Not planned |
 | Code run when the program is compiled (`comptime`, const functions) | Not planned in the form of `comptime`. Functions callable in a constant are open |

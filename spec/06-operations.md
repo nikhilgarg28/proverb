@@ -74,6 +74,89 @@ if the target has no such member and implements `Deref`. It applies only
 to the left of a dot: an argument or an operand is written `*r`. The
 permissions that `deref` needs are found as for any call.
 
+## Integers and bits
+
+In this section an unsigned integer is read as its model, a `Nat`, and a
+signed one as an `Int`. `W` is the width in bits of the type concerned.
+
+r[ops.int.variants]
+Each of `add`, `sub`, `mul`, `neg`, `shl` and `shr` has four methods that
+do not abort.
+
+| Method | Result |
+|---|---|
+| `wrapping_add(b)` | The sum modulo `pow2(W)` |
+| `checked_add(b)` | `Some` of the sum if it is representable, else `None` |
+| `overflowing_add(b)` | The wrapped sum and whether it wrapped |
+| `saturating_add(b)` | The sum, or the nearest bound of the type |
+
+```
+fn wrapping_add(self, b: u32) -> (r: u32)
+    gives(@(r === (self + b) % pow2(32)))
+fn checked_add(self, b: u32) -> (r: Option<u32>)
+    gives(@(match r { Some(v) => v === self + b, None => self + b >= pow2(32) }))
+```
+
+There are no wrapping operators.
+
+r[ops.int.bits]
+`&`, `|`, `^` and unary `!` are defined on integers of one type, bit by
+bit. `<<` and `>>` shift; `>>` on a signed integer copies the sign. Their
+results are stated by the logic functions `bit_and`, `bit_or`, `bit_xor`,
+`bit_not`, `shl` and `shr` on `Nat`, and `bit(n, i)` gives one bit.
+
+r[ops.int.bit-methods]
+Every integer type has `count_ones`, `count_zeros`, `leading_zeros`,
+`trailing_zeros`, `rotate_left`, `rotate_right` and `swap_bytes`, each with
+a contract over the same logic functions.
+
+r[ops.int.convert]
+`x as T` between integer types always succeeds when every value of the
+source type is a value of `T`, and otherwise is checked
+([ops.split](#proved-and-checked-operations)). Three conversions do not
+abort:
+
+| Written | Result |
+|---|---|
+| `T::truncate(x)` | The low `W` bits: `x % pow2(W)` for unsigned `x` |
+| `T::try_from(x)` | `Some` if `x` is a value of `T`, else `None` |
+| `x.cast_signed()`, `x.cast_unsigned()` | The integer of the same width and other signedness with the same bits, in two's complement |
+
+r[ops.int.bytes]
+Every integer type converts to and from an array of its bytes.
+
+```
+fn from_le_bytes(b: [u8; 4]) -> (r: u32)
+    gives(@(r === b[0] + 256 * b[1] + 65536 * b[2] + 16777216 * b[3]))
+fn to_le_bytes(self) -> (b: [u8; 4])
+    gives(@(u32::from_le_bytes(b) === self))
+```
+
+`from_be_bytes` and `to_be_bytes` take the bytes in the other order.
+`from_ne_bytes` and `to_ne_bytes` are one pair or the other, by the target
+([const.item](03-values-and-places.md)). These are conversions of values;
+no memory is seen as another type.
+
+r[ops.float.bits]
+`f32` converts to and from `u32`, and `f64` to and from `u64`, keeping
+every bit.
+
+```
+fn to_bits(self) -> u32
+fn from_bits(b: u32) -> f32
+
+logic fn bits_round_trip(b: u32)  -> @(f32::from_bits(b).to_bits() === b);
+logic fn float_round_trip(x: f32) -> @(snap(f32::from_bits(x.to_bits())) === snap(x));
+```
+
+Nothing else is known about a float in the logic
+([types.float.opaque](02-types.md)).
+
+r[ops.no-reinterpret]
+No operation sees initialized memory of one type as another type
+([mem.retype](09-memory.md)). A sequence of integers or floats is turned
+into bytes one element at a time.
+
 ## Unions
 
 r[ops.union]

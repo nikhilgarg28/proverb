@@ -5,6 +5,14 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Integers, bits and bytes
+
+- Arithmetic that does not abort, bit operators and methods, the
+  non-aborting conversions, byte-array conversions of integers, and
+  float-to-bits conversions. Before, only checked arithmetic and proved
+  shifts were specified. (`ops.int.variants`, `ops.int.bits`,
+  `ops.int.convert`, `ops.int.bytes`, `ops.float.bits`)
+
 ### Corrections after review
 
 - Every type has a model: its structural model unless it implements

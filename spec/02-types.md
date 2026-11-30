@@ -10,7 +10,9 @@ The primitive runtime types are the fixed-width integers `i8` to `i64`,
 
 r[types.float.opaque]
 Floats are opaque in the logic. No proposition can speak of a float's value
-beyond equality of snapshots, and no law can be stated for float operations.
+beyond equality of snapshots and its bits
+([ops.float.bits](06-operations.md)), and no law can be stated for float
+arithmetic or comparison.
 
 r[types.struct]
 A struct has named fields. Its layout is C's layout for a struct with the
