@@ -141,6 +141,11 @@ r[fn.method]
 A function in an `impl` block whose first parameter is `self` is a method.
 `self` has a mode like any parameter.
 
+r[fn.method.receiver]
+A receiver may instead be given a type that implements `Deref` with target
+`Self`: `fn iter<k: Lifetime>(self: Ref<k, Self>)`. The method is then
+called on a value of that type, which it takes by value.
+
 ## Closures and callbacks
 
 r[fn.closure]
@@ -192,6 +197,20 @@ interface Entry<W> { type Out; fn run(self, w: &mut W) -> Out; }
 
 io.spawn(move |io| { let _ = handle(io, conn); })
 // a struct { conn: Conn } that implements Entry<I>, with the body as run
+```
+
+r[fn.closure.move.needs]
+When the interface's method has `needs(&N)` for an associated type `N`, a
+`move` closure's `N` is the tuple of the permissions its body borrows from
+the context in which the closure is written. The body may borrow them
+shared only. A function that keeps a closure beyond the scope of any
+permission requires `F::Needs = ()`.
+
+```
+interface Pred<T> { type Needs; fn test(&self, x: &T) -> bool needs(&Needs); }
+
+using allowed = allowed.lend();                    // Alive(k) is in the context
+let keep = move |id: &Id| allowed.contains(id);    // Needs = (Alive(k))
 ```
 
 r[fn.closure.move.unnamed]

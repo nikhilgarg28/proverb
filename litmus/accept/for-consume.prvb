@@ -1,0 +1,8 @@
+// rule: ops.for.consume
+// expect: accept
+
+fn sum(xs: Vec<u32>) -> u32 {
+    let mut t = 0;
+    for x in xs { t += x; }
+    t
+}

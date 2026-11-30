@@ -1,0 +1,8 @@
+// rule: ops.for.lend
+// expect: reject
+
+fn bad(xs: &mut Vec<u32>) {
+    for x in &xs {
+        xs.push(*x);            // xs is held for the loop
+    }
+}

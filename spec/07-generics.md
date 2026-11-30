@@ -51,15 +51,19 @@ its own identity, and a bound `A: Allocator<a>` asks for an allocator of
 identity `a`.
 
 r[gen.interface.perm]
-An interface may take a type parameter that names a permission its methods
-need.
+An associated type may be a permission type, and a method may need it. An
+implementation says which permissions its method borrows.
 
 ```
-interface Iterator<P = ()> {
+interface Iterator {
     type Item;
-    fn next(&mut self) -> Option<Item> needs(&P);
+    type Needs;
+    fn next(&mut self) -> Option<Item> needs(&Needs);
 }
 ```
+
+A function generic in such an interface states the need:
+`fn total<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs)`.
 
 ## Implementations
 
@@ -141,6 +145,38 @@ the model's relation and are proved once, on the model type.
 not the snapshot: a cloned vector may have another capacity. Unequal models
 may have equal traces. Floats implement `PartialEq` and `PartialOrd` and
 neither `Eq` nor `Ord`; their model is opaque in the logic.
+
+r[gen.std.iter]
+The interfaces of iteration, which `for` uses
+([ops.for.iter](06-operations.md)):
+
+```
+interface Iterator {
+    type Item;
+    type Needs;
+    fn next(&mut self) -> Option<Item> needs(&Needs);
+}
+
+interface Iterate {                                // by shared reference
+    type Iter<k: Lifetime>: Iterator;
+    fn iter<k: Lifetime>(self: Ref<k, Self>) -> Iter<k> needs(&Alive(k));
+}
+
+interface IterateMut {                             // by exclusive reference
+    type IterMut<k: Lifetime>: Iterator;
+    fn iter_mut<k: Lifetime>(self: RefMut<k, Self>) -> IterMut<k> needs(&Alive(k));
+}
+
+interface Consume {                                // by value
+    type IntoIter: Iterator;
+    fn into_iter(self) -> IntoIter;
+}
+```
+
+*(informative)* For `Vec<T>`, `Iter<k>` yields `Ref<k, T>`, `IterMut<k>`
+yields `RefMut<k, T>` and `IntoIter` yields `T`. An adapter is a struct
+that holds an iterator and a `move` closure, and its `Needs` is the tuple
+of theirs.
 
 r[gen.std.map]
 A runtime map or set keyed by `K` has a logical map as its model whose keys

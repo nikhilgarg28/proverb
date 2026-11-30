@@ -63,8 +63,16 @@ interface Index<I, P = ()> {
 ```
 
 r[ops.deref]
-Dereference is prefix `*r`. There is no automatic dereference:
-`(*j.cfg).limit`.
+Dereference is prefix `*r`, for a type that implements `Deref`.
+
+r[ops.deref.dot]
+`r.f` means `(*r).f` when the type of `r` has no field `f` and implements
+`Deref`. `r.m(..)` means `(*r).m(..)` when the type of `r` has no method
+`m` and implements `Deref`, or `DerefMut` if `m` takes `&mut self`. A
+member of the type itself is always preferred. The rule is applied again
+if the target has no such member and implements `Deref`. It applies only
+to the left of a dot: an argument or an operand is written `*r`. The
+permissions that `deref` needs are found as for any call.
 
 ## Unions
 
@@ -121,8 +129,34 @@ not mention the loop variable, which is not in scope where the binding is
 declared. A loop that keeps a fact about its counter is written as a `while`
 over an ordinary `let mut` counter.
 
-r[ops.for.general]
-A `for` over an arbitrary `Iterator` is not in the first version.
+r[ops.for.iter]
+`for x in e { body }`, where the type of `e` implements `Iterator`
+([gen.std.iter](07-generics.md)), means
+
+```
+{
+    let mut it = e;
+    loop {
+        match it.next() { Some(x) => { body }, None => break }
+    }
+}
+```
+
+r[ops.for.consume]
+If the type of `e` does not implement `Iterator`, it must implement
+`Consume`, and the loop is over `e.into_iter()`.
+
+r[ops.for.lend]
+`for x in &p { body }` means
+`{ using r = p.lend(); for x in r.iter() { body } }`, and
+`for x in &mut p { body }` means
+`{ using r = p.lend_mut(); for x in r.iter_mut() { body } }`
+([ops.using](#scopes), [life.lend](10-lifetimes.md)). `&p` has this meaning
+only as the whole head of a `for`.
+
+r[ops.for.facts]
+What the body knows about `x` is what the contract of `next` gives. A loop
+that must keep a fact about its position is written over a range.
 
 ## Scopes
 

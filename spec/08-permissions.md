@@ -145,6 +145,17 @@ spend(&pool, 5);                  // one Budget in scope: found, then b.left >= 
 spend(&pool, 5) # (&mut b2);      // two in scope: the caller chooses
 ```
 
+r[perm.tuple]
+Permission types form tuples. `&(A, B)` is satisfied by `&A` and `&B`, and
+a borrowed `&(A, B)` may be used as `&A` and as `&B`. `()` is the empty
+tuple and is always satisfied. One shared permission may satisfy several
+positions of a tuple. A tuple of permissions is needed shared only.
+
+r[perm.lookup.normalize]
+When a call needs a permission whose type is an associated type of a known
+implementation, that type is reduced to the implementation's definition
+before the context is searched.
+
 r[perm.linear]
 A permission type may be declared `!Discard`. Such a permission must be
 consumed and cannot be dropped.

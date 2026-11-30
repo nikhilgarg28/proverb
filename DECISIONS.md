@@ -77,7 +77,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | `Drop` interface; destructor, then fields in declaration order | |
 | `drop` may leave fields moved out | A destructor must be able to hand its tokens to `free` |
 | A type implementing `Drop` is not made linear by its fields; `drop` must consume them | Leak-freedom without making every container linear |
-| Prefix `*r`, no automatic dereference | Explicitness |
+| Prefix `*r`; `.` dereferences its left side and nothing else does | Explicit where a value is passed or compared; quiet where a member is reached |
 | `Ptr<T>` is non-null; `Option<Ptr<T>>` is a nullable pointer | A null test is a `match` |
 
 ## Logic
@@ -137,7 +137,13 @@ is the authority on what a rule says; this file records that it was chosen.
 | No checked variants; `assert(c)` gives `@c` | Aborts stay visible in the source |
 | `v[i]` via `Index`/`IndexMut`; fixed arrays `[T; N]` built in | |
 | `?`, bound to an interface, no implicit error conversion, refused while a linear value is live | |
-| `for i in a..b` built in, with the range fact in scope | A general `for` cannot carry bound facts |
+| `for i in a..b` built in, with the range fact in scope | A `for` over an iterator knows only what `next` gives |
+| One `Iterator` interface; an iterator over a collection holds references from the lifetime library | One desugaring of `for`, adapters written once, and traversals that carry their own state |
+| `for x in &p` and `for x in &mut p` open a `using` scope over `p` | The common loop needs no scope written out; the language still knows only interfaces |
+| `for` takes an `Iterator`, or else a `Consume` | A single `into_iter` for both needs a blanket implementation beside ordinary ones |
+| `.` looks through `Deref` for fields and methods; arguments and operands do not | Elements of a loop are references; explicit `(*u).f` everywhere is noise |
+| A receiver may have a type that dereferences to `Self` | `iter` takes a reference value, not a borrow |
+| `&p` in other value positions is not a lend | It would hold `p` to the end of the block with only an `&` to show it |
 
 ## Generics
 
@@ -147,7 +153,8 @@ is the authority on what a rule says; this file records that it was chosen.
 | Conditional implementations; no general blanket implementations; no specialization | Coherence stays simple |
 | Associated types as sugar for an implicit parameter, never used for selection | |
 | Const parameters: integers, with literal or parameter arguments | |
-| An interface type parameter for a required permission | `Iterator<P = ()>` |
+| An associated permission type for what a method needs; a `move` closure's is the permissions its body borrows | A stored closure cannot capture or own a borrowed permission, so it is passed at each call |
+| Permission types form tuples | An adapter needs what its parts need |
 | An interface may take a logical parameter of an opaque type | `Allocator<a>` |
 | No interface values in the first version | |
 | A runtime type takes logical parameters only of opaque types | Type equality never needs arithmetic |
@@ -193,10 +200,10 @@ is the authority on what a rule says; this file records that it was chosen.
 |---|---|
 | The lifetime library is part of the first version | Cursors and stored references need it |
 | `needs(&Alive(k))` is always written | Explicit over implied |
-| Eleven trusted rules, stated over any permission | |
+| Twelve trusted rules, stated over any permission | |
 | Closures generic in a logical value; `with_cell`; slices as reference targets | What the library needed from the language |
 
 ## Left out of the first version
 
 Invariants (and with them `Mutex`, atomics, reference counting), threads,
-interface values, escaping closures, green threads, a general `for`.
+interface values, green threads.

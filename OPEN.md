@@ -18,7 +18,7 @@ are provisional, and areas with no design.
 | O-18 | Function pointers and global state | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
 | O-19 | Constants attached to fields in a type's shape, for per-field options in derived code | [design/derivation.md](design/derivation.md) |
 | O-20 | A struct of one place as a place: views such as `map.keys()` (decisions V1, V2) | [design/views.md](design/views.md) |
-| O-21 | Iteration: one `Iterator` over references under a `using` scope, `Needs` permissions for stored closures, `.` through `Deref`. Direction accepted; open points A to F in the note | [design/iteration.md](design/iteration.md) |
+| O-21 | Iteration, what is left: default method bodies in interfaces (so adapters chain as methods), what `next` states about an item, iterators that own a linear buffer, and facts and final values across a `for` | [design/iteration.md](design/iteration.md) |
 
 ## Provisional rules
 
@@ -31,6 +31,8 @@ been confirmed.
 | `text.lit.interface` | A string literal as a value of a type that implements `Literal` |
 | `text.fmt.holes` | The grammar of holes |
 | `fn.closure.forward` | Passing a received closure on |
+| `ops.for.facts` | A `for` over an iterator keeps no facts of its own |
+| `perm.tuple` | Tuples of permissions are needed shared only |
 | `ops.using.order` | Exits and drops interleaved in reverse order of declaration |
 | `ops.using.key` | The key named by a tuple pattern, `using (k, name) = e;` |
 | `life.lend` | `lend` and `lend_mut` trusted rather than written with one-field views; the rule *Lend held* is stated in words |

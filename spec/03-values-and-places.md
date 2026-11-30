@@ -27,7 +27,8 @@ permissions in a `needs` block.
 
 r[values.modes.syntax]
 In a declaration the mode is written before the type: `xs: &[u32]`,
-`v: &mut Vec<T>`, `-> &T`. A receiver is `self`, `&self` or `&mut self`.
+`v: &mut Vec<T>`, `-> &T`. A receiver is `self`, `&self` or `&mut self`, or has a type as
+[fn.method.receiver](04-functions.md) allows.
 `&T` and `&mut T` are annotations of a parameter or a result. They are not
 types: they cannot appear inside another type or as the type of a local or
 a field.

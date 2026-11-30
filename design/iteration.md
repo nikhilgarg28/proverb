@@ -1,8 +1,9 @@
 # Iteration
 
 A study of `for` over collections, iterators and their adapters. The
-direction (decisions 1 to 5 below) is accepted; the rules are not yet in
-the specification, and none of the code has been checked.
+rules are in the specification (`ops.for.iter`, `ops.deref.dot`,
+`gen.std.iter`, `fn.closure.move.needs`, `perm.tuple`); none of the code
+has been checked.
 
 ## The shape
 
@@ -56,7 +57,8 @@ There is one desugaring. Two short forms are defined by it:
 | `for x in &p { body }` | `{ using r = p.lend(); for x in r.iter() { body } }` |
 | `for x in &mut p { body }` | `{ using r = p.lend_mut(); for x in r.iter_mut() { body } }` |
 
-Iteration by value is written `for x in xs.into_iter()`. The integer range
+If the head is not an `Iterator` it must implement `Consume`, and the loop
+is over its `into_iter()`: `for x in xs` consumes `xs`. The integer range
 form stays built in, because it puts the bounds of `i` in scope
 ([ops.for](../spec/06-operations.md)).
 
@@ -184,9 +186,9 @@ Nothing in the function mentions a lifetime or a permission.
 
 | # | Question | Leaning |
 |---|---|---|
-| A | A method receiver of type `Ref<k, Self>`: `fn iter(self: Ref<k, Self>)`. In general, a receiver whose type implements `Deref` to `Self` | Allow |
-| B | `for` takes an `Iterator` only, with `&p` and `&mut p` as the two short forms. A Rust-style `IntoIterator` would need a blanket implementation next to ordinary ones, which [gen.impl.no-blanket](../spec/07-generics.md) forbids | As written here |
-| C | A short form for lending inside an expression, so a chain needs no `using` | None yet |
+| A | A receiver whose type implements `Deref` to `Self` | Accepted |
+| B | `for` takes an `Iterator`, or else a `Consume`; `&p` and `&mut p` are the two short forms. No blanket `IntoIterator` | Accepted |
+| C | `&p` as a lend in any value position | Rejected: it gives `&` a second meaning chosen by the expected type, and holds `p` to the end of the block silently |
 | D | Default method bodies in interfaces, so that `.filter(..)` is a method of every iterator | Needed |
 | E | What `next`'s contract says about the item, so that a shared loop can prove things about elements | Not designed |
 | F | An iterator that owns a linear buffer (`into_iter` of a `VecIn`) is itself linear and needs an explicit finish | Not designed |
