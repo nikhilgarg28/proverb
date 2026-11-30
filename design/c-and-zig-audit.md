@@ -11,7 +11,7 @@ natively.
 |---|---|---|
 | Constants and constant tables | Constants are specified; computed tables are open | Lookup tables, codes, flags |
 | Global mutable state, `errno` | None by design; C's globals have no model | C interfaces, embedded code |
-| Function pointers | No function-pointer type; closures cannot be stored | Callbacks into C, dispatch tables |
+| Function pointers | Now `fn(..) -> R` and `extern fn(..) -> R` (`fn.pointer`); closures can be stored as `move` closures | Callbacks into C, dispatch tables |
 | Reinterpreting bytes | Only uninitialized memory can be retyped | Parsing, serialization, hashing, float bits |
 | Wrapping unsigned arithmetic | Named functions on snapshots only; no runtime operations specified | Hashes, checksums, cryptography |
 | Strings | Not designed | Everything |

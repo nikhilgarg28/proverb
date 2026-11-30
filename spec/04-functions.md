@@ -146,6 +146,53 @@ A receiver may instead be given a type that implements `Deref` with target
 `Self`: `fn iter<k: Lifetime>(self: Ref<k, Self>)`. The method is then
 called on a value of that type, which it takes by value.
 
+## Function pointers
+
+r[fn.pointer]
+`fn(P1, .., Pn) -> R` is the type of the address of a function. Each `Pi` is
+a parameter type with its mode. `R` is a value type and may be omitted. A
+value of this type is `Copy`, has the size of a pointer, is never null, and
+needs no permission.
+
+```
+fn double(x: u32) -> u32 { x * 2 }
+
+let mut f: fn(u32) -> u32 = double;
+let ops: [fn(&mut Vm, u8); 2] = [op_push, op_pop];
+ops[code](&mut vm, arg);
+```
+
+r[fn.pointer.from]
+Where a function pointer type is expected, the name of a function gives its
+address if the function has that signature, has no `needs` or `gives`
+block, returns a value, and has no type, const or logical parameter left
+open. A `move` closure that captures nothing gives one likewise.
+
+r[fn.pointer.call]
+`f(a1, .., an)` calls the function whose address `f` holds. The checker
+knows the types of the parameters and the result and nothing more.
+
+r[fn.pointer.limits]
+Function pointers are not compared. A function pointer is not called in
+logical code and has no model.
+
+r[fn.pointer.closure]
+A function, or a function pointer, may be passed where a `move` closure is
+expected ([fn.closure.move.interface](#closures-and-callbacks)). Its
+`Needs` is `()`.
+
+*(informative)* A pointer type states no contract, but its result type may
+carry a proof or a permission in a field, and a parameter that needs a
+permission to another is one struct. What cannot be said is a fact relating
+the result to an argument; a function that needs that takes a generic
+parameter bounded by an interface.
+
+r[fn.pointer.extern]
+`extern fn(P1, .., Pn) -> R` is the type of the address of a function with
+the C ABI ([trust.abi](11-trust-and-c.md)). It is a different type from
+`fn(..) -> R` and nothing converts between them. `Option<extern fn(..)>` is
+a nullable pointer.
+
 ## Closures and callbacks
 
 r[fn.closure]

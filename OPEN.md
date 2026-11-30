@@ -14,7 +14,7 @@ are provisional, and areas with no design.
 | O-13 | Should the authoritative-set resource be a generic library type, so its laws are proved once? The arena and the allocator record both use it, and `assoc` is long by hand | [examples/arena.prvb](examples/arena.prvb) |
 | O-15 | Cleanup on early exit: `?` is refused while a linear value is live, so fallible code over linear containers nests `match`. `using` does not answer it, because its exit takes no arguments; `defer` would | [design/c-and-zig-audit.md](design/c-and-zig-audit.md), [design/scopes.md](design/scopes.md) |
 | O-17 | Viewing plain data as bytes and back; wrapping and bit-level operations at run time | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
-| O-18 | Function pointers and global state | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
+| O-18 | Global state: `static` and `static mut` guarded by a permission claimed once, and a set-once library cell (decisions G1 to G4, proposed) | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
 | O-19 | Constants attached to fields in a type's shape, for per-field options in derived code | [design/derivation.md](design/derivation.md) |
 | O-20 | Parked: a struct of one place as a place (views), for user-defined types like `str` and `Path`. Its cost is a general account of unsized types. Until then, a proof argument beside `&[u8]`, or a struct around a `Ref` | [design/views.md](design/views.md) |
 | O-21 | Iteration, what is left: what `next` states about an item, iterators that own a linear buffer, and facts and final values across a `for` | [design/iteration.md](design/iteration.md) |

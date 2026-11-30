@@ -5,6 +5,14 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Function pointers
+
+- `fn(..) -> R` is a type: the address of a function, with no contract.
+  (`fn.pointer`)
+- A C-ABI function is declared `extern fn`, and `extern fn(..) -> R` is the
+  type of its address. Before, a function "may be exported" with no syntax.
+  (`trust.abi`, `fn.pointer.extern`)
+
 ### Lifetimes
 
 - The rule Shorten is removed. It took a proof that one lifetime outlives

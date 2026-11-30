@@ -1,0 +1,8 @@
+// rule: fn.pointer.from
+// expect: reject
+
+fn half(x: u32) -> u32 needs(@(x % 2 == 0)) { x / 2 }
+
+fn bad() {
+    let f: fn(u32) -> u32 = half;       // half has a needs block
+}

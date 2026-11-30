@@ -202,6 +202,9 @@ is the authority on what a rule says; this file records that it was chosen.
 | The lifetime library is part of the first version | Cursors and stored references need it |
 | `needs(&Alive(k))` is always written | Explicit over implied |
 | Eleven trusted rules, stated over any permission | |
+| Function pointers `fn(..) -> R` carry no contract; a function with one is not converted | A contract in a structural type makes type equality compare propositions; structs with proof fields carry most guarantees |
+| Function pointers are not compared | The C compiler may merge or duplicate functions |
+| `extern fn` is a separate type with an exact C prototype; a value of it is called only in trusted code | C on the other side keeps no contract |
 | A lookup that may fail returns an ordinary `Option` of a library reference; the language has no optional place | An enum of places that cannot be stored is a second kind of `Option` |
 | A failed exclusive lookup returns the reference it was given | Otherwise the collection is unreachable for the rest of the scope |
 | No handle interfaces | An index with a fact about it needs none |

@@ -87,9 +87,23 @@ enum's layout is implementation-defined, except that `Option<Ptr<T>>` is a
 nullable pointer.
 
 r[trust.abi]
-A Proverb function whose signature uses only C-compatible types may be
-exported with the C ABI. Its `needs` and `gives` blocks are erased, so a
-foreign caller is bound by them only by convention.
+A function declared `extern fn name(..) -> R { .. }` has the C ABI and
+exactly the C prototype its signature gives. Its signature uses only
+C-compatible types. Its `needs` and `gives` blocks are erased, so a foreign
+caller is bound by them only by convention.
+
+r[trust.abi.pointer]
+The name of an `extern fn`, or of an imported C function, where an
+`extern fn(..) -> R` type is expected gives its address
+([fn.pointer.extern](04-functions.md)). An ordinary function is passed to C
+through an `extern fn` that calls it.
+
+r[trust.abi.callback]
+An `extern fn` called from C is given no permissions. To use a pointer it
+receives, its body obtains the permission in trusted code.
+
+r[trust.abi.call]
+A value of an `extern fn` type is called only inside a trusted function.
 
 r[trust.abi.foreign]
 Other languages use Proverb code through its exported C functions and
