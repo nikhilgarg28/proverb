@@ -1,7 +1,20 @@
 struct Node<T> { elem: T, next: Option<Box<Node<T>>> }
 struct Stack<T> { head: Option<Box<Node<T>>> }
 
-impl<T> Stack<T> {
+// The model of a stack is the sequence of its elements, top first.
+logic fn elems<T: Model>(n: Snap<Option<Box<Node<T>>>>) -> Seq<ModelOf<T>> {
+    match n {
+        None => Seq::empty(),
+        Some(b) => elems(b.contents().next).push_front(model_of(b.contents().elem)),
+    }
+}
+
+impl<T: Model> Model for Stack<T> {
+    type M = Seq<ModelOf<T>>;
+    logic fn model(s: Snap<Stack<T>>) -> M { elems(s.head) }
+}
+
+impl<T: Model> Stack<T> {
     fn new() -> (s: Stack<T>)
         gives(@(s === Seq::empty()))
     { Stack { head: None } }

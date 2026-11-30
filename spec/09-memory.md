@@ -329,6 +329,7 @@ allocator and abort on allocation failure, and it implements `Drop`.
 
 ```
 struct Vec<T> { inner: VecIn<SYS, T> }
+impl<T: Model> Model for Vec<T> { type M = Seq<ModelOf<T>>; logic fn model(s: Snap<Vec<T>>) -> M { model_of(s.inner) } }
 
 impl<T> Vec<T> {
     fn push(&mut self, x: T) { self.inner.push(&mut System, x).or_abort() }

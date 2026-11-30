@@ -122,7 +122,8 @@ type ModelOf<T> = <T as Model>::M;
 `model` is total on snapshots. A model may leave representation out:
 a vector's model is the sequence of its elements, with no capacity. Its
 type and meaning are part of the type's public interface. The model of a
-fixed-width integer is `Nat` or `Int`, of `bool` is `Bool`, and of a
+fixed-width integer is `Nat` or `Int`, of `bool` is `Bool`, of a pointer is
+the pointer, and of a
 collection is built from its elements' models: `ModelOf<Vec<T>>` is
 `Seq<ModelOf<T>>`. A type has at most one model.
 

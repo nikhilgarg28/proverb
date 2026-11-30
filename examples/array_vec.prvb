@@ -1,3 +1,4 @@
+#[derive(Model)]
 union Slot<T> { Empty, Full(T) }
 
 struct ArrayVec<T, const N: usize> {
