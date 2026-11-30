@@ -14,7 +14,7 @@ are provisional, and areas with no design.
 | O-9 | Concurrent I/O as a library: fibers, an `io` argument, small I/O interfaces with park and wake, library stacks, three standard runtimes, and `move` closures (decisions C1 to C10) | [design/async.md](design/async.md) |
 | O-13 | Should the authoritative-set resource be a generic library type, so its laws are proved once? The arena and the allocator record both use it, and `assoc` is long by hand | [examples/arena.prvb](examples/arena.prvb) |
 | O-15 | Cleanup on early exit: `?` is refused while a linear value is live, so fallible code over linear containers nests `match` | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
-| O-16 | Printing and formatting: `Display` and `Debug` over a closure sink, interpolated literals as closure sugar, and an ambient `debug` channel (decisions F1 to F5) | [design/printing.md](design/printing.md) |
+| O-16 | Strings: bytes or guaranteed text, the borrowed and owned types, literals, C strings (decisions S1 to S7). Printing is decided and waits on this | [design/strings.md](design/strings.md), [design/printing.md](design/printing.md) |
 | O-17 | Viewing plain data as bytes and back; wrapping and bit-level operations at run time | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
 | O-18 | Function pointers and global state | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
 | O-19 | Constants attached to fields in a type's shape, for per-field options in derived code | [design/derivation.md](design/derivation.md) |

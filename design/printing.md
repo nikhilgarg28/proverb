@@ -1,8 +1,9 @@
 # Printing and formatting
 
-A study of how a program turns values into text with no macros, no
-variadic functions and no format strings interpreted at run time. Nothing
-here is in the specification.
+How a program turns values into text with no macros, no variadic functions
+and no format strings interpreted at run time. The decisions at the end are
+made; the rules enter the specification with strings
+([strings](strings.md)), which they depend on.
 
 ## What other languages use
 
@@ -32,20 +33,24 @@ interface Debug {                                  // text meant for programmers
 }
 ```
 
-A function that prints builds the closure from whatever it has in scope:
+A function that prints builds the closure from whatever it has in scope.
+Printing is a method of the thing printed to, and takes the runtime as an
+argument, as a container's methods take an allocator:
 
 ```
 // in the standard library
-fn print<I: Fs>(io: &mut I, to: &File, text: |emit: |&[u8]||) -> Result<(), IoError> {
+impl File {
+    fn print<I: Fs>(&self, io: &mut I, text: |emit: |&[u8]||) -> Result<(), IoError> {
     let mut buf = [0u8; 512];
     let mut len = 0;
     let mut err = None;
-    text(|bytes| { /* append to buf; when full, io.write_all(to, ..) and keep the first error in err */ });
-    /* write what is left; return the first error */
+        text(|bytes| { /* append to buf; when full, io.write_all(self, ..) and keep the first error in err */ });
+        /* write what is left; return the first error */
+    }
 }
 ```
 
-`io`, `to`, the buffer and the error slot are local places the closure
+`io`, the file, the buffer and the error slot are local places the closure
 captures. Nothing is stored anywhere. The same shape serves a network
 connection, a fixed buffer on the stack, or a growing string with its
 allocator.
@@ -64,7 +69,7 @@ allocator.
 Written without sugar, a line of output is:
 
 ```
-print(io, &out, |emit| {
+out.print(io, |emit| {
     emit("count: "); n.fmt(Spec::NONE, emit); emit(" of "); total.fmt(Spec::NONE, emit); emit("\n");
 })?;
 ```
@@ -75,8 +80,8 @@ A string literal with holes, bound to the library layer the way `?` is
 bound to `Try` and `v[i]` to `Index`:
 
 ```
-print(io, &out, f"count: {n} of {total}\n")?;
-print(io, &out, f"{id:08x} {point:?} {name:>12}\n")?;
+out.print(io, f"count: {n} of {total}\n")?;
+out.println(io, f"{id:08x} {point:?} {name:>12}")?;
 ```
 
 **Meaning.** `f".."` is exactly the closure above: it captures the places
@@ -103,18 +108,26 @@ grammar.
 **What goes in a hole** is a place expression: a name, a field path, an
 index. Anything else is bound to a local first.
 
-## A debugging channel
+## The three ways to print
+
+| Written | Goes to | Needs | For |
+|---|---|---|---|
+| `debug(f"..")` | Standard error, with a newline; a build setting removes every call | Nothing | Hunting bugs |
+| `io.print(f"..")`, `io.println(f"..")` | Standard output | The runtime | Program output |
+| `file.print(io, f"..")`, `conn.println(io, f"..")`, `text.print(f"..")` | A file, a connection, a buffer the caller owns | The thing, and the runtime if it does I/O | Everything else |
 
 Every effect in Proverb goes through a value the function was given, so
-printing needs a sink in scope. That is right for a program's output and a
-burden for a print added while hunting a bug, which would have to be passed
-down through every caller.
+printing needs a runtime in scope. That is right for a program's output: a
+simulated runtime can capture and check it, a task's write does not stall
+its scheduler, and a library that prints says so in its signatures. It is a
+burden for a print added while hunting a bug, which would have to be
+passed down through every caller.
 
-One exception is proposed: `debug(f"..")` writes to standard error and
-takes no sink. It returns nothing, a program cannot observe that it
-happened, and a build setting removes every call. It is a trusted function
-of the standard library, and the one place a function touches the outside
-world without saying so.
+`debug` is the one exception. It writes to standard error and takes
+nothing. It returns nothing, a program cannot observe that it happened,
+and it is a trusted function of the standard library: the one place a
+function touches the outside world without saying so. It is not named
+`print`, so that it is not used for a program's output.
 
 ## Compared with other languages
 
@@ -128,7 +141,7 @@ world without saying so.
 | Expressions in holes | n/a | n/a | Any | Names only | n/a | Places |
 | Width taken from a variable | Yes | Yes | Yes | Yes | Yes | Not designed |
 | A value that formats another by borrowing it | n/a | Yes | Yes | Yes | Yes | No |
-| Printing with nothing in scope | Yes | Yes | Yes | Yes | Yes | `debug` only |
+| Printing with nothing in scope | Yes | Yes | Yes | Yes | Not since `Io` | `debug` only |
 
 Where it is as strong as Rust: checking, derived `Debug`, no allocation,
 static dispatch.
@@ -162,15 +175,15 @@ not proposed for `Display` or `Debug`.
 - **Derivation by shape**, for `Debug`.
 - **Closures that are passed on** to a further call, as `emit` is.
 
-## Decisions needed
+## Decisions
 
-| # | Decision | Recommendation |
-|---|---|---|
-| F1 | `Display`, `Debug` and the radix interfaces take a closure sink and a `Spec` | Yes |
-| F2 | Printing functions buffer and return the first error | Yes |
-| F3 | `f".."` literals as closure sugar, with Rust's grammar in holes | Yes |
-| F4 | `debug`, an ambient channel to standard error that a build can remove | Yes |
-| F5 | A law tying output to a logical text | Not for `Display` and `Debug` |
+| Decision | Reason |
+|---|---|
+| `Display`, `Debug` and the radix interfaces take a closure sink and a `Spec` | A sink that is a value would have to hold a reference to a file or a runtime |
+| Printing is a method of what is printed to, with the runtime as an argument; it buffers and returns the first error | The same convention as a container and its allocator |
+| `f".."` literals are closure sugar, with Rust's grammar in holes | Printing is common enough to earn one piece of syntax, and the grammar is the one the intended users know |
+| `debug` is an ambient channel to standard error that a build can remove | A debugging print should not change signatures |
+| No law ties output to a logical text | It would repeat each `fmt` as a logic function |
 
 ## Not done
 

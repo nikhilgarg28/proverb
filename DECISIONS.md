@@ -35,6 +35,9 @@ is the authority on what a rule says; this file records that it was chosen.
 | `===` is sameness and permits substitution; `==` in logic is the type's own equivalence and does not | Two values may be equivalent without being interchangeable |
 | The standard interfaces state their contracts against the model's relations, and the laws are proved on the model type | One proof per relation, and a runtime comparison is tied to what proofs speak about |
 | Derivation by structural representation; `#[derive(Model)]` from the compiler; `#[model(derive(..))]` for relations on a derived model | Law proofs are written once in a library; the compiler knows no interface by name |
+| A formatting sink is a closure taking bytes; `Display`, `Debug` and the radix interfaces take it and a `Spec` | No value can hold a reference to a file or a runtime |
+| `f".."` is sugar for a closure, with Rust's grammar in holes | One piece of syntax bound to interfaces, as `?` and indexing are |
+| `debug(f"..")` writes to standard error with nothing in scope; all other printing takes the runtime | A debugging print should not change signatures; program output must be capturable and visible in signatures |
 | No code computes types at compile time | A generic function is verified once against its bounds |
 | `const` items with literal, operator and aggregate initializers | Tables and sizes without an evaluator for functions |
 | One module body per target under one signature, plus target constants | A contract cannot differ between targets, and no code goes unchecked for being inactive |
