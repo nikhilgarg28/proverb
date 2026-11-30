@@ -1,12 +1,22 @@
 //! The core calculus of Proverb: its serialized form and its checker.
 //!
 //! Nothing here depends on the front end. A core program is read from a
-//! file and checked; `lean/` holds the reference these are compared with.
+//! file (`syntax`), its declarations are prepared once (`decls`), and each
+//! function body is lowered (`ir`) and checked (`check`) on whichever thread
+//! takes it, with names as numbers (`intern`) and terms and types stored
+//! once (`store`). `reference` is the same checker written to be read
+//! beside the Lean model in `lean/`, which is what both are compared with.
 
+pub mod check;
+pub mod decls;
+pub mod intern;
+pub mod ir;
 pub mod reference;
+pub mod search;
+pub mod store;
 pub mod syntax;
 
-pub use reference::{check_fn, check_program};
+pub use check::{check_program, check_program_on};
 pub use syntax::*;
 
 use serde::{Deserialize, Serialize};

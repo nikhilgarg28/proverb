@@ -29,6 +29,10 @@ fn main() -> ExitCode {
                 .unwrap_or(20000);
             diff_core(&root, fuzz)
         }
+        Some("check-core") => match args.get(1) {
+            Some(file) => check_core(file),
+            None => usage(),
+        },
         Some("bench") => bench::launch(&root, &args[1..]),
         Some("bench-run") => bench::run(
             &root,
@@ -37,6 +41,14 @@ fn main() -> ExitCode {
             flag(&args, "--only").as_deref(),
         ),
         Some("bench-one") => bench::one(&args[1..]),
+        Some("bench-gate") => bench::launch_gate(&root, &args[1..]),
+        Some("bench-gate-run") => bench::gate(
+            &root,
+            &flag(&args, "--base").unwrap_or_else(|| "origin/main".to_string()),
+            flag(&args, "--limit")
+                .and_then(|l| l.parse().ok())
+                .unwrap_or(5.0),
+        ),
         _ => usage(),
     };
     if ok {
@@ -61,8 +73,11 @@ fn usage() -> bool {
          \x20 coverage [--all]          rules without examples, examples without error lines\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
+         \x20 check-core <file>         both core checkers on one serialized program\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\
-         \x20                           time the core checker; --record adds to perf/log.jsonl"
+         \x20                           time the core checker; --record adds to perf/log.jsonl\n\
+         \x20 bench-gate [--base <ref>] [--limit <percent>]\n\
+         \x20                           instructions executed by the core checker, against a base"
     );
     false
 }
@@ -674,8 +689,40 @@ fn pr_check(root: &Path, base: &str) -> bool {
     errors.is_empty() && expectation.is_empty()
 }
 
-/// Compare the compiler's core checker with the Lean checker: on the exported
-/// litmus programs, and on random programs if the Lean exporter has been built.
+/// Run both core checkers on one serialized program and print what each
+/// says. Succeeds if they agree.
+fn check_core(file: &str) -> bool {
+    let text = match fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("error: {file}: {e}");
+            return false;
+        }
+    };
+    let prog: proverb_core::Program = match serde_json::from_str(&text) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {file}: {e}");
+            return false;
+        }
+    };
+    let ours = proverb_core::check_program(&prog);
+    let reference = proverb_core::reference::check_program(&prog);
+    println!("compiler:  {}", verdict(&ours));
+    println!("reference: {}", verdict(&reference));
+    ours.is_ok() == reference.is_ok()
+}
+
+fn verdict(r: &Result<(), String>) -> String {
+    match r {
+        Ok(()) => "accept".to_string(),
+        Err(e) => format!("reject ({e})"),
+    }
+}
+
+/// Compare the compiler's core checker, and the reference it was written
+/// from, with the Lean checker: on the exported litmus programs, and on
+/// random programs if the Lean exporter has been built.
 fn diff_core(root: &Path, fuzz: usize) -> bool {
     let mut disagreements = 0usize;
     let mut total = 0usize;
@@ -691,21 +738,19 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         };
         total += 1;
         let ours = proverb_core::check_program(&fixture.program);
-        let accepted = ours.is_ok();
-        if accepted != (fixture.lean.verdict == "accept")
-            || accepted != (fixture.expect == "accept")
+        let reference = proverb_core::reference::check_program(&fixture.program);
+        let lean = fixture.lean.verdict == "accept";
+        if ours.is_ok() != lean || reference.is_ok() != lean || lean != (fixture.expect == "accept")
         {
             disagreements += 1;
             eprintln!(
-                "disagreement: {}\n  expected: {}\n  lean:     {} {}\n  compiler: {}",
+                "disagreement: {}\n  expected:  {}\n  lean:      {} {}\n  compiler:  {}\n  reference: {}",
                 repo::rel(root, &path),
                 fixture.expect,
                 fixture.lean.verdict,
                 fixture.lean.error.as_deref().unwrap_or(""),
-                match &ours {
-                    Ok(()) => "accept".to_string(),
-                    Err(e) => format!("reject ({e})"),
-                }
+                verdict(&ours),
+                verdict(&reference),
             );
         }
     }
@@ -742,21 +787,21 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         };
         n += 1;
         let ours = proverb_core::check_program(&case.program);
+        let reference = proverb_core::reference::check_program(&case.program);
+        let lean = case.verdict == "accept";
         if ours.is_ok() {
             accepted_n += 1;
         }
-        if ours.is_ok() != (case.verdict == "accept") {
+        if ours.is_ok() != lean || reference.is_ok() != lean {
             bad += 1;
             if bad <= 5 {
                 eprintln!(
-                    "disagreement: random program with seed {}: lean {} {}, compiler {}",
+                    "disagreement: random program with seed {}: lean {} {}, compiler {}, reference {}",
                     case.seed,
                     case.verdict,
                     case.error.as_deref().unwrap_or(""),
-                    match &ours {
-                        Ok(()) => "accept".to_string(),
-                        Err(e) => format!("reject ({e})"),
-                    }
+                    verdict(&ours),
+                    verdict(&reference),
                 );
             }
         }

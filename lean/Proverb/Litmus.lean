@@ -204,6 +204,18 @@ def tests : List Test := [
         .end_ "r",
         .cont "L" ]),
       retU ] },
+  { name := "a loop keeps a fact about a local it changes", rule := "core.check.loop", accept := false,
+    prog := prog u32 [
+      letv "i" u32 (.use (.nat 0)),
+      .loop "L" (blk [
+        .prove (eq (tv "i") (.nat 0)),
+        letv "j" u32 (.prim "add" (mv "i") (.nat 1)),
+        .assign (.loc "i") (.use (mv "j")),
+        .end_ "j",
+        letv "c" .bool (.prim "lt" (cp "i") (.nat 3)),
+        .ite (cp "c") (.end_ "c") (blk [.end_ "c", .brk "L"]),
+        .cont "L" ]),
+      .ret (mv "i") [] ] },
   { name := "write through &mut", rule := "core.check.call", accept := true, run := some (.returned "2"),
     prog := withFns [bump, mainFn u32 [
       letv "a" u32 (.use (.nat 1)),
