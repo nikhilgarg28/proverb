@@ -1075,10 +1075,14 @@ fn check_stmt(env: &Env, heads: &Heads, stmt: &Stmt, s: Sym, a: Aux) -> Chk<(Opt
             let mut breaks: Vec<(String, Sym)> =
                 a2.breaks.iter().filter(|(n, _)| n != l).cloned().collect();
             breaks.extend(a.breaks.iter().filter(|(n, _)| n == l).cloned());
+            // a `continue` of an enclosing loop met in this body goes on to that loop
+            let mut conts: Vec<(String, Sym)> =
+                a2.conts.iter().filter(|(n, _)| n != l).cloned().collect();
+            conts.extend(a.conts);
             let a3 = Aux {
                 fresh: a2.fresh,
                 breaks,
-                conts: a.conts,
+                conts,
             };
             join_all(&format!("loop {l}"), outs, a3)
         }
