@@ -5,7 +5,8 @@
 r[overview.goals]
 Proverb is a systems language whose whole definition can be formalized: the
 language, its memory model, and its interface to C. It has no garbage
-collector, no `async`, and no `unsafe` escape. It compiles to C.
+collector, no `async`, and no `unsafe` escape. Its reference implementation
+compiles to C.
 
 r[overview.non-goals]
 The first version has no interior mutability, no dynamic dispatch, no

@@ -57,9 +57,9 @@ the measure must be smaller, and for an `Int` non-negative; both are proof
 obligations. There is no mutual recursion for now.
 
 r[logic.fn.opaque]
-The body of a logic fn is not visible outside its file unless the function
-is marked `transparent`; a transparent body is visible wherever the
-function is.
+The body of a logic fn is not visible outside its file . Elsewhere
+the function is known by its signature and by the lemmas its file states
+about it.
 
 r[logic.ops.total]
 Logical operators are total. `a / 0` is `0` and `a % 0` is `a`, as in Lean.

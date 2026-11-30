@@ -11,6 +11,14 @@ only the current rules; the history lives here.
   there are four visibilities with the file as the default. Before, "a
   module is one file" and fields were private to it, with no more said.
   (chapter 16)
+- An item depends only on the declarations of what it uses; a package has
+  a signature made from declarations alone. `transparent` logic fns are
+  removed. (`mod.check`, `mod.declaration.complete`, `mod.signature`,
+  `logic.fn.opaque`)
+- The C backend is the reference implementation's, not the language's.
+  Import blocks are complete in themselves and checked against the header;
+  exports produce a header. (`compile.c`, `trust.import.check`,
+  `trust.import.struct`, `trust.abi.export`)
 - Imports and the rule for which methods need one. (`mod.import`,
   `mod.method.own`, `mod.method.outside`)
 

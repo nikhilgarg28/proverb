@@ -25,8 +25,8 @@ Every item, field and method has one of four visibilities.
 | Written | Visible in |
 |---|---|
 | nothing | The file that declares it |
-| `pub(module)` | The module |
-| `pub(package)` | The package |
+| `pub(mod)` | The module |
+| `pub(pkg)` | The package |
 | `pub` | Every package that uses this one |
 
 r[mod.vis.default]
@@ -106,10 +106,29 @@ not: if package `a` uses package `b`, then `b` does not use `a`, directly or
 through others.
 
 r[mod.check]
-Every item is checked against the signatures of the items it uses and never
-against their bodies, in the same file or elsewhere. The one exception is a
-logic fn marked `transparent`
-([logic.fn.opaque](05-logic.md)). A change to a body rechecks nothing else.
+Every item is checked against the declarations of the items it uses and
+never against their bodies, in the same file or elsewhere. A change to a
+body rechecks nothing else.
+
+r[mod.declaration.complete]
+Everything about an item that other code can depend on is in its
+declaration: its types, contract, class, visibility, and for a type its
+fields, layout and model. Nothing is inferred from a body and made
+visible outside it.
+
+r[mod.signature]
+A package has a signature: the declarations of its `pub` items, with the
+layouts of the types they mention. It is produced from the package's
+declarations alone. A package is checked and compiled against the
+signatures of the packages it uses.
+
+*(informative)* The package is the unit of distribution, not of
+compilation. An implementation may check each item on its own and cache the
+result, and may generate code for a development build item by item, because
+a generic function there is compiled once
+([gen.compile](07-generics.md)). A change to a field that is not visible
+rechecks nothing, though code that holds the type by value is generated
+again.
 
 r[mod.coherence]
 An implementation of an interface for a type is written in the module that

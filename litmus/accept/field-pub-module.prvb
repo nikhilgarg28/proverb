@@ -2,7 +2,7 @@
 // expect: accept
 
 // file: point.prvb
-pub(module) struct Point { pub(module) x: i32, pub(module) y: i32 }
+pub(mod) struct Point { pub(mod) x: i32, pub(mod) y: i32 }
 
 // file: other.prvb, same module
 fn ok(p: &Point) -> i32 { p.x }

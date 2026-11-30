@@ -104,7 +104,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | Holes try a known fact, `compute`, `linear`, and nothing else | Deterministic, explainable proof search |
 | No procedure for sequences; the procedure list stays narrow | |
 | No loop-invariant construct; kept facts and kept permissions are `let mut` bindings | One general mechanism |
-| Logic fn bodies are opaque across modules unless `transparent` | Compile time and abstraction |
+| A logic fn's body is visible only in its file; there is no way to expose one | Nothing depends on another item's body, so checking is per item |
 | `unreachable(p: @False) -> !` is a library function | No special form for contradictions |
 | Final values may appear only inside proofs and propositions until the borrow ends | Soundness of reasoning about values that do not exist yet |
 | Nothing is known of a final value replaced inside a loop | Simplicity over completeness |
@@ -205,8 +205,12 @@ is the authority on what a rule says; this file records that it was chosen.
 | Eleven trusted rules, stated over any permission | |
 | A closure without `move` cannot consume a capture | Its type does not say how often it is called |
 | Shapes by value and by `&` only; a borrowed shape is projections into the original place | A shape's layout differs from the type's, and a mutable shape could break a struct's dependent fields |
+| The package is the unit of distribution, not of compilation; an item depends only on other items' declarations | No rule forces a large unit of checking or code generation |
+| The specification does not assume a C backend | Machine code may be generated directly later |
+| An import block is complete in itself and is checked against its header by a C compiler; structs are full or opaque, constants stated | A binding does not depend on how the compiler generates code |
+| No parameter mode for C outputs | A pointer and a contract say it; the binding wraps it once |
 | A module is a directory whose files share one namespace; a package is a tree of modules | Nothing declares the tree a second time |
-| Four visibilities: the file by default, then `pub(module)`, `pub(package)`, `pub` | Privacy guards invariants, so the default is the tightest; the directory alone is too coarse |
+| Four visibilities: the file by default, then `pub(mod)`, `pub(pkg)`, `pub` | Privacy guards invariants, so the default is the tightest; the directory alone is too coarse |
 | `import path;` binds the last segment and names are used qualified; a braces list brings names in; no wildcard; imports are per file | Where a name comes from is answerable at its use |
 | A type's own methods need no import; methods from implementations written elsewhere need the interface's module imported | An unrelated dependency cannot change or break a call; own methods just work |
 | A method clash is an error, never resolved by precedence | A new method cannot silently change what a call means |

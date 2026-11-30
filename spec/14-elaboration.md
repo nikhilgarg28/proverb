@@ -205,4 +205,4 @@ stored, and a stored term is used in place of a search.
 
 r[elab.local]
 Elaborating a function uses only the signatures of the functions it calls,
-never their bodies, except for the bodies of `transparent` logic functions.
+never their bodies.

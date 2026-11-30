@@ -50,7 +50,6 @@ been confirmed.
 | `text.lit.interface` | A string literal as a value of a type that implements `Literal` |
 | `text.fmt.holes` | The grammar of holes |
 | `fn.closure.forward` | Passing a received closure on |
-| `mod.vis` | The spellings `pub(module)` and `pub(package)` |
 | `static.mut` | The notation `impl static mut NAME: T` and the conditional `gives` used to state `acquire` and `release` |
 | `ops.for.facts` | A `for` over an iterator keeps no facts of its own |
 | `perm.tuple` | Tuples of permissions are needed shared only |
@@ -87,14 +86,13 @@ been confirmed.
 
 ## Not yet designed
 
-- The manifest; the contents of the prelude; what a module's signature shows of contracts, models and
-  transparent logic fns across packages.
+- The manifest; the contents of the prelude; the format of a package's
+  signature file.
 - The `Try` interface behind `?`, and conventions for error types.
 - Whether an unused `Result` is an error.
-- The surface for importing and exporting C: header selection, name
-  mapping, exported functions.
 - The stored-proof format.
-- A mode for an output the callee initializes.
+- Sugar for an output the callee initializes, and partial declarations of
+  imported structs, if bindings prove painful to write.
 - The standard library's conventions for handles (the working assumption is
   `Drop`, with `!Discard` kept for protocols).
 - Projection of a library reference through an enum payload.
