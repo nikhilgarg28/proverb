@@ -16,6 +16,7 @@ at run time and aborts.
 | Shifts: amount is less than the width | Signed `MIN / -1`, as an overflow |
 | `unwrap` and `expect` on `Option` and `Result` | |
 | `split_at`, `swap(i, j)`, `first`, `last` | |
+| A `str` slice `s[a..b]`: bounds, and both ends on character boundaries | |
 | `unreachable`: needs `False` | |
 
 r[ops.proved.flow]

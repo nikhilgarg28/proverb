@@ -22,6 +22,7 @@ top of the repository and not in the chapters.
 | [12-deferred](12-deferred.md) | What the first version leaves out |
 | [13-core](13-core.md) | The core calculus: syntax, checking, run-time semantics, soundness |
 | [14-elaboration](14-elaboration.md) | The translation from the surface language to the core |
+| [15-text](15-text.md) | Strings, characters, literals, formatting |
 
 ## Conventions
 

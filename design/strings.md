@@ -1,6 +1,10 @@
 # Strings
 
-A study of text in Proverb. Nothing here is in the specification.
+A study of text in Proverb, kept for its reasoning. The outcome is chapter
+15 of the specification, which differs from the proposal below in three
+ways: a `str` is always valid UTF-8, with boundary facts required for
+slicing; `char` is a built-in type; and C strings are byte slices with a
+precondition.
 
 ## What constrains the design
 

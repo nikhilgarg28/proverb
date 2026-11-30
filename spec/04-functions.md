@@ -114,6 +114,7 @@ The place an accessor yields must come from its caller. The result
 expression of an accessor body must be rooted in one of:
 
 - a parameter taken by `&` or `&mut`, or a part of one;
+- a constant, or a string or byte literal;
 - an alias of a place so rooted ([values.alias.result](03-values-and-places.md));
 - the place yielded by another accessor call whose borrowed arguments are
   themselves so rooted;
@@ -156,6 +157,11 @@ r[fn.closure.type]
 A closure type is written `|A, &B, &mut C| -> R`. It carries no contract
 blocks. A permission a closure needs is an ordinary parameter of it, and a
 permission it gives back is part of its result.
+
+r[fn.closure.forward]
+A function may pass a closure it was given on to a function it calls, and
+may mention it in a closure it passes. The closure still does not escape:
+every such use ends before the function that received it returns.
 
 r[fn.closure.generic]
 A closure type may take a logical generic parameter:

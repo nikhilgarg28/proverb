@@ -4,7 +4,8 @@
 
 r[trust.base]
 The trusted base of a Proverb program is: the kernel that checks proof terms;
-the compiler; the token rules ([perm.rules](08-permissions.md)); the
+the compiler; the `Static` fact of literals and constants
+([text.static](15-text.md)) and `debug` ([text.debug](15-text.md)); the token rules ([perm.rules](08-permissions.md)); the
 memory primitives ([mem.trusted](09-memory.md)); the lifetime rules
 ([life.rules](10-lifetimes.md)) if the program uses that library; and the
 trusted C declarations the program imports.

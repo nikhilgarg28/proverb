@@ -5,6 +5,15 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Text
+
+- A new chapter: `str`, `char`, boundaries and slicing, literals, the
+  `Static` fact, and formatting with `f".."` literals and `debug`.
+  (chapter 15)
+- A function may pass on a closure it was given. (`fn.closure.forward`)
+- A constant or a literal may be the root of an accessor's result.
+  (`fn.accessor.origin`)
+
 ### Models, equality and derivation
 
 - Naming a runtime place in logical code means its model, with no fallback

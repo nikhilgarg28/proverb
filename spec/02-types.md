@@ -4,7 +4,9 @@
 
 r[types.primitive]
 The primitive runtime types are the fixed-width integers `i8` to `i64`,
-`u8` to `u64`, `isize`, `usize`; `bool`; and the floats `f32`, `f64`.
+`u8` to `u64`, `isize`, `usize`; `bool`; the floats `f32`, `f64`; and
+`char` ([text.char](15-text.md)). `str` is a built-in unsized type
+([text.str](15-text.md)).
 
 r[types.float.opaque]
 Floats are opaque in the logic. No proposition can speak of a float's value
