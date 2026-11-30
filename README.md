@@ -4,8 +4,12 @@ Proverb is a small systems language with proofs. This repository holds its
 specification, the design record behind it, and a corpus of small programs
 that the specification must accept or reject.
 
-There is no compiler or checker yet. The programs in `examples/` and
-`litmus/` are written against the specification and have not been run.
+There is no compiler yet. The programs in `examples/` and `litmus/` are
+written against the specification and have not been run. A model of part
+of the core, in Lean, is in `lean/`; it checks and runs programs written
+directly in the core. The plan for the compiler is in
+[design/compiler.md](design/compiler.md), and what its errors must look
+like in [design/diagnostics.md](design/diagnostics.md).
 
 ## What Proverb is
 

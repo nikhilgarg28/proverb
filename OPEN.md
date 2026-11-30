@@ -92,10 +92,9 @@ been confirmed.
 
 ## Not yet designed
 
-- The architecture of the compiler. Settled so far: its front end emits core
-  programs and proof terms, and the checker that examines them is the one
-  defined in Lean (`lean/`); the compiler itself is likely written in Rust,
-  and may later be written in Proverb.
+- The kernel: Lean's own, an independent kernel for the same theory, or one
+  written for the part Proverb uses ([design/compiler.md](design/compiler.md)).
+- The core's serialized format.
 - The manifest; the contents of the prelude; the format of a package's
   signature file.
 - The `Try` interface behind `?`, and conventions for error types.
