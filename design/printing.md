@@ -14,46 +14,60 @@ here is in the specification.
 | Go | A variadic function over interface values, with run-time reflection | No interface values |
 | C++ streams, Java builders | A chain of calls on a sink | Yes |
 
-## The library layer
+## The sink is a closure
 
-Three interfaces, with no language change.
+In Go and Rust a sink is a value that implements a write interface, and
+adapters wrap one sink in another by holding a reference to it. Proverb
+has no values that hold references, so a formatter cannot keep "the file"
+or "the runtime" inside itself. What Proverb does have is closures that
+capture places and are passed down a call. So the sink is a closure that
+takes bytes.
 
 ```
-interface Write {                                  // a sink for bytes
-    fn write(&mut self, bytes: &[u8]) -> Result<(), WriteError>;
+interface Display {                                // text meant for people
+    fn fmt(&self, how: Spec, emit: |&[u8]|);
 }
-
-interface Show {                                   // text meant for people
-    fn show<W: Write>(&self, out: &mut Text<W>, how: Spec);
-}
-
 interface Debug {                                  // text meant for programmers
-    fn debug<W: Write>(&self, out: &mut Text<W>);
+    fn fmt(&self, how: Spec, emit: |&[u8]|);
 }
 ```
 
-`Text<W>` wraps a sink and offers the calls that build output. It keeps the
-first error it meets and ignores what follows, so a chain needs no error
-handling until the end.
+A function that prints builds the closure from whatever it has in scope:
 
 ```
-let mut out = Text::new(&mut file);
-out.text("count: ").put(&n).text(" of ").put(&total).line();
-out.text("id ").put_as(&id, Spec::HEX.width(8).fill('0')).line();
-out.finish()?;                                     // the first error, if any
+// in the standard library
+fn print<I: Fs>(io: &mut I, to: &File, text: |emit: |&[u8]||) -> Result<(), IoError> {
+    let mut buf = [0u8; 512];
+    let mut len = 0;
+    let mut err = None;
+    text(|bytes| { /* append to buf; when full, io.write_all(to, ..) and keep the first error in err */ });
+    /* write what is left; return the first error */
+}
 ```
 
-- **`put` takes its argument by `&`**, so nothing is moved, and returns the
-  writer as a place, which is what lets calls chain.
-- **`Spec`** is plain data: radix, width, fill, alignment, precision. It is
-  a constant where it is written, and a type ignores the parts that do not
-  apply to it.
+`io`, `to`, the buffer and the error slot are local places the closure
+captures. Nothing is stored anywhere. The same shape serves a network
+connection, a fixed buffer on the stack, or a growing string with its
+allocator.
+
+- **`Spec`** is plain data: width, fill, alignment, precision, sign. It is
+  a constant where it is written.
+- **The kind of text is chosen by interface**, not by `Spec`: `Display`,
+  `Debug`, `Hex`, `Binary`, `Exp`. Asking for hexadecimal of a type that
+  has no `Hex` is a compile error.
 - **`Debug` is derived** from a type's shape, which carries field and
-  variant names ([derivation](derivation.md)). `Show` is written by hand.
-- **Formatting into memory** uses a sink that appends to a string, and so
-  takes an allocator like any container.
+  variant names ([derivation](derivation.md)). `Display` is written by hand.
+- **For text built up over several statements** there is `Text<B>`, which
+  owns a buffer `B` and offers `text.put(&n)` and the like, chained. It
+  owns its buffer, so it holds no reference.
 
-This layer is enough to print anything. It is wordier than a format string.
+Written without sugar, a line of output is:
+
+```
+print(io, &out, |emit| {
+    emit("count: "); n.fmt(Spec::NONE, emit); emit(" of "); total.fmt(Spec::NONE, emit); emit("\n");
+})?;
+```
 
 ## Interpolation
 
@@ -61,24 +75,30 @@ A string literal with holes, bound to the library layer the way `?` is
 bound to `Try` and `v[i]` to `Index`:
 
 ```
-out.print(f"count: {n} of {total}\n");
-out.print(f"id {id:08x}\n");
+print(io, &out, f"count: {n} of {total}\n")?;
+print(io, &out, f"{id:08x} {point:?} {name:>12}\n")?;
 ```
 
-**Meaning.** `f"count: {n} of {total}"` is a closure literal. It captures
-the places `n` and `total` by `&`, and its body is the chain above:
+**Meaning.** `f".."` is exactly the closure above: it captures the places
+in its holes by `&` and calls `emit` for each piece. Closures already
+capture places and are already second-class, so the literal adds syntax and
+no new kind of value. It is passed to a function and not stored.
 
-```
-|t| { t.text("count: ").put(&n).text(" of ").put(&total); }
-```
+**The grammar inside a hole follows Rust's**, which the intended users
+know:
 
-Closures already capture places and are already second-class, so the
-literal adds syntax and no new kind of value. It can be passed to
-`print`, and not stored.
+| Written | Means |
+|---|---|
+| `{x}` | `Display` |
+| `{x:?}`, `{x:#?}` | `Debug`, and `Debug` laid out over several lines |
+| `{x:x}`, `{x:X}`, `{x:b}`, `{x:e}` | `Hex`, upper-case hex, `Binary`, `Exp` |
+| `{x:>8}`, `{x:<8}`, `{x:^8}`, `{x:08}` | Width, alignment, fill |
+| `{x:.3}` | Precision |
+| `{{`, `}}` | A brace |
 
-**The part after the colon** is a small fixed grammar for a `Spec`, read by
-the compiler and turned into a constant. A malformed one is a compile
-error. It is not a format language that libraries extend.
+The compiler reads it and produces the interface call and a `Spec`
+constant. A malformed hole is a compile error. Libraries do not extend the
+grammar.
 
 **What goes in a hole** is a place expression: a name, a field path, an
 index. Anything else is bound to a local first.
@@ -90,11 +110,40 @@ printing needs a sink in scope. That is right for a program's output and a
 burden for a print added while hunting a bug, which would have to be passed
 down through every caller.
 
-One exception is proposed: `trace(f"..")` writes to standard error and
+One exception is proposed: `debug(f"..")` writes to standard error and
 takes no sink. It returns nothing, a program cannot observe that it
 happened, and a build setting removes every call. It is a trusted function
 of the standard library, and the one place a function touches the outside
 world without saying so.
+
+## Compared with other languages
+
+| | C `printf` | Go `fmt` | Python f-strings | Rust `format_args!` | Zig `print` | Proverb |
+|---|---|---|---|---|---|---|
+| Arguments checked against the text | By compiler warning only | At run time | At run time | At compile time | At compile time | At compile time |
+| A format kind the type lacks | Undefined behaviour | A marker in the output | An exception | Compile error | Compile error | Compile error |
+| Derived debugging output | No | By reflection | By `repr` | Derived | By reflection | Derived |
+| Allocation to print | No | Yes | Yes | No | No | No |
+| Text chosen at run time (translation) | Yes | Yes | No | No | No | No |
+| Expressions in holes | n/a | n/a | Any | Names only | n/a | Places |
+| Width taken from a variable | Yes | Yes | Yes | Yes | Yes | Not designed |
+| A value that formats another by borrowing it | n/a | Yes | Yes | Yes | Yes | No |
+| Printing with nothing in scope | Yes | Yes | Yes | Yes | Yes | `debug` only |
+
+Where it is as strong as Rust: checking, derived `Debug`, no allocation,
+static dispatch.
+
+Where it is weaker:
+
+- **No adapter values.** Rust code often returns a small struct that
+  borrows some data and implements `Display` (a path, a byte string as hex,
+  a joined list). Proverb cannot return a value that borrows. The
+  equivalent is a function that takes `emit`, which cannot go in a hole.
+- **A sink and usually an `io` are needed** for anything but `debug`.
+- **No positional reuse** of one argument in two holes by index, and no
+  run-time width yet.
+- **Nothing can be proved about the output** unless a type opts in to the
+  law below.
 
 ## Text that can be reasoned about
 
@@ -103,7 +152,7 @@ of bytes, as a hash has its trace. That would be a second interface with a
 logic function for the text of a model, and a `show` that is proved to
 append exactly it. For a hand-written `show` the logic function repeats the
 code, which is the duplication of [compile-time](compile-time.md). It is
-not proposed for `Show` or `Debug`.
+not proposed for `Display` or `Debug`.
 
 ## What this depends on
 
@@ -111,22 +160,24 @@ not proposed for `Show` or `Debug`.
   handle on immutable static bytes, with borrowed and owned strings
   designed separately.
 - **Derivation by shape**, for `Debug`.
-- **An accessor returning `&mut Self`**, for chaining. This exists.
+- **Closures that are passed on** to a further call, as `emit` is.
 
 ## Decisions needed
 
 | # | Decision | Recommendation |
 |---|---|---|
-| F1 | `Write`, `Show`, `Debug`, `Text` and `Spec` as the library layer | Yes |
-| F2 | The writer keeps the first error; a chain is checked once at the end | Yes |
-| F3 | `f".."` literals as closure sugar, with a fixed grammar for `Spec` | Yes. Printing is common enough to earn one piece of syntax |
-| F4 | `trace`, an ambient channel to standard error that a build can remove | Yes |
-| F5 | A law tying output to a logical text | Not for `Show` and `Debug` |
+| F1 | `Display`, `Debug` and the radix interfaces take a closure sink and a `Spec` | Yes |
+| F2 | Printing functions buffer and return the first error | Yes |
+| F3 | `f".."` literals as closure sugar, with Rust's grammar in holes | Yes |
+| F4 | `debug`, an ambient channel to standard error that a build can remove | Yes |
+| F5 | A law tying output to a logical text | Not for `Display` and `Debug` |
 
 ## Not done
 
 - Strings.
 - How a derived `Debug` lays out nested values.
-- Whether `f".."` may be used to build a string directly, and what that
-  call looks like with an allocator.
+- Building a string from an `f".."` literal, and what that call looks like
+  with an allocator.
 - Number formatting of floats.
+- Whether a closure parameter may be passed on to another call is assumed
+  and not stated in the specification.
