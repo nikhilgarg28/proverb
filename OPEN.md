@@ -18,7 +18,7 @@ are provisional, and areas with no design.
 | O-18 | Function pointers and global state | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
 | O-19 | Constants attached to fields in a type's shape, for per-field options in derived code | [design/derivation.md](design/derivation.md) |
 | O-20 | A struct of one place as a place: views such as `map.keys()` (decisions V1, V2) | [design/views.md](design/views.md) |
-| O-21 | Iteration, what is left: default method bodies in interfaces (so adapters chain as methods), what `next` states about an item, iterators that own a linear buffer, and facts and final values across a `for` | [design/iteration.md](design/iteration.md) |
+| O-21 | Iteration, what is left: what `next` states about an item, iterators that own a linear buffer, and facts and final values across a `for` | [design/iteration.md](design/iteration.md) |
 
 ## Provisional rules
 

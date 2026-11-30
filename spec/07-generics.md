@@ -50,6 +50,31 @@ may. `interface Allocator<by: AllocId>` is implemented by an allocator for
 its own identity, and a bound `A: Allocator<a>` asks for an allocator of
 identity `a`.
 
+r[gen.interface.default]
+An interface method may have a body. An implementation may leave such a
+method out, and then has the body with `Self` as its type. The body is
+checked once, with `Self` abstract, against the method's declared contract,
+using the interface's methods, contracts and laws.
+
+r[gen.interface.default.override]
+An implementation may define a method that has a default. Its definition is
+checked against the declared contract, as for any method.
+
+r[gen.interface.default.contract]
+A caller knows the declared contract of an interface method and never its
+body, whether or not the type is known and whether or not it defines the
+method itself.
+
+```
+interface Iterator {
+    type Item;
+    type Needs;
+    fn next(&mut self) -> Option<Item> needs(&Needs);
+
+    fn filter<F: Pred<Item>>(self, f: F) -> Filter<Self, F> { Filter { it: self, f } }
+}
+```
+
 r[gen.interface.perm]
 An associated type may be a permission type, and a method may need it. An
 implementation says which permissions its method borrows.
@@ -176,7 +201,7 @@ interface Consume {                                // by value
 *(informative)* For `Vec<T>`, `Iter<k>` yields `Ref<k, T>`, `IterMut<k>`
 yields `RefMut<k, T>` and `IntoIter` yields `T`. An adapter is a struct
 that holds an iterator and a `move` closure, and its `Needs` is the tuple
-of theirs.
+of theirs. Adapters and reductions are default methods of `Iterator`.
 
 r[gen.std.map]
 A runtime map or set keyed by `K` has a logical map as its model whose keys

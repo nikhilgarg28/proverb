@@ -189,6 +189,6 @@ Nothing in the function mentions a lifetime or a permission.
 | A | A receiver whose type implements `Deref` to `Self` | Accepted |
 | B | `for` takes an `Iterator`, or else a `Consume`; `&p` and `&mut p` are the two short forms. No blanket `IntoIterator` | Accepted |
 | C | `&p` as a lend in any value position | Rejected: it gives `&` a second meaning chosen by the expected type, and holds `p` to the end of the block silently |
-| D | Default method bodies in interfaces, so that `.filter(..)` is a method of every iterator | Needed |
+| D | Default method bodies in interfaces | Accepted (`gen.interface.default`) |
 | E | What `next`'s contract says about the item, so that a shared loop can prove things about elements | Not designed |
 | F | An iterator that owns a linear buffer (`into_iter` of a `VecIn`) is itself linear and needs an explicit finish | Not designed |

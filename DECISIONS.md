@@ -153,6 +153,7 @@ is the authority on what a rule says; this file records that it was chosen.
 | Conditional implementations; no general blanket implementations; no specialization | Coherence stays simple |
 | Associated types as sugar for an implicit parameter, never used for selection | |
 | Const parameters: integers, with literal or parameter arguments | |
+| An interface method may have a default body, which an implementation may replace; callers know the declared contract only | Adapters on every iterator, with per-type versions where one is faster; a later override cannot break a caller's proof |
 | An associated permission type for what a method needs; a `move` closure's is the permissions its body borrows | A stored closure cannot capture or own a borrowed permission, so it is passed at each call |
 | Permission types form tuples | An adapter needs what its parts need |
 | An interface may take a logical parameter of an opaque type | `Allocator<a>` |

@@ -19,6 +19,7 @@ only the current rules; the history lives here.
   a `move` closure's is read off its body. Before, it was a type parameter,
   `Iterator<P = ()>`. (`gen.interface.perm`, `fn.closure.move.needs`)
 - Permission types form tuples. (`perm.tuple`, `perm.lookup.normalize`)
+- An interface method may have a default body. (`gen.interface.default`)
 
 ### Scopes
 
