@@ -8,7 +8,7 @@
 
 use crate::codes;
 use crate::names::{self, BUILTIN, PRELUDE, Standing};
-use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World};
+use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World, name_of};
 use crate::{File, FileNames};
 use proverb_syntax::{Diagnostic, Kind, Node, Source, Span};
 
@@ -153,8 +153,9 @@ struct R<'w> {
     /// inside a declaration with a syntax error, where a name may be the
     /// parser's guess: nothing is reported there
     quiet: bool,
-    /// in the signature of a declaration this visible, with this name
-    signature: Option<(Vis, &'w str)>,
+    /// in the signature of a declaration this visible; and what to call
+    /// the declaration in a message
+    signature: Option<(Vis, String)>,
     /// whether `Self` means something here
     in_container: bool,
 }
@@ -555,11 +556,15 @@ impl<'w> R<'w> {
 
     /// The names in scope that `name` could be a slip for.
     fn nearest<'a>(&self, name: &str, among: impl Iterator<Item = &'a str>) -> Option<String> {
-        let limit = (name.chars().count() / 3).max(1);
+        // a short name is one change away from too many others
+        if name.chars().count() < 4 {
+            return None;
+        }
+        let limit = name.chars().count() / 3;
         among
             .filter(|c| *c != name)
             .map(|c| (distance(name, c), c))
-            .filter(|(d, c)| *d <= limit && c.chars().count() > 1)
+            .filter(|(d, c)| *d <= limit && c.chars().count() > 3)
             .min()
             .map(|(_, c)| c.to_string())
     }
@@ -721,7 +726,7 @@ impl<'w> R<'w> {
     /// `mod.vis.signature`: a declaration's signature mentions only what
     /// is visible wherever the declaration is.
     fn check_exposed(&mut self, at: Node<'w>, def: Def) {
-        let (Some((vis, owner)), Def::Item(id)) = (self.signature, def) else {
+        let (Some((vis, owner)), Def::Item(id)) = (self.signature.clone(), def) else {
             return;
         };
         let item = self.w.item(id);
@@ -731,7 +736,7 @@ impl<'w> R<'w> {
         let d = Diagnostic::new(
             codes::SIGNATURE_EXPOSES,
             format!(
-                "`{owner}` is visible in {}, and its declaration mentions `{}`, which is visible only in {}",
+                "{owner} is visible in {}, and its declaration mentions `{}`, which is visible only in {}",
                 vis.reach(),
                 item.name,
                 item.vis.reach()
@@ -744,7 +749,7 @@ impl<'w> R<'w> {
             v => format!("declared {}", v.written()),
         };
         let d = self.at_declaration(d, item, label).help(format!(
-            "declare `{}` {}, or make `{owner}` less visible",
+            "declare `{}` {}, or make {owner} less visible",
             item.name,
             vis.written()
         ));
@@ -991,8 +996,17 @@ impl<'w> R<'w> {
         if ItemKind::of(n.kind()).is_none() && n.kind() != Kind::ImplItem {
             return;
         }
+        // where the syntax is wrong, a name may be the parser's guess
+        let span = n.span();
+        let broken = n.has_error()
+            || self
+                .f
+                .parsed
+                .diags
+                .iter()
+                .any(|d| (span.start..=span.end).contains(&d.primary.span.start));
         let quiet = self.quiet;
-        self.quiet = quiet || n.has_error();
+        self.quiet = quiet || broken;
         self.declaration(n, true);
         self.quiet = quiet;
     }
@@ -1001,10 +1015,10 @@ impl<'w> R<'w> {
     /// held to its visibility.
     fn declaration(&mut self, n: Node<'w>, checked: bool) {
         let scope = self.locals.len();
-        let outer = (self.signature, self.in_container);
+        let outer = (self.signature.take(), self.in_container);
         let vis = Vis::of(n, &self.f.text);
-        let name = n.child(Kind::Ident).map_or("", |i| self.text(i));
-        self.signature = (checked && vis > Vis::File).then_some((vis, name));
+        let name = name_of(n).map_or("", |i| self.text(i));
+        self.signature = (checked && vis > Vis::File).then(|| (vis, format!("`{name}`")));
         match n.kind() {
             Kind::FnItem => self.function(n),
             Kind::StructItem => self.structure(n, vis),
@@ -1127,10 +1141,16 @@ impl<'w> R<'w> {
                             self.error(d);
                         }
                         // a field's type is exposed as far as the field is
-                        self.signature = (checked && field_vis.min(vis) > Vis::File)
-                            .then_some((field_vis.min(vis), name));
+                        let field_name = field.child(Kind::Ident);
+                        let called = field_name.map_or("", |f| self.text(f));
+                        self.signature = (checked && field_vis.min(vis) > Vis::File).then(|| {
+                            (
+                                field_vis.min(vis),
+                                format!("the field `{called}` of `{name}`"),
+                            )
+                        });
                         self.children(field);
-                        if let Some(field_name) = field.child(Kind::Ident) {
+                        if let Some(field_name) = field_name {
                             self.bind_group(from, field_name, LocalKind::Field);
                         }
                     }
@@ -1188,7 +1208,7 @@ impl<'w> R<'w> {
         // a declaration in a block is in scope throughout it
         for c in n.children() {
             if ItemKind::of(c.kind()).is_some()
-                && let Some(name) = c.child(Kind::Ident)
+                && let Some(name) = name_of(c)
             {
                 self.bind_group(scope, name, LocalKind::Nested);
             }
@@ -1204,9 +1224,7 @@ impl<'w> R<'w> {
             Kind::Block => self.block(n),
             k if ItemKind::of(k).is_some() || k == Kind::ImplItem => {
                 // a declaration inside a block
-                let outer = self.signature;
                 self.declaration(n, false);
-                self.signature = outer;
             }
             Kind::PathExpr | Kind::PathType | Kind::QualifiedType => {
                 let names = self.segments(n);

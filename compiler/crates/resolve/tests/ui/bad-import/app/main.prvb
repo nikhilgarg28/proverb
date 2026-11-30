@@ -1,0 +1,6 @@
+import collections::list;
+import app::utils;
+import app::tools::hammer;
+import app::tools;
+
+fn f() -> u32 { tools::hammer() + tools }

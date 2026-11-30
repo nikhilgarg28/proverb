@@ -356,7 +356,15 @@ pub fn render_text(src: &Source, d: &Diagnostic) -> String {
                     text.replace_range(from..to, &e.replacement);
                 }
             }
-            let _ = writeln!(out, "{line:>gutter$} | {}", shown(&text));
+            // an edit may add lines
+            // (`split`, so that a line the edit empties is still shown)
+            for (i, piece) in text.trim_end_matches('\n').split('\n').enumerate() {
+                if i == 0 {
+                    let _ = writeln!(out, "{line:>gutter$} | {}", shown(piece));
+                } else {
+                    let _ = writeln!(out, "{pad} | {}", shown(piece));
+                }
+            }
         }
     }
     out

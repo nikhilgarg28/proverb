@@ -1,0 +1,51 @@
+error[P0100]: nothing named `cuont` is in scope
+ --> app/main.prvb:3:23
+  |
+3 |     for p in prices { cuont += p; }
+  |                       ^^^^^ not found
+4 |     cuont
+  |     ----- and here
+
+error[P0100]: nothing named `Widget` is in scope
+ --> app/main.prvb:7:14
+  |
+7 | fn make() -> Widget { Widget {} }
+  |              ^^^^^^ not found
+  |                       ------ and here
+help: the module `app::parts` declares a struct `Widget`: import it
+  |
+1 | import app::parts::{Widget};
+  | fn total(prices: &Vec<u32>) -> u32 {
+
+error[P0100]: nothing named `FACTOR` is in scope
+ --> app/main.prvb:9:31
+  |
+9 | fn scale(x: u32) -> u32 { x * FACTOR + FACTOR - FACTOR / FACTOR }
+  |                               ^^^^^^ not found
+  |                                        ------ and here
+  |                                                 ------ and here
+  |
+  = it is used 4 times in this file
+
+error[P0100]: nothing named `tools` is in scope
+  --> app/main.prvb:11:20
+   |
+11 | fn pick() -> u32 { tools::answer() + Self::answer() + self.len() }
+   |                    ^^^^^ not found
+
+error[P0100]: `Self` means nothing here
+  --> app/main.prvb:11:38
+   |
+11 | fn pick() -> u32 { tools::answer() + Self::answer() + self.len() }
+   |                                      ^^^^ not inside an interface or an implementation
+   |
+   = `Self` is the type an interface is implemented for, or the type of the `impl` block it is written in
+
+error[P0100]: `self` means nothing here
+  --> app/main.prvb:11:55
+   |
+11 | fn pick() -> u32 { tools::answer() + Self::answer() + self.len() }
+   |                                                       ^^^^ not inside a method
+   |
+   = `self` is the first parameter of a method: `fn area(&self) -> u32`
+

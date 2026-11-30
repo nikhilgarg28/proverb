@@ -1,0 +1,44 @@
+error[P0102]: the function `secret` is visible only in its file
+ --> app/b.prvb:1:17
+  |
+1 | fn f() -> u32 { secret() + for_the_module() }
+  |                 ^^^^^^ used here, outside it
+ ::: app/a.prvb:1:4
+  |
+1 | fn secret() -> u32 { 1 }
+  |    ------ declared with no visibility, so for its file alone
+help: to use it here, declare it `pub(mod)`
+
+error[P0102]: the function `for_the_module` is visible only in its module
+ --> app/inner/c.prvb:2:14
+  |
+2 | import app::{for_the_module};
+  |              ^^^^^^^^^^^^^^ used here, outside it
+ ::: app/a.prvb:2:13
+  |
+2 | pub(mod) fn for_the_module() -> u32 { 2 }
+  |             -------------- declared `pub(mod)`
+help: to use it here, declare it `pub(pkg)`
+
+error[P0102]: the function `for_the_module` is visible only in its module
+ --> app/inner/c.prvb:4:22
+  |
+4 | fn f() -> u32 { app::for_the_module() + app::for_the_package() }
+  |                      ^^^^^^^^^^^^^^ used here, outside it
+ ::: app/a.prvb:2:13
+  |
+2 | pub(mod) fn for_the_module() -> u32 { 2 }
+  |             -------------- declared `pub(mod)`
+help: to use it here, declare it `pub(pkg)`
+
+error[P0102]: the function `for_the_package` is visible only in its package
+ --> other/d.prvb:3:22
+  |
+3 | fn f() -> u32 { app::for_the_package() }
+  |                      ^^^^^^^^^^^^^^^ used here, outside it
+ ::: app/a.prvb:3:13
+  |
+3 | pub(pkg) fn for_the_package() -> u32 { 3 }
+  |             --------------- declared `pub(pkg)`
+help: to use it here, declare it `pub`
+

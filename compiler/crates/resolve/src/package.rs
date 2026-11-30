@@ -318,7 +318,7 @@ impl World {
         collect(file.parsed.tree.root(), &file.text, &mut found);
         for (node, kind) in found {
             let n = file.parsed.tree.node(node);
-            let Some(name) = n.child(Kind::Ident) else {
+            let Some(name) = name_of(n) else {
                 continue;
             };
             let variants = n
@@ -363,6 +363,16 @@ impl World {
                 Vis::Public => true,
             }
     }
+}
+
+/// The token that names a declaration.
+pub fn name_of(item: Node<'_>) -> Option<Node<'_>> {
+    let mut names = item.children().filter(|c| c.kind() == Kind::Ident);
+    // `perm` is a name everywhere but at the start of its declaration
+    if item.kind() == Kind::PermItem {
+        names.next();
+    }
+    names.next()
 }
 
 /// The declarations of a file that have a name of the module: its items,
