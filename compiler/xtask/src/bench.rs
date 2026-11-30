@@ -377,6 +377,9 @@ pub fn one(args: &[String]) -> bool {
     if which == "resolve" {
         return one_resolve(Path::new(file), threads, runs);
     }
+    if which == "types" {
+        return one_types(Path::new(file), threads, runs);
+    }
     let text = fs::read_to_string(file).unwrap_or_default();
     if which == "parse" {
         return one_parse(&text, runs);
@@ -494,6 +497,48 @@ fn one_resolve(dir: &Path, threads: usize, runs: usize) -> bool {
     true
 }
 
+/// Type checking's measured call; see `measured`.
+#[inline(never)]
+fn measured_types(resolved: &proverb_resolve::Resolved, threads: usize) -> proverb_types::Checked {
+    proverb_types::check(resolved, threads)
+}
+
+/// One measurement of type checking on the package in `dir`. Parsing and
+/// name resolution are done once, before, and are not measured.
+fn one_types(dir: &Path, threads: usize, runs: usize) -> bool {
+    let sources = match proverb_resolve::PackageSource::read(dir) {
+        Ok(s) => vec![s],
+        Err(e) => {
+            eprintln!("error: {}: {e}", dir.display());
+            return false;
+        }
+    };
+    let parsed = proverb_resolve::parse_all(&sources, threads);
+    let resolved = proverb_resolve::resolve_parsed(sources, parsed, threads);
+    let started = Instant::now();
+    let mut best = f64::MAX;
+    let mut errors = 0;
+    for _ in 0..runs {
+        let t = Instant::now();
+        let checked = measured_types(&resolved, threads);
+        best = best.min(t.elapsed().as_secs_f64());
+        errors = checked.errors();
+        if started.elapsed().as_secs_f64() > 1.0 {
+            break;
+        }
+    }
+    let out = json!({
+        "parse_ms": 0.0,
+        "check_ms": best * 1e3,
+        "rss_kb": peak_rss_kb(),
+        // some litmus programs are rejected: errors are expected
+        "accepted": true,
+        "errors": errors,
+    });
+    println!("{out}");
+    true
+}
+
 /// A package for name resolution: every litmus program in a module of its
 /// own, the whole repeated in `copies` directories.
 fn package(root: &Path, dir: &Path, copies: usize) -> (PathBuf, usize, usize) {
@@ -521,16 +566,16 @@ fn package(root: &Path, dir: &Path, copies: usize) -> (PathBuf, usize, usize) {
     (out, lines, files)
 }
 
-/// Measure name resolution, print its lines of the table, and give the
-/// entries for the log.
-fn bench_resolve(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
+/// Measure name resolution and type checking on one package, print their
+/// lines of the table, and give the entries for the log.
+fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
     let (package, lines, files) = package(root, dir, 200);
     let mut entries = Vec::new();
-    for threads in [1, 0] {
+    for (stage, threads) in [("resolve", 1), ("resolve", 0), ("types", 1), ("types", 0)] {
         let out = Command::new(exe)
             .arg("bench-one")
             .arg(&package)
-            .args(["resolve", &threads.to_string()])
+            .args([stage, &threads.to_string()])
             .output()
             .ok()?;
         let m: Value = serde_json::from_slice(&out.stdout).ok()?;
@@ -541,7 +586,7 @@ fn bench_resolve(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
             "package",
             files,
             lines,
-            "resolve",
+            stage,
             threads,
             "",
             ms,
@@ -549,7 +594,7 @@ fn bench_resolve(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
             m["rss_kb"].as_f64().unwrap_or(0.0) / 1024.0,
         );
         entries.push(json!({
-            "stage": "resolve",
+            "stage": stage,
             "program": "package",
             "files": files,
             "lines": lines,
@@ -559,7 +604,7 @@ fn bench_resolve(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
             "lines_per_s": rate.round(),
             "rss_kb": m["rss_kb"],
             "instructions": (threads == 1)
-                .then(|| instructions(exe, dir, &package, "resolve"))
+                .then(|| instructions(exe, dir, &package, stage))
                 .flatten(),
         }));
     }
@@ -717,7 +762,7 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
         }
     }
     if only.is_none_or(|o| o == "package") {
-        match bench_resolve(root, &dir, &exe) {
+        match bench_package(root, &dir, &exe) {
             Some(entries) => results.extend(entries),
             None => ok = false,
         }
@@ -882,7 +927,8 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
     fs::write(&file, source(root, 1 << 20)).expect("target/bench is writable");
     files.push(("source", file, "parse"));
     let (package, _, _) = package(root, &dir, 20);
-    files.push(("package", package, "resolve"));
+    files.push(("package", package.clone(), "resolve"));
+    files.push(("types", package, "types"));
     let Some(here): Option<Vec<u64>> = files
         .iter()
         .map(|(_, f, which)| instructions(&exe, &dir, f, which))

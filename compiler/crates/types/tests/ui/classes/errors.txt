@@ -1,0 +1,43 @@
+error[P0215]: `Point` is declared `Copy`, and its field `name` is `Name`, which is not `Copy`
+ --> app/main.prvb:5:30
+  |
+5 | struct Point: Copy { x: i32, name: Name }
+  |               ---- declared `Copy` here
+  |                              ^^^^ this field is not `Copy`
+  |
+  = a `Copy` type is used by value any number of times, so each of its parts must be
+
+error[P0216]: `Holder` holds a linear value in its variant `One`, and neither declares `!Discard` nor implements `Drop`
+ --> app/main.prvb:7:15
+  |
+7 | enum Holder { One(Ticket), None }
+  |               ^^^ `Ticket` must be used exactly once
+  |
+  = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
+help: declare `Holder` linear too
+  |
+7 | enum Holder: !Discard { One(Ticket), None }
+help: or implement `Drop` for `Holder` and consume `One` there
+
+error[P0216]: `Pair` has a linear field `a`, and neither declares `!Discard` nor implements `Drop`
+ --> app/main.prvb:9:15
+  |
+9 | struct Pair { a: Ticket, b: u32 }
+  |               ^ `Ticket` must be used exactly once
+  |
+  = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
+help: declare `Pair` linear too
+  |
+9 | struct Pair: !Discard { a: Ticket, b: u32 }
+help: or implement `Drop` for `Pair` and consume `a` there
+
+error[P0216]: `Both` is declared `!Discard` and also implements `Drop`
+  --> app/main.prvb:11:14
+   |
+11 | struct Both: !Discard { t: Ticket }
+   |              ^^^^^^^^ declared `!Discard` here
+12 | impl Drop for Both { fn drop(&mut self) { } }
+   | --------------------------------------------- and `Drop` is implemented here
+   |
+   = a type with a linear field does one of the two: it is linear itself, or its `Drop` consumes the field
+

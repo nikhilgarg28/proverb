@@ -1,0 +1,50 @@
+//! The error codes of this crate. Each has a page in `diagnostics/`.
+
+use proverb_syntax::Code;
+
+pub const MISMATCH: Code = Code(200);
+pub const WRONG_COUNT: Code = Code(201);
+pub const WRONG_MODE: Code = Code(202);
+pub const NO_MEMBER: Code = Code(203);
+pub const MEMBER_NOT_VISIBLE: Code = Code(204);
+pub const STRUCT_FIELDS: Code = Code(205);
+pub const NO_OPERATOR: Code = Code(206);
+pub const LITERAL_RANGE: Code = Code(207);
+pub const AMBIGUOUS_NUMBER: Code = Code(208);
+pub const NOT_A_VALUE: Code = Code(209);
+pub const NOT_MUTABLE: Code = Code(210);
+pub const BORROW_AS_VALUE: Code = Code(211);
+pub const OUTSIDE_LOOP: Code = Code(212);
+pub const LOGICAL_IN_RUNTIME: Code = Code(213);
+pub const NOT_EXHAUSTIVE: Code = Code(214);
+pub const COPY_FIELD: Code = Code(215);
+pub const LINEAR_FIELD: Code = Code(216);
+pub const MODE_IN_TYPE: Code = Code(217);
+pub const ALIAS_CYCLE: Code = Code(218);
+pub const METHOD_CLASH: Code = Code(219);
+pub const NOT_A_PLACE: Code = Code(220);
+
+/// Every code this crate reports.
+pub const ALL: &[Code] = &[
+    MISMATCH,
+    WRONG_COUNT,
+    WRONG_MODE,
+    NO_MEMBER,
+    MEMBER_NOT_VISIBLE,
+    STRUCT_FIELDS,
+    NO_OPERATOR,
+    LITERAL_RANGE,
+    AMBIGUOUS_NUMBER,
+    NOT_A_VALUE,
+    NOT_MUTABLE,
+    BORROW_AS_VALUE,
+    OUTSIDE_LOOP,
+    LOGICAL_IN_RUNTIME,
+    NOT_EXHAUSTIVE,
+    COPY_FIELD,
+    LINEAR_FIELD,
+    MODE_IN_TYPE,
+    ALIAS_CYCLE,
+    METHOD_CLASH,
+    NOT_A_PLACE,
+];

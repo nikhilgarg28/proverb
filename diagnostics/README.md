@@ -4,27 +4,28 @@ Every error the compiler reports has a code and a page here, `Pnnnn.md`,
 saying what it means and how to fix it. `proverb explain Pnnnn` prints the
 same page. What a diagnostic must contain is in
 [design/diagnostics.md](../design/diagnostics.md). Codes below P0100 are the
-parser's; P0100 to P0199 are name resolution's.
+parser's; P0100 to P0199 are name resolution's; P0200 to P0299 are type
+checking's.
 
 ## A page
 
 ````markdown
-# P0204: an index may be out of bounds
+# P0207: an integer literal that is not a value of its type
 
-An element is read or written at an index that is not known to be less than
-the length.
+The number written is outside the range of the type it has: the type its
+suffix gives it, or the one its place fixes. The message gives the range.
 
-```proverb reject P0204
-fn first(v: &Vec<u32>) -> u32 { v[0] }
+```proverb reject P0207
+fn f() -> u8 { 300u8 }
 ```
 
-Prove the bound, or test for it:
+Write a value of the type, or give the literal a wider type.
 
 ```proverb check
-fn first(v: &Vec<u32>) -> Option<u32> { if v.len() > 0 { Some(v[0]) } else { None } }
+fn f() -> u16 { 300u16 }
 ```
 
-Enforces: [ops.split](../spec/06-operations.md)
+Enforces: [types.primitive](../spec/02-types.md).
 ````
 
 - The title is `# Pnnnn: <meaning>`.

@@ -1,0 +1,50 @@
+error[P0207]: `300u8` is not a value of `u8`
+ --> app/main.prvb:2:13
+  |
+2 |     let a = 300u8;
+  |             ^^^^^ out of the range of `u8`
+  |
+  = the values of `u8` are 0 to 255
+
+error[P0207]: `-129` is not a value of `i8`
+ --> app/main.prvb:3:17
+  |
+3 |     let b: i8 = -129;
+  |                 ^^^^ out of the range of `i8`
+  |
+  = the values of `i8` are -128 to 127
+
+error[P0207]: `70000` is not a value of `u16`
+ --> app/main.prvb:4:18
+  |
+4 |     let c: u16 = 70000;
+  |                  ^^^^^ out of the range of `u16`
+  |
+  = the values of `u16` are 0 to 65535
+
+error[P0208]: nothing says which type this integer is
+ --> app/main.prvb:5:13
+  |
+5 |     let d = 5;
+  |             ^ its type is not known
+  |
+  = a number takes its type from where it is used; nothing here fixes it, and no type is assumed
+help: write the type after the number, as in `1u32`, or give the local it is bound to a type
+
+error[P0208]: nothing says which type this number is
+ --> app/main.prvb:6:13
+  |
+6 |     let e = 2.5;
+  |             ^^^ its type is not known
+  |
+  = a number takes its type from where it is used; nothing here fixes it, and no type is assumed
+help: write the type after the number, as in `1.5f64`, or give the local it is bound to a type
+
+error[P0207]: `99999999999999999999u64` is not a value of `u64`
+ --> app/main.prvb:9:13
+  |
+9 |     let h = 99999999999999999999u64;
+  |             ^^^^^^^^^^^^^^^^^^^^^^^ out of the range of `u64`
+  |
+  = the values of `u64` are 0 to 18446744073709551615
+

@@ -1,6 +1,6 @@
 //! The `proverb` command. So far it reads source and says what is wrong with
-//! its syntax; each later stage of the compiler adds a command that prints
-//! what that stage makes.
+//! its syntax, its names and its types; each later stage of the compiler
+//! adds a command that prints what that stage makes.
 
 use proverb_syntax::{Source, parse, render_json, render_text};
 use std::process::ExitCode;
@@ -16,6 +16,8 @@ usage: proverb <command>
   resolve [--names] <path>..         say what is wrong with the names of packages:
                                      a directory is a package, a file a package of one file
                                      --names prints what each name refers to
+  check [--types] <path>..           check the names and types of packages, read as for `resolve`
+                                     --types prints the type of each local
   explain <code>                     what an error code means and how to fix it
 ";
 
@@ -27,6 +29,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("parse") => parse_files(&args[1..]),
         Some("resolve") => resolve(&args[1..]),
+        Some("check") => check(&args[1..]),
         Some("explain") => explain(args.get(1)),
         _ => {
             eprint!("{USAGE}");
@@ -108,34 +111,67 @@ fn parse_file(file: &str, tree: bool, json: bool) -> (String, usize) {
     (out, parsed.diags.len())
 }
 
-fn resolve(args: &[String]) -> ExitCode {
-    let names = args.iter().any(|a| a == "--names");
+/// The packages named on the command line, or why there are none.
+fn packages(args: &[String]) -> Result<Vec<proverb_resolve::PackageSource>, ExitCode> {
     let mut sources = Vec::new();
     for path in args.iter().filter(|a| !a.starts_with("--")) {
         match proverb_resolve::PackageSource::read(std::path::Path::new(path)) {
             Ok(source) => sources.push(source),
             Err(e) => {
                 eprintln!("error: cannot read {path}: {e}");
-                return ExitCode::FAILURE;
+                return Err(ExitCode::FAILURE);
             }
         }
     }
     if sources.is_empty() {
         eprint!("{USAGE}");
-        return ExitCode::from(2);
+        return Err(ExitCode::from(2));
     }
-    let resolved = proverb_resolve::resolve(sources);
-    if names {
-        print!("{}", resolved.dump());
-    }
-    eprint!("{}", resolved.render());
-    match resolved.errors() {
+    Ok(sources)
+}
+
+fn errors(n: usize) -> ExitCode {
+    match n {
         0 => ExitCode::SUCCESS,
         n => {
             eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
             ExitCode::FAILURE
         }
     }
+}
+
+fn resolve(args: &[String]) -> ExitCode {
+    let names = args.iter().any(|a| a == "--names");
+    let sources = match packages(args) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let resolved = proverb_resolve::resolve(sources);
+    if names {
+        print!("{}", resolved.dump());
+    }
+    eprint!("{}", resolved.render());
+    errors(resolved.errors())
+}
+
+fn check(args: &[String]) -> ExitCode {
+    let types = args.iter().any(|a| a == "--types");
+    let sources = match packages(args) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let resolved = proverb_resolve::resolve(sources);
+    let checked = if types {
+        proverb_types::check_with_locals(&resolved, 0)
+    } else {
+        proverb_types::check(&resolved, 0)
+    };
+    if types {
+        print!("{}", checked.dump(&resolved));
+    }
+    eprint!("{}", resolved.render());
+    eprint!("{}", checked.render(&resolved));
+    errors(resolved.errors() + checked.errors())
 }
 
 fn explain(code: Option<&String>) -> ExitCode {

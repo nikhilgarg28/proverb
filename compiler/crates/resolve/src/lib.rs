@@ -40,8 +40,9 @@ pub struct Resolved {
 }
 
 /// Run `work(i)` for each `i` below `n` on `threads` threads (0: as many
-/// as the machine has) and give the results in order.
-fn in_parallel<T: Send>(n: usize, threads: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+/// as the machine has) and give the results in order. Later stages share
+/// it.
+pub fn in_parallel<T: Send>(n: usize, threads: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let done: Vec<Mutex<Option<T>>> = (0..n).map(|_| Mutex::new(None)).collect();
     let run = || {

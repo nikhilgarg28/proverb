@@ -1,0 +1,24 @@
+import app::geo::{Point, Circle, Area};
+
+pub(pkg) struct Rect { w: u32 }
+impl Rect { fn len(&self) -> u32 { self.w } }
+
+struct Wheel { size: u32 }
+
+struct Both {}
+impl Both { fn go(&self) -> u32 { 1 } }
+impl Run for Both { fn go(&self) -> u32 { 2 } }
+interface Run { fn go(&self) -> u32; }
+
+fn main(p: &Point, w: &Wheel, c: &Circle, b: &Both, r: &Rect) -> u32 {
+    let a = p.x;
+    let s = p.secret;
+    let t = w.colour;
+    let g = w.grow(2);
+    let v = c.area();
+    let q = (1u8, 2u8).2;
+    let n = b.go();
+    let l = r.len();
+    let _ = (a, s, t, g, v, q, l);
+    n
+}

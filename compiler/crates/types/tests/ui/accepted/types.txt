@@ -1,0 +1,30 @@
+app/main.prvb:
+  12:14 self: Point
+  12:20 dx: i64
+  13:19 self: Point, held by `&mut`
+  13:25 dy: i64
+  14:15 self: Point, held by `&`
+  18:14 self: Stack<T>, held by `&`
+  21:8 v: i64
+  23:9 s: Shape, held by `&`
+  25:26 r: u32, held by `&`
+  26:21 a: Point, held by `&`
+  26:24 b: Point, held by `&`
+  31:13 s: Stack<T>, held by `&`
+  35:10 limit: u32
+  36:13 n: u32
+  37:13 total: u32
+  43:9 found: u32
+  50:9 flag: bool
+  51:9 small: u8
+  55:12 s: Stack<u8>, held by `&`
+  56:13 p: Point
+  58:9 q: Point
+  59:9 shape: Shape
+  60:9 a: u64
+  61:10 left: u64
+  61:16 right: i64
+  62:9 bits: u16
+  63:9 chars: [char; 2]
+  64:9 label: str
+  65:9 neg: i8

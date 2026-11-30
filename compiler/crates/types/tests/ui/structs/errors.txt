@@ -1,0 +1,38 @@
+error[P0205]: `Point` is built without its field `y`
+ --> app/main.prvb:6:13
+  |
+6 |     let p = Point { x: 1i32 };
+  |             ^^^^^ a field missing
+
+error[P0205]: the field `x` is given twice
+ --> app/main.prvb:7:39
+  |
+7 |     let q = Point { x: 1i32, y: 2i32, x: 3i32 };
+  |                     - given first
+  |                                       ^ given again
+
+error[P0205]: `Point` has no field `z`
+ --> app/main.prvb:8:39
+  |
+8 |     let r = Point { x: 1i32, y: 2i32, z: 3i32 };
+  |                                       ^ not a field
+  |
+  = its fields are `x`, `y`
+
+error[P0209]: `Kind` is not a struct; only a struct is built with `{ .. }`
+ --> app/main.prvb:9:13
+  |
+9 |     let k = Kind { a: 1u8 };
+  |             ^^^^ an enum
+
+error[P0205]: the pattern does not name `y`
+  --> app/main.prvb:10:9
+   |
+10 |     let Point { x } = p;
+   |         ^^^^^^^^^^^ fields left out
+   |
+   = a struct pattern names every field, or ends with `..` for the rest
+help: write `..` for the fields not named
+   |
+10 |     let Point { x, .. } = p;
+

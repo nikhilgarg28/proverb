@@ -1,0 +1,27 @@
+struct Point { x: i32, y: i32 }
+
+fn add(a: i32, b: i32) -> i32 { a + b }
+
+fn wrong_return() -> u32 {
+    let small = 3u8;
+    small
+}
+
+fn no_value() -> u32 {
+    let x = 1u32;
+    x;
+}
+
+fn branches(flag: bool) -> u32 {
+    let v = if flag { 1u32 } else { false };
+    v
+}
+
+fn calls() {
+    let p = Point { x: 1, y: 2u8 };
+    let q = add(p.x, true);
+    let t: u32 = add(1, 2);
+    if q { }
+    let arr = [1u8, 2u16];
+    let _ = (t, arr);
+}

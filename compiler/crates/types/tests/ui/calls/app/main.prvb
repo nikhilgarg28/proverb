@@ -1,0 +1,22 @@
+struct Counter { n: u32 }
+
+enum Event { Key(u32, bool), Quit }
+
+impl Counter {
+    fn bump(&mut self, by: u32) { self.n = self.n + by; }
+}
+
+fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
+
+fn main() {
+    let mut x = 1u32;
+    let mut c = Counter { n: 0 };
+    sum(x, x, &mut x);
+    sum(&x, &x, &mut x);
+    sum(x, &mut x, &x);
+    sum(x, &x);
+    c.bump(1, 2);
+    let e = Event::Key(1);
+    let q = Event::Quit(3);
+    let _ = (e, q);
+}

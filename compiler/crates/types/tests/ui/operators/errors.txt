@@ -1,0 +1,76 @@
+error[P0206]: `+` is not defined for `Point`
+ --> app/main.prvb:4:15
+  |
+4 |     let s = a + b;
+  |               ^ `+` on `Point`
+  |
+  = the arithmetic operators are defined on integers and floats of one type
+
+error[P0206]: `==` is not defined for `Point`
+ --> app/main.prvb:5:18
+  |
+5 |     let same = a == b;
+  |                  ^^ `==` on `Point`
+  |
+  = equality is defined on primitive types, and on types that implement `PartialEq`
+help: implement `PartialEq` for `Point`
+
+error[P0206]: `&` is not defined for `bool`
+ --> app/main.prvb:7:21
+  |
+7 |     let bits = flag & true;
+  |                     ^ `&` on `bool`
+  |
+  = the bit and shift operators are defined on integers of one type
+
+error[P0200]: expected `u32`, found `u8`
+ --> app/main.prvb:9:22
+  |
+9 |     let sh = 1u32 << 3u8;
+  |              ---- the other operand
+  |                      ^^^ this is `u8`
+help: write it as a `u32`
+  |
+9 |     let sh = 1u32 << 3u32;
+
+error[P0206]: `-` is not defined for the unsigned type `u32`
+  --> app/main.prvb:10:15
+   |
+10 |     let neg = -3u32;
+   |               ^ negation of an unsigned value
+help: use a signed type, or subtract from a larger value
+
+error[P0206]: `!` is not defined for `f32`
+  --> app/main.prvb:11:15
+   |
+11 |     let not = !f;
+   |               ^ `!` on `f32`
+   |
+   = `!` is defined on `bool`, and on integers bit by bit
+
+error[P0206]: `as` does not convert `f32` to `u32`
+  --> app/main.prvb:12:13
+   |
+12 |     let c = 3.5f32 as u32;
+   |             ^^^^^^^^^^^^^ not a conversion between integers
+   |
+   = `as` converts between integer types; other conversions are functions, such as `f32::from_bits`
+
+error[P0213]: `===` is an operator of the logic, not of runtime code
+  --> app/main.prvb:13:19
+   |
+13 |     let eq = 1u32 === 1u32;
+   |                   ^^^ in runtime code
+   |
+   = `===`, `!==`, `==>` and `<==>` are written in contracts and proofs; at run time, `==` compares values
+help: write `==`
+
+error[P0213]: `==>` is an operator of the logic, not of runtime code
+  --> app/main.prvb:14:20
+   |
+14 |     let imp = flag ==> flag;
+   |                    ^^^ in runtime code
+   |
+   = `===`, `!==`, `==>` and `<==>` are written in contracts and proofs; at run time, `==` compares values
+help: write the condition with `&&`, `||` and `!`
+

@@ -1,0 +1,80 @@
+error[P0210]: `self` is not declared `mut`, so `self.n` cannot be assigned
+ --> app/main.prvb:5:22
+  |
+5 |     fn reset(self) { self.n = 0; }
+  |              ---- taken by value
+  |                      ^^^^^^ assigned here
+help: take `&mut self` to change it
+
+error[P0210]: `c` is held by `&`, so `c.n` cannot be assigned
+ --> app/main.prvb:8:24
+  |
+8 | fn read(c: &Counter) { c.n = 1; }
+  |         - taken by `&`
+  |                        ^^^ assigned here
+help: take `c` by `&mut` to change it
+
+error[P0210]: `c` is not declared `mut`, so `c.n` cannot be assigned
+  --> app/main.prvb:13:5
+   |
+12 |     let c = Counter { n: 0 };
+   |         - declared here
+13 |     c.n = 1;
+   |     ^^^ assigned here
+help: declare `c` with `mut`
+   |
+12 |     let mut c = Counter { n: 0 };
+
+error[P0210]: `c` is not declared `mut`, so `c` cannot be borrowed by `&mut`
+  --> app/main.prvb:14:5
+   |
+12 |     let c = Counter { n: 0 };
+   |         - declared here
+...
+14 |     c.bump();
+   |     ^ borrowed by `&mut` here
+help: declare `c` with `mut`
+   |
+12 |     let mut c = Counter { n: 0 };
+
+error[P0210]: `c` is not declared `mut`, so `c` cannot be borrowed by `&mut`
+  --> app/main.prvb:15:16
+   |
+12 |     let c = Counter { n: 0 };
+   |         - declared here
+...
+15 |     touch(&mut c);
+   |                ^ borrowed by `&mut` here
+help: declare `c` with `mut`
+   |
+12 |     let mut c = Counter { n: 0 };
+
+error[P0210]: `r` is held by `&`, so `r.n` cannot be assigned
+  --> app/main.prvb:17:5
+   |
+16 |     let r = &c;
+   |         - named by `&`
+17 |     r.n = 5;
+   |     ^^^ assigned here
+help: name the place with `let r = &mut ..` to change it
+
+error[P0220]: only a place can be named by `let x = &..`
+  --> app/main.prvb:20:14
+   |
+20 |     let x = &1u32;
+   |              ^^^^ a value, not a place
+   |
+   = `let x = &p;` makes `x` another name for the place `p`; a value is bound with `let x = ..`
+help: bind the value
+   |
+20 |     let x = 1u32;
+
+error[P0211]: a borrow is not a value
+  --> app/main.prvb:21:18
+   |
+21 |     let y = Some(&c);
+   |                  ^^ a borrow where a value is needed
+   |
+   = `&x` and `&mut x` are written as arguments, as the scrutinee of a `match`, and in `let y = &x;`, which names the place; no expression has a borrow as its value
+help: pass the value itself, or name the place with `let`
+

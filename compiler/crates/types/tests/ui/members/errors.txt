@@ -1,0 +1,67 @@
+error[P0219]: `Both` already has a method named `go`
+  --> app/main.prvb:10:24
+   |
+ 9 | impl Both { fn go(&self) -> u32 { 1 } }
+   |                -- the first
+10 | impl Run for Both { fn go(&self) -> u32 { 2 } }
+   |                        ^^ a second method of this name
+   |
+   = the methods of a type's `impl` blocks in its own module, an interface's included, are all callable as `x.name(..)`, so their names must differ
+help: rename one of them
+
+error[P0204]: the field `secret` of `Point` is visible only in its file
+  --> app/main.prvb:15:15
+   |
+15 |     let s = p.secret;
+   |               ^^^^^^ used here, outside it
+  ::: app/geo/shapes.prvb:1:42
+   |
+ 1 | pub(pkg) struct Point { pub(pkg) x: i32, secret: i32 }
+   |                                          ------ declared with no visibility, so for its file alone
+
+error[P0203]: `Wheel` has no field `colour`
+  --> app/main.prvb:16:15
+   |
+16 |     let t = w.colour;
+   |               ^^^^^^ not a field
+   |
+   = its fields are `size`
+
+error[P0203]: `Wheel` has no method `grow`
+  --> app/main.prvb:17:15
+   |
+17 |     let g = w.grow(2);
+   |               ^^^^ not found
+   |
+   = no `impl` block of `Wheel` declares a function
+
+error[P0204]: the method `area` of `Circle` is visible only in its file
+  --> app/main.prvb:18:15
+   |
+18 |     let v = c.area();
+   |               ^^^^ used here, outside it
+  ::: app/geo/shapes.prvb:6:8
+   |
+ 6 |     fn area(&self) -> u32 { 3 * self.r * self.r }
+   |        ---- declared here
+
+error[P0203]: `(u8, u8)` has no field `2`
+  --> app/main.prvb:19:24
+   |
+19 |     let q = (1u8, 2u8).2;
+   |                        ^ a tuple of 2 has fields `0` to `1`
+
+error[P0219]: `Rect` has 2 methods named `len`
+  --> app/main.prvb:21:15
+   |
+ 4 | impl Rect { fn len(&self) -> u32 { self.w } }
+   |                --- one of its own
+...
+21 |     let l = r.len();
+   |               ^^^ which one is meant is not known
+  ::: app/geo/shapes.prvb:13:25
+   |
+13 | impl Area for Rect { fn len(&self) -> u32 { 2 } }
+   |                         --- from the implementation of `Area`
+help: say which is meant: `Area::len(..)` or `Rect::len(..)`
+

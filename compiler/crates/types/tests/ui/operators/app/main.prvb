@@ -1,0 +1,16 @@
+struct Point { x: i32, y: i32 }
+
+fn main(a: Point, b: Point, flag: bool, f: f32) {
+    let s = a + b;
+    let same = a == b;
+    let less = 1u8 < 2u8;
+    let bits = flag & true;
+    let m = f % 2.0f32;
+    let sh = 1u32 << 3u8;
+    let neg = -3u32;
+    let not = !f;
+    let c = 3.5f32 as u32;
+    let eq = 1u32 === 1u32;
+    let imp = flag ==> flag;
+    let _ = (s, same, less, bits, m, sh, neg, not, c, eq, imp);
+}
