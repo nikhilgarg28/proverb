@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Lifetimes
+
+- The rule Shorten is removed. It took a proof that one lifetime outlives
+  another, and no rule produced one. Several places are lent under one
+  lifetime instead. (`life.one-lifetime`, `life.lend.several`)
+
 ### Iteration
 
 - `for` runs over any `Iterator`, or over a `Consume` type by its

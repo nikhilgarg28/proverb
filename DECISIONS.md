@@ -201,7 +201,8 @@ is the authority on what a rule says; this file records that it was chosen.
 |---|---|
 | The lifetime library is part of the first version | Cursors and stored references need it |
 | `needs(&Alive(k))` is always written | Explicit over implied |
-| Twelve trusted rules, stated over any permission | |
+| Eleven trusted rules, stated over any permission | |
+| A reference keeps its lifetime; there is no rule to shorten one. Places that need a common lifetime are lent together | A proof that one lifetime outlives another needs a guarantee that the longer cannot end first, and nothing gave one |
 | Closures generic in a logical value; `with_cell`; slices as reference targets | What the library needed from the language |
 
 ## Left out of the first version

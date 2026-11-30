@@ -41,7 +41,7 @@ impl<k: Lifetime, T> Ref<k, T> {
 ## Trusted rules
 
 r[life.rules]
-The library rests on twelve trusted rules. Each is a logic fn or a runtime
+The library rests on eleven trusted rules. Each is a logic fn or a runtime
 primitive with an assumed contract.
 
 | Rule | Statement |
@@ -55,7 +55,6 @@ primitive with an assumed contract.
 | Read | A `Ref<k, T>` with `&Alive(k)` yields a read-only place |
 | Project | A `Ref<k, T>` gives a `Ref<k, U>` to a part of what it refers to |
 | Split | A `RefMut<k, T>` gives `RefMut`s to disjoint parts |
-| Shorten | With a proof that `k` outlives `j`, a reference at `k` becomes one at `j` |
 | Final value | When a `RefMut` is given up, its final value is the value then in the place |
 | Lend held | A place held by `&` gives a `Ref<k, T>` for a fresh `k`, and one held by `&mut` a `RefMut<k, T>`, provided `Alive(k)` is consumed while the place is still held |
 
@@ -134,6 +133,21 @@ let mut n = 5u32;
 `enter` functions are trusted; they are the rule *Lend held*. Its condition
 holds because `using` holds the place for the block and consumes
 `Alive(k)` at every exit from it.
+
+r[life.lend.several]
+Several places are lent under one lifetime by lending a tuple of them. A
+reference to a tuple is split into references to its parts, by the rules
+Project and Split.
+
+```
+using r = (&xs, &allowed).lend();
+let (xs, allowed) = r.split();             // Ref<k, Vec<User>>, Ref<k, Set<Id>>
+```
+
+r[life.one-lifetime]
+A reference keeps the lifetime it was made with. No rule turns a reference
+at one lifetime into a reference at another, so references that must share
+a type are lent under one lifetime.
 
 r[life.lend.final]
 When a `LendingMut` scope exits, the value then in the place is the final
