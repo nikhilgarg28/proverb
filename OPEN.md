@@ -9,12 +9,11 @@ are provisional, and areas with no design.
 |---|---|---|
 | O-1 | How a `for` loop keeps a fact that mentions its loop variable, using the ordinary `let mut` mechanism | `design/for-loops-and-kept-facts.md` |
 | O-7 | Threads: a thread-bound property of types, or no threads until invariants are designed | `spec/12-deferred.md` |
-| O-8 | Functions callable in a constant, and whether one function can serve as both a runtime helper and a logic function | [design/compile-time.md](design/compile-time.md) |
+| O-8 | Functions callable in a constant, and whether one function can serve as both a runtime helper and a logic function . Two designs wait on it: `static mut` becoming a library cell `Slot<T>`, and the set-once cell `Once<T>` (`static.mut.model`) | [design/compile-time.md](design/compile-time.md) |
 | O-9 | Concurrent I/O as a library: fibers, an `io` argument, small I/O interfaces with park and wake, library stacks, three standard runtimes (decisions C2 to C10; C1 is adopted as `fn.closure.move`) | [design/async.md](design/async.md) |
 | O-13 | Should the authoritative-set resource be a generic library type, so its laws are proved once? The arena and the allocator record both use it, and `assoc` is long by hand | [examples/arena.prvb](examples/arena.prvb) |
 | O-15 | Cleanup on early exit: `?` is refused while a linear value is live, so fallible code over linear containers nests `match`. `using` does not answer it, because its exit takes no arguments; `defer` would | [design/c-and-zig-audit.md](design/c-and-zig-audit.md), [design/scopes.md](design/scopes.md) |
 | O-17 | Viewing plain data as bytes and back; wrapping and bit-level operations at run time | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
-| O-18 | Global state: `static` and `static mut` guarded by a permission claimed once, and a set-once library cell (decisions G1 to G4, proposed) | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
 | O-19 | Constants attached to fields in a type's shape, for per-field options in derived code | [design/derivation.md](design/derivation.md) |
 | O-20 | Parked: a struct of one place as a place (views), for user-defined types like `str` and `Path`. Its cost is a general account of unsized types. Until then, a proof argument beside `&[u8]`, or a struct around a `Ref` | [design/views.md](design/views.md) |
 | O-21 | Iteration, what is left: what `next` states about an item, iterators that own a linear buffer, and facts and final values across a `for` | [design/iteration.md](design/iteration.md) |
@@ -31,6 +30,7 @@ been confirmed.
 | `text.lit.interface` | A string literal as a value of a type that implements `Literal` |
 | `text.fmt.holes` | The grammar of holes |
 | `fn.closure.forward` | Passing a received closure on |
+| `static.mut` | The notation `impl static mut NAME: T` and the conditional `gives` used to state `acquire` and `release` |
 | `ops.for.facts` | A `for` over an iterator keeps no facts of its own |
 | `perm.tuple` | Tuples of permissions are needed shared only |
 | `ops.using.order` | Exits and drops interleaved in reverse order of declaration |

@@ -13,6 +13,8 @@ The second column says what a design for it would need.
 | A name for a closure's type, or a result type given only by an interface | Needed for a function to return a `move` closure |
 | Facts kept across the steps of a `for` over an `Iterator`, and the final values of a collection walked by `&mut` | Stronger rules for final values in the lifetime library |
 | Function pointer types with contracts | A named signature, so that such types are compared by name. A pointer generic in a lifetime waits on the same |
+| `Slot<T>` and `Once<T>` as library cells in a `static`, replacing `static mut` | A function callable in a constant expression, to build a value with private fields |
+| Mutable global state reached without a permission | Invariants |
 | Green threads | Threads |
 | Macros | Not planned |
 | Code run when the program is compiled (`comptime`, const functions) | Not planned in the form of `comptime`. Functions callable in a constant are open |

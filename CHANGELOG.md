@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Statics
+
+- `static` declares an immutable global with an address, and `static mut`
+  storage guarded by the memory permission, obtained with `acquire` and
+  returned with `release`. Before, there was no global state.
+  (`static.item`, `static.mut`)
+
 ### Function pointers
 
 - `fn(..) -> R` is a type: the address of a function, with no contract.

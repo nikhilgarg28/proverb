@@ -1,0 +1,6 @@
+// rule: static.mut
+// expect: reject
+
+static mut COUNT: u32 = 0;
+
+fn bad() { COUNT = 1; }                 // no permission for the storage

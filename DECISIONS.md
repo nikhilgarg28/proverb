@@ -202,6 +202,11 @@ is the authority on what a rule says; this file records that it was chosen.
 | The lifetime library is part of the first version | Cursors and stored references need it |
 | `needs(&Alive(k))` is always written | Explicit over implied |
 | Eleven trusted rules, stated over any permission | |
+| `static` is an immutable global read without a permission; its type is `Discard` | Nothing writes it, and nothing could consume a linear value in it |
+| `static mut` is guarded by the ordinary memory permission, handed out by `acquire` and returned by `release` | Static memory is memory from another source, not another kind of permission |
+| `acquire` promises a value of the type, not the initial value | It may be acquired again after a release |
+| No mutable state without a permission, and no code before `main` | State shows in signatures; startup has no hidden order |
+| A `static mut` stands for a library cell in an immutable static | The language needs only `static` once a constant can call a constructor |
 | Function pointers `fn(..) -> R` carry no contract; a function with one is not converted | A contract in a structural type makes type equality compare propositions; structs with proof fields carry most guarantees |
 | Function pointers are not compared | The C compiler may merge or duplicate functions |
 | `extern fn` is a separate type with an exact C prototype; a value of it is called only in trusted code | C on the other side keeps no contract |

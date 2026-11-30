@@ -323,6 +323,68 @@ fn round_up(n: usize) -> (r: usize)
 { (n + MASK) / BLOCK * BLOCK }
 ```
 
+## Statics
+
+r[static.item]
+`static NAME: T = e;` declares a place that exists once, at one address,
+for the whole run of the program. `e` is a constant expression
+([const.expr](#constants)). A static may be `pub`.
+
+r[static.read]
+A static is read anywhere, with no permission. It is never written. It may
+be the root of an accessor's result.
+
+r[static.class]
+The type of a static implements `Discard`. So a static holds no permission
+and no linear value. A static is never dropped; a destructor of its type
+does not run.
+
+r[static.no-startup]
+No code runs before `main`. Whatever a module must set up is done by a
+function that the program calls.
+
+r[static.mut]
+`static mut NAME: T = e;` declares storage for a `T` that may be written.
+The storage is reached only with the memory permission for its address
+([mem.cell](09-memory.md)), which is held by the static until acquired.
+
+```
+static mut POOL: [u8; 4096] = [0; 4096];
+
+impl static mut NAME: T {                          // what every static mut provides
+    fn acquire(&self) -> (r: Option<Ptr<T>>)
+        gives(PointsTo<T>(base(r), 1) if r.is_some());
+    fn release(&self, p: Ptr<T>)
+        needs(PointsTo<T>(p.addr, 1), @(p.addr === NAME.addr));
+}
+```
+
+r[static.mut.acquire]
+`NAME.acquire()` returns the address and gives the full permission if the
+permission is with the static, and returns `None` if it has been acquired
+and not released. The value in the storage is a value of type `T`; nothing
+more is known about it.
+
+r[static.mut.release]
+`NAME.release(p)` returns the permission to the static. The storage holds
+a value of type `T` at that point, as the permission says.
+
+r[static.mut.model]
+*(informative)* A `static mut` stands for a static that holds a trusted
+library cell, `static NAME: Slot<T> = Slot::new(e);`, with `acquire` and
+`release` as the cell's methods. That form needs a function called in a
+constant expression, which the language does not have
+([deferred](12-deferred.md)). A cell that is written once and then read
+anywhere without a permission, `Once<T>`, is the same kind of type and
+waits on the same.
+
+```
+fn init() -> Option<Arena> {
+    let p = POOL.acquire()?;
+    Some(Arena::over(p))                   // takes the permission; its deinit releases it
+}
+```
+
 ## Locals
 
 r[values.local]
