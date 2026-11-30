@@ -78,11 +78,53 @@ logical library types; snapshot types; and structs and enums declared
 `Logical`.
 
 r[types.logical.snapshot]
-`Snap<T>` is the snapshot type of the runtime type `T`: the logical value
-that capturing a `T` produces. The snapshot of a fixed-width integer is a
-bounded integer type (`Snap<u16>` is `Nat16`). Bounded integer types have no
-arithmetic operators, only named logic functions, and `==` on them means
-`===`. `ModelOf<u16>` is `Nat`.
+`Snap<T>` is the snapshot type of the runtime type `T`: the logical image
+of a `T` with nothing left out. A struct, tuple or enum snapshots to its
+fields' snapshots, keeping variant tags and proof fields; an array or slice
+to a `Seq` of element snapshots; a logical type to itself. The snapshot of
+a fixed-width integer is a bounded integer type: `Snap<u16>` is `Nat16`, the
+values 0 to 65535.
+
+r[types.logical.snapshot.closed]
+Snapshot types belong to the compiler. No implementation is written for a
+snapshot type and nothing replaces how a type is snapshotted. A snapshot
+keeps its source's field visibility: a client may hold and compare a whole
+snapshot without seeing private fields, and the owning module may expose
+logic fns that observe them.
+
+r[types.logical.snapshot.int]
+A bounded integer type has no arithmetic or ordering operators. It has
+named logic functions:
+
+| Function | Meaning |
+|---|---|
+| `as_nat`, `as_int` | The mathematical value, with a proof that it is in range |
+| construction from a `Nat` or `Int` and a proof of range | The bounded value |
+| `cmp` | Comparison of the mathematical values |
+| `wrapping_add`, `wrapping_sub`, `wrapping_mul` | Arithmetic modulo the width |
+| `checked_add`, `checked_sub`, `checked_mul` | An `Option`: the result if it is representable |
+
+`==` on a bounded integer type is fixed to mean `===`. An aggregate
+snapshot has no `==`.
+
+r[types.logical.model]
+A model is the logical value a type is reasoned about as. A type declares
+one by implementing `Model`:
+
+```
+interface Model {
+    type M: Logical;
+    logic fn model(s: Snap<Self>) -> M;
+}
+type ModelOf<T> = <T as Model>::M;
+```
+
+`model` is total on snapshots. A model may leave representation out:
+a vector's model is the sequence of its elements, with no capacity. Its
+type and meaning are part of the type's public interface. The model of a
+fixed-width integer is `Nat` or `Int`, of `bool` is `Bool`, and of a
+collection is built from its elements' models: `ModelOf<Vec<T>>` is
+`Seq<ModelOf<T>>`. A type has at most one model.
 
 r[types.logical.snapshot.perm]
 The snapshot of a permission is a description, not a permission. For
@@ -184,8 +226,9 @@ impl<a: AllocId, T> VecIn<a, T> {
 ```
 
 r[types.param.const]
-A const parameter is an integer. Its arguments are literals or other const
-parameters.
+A const parameter is an integer. Its arguments are literals, constants
+([const.item](03-values-and-places.md)), other const parameters, and
+operator expressions over these.
 
 r[types.param.logical]
 A runtime struct, enum or union may take a logical parameter only of an

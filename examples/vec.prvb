@@ -15,7 +15,7 @@ struct VecIn<a: AllocId, T: ?Discard>: !Discard {
 }
 
 // The model of a vector is the sequence of its elements' models.
-impl<a: AllocId, T: ?Discard> Model for VecIn<a, T> {
+impl<a: AllocId, T: ?Discard + Model> Model for VecIn<a, T> {
     type M = Seq<ModelOf<T>>;
     logic fn model(s: Snap<VecIn<a, T>>) -> M { s.init.values.map(model_of) }
 }

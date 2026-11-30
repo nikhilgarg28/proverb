@@ -207,7 +207,7 @@ struct Arena<a: ArenaId, T> {
     once: @(forall |j: Nat, k: Nat| j < k && k < free.len() ==> free[j] !== free[k]),
 }
 
-impl<a: ArenaId, T> Model for Arena<a, T> {
+impl<a: ArenaId, T: Model> Model for Arena<a, T> {
     type M = Map<Nat, ModelOf<T>>;
     logic fn model(s: Snap<Arena<a, T>>) -> M { s.vals }
 }

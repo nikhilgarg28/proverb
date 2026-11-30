@@ -7,29 +7,36 @@ An interface declares members: runtime functions, logic functions, and
 associated types. A type parameter may be bounded by interfaces:
 `fn max<T: Ord>(..)`.
 
+r[gen.interface.super]
+An interface may build on others: `interface Eq: PartialEq`. A type that
+implements it must implement those, and a bound by it gives their members.
+A bound may name several interfaces: `I: Net + Sleep`.
+
+r[gen.interface.assoc-bound]
+An interface that builds on another may bound that interface's associated
+type: `interface PartialEq: Model where ModelOf<Self>: PartialEquiv`.
+
 r[gen.interface.laws]
 An interface may declare laws. A law is a member that is a logic fn
 returning a proof. An implementation must define it, which means proving it.
 Generic code uses a law by calling it: `T::trans(a, b, c, ab, bc)`.
 
 ```
-interface Ord: Model {
-    logic fn le(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
-    fn le_rt(&self, other: &Self) -> (r: bool)
-        gives(@(r <==> le(self, other)));
+interface TotalOrder: Equiv {                        // implemented by logical types
+    logic fn le(a: Self, b: Self) -> Prop;
+    logic fn le_refl(a: Self) -> @(le(a, a));
+    logic fn le_trans(a: Self, b: Self, c: Self, ab: @(le(a, b)), bc: @(le(b, c))) -> @(le(a, c));
+    logic fn le_total(a: Self, b: Self) -> @(le(a, b) || le(b, a));
+    logic fn le_antisym(a: Self, b: Self, ab: @(le(a, b)), ba: @(le(b, a))) -> @(a == b);
+}
 
-    logic fn refl(a: ModelOf<Self>) -> @(le(a, a));
-    logic fn trans(a: ModelOf<Self>, b: ModelOf<Self>, c: ModelOf<Self>,
-                   ab: @(le(a, b)), bc: @(le(b, c))) -> @(le(a, c));
-    logic fn total(a: ModelOf<Self>, b: ModelOf<Self>) -> @(le(a, b) || le(b, a));
+interface Ord: Eq where ModelOf<Self>: TotalOrder {  // implemented by runtime types
+    fn cmp(&self, other: &Self) -> (o: Ordering)
+        gives(@(o !== Greater <==> self <= other), @(o === Equal <==> self == other));
 }
 
 impl Ord for u32 {
-    logic fn le(a: Nat, b: Nat) -> Prop { a <= b }
-    fn le_rt(&self, other: &u32) -> bool { self <= other }
-    logic fn refl(a) { _ }
-    logic fn trans(a, b, c, ab, bc) { _ }
-    logic fn total(a, b) { _ }
+    fn cmp(&self, other: &u32) -> Ordering { .. }    // no law to prove here: the laws are Nat's
 }
 ```
 
@@ -81,8 +88,8 @@ There is no specialization: no implementation overrides another.
 r[gen.assoc]
 An associated type is sugar for an implicit type parameter of the interface
 that the implementation determines. It takes no parameters. It is never
-used to select an implementation. It may be constrained equal only to an
-ordinary type.
+used to select an implementation. It may be constrained equal to an ordinary
+type, or bounded as [gen.interface.assoc-bound](#interfaces) allows.
 
 ## Not in the first version
 
@@ -99,19 +106,105 @@ a change to a function's body does not recheck its callers.
 
 ## Standard interfaces
 
-r[gen.std]
-The standard interfaces carry their laws, so that library code relies on
-them by proof and not by convention.
+r[gen.std.logical]
+Relations on logical types are interfaces whose members are logic fns.
 
-| Interface | Laws |
+| Interface | Members and laws |
 |---|---|
-| `Eq` | Reflexive, symmetric, transitive |
-| `PartialEq` | Symmetric, transitive |
-| `Ord` | A total order, consistent with `Eq` |
-| `PartialOrd` | A partial order, consistent with `PartialEq` |
-| `Hash` | Equal values hash equally |
-| `Clone` | The clone's model equals the original's |
+| `PartialEquiv` | `equiv(a, b) -> Prop`; symmetric and transitive. It is what `==` means on the type |
+| `Equiv: PartialEquiv` | Reflexive as well |
+| `TotalOrder: Equiv` | `le(a, b) -> Prop`; a total order whose two-way case is `equiv` |
 
-Each pairs a logic member with a runtime member whose contract ties it to
-the logic member, as `le` and `le_rt` above. Floats implement only the
-lawless forms, since they are opaque in the logic.
+The laws hold of every value of the logical type, not only of models that
+some runtime value has. `Int`, `Nat`, `Bool` and the bounded integers
+implement them with `equiv` as `===`. A compound logical type lifts its
+components' relations where it implements them: two `Seq`s are equivalent
+when they have one length and equivalent elements.
+
+r[gen.std]
+The standard interfaces for runtime types state their laws against the
+model, so that library code relies on them by proof and not by convention.
+A runtime interface holds a method and its contract; the laws are those of
+the model's relation and are proved once, on the model type.
+
+| Interface | Builds on | Contract |
+|---|---|---|
+| `PartialEq` | `Model`, with `ModelOf<Self>: PartialEquiv` | `eq(&self, other)` returns whether the models are equivalent: `r <==> self == other` |
+| `Eq` | `PartialEq`, with `ModelOf<Self>: Equiv` | Nothing more to run |
+| `Ord` | `Eq`, with `ModelOf<Self>: TotalOrder` | `cmp` agrees with the model's order, and is `Equal` exactly when the models are equivalent |
+| `PartialOrd` | `PartialEq` | `partial_cmp` agrees with a partial order on the model |
+| `Clone` | `Model` | The clone's model is the same as the original's: `r === self` |
+| `Hash` | `Model` | A logic fn `trace` gives the sequence of events a model feeds to a hasher. `hash` feeds exactly that, and equivalent models have the same trace |
+
+`a == b` in runtime code calls `PartialEq::eq`. `Clone` promises the model,
+not the snapshot: a cloned vector may have another capacity. Unequal models
+may have equal traces. Floats implement `PartialEq` and `PartialOrd` and
+neither `Eq` nor `Ord`; their model is opaque in the logic.
+
+r[gen.std.map]
+A runtime map or set keyed by `K` has a logical map as its model whose keys
+are compared by the equivalence of `ModelOf<K>`.
+
+## Deriving
+
+r[gen.derive]
+`#[derive(A, B)]` on a struct or enum asks for implementations of the
+interfaces named. It is not a macro and runs no code when the program is
+compiled. A derivable interface is one whose library declares how an
+implementation follows from a type's shape.
+
+r[gen.derive.shape]
+The compiler gives each struct and enum a *shape*: a type built from `Unit`,
+`Pair<A, B>` for one field and then the rest, `Either<A, B>` for one variant
+or the others, and wrappers `Field<name, A>` and `Variant<name, A>` that
+carry names as constants. It gives a view of a value as its shape, by
+value, by `&` and by `&mut`, with a proof that nothing is lost either way.
+The view by `&` or `&mut` is an accessor over the same memory; no copy is
+made.
+
+```
+struct Point { x: i32, y: i32 }
+// shape: Pair<Field<"x", i32>, Pair<Field<"y", i32>, Unit>>
+```
+
+r[gen.derive.impl]
+An interface is made derivable by implementing it for the shape types and
+writing one `derive impl`, which says how the implementation for a type
+follows from the one for its shape. A `derive impl` applies only to a type
+that names the interface in `#[derive]`, so coherence is unaffected.
+
+```
+impl<A: Clone, B: Clone> Clone for Pair<A, B> { .. }           // with its contract proved, once
+
+derive impl<T: Shaped> Clone for T where ShapeOf<T>: Clone {
+    fn clone(&self) -> T { T::from_shape(self.shape().clone()) }
+}
+```
+
+r[gen.derive.model]
+`#[derive(Model)]` is provided by the compiler. It declares a distinct
+logical struct or enum with the same field and variant names, whose fields
+are the fields' models, and the function that maps a snapshot to it. It
+needs each field's type to have a model.
+
+r[gen.derive.model.relations]
+`#[model(derive(PartialEquiv, Equiv))]` asks for those implementations on
+the type that `#[derive(Model)]` declared. Without it the derived model has
+no `==`. A type with a hand-written model uses the implementations its
+model type already has.
+
+```
+#[derive(Model, PartialEq, Eq, Clone)]
+#[model(derive(PartialEquiv, Equiv))]
+struct Point { x: u32, y: u32 }
+// ModelOf<Point> is a logical struct { x: Nat, y: Nat } with field-wise ==.
+// Point's derived eq compares field by field, and is checked to agree with it.
+```
+
+r[gen.derive.checked]
+A derived implementation is checked like a written one. A derived
+`PartialEq` must meet `PartialEq`'s contract against the type's model. It
+does when the model and its relation are derived too, since all three
+follow the same shape. With a hand-written model it may not, and the
+derive is then rejected: a derived `==` on a vector's fields would compare
+capacity, which its model does not have.

@@ -15,6 +15,7 @@ The second column says what a design for it would need.
 | Iterators over references, lazy adapters | Values that contain references, which the language does not have. The lifetime library covers the cases that need them |
 | Green threads | Threads |
 | Macros | Not planned |
+| Code run when the program is compiled (`comptime`, const functions) | Not planned in the form of `comptime`. Functions callable in a constant are open |
 | `async` | Not planned |
 | Unwinding | Not planned. A failure aborts |
 

@@ -286,6 +286,42 @@ Binding a `&mut` alias of a field that a sibling's type mentions opens the
 struct, as assigning or borrowing that field does
 ([values.open.dependent](#open-and-whole)).
 
+## Constants
+
+r[const.item]
+`const NAME: T = e;` declares a constant in a module. `T` is plain data: an
+integer, `bool`, a float, or an array, tuple, struct or enum of plain data.
+
+r[const.expr]
+The initializer is built from literals, other constants, the arithmetic,
+comparison, bit and conversion operators on integers and `bool`,
+`size_of` and `align_of`, and array, tuple, struct and enum literals of
+such expressions. It calls no function and has no control flow. A float
+constant is a literal.
+
+r[const.eval]
+The initializer is evaluated when the program is compiled, with the meaning
+it would have at run time. An operation that would abort there, such as an
+overflow, a division by zero or a conversion out of range, is a compile
+error.
+
+r[const.use]
+A constant is used in three ways. In runtime code it is a value; a use
+copies it, and the data is read-only in the compiled program. As a const
+argument or an array length it is that integer. In logical code it is its
+model, and its value is known: evaluation sees through it.
+
+```
+const BLOCK: usize = 4096;
+const MASK: usize = BLOCK - 1;
+const PRIMES: [u32; 4] = [2, 3, 5, 7];
+
+fn round_up(n: usize) -> (r: usize)
+    needs(@(n <= 1 << 40))
+    gives(@(r % BLOCK === 0 && r >= n))
+{ (n + MASK) / BLOCK * BLOCK }
+```
+
 ## Locals
 
 r[values.local]

@@ -79,38 +79,76 @@ for a type that did not ask.
   build specializes it away.
 - **Error messages** mention `Pair<A, Pair<B, C>>` unless care is taken.
 
-## Surface syntax
+## The shape is a view, not a copy
 
-The declaration can look the same under either mechanism. Two candidates:
+Other languages with this mechanism convert a value into its
+representation. Proverb cannot do that for a method that takes `&self`: the
+representation of a borrowed `Point` would be a pair of references, and no
+value contains a reference. So the shape of a value is reached through
+accessors over the same memory, by `&` and by `&mut`, and built or taken
+apart by value. The compiler defines the shape types and so can guarantee
+that the view costs nothing.
+
+## Models and their relations
+
+`#[derive(Model)]` is not a `derive impl`: it declares a new logical type,
+which a shape-based implementation cannot do. The compiler provides it.
+`#[model(derive(..))]` then asks for derived relations on that type.
+
+A derived runtime `PartialEq` has a contract to meet: it must return whether
+the models are equivalent. When the model and its equivalence are derived
+too, all three follow one shape and the contract holds. With a hand-written
+model the derived comparison may disagree with it, and is rejected.
+
+## How far it reaches
+
+Serializing and deserializing both follow from a type's shape, with formats
+as ordinary libraries; this is how the generic JSON libraries of Haskell
+and Scala work. Two things it does not cover:
+
+- **Per-field options**, such as a different name on the wire or a field to
+  skip. They need a way to attach constants to a field in its shape. This
+  is not designed.
+- **Deserializing without copying**, which needs values that contain
+  references.
+
+It does not make new named types, new functions with new names, or embedded
+languages, and it does not check a format string.
+
+## Compile time
+
+No macro is compiled or run, but the compiler resolves and, in a release
+build, specializes nested generic code for each derived type. The
+equivalent mechanisms in Haskell and Scala are known for slow compilation.
+A development build passes dictionaries and does not specialize, which
+compiles quickly and runs derived code more slowly.
+
+## Surface
+
+Classes are declared after a colon and derived implementations in an
+attribute:
 
 ```
-struct Point: Copy + Eq + Ord + Hash { x: i32, y: i32 }        // colon list
-
-#[derive(Copy, Eq, Ord, Hash)]
-struct Point { x: i32, y: i32 }                                // attribute
+#[derive(Model, PartialEq, Eq, Hash)]
+#[model(derive(PartialEquiv, Equiv))]
+struct Point: Copy { x: i32, y: i32 }
 ```
 
-The colon list is how classes (`Copy`, `Logical`) are declared now. Its
-weakness is that it does not distinguish "derived" from "implemented by
-hand elsewhere"; the absence of an `impl` block is what triggers
-derivation.
+The attribute is not a macro: the names in it are interfaces with a
+`derive impl`, or `Model`. The language already has attributes
+(`#[decreases(e)]`).
 
-The attribute says outright that code is generated, and it is the form the
-intended users already know. It is not a macro: the names in it are
-interfaces with a `derive impl`, or classes. The language already has
-attributes (`#[decreases(e)]`).
+## Decisions
 
-## Recommendation
+| Decision | Reason |
+|---|---|
+| Derivation by structural representation, from the first version | The proofs of laws are written once, in the library, and the compiler knows no interface by name |
+| The shape is a view over the same memory | No value contains a reference |
+| `#[derive(Model)]` is provided by the compiler | It declares a type |
+| Classes after a colon, derived interfaces in `#[derive]` | A class is a property of the declaration; a derive is code that exists |
 
-Use the structural representation from the start, with the attribute
-syntax.
+## Not done
 
-The closed list looks cheaper and is not, once law proofs are counted: it
-puts a proof generator in the compiler for each listed interface. The
-structural mechanism is one feature, keeps the compiler ignorant of
-library interfaces, and is where the closed-list languages ended up anyway.
-
-What should be checked before committing: write `Eq`, `Ord` and `Hash` for
-`Unit`, `Pair` and `Either` with their laws, and the `derive impl` for
-each, as a study. If the transported law proofs are short, the design
-holds.
+- The shape types' accessors and their layout guarantee are not written out.
+- Constants attached to fields, for per-field options.
+- No derived implementation has been written in full with its law proofs.

@@ -8,13 +8,16 @@ are provisional, and areas with no design.
 | # | Question | Where |
 |---|---|---|
 | O-1 | How a `for` loop keeps a fact that mentions its loop variable, using the ordinary `let mut` mechanism | `design/for-loops-and-kept-facts.md` |
-| O-2 | How a type obtains structural implementations of `Eq`, `Ord`, `Hash`, `Clone`, and what the declaration looks like | `design/derivation.md` |
-| O-4 | Whether class declarations use a colon (`struct P: Copy`) or an attribute (`#[derive(Copy)]`) | `types.class.syntax`, `design/derivation.md` |
 | O-5 | `for x in &xs` over built-in slices and arrays | |
 | O-7 | Threads: a thread-bound property of types, or no threads until invariants are designed | `spec/12-deferred.md` |
-| O-8 | Pure helpers are written twice, once for the logic and once for run time. Is there a sound single form? | |
+| O-8 | Functions callable in a constant, and whether one function can serve as both a runtime helper and a logic function | [design/compile-time.md](design/compile-time.md) |
 | O-9 | Concurrent I/O as a library: fibers, an `io` argument, small I/O interfaces with park and wake, library stacks, three standard runtimes, and `move` closures (decisions C1 to C10) | [design/async.md](design/async.md) |
 | O-13 | Should the authoritative-set resource be a generic library type, so its laws are proved once? The arena and the allocator record both use it, and `assoc` is long by hand | [examples/arena.prvb](examples/arena.prvb) |
+| O-15 | Cleanup on early exit: `?` is refused while a linear value is live, so fallible code over linear containers nests `match` | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
+| O-16 | Printing and formatting, with no macros and no variadic functions | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
+| O-17 | Viewing plain data as bytes and back; wrapping and bit-level operations at run time | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
+| O-18 | Function pointers and global state | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
+| O-19 | Constants attached to fields in a type's shape, for per-field options in derived code | [design/derivation.md](design/derivation.md) |
 
 ## Provisional rules
 
@@ -24,6 +27,9 @@ been confirmed.
 | Rule | What to confirm |
 |---|---|
 | `logic.forms` | `snap(x)`, `model(x)`, `final(x)`, `prove(P)` spelled without `!` |
+| `gen.interface.assoc-bound` | A bound on an associated type of an interface built on |
+| `gen.derive.shape` | The shape types and the view of a value as its shape |
+| `const.expr` | What a constant's initializer may contain |
 | `core.ctx.own.cell` | An initialized cell is the home of what its value holds |
 | `core.check.drop-def` | A destructor is checked as taking `self` by value |
 | `core.check.accessor.pass` | Returning a yielded place passes the access to the caller |

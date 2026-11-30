@@ -172,7 +172,18 @@ logic fn choose_spec<T>(p: T -> Prop, h: @(exists |x: T| p(x))) -> @(p(choose(p,
 else is known of it.
 
 r[logic.eq]
-`a === b` is equality of logical values. It cannot be overloaded.
+`a === b` is sameness of logical values. It cannot be overloaded, and it is
+the only relation that permits substitution: `rewrite` takes `===` or
+`<==>` and nothing else.
+
+r[logic.eq.equiv]
+`a == b` in logical code is the type's own equivalence, the relation of
+`PartialEquiv` ([gen.std.logical](07-generics.md)). It need not be
+sameness: two sets kept as sorted lists may be equivalent without being the
+same value. It permits no substitution. On `Int`, `Nat`, `Bool` and the
+bounded integers `==` is `===`. `!=` is its negation. The comparisons `<`,
+`<=`, `>`, `>=` on a logical type are its order, from `TotalOrder`; on
+`Int` and `Nat` they are built in.
 
 r[logic.eq.use]
 An equality is used through library lemmas, not by the checker. The
@@ -271,10 +282,19 @@ hole. It may be called from runtime code, where it compiles to nothing.
 ## Capture and versions
 
 r[logic.capture]
-Where logical code names a runtime place, it reads a logical image of the
-place's current value. The image is the type's declared model, or its
-snapshot if it declares none. `snap(x)` asks for the snapshot explicitly and
-`model(x)` for the model.
+Where logical code names a runtime place, it reads the model of the place's
+current value. `model(x)` says the same explicitly, and `snap(x)` asks for
+the snapshot. There is no fallback: naming a place whose type has no model
+is an error that points to `#[derive(Model)]`, an implementation of `Model`,
+or `snap(x)`. A field path is selected as a place first, so `h.idx` is the
+model of the field. A value that is already logical is itself.
+
+| Written in logical code | Means | Type |
+|---|---|---|
+| `x`, `model(x)` | The model now, or on entry in a `needs` block | `ModelOf<T>` |
+| `snap(x)` | The snapshot at that point | `Snap<T>` |
+| `final(x)`, `model(final(x))` | The model when the exclusive borrow ends | `ModelOf<T>` |
+| `snap(final(x))` | The snapshot at that point | `Snap<T>` |
 
 r[logic.capture.perm]
 Capture never yields a permission. The snapshot of a place that holds
