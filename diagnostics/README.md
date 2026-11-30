@@ -4,7 +4,7 @@ Every error the compiler reports has a code and a page here, `Pnnnn.md`,
 saying what it means and how to fix it. `prvb explain Pnnnn` prints the
 same page. What a diagnostic must contain is in
 [design/diagnostics.md](../design/diagnostics.md). Codes below P0100 are the
-parser's.
+parser's; P0100 to P0199 are name resolution's.
 
 ## A page
 
@@ -32,7 +32,8 @@ Enforces: [ops.split](../spec/06-operations.md)
   example that fixes it is `proverb check`. `cargo xtask check` runs every
   example through the stages that exist: a `reject` example must be
   reported with its page's code and no other, and a `check` example must
-  be accepted.
+  be accepted. An example of more than one file starts each file with a
+  line `// file: package/directory/name.prvb`.
 - The page links the rules the error enforces. One rule may be enforced by
   several codes, and one code may enforce several rules.
 

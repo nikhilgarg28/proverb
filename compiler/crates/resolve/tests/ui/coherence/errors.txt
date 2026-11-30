@@ -1,0 +1,42 @@
+error[P0109]: `Area` is implemented for `Square` in a module that declares neither
+ --> app/misc/misc.prvb:5:6
+  |
+5 | impl Area for Square { fn area(&self) -> u32 { 1 } }
+  |      ^^^^^^^^^^^^^^^ written here
+ ::: app/shapes/shapes.prvb:3:15
+  |
+3 | pub interface Area { fn area(&self) -> u32; }
+  |               ---- the interface, declared here
+ ::: app/shapes/shapes.prvb:1:12
+  |
+1 | pub struct Square { pub side: u32 }
+  |            ------ the type, declared here
+  |
+  = both are declared in `app::shapes`, and this module is `app::misc`
+  = an implementation is written beside its interface or beside its type, so that there is at most one and it can be found
+help: move the implementation to `app::shapes`, or wrap `Square` in a struct of this module
+
+error[P0109]: `Copy` is implemented for `Vec` in a module that declares neither
+ --> app/misc/misc.prvb:8:6
+  |
+8 | impl Copy for Vec<u32> {}
+  |      ^^^^^^^^^^^^^^^^^ written here
+  |
+  = both are declared in the standard library, and this module is `app::misc`
+  = an implementation is written beside its interface or beside its type, so that there is at most one and it can be found
+help: wrap `Vec` in a struct of this module and implement `Copy` for that
+
+error[P0109]: `Drop` is implemented for `Square` in a module that declares neither
+  --> app/misc/misc.prvb:11:6
+   |
+11 | impl Drop for Square { fn drop(&mut self) {} }
+   |      ^^^^^^^^^^^^^^^ written here
+  ::: app/shapes/shapes.prvb:1:12
+   |
+ 1 | pub struct Square { pub side: u32 }
+   |            ------ the type, declared here
+   |
+   = the interface is declared in the standard library, the type in `app::shapes`, and this module is `app::misc`
+   = an implementation is written beside its interface or beside its type, so that there is at most one and it can be found
+help: move the implementation to `app::shapes`, or wrap `Square` in a struct of this module
+

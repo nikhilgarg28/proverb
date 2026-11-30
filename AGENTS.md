@@ -146,8 +146,10 @@ cargo xtask pr-check --base origin/main
 cargo xtask diff-core             # both core checkers against the Lean checker (needs `lake build export`)
 cargo xtask check-core <file>     # both core checkers on one serialized program
 cargo run -p proverb-driver -- parse <file>..   # `prvb parse`: syntax errors; --tree prints the tree, --json the errors
+cargo run -p proverb-driver -- resolve <dir>..  # `prvb resolve`: name errors in packages; --names prints what each name refers to
 cargo run -p proverb-driver -- explain P0014    # `prvb explain`: the page of an error code
 BLESS=1 cargo test -p proverb-syntax            # re-record tests/ui/*.stderr; read the difference before committing it
+BLESS=1 cargo test -p proverb-resolve           # re-record tests/ui/*/errors.txt, names.txt and tests/litmus.txt; likewise
 cargo xtask bench                 # time the core checker; --record --note "<what changed>" adds a line to perf/log.jsonl
 cargo xtask bench-gate --base origin/main   # instructions the core checker executes, against a base (needs valgrind)
 cargo test --workspace

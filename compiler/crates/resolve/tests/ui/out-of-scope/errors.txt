@@ -1,0 +1,59 @@
+error[P0100]: nothing named `inner` is in scope
+ --> app/main.prvb:4:9
+  |
+3 |     let a = match o { Some(inner) => inner, None => 0 };
+  |                            ----- a local `inner` is declared here, and its scope has ended
+4 |     a + inner
+  |         ^^^^^ not found
+
+error[P0100]: nothing named `within` is in scope
+ --> app/main.prvb:9:5
+  |
+8 |     { let within = 1; within };
+  |           ------ a local `within` is declared here, and its scope has ended
+9 |     within
+  |     ^^^^^^ not found
+
+error[P0100]: nothing named `each` is in scope
+  --> app/main.prvb:14:5
+   |
+13 |     for each in v { each; }
+   |         ---- a local `each` is declared here, and its scope has ended
+14 |     each
+   |     ^^^^ not found
+
+error[P0100]: nothing named `left` is in scope
+  --> app/main.prvb:19:17
+   |
+18 |     let add = |left: u32, right: u32| left + right;
+   |                ---- a local `left` is declared here, and its scope has ended
+19 |     add(1, 2) + left
+   |                 ^^^^ not found
+
+error[P0100]: nothing named `fresh` is in scope
+  --> app/main.prvb:23:17
+   |
+23 |     let fresh = fresh + 1;
+   |                 ^^^^^ not found
+
+error[P0100]: nothing named `Elem` is in scope
+  --> app/main.prvb:28:19
+   |
+28 | fn generic_two(x: Elem) {}
+   |                   ^^^^ not found
+
+error[P0100]: nothing named `len` is in scope
+  --> app/main.prvb:31:24
+   |
+31 | fn fields() -> usize { len }
+   |                        ^^^ not found
+
+error[P0100]: nothing named `given` is in scope
+  --> app/main.prvb:36:5
+   |
+34 |     gives(given: Budget(out))
+   |           ----- a permission or proof `given` is declared here, and its scope has ended
+...
+36 |     given;
+   |     ^^^^^ not found
+

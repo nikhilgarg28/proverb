@@ -1,0 +1,3 @@
+import app;
+
+fn f() -> u32 { app::for_the_package() }

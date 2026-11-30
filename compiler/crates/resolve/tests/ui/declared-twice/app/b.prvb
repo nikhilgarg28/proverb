@@ -1,0 +1,5 @@
+// a second file of the module
+struct shared {}
+
+// this file's own, like the other file's own: they cannot meet
+fn own() {}

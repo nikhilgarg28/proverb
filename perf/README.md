@@ -10,9 +10,10 @@ program and configuration.
 
 | field | meaning |
 |---|---|
-| `stage` | `core-check` or `parse`; entries from before there were two stages have none and are `core-check` |
+| `stage` | `core-check`, `parse` or `resolve`; entries from before there were stages have none and are `core-check` |
 | `program` | which generated program; `fns`, `units` and `scoped` say how it was generated. For `parse` it is `source`: every litmus program, one after another, repeated to four megabytes |
 | `lines`, `lines_per_s`, `mb_per_s`, `elements` | for `parse`: lines of source, the rates, and the nodes and tokens of the tree |
+| `files`, `errors` | for `resolve`, whose program is `package`: every litmus program in a module of its own, the whole in 200 directories. `errors` counts what is reported, since some litmus programs use names nothing declares. Parsing is done first and not measured |
 | `stmts` | statements in function bodies, not counting blocks and `skip` |
 | `bytes` | size of the serialized program |
 | `checker` | `reference` is the checker that mirrors the Lean model line for line; any other name is a checker the compiler uses |
@@ -39,7 +40,8 @@ is why the gate below uses counts.
 
 `cargo xtask bench-gate --base <ref>` checks out the base beside the working
 tree, builds both, and counts the instructions the core checker executes on
-`small` and `long`, and the parser on `source`, in each. It fails if any costs over 5% more here
+`small` and `long`, the parser on `source`, and name resolution on a
+`package` of 20 copies, in each. It fails if any costs over 5% more here
 (`--limit` changes the figure). Both sides are built and counted on the
 machine that runs the gate, so the comparison does not depend on which
 machine or compiler that is. If the base cannot be measured on these

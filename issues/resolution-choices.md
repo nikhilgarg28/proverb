@@ -1,0 +1,42 @@
+# Choices name resolution made where the specification is silent
+
+- **Kind:** decision
+- **Status:** open
+- **Rules:** `mod.module`, `mod.vis.signature`, `mod.import.forms`, `mod.coherence`
+
+## Question
+
+Name resolution implements chapter 16. Where the chapter does not say, it
+chose. [compiler/crates/resolve/RESOLUTION.md](../compiler/crates/resolve/RESOLUTION.md)
+lists eleven choices. These are the ones most likely to matter:
+
+1. **Two file-private declarations with one name, in two files of one
+   module.** `mod.module` says the files of a module "share one
+   namespace". The resolver allows the two, since no file can see both. The
+   other reading makes adding a private helper to one file able to break
+   another file.
+2. **What `mod.vis.signature` covers.** It speaks of types. The resolver
+   checks types, interfaces, propositions and permissions. It does not
+   check a private function named in a public contract, though a caller
+   then reads a contract it cannot look into. It does not check methods,
+   since the chapter does not say how visible a method is when nothing is
+   written.
+3. **Where an `impl` block with no interface may be written.**
+   `mod.method.own` says a type's own methods are those of its `impl`
+   blocks, and `mod.coherence` speaks only of implementations of
+   interfaces. The resolver lets an `impl Type { .. }` be written in any
+   module. Rust requires the type's crate.
+4. **Bare names in patterns.** A bare name that is a constant, a static or
+   `None` is matched against; any other is bound. A variant of a
+   program's own enum is written with its enum.
+
+## Options
+
+For each: confirm the choice, or say otherwise and the resolver changes
+with a test that fails today.
+
+## Log
+
+### 2026-11-30, name resolution
+
+Raised with the resolver, which had to choose.

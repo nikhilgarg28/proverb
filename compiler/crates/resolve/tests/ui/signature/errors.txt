@@ -1,0 +1,48 @@
+error[P0105]: `leak` is visible in every package, and its declaration mentions `Hidden`, which is visible only in its file
+ --> app/main.prvb:5:16
+  |
+1 | struct Hidden {}
+  |        ------ declared with no visibility
+...
+5 | pub fn leak(h: Hidden) -> Inner { Inner {} }
+  |                ^^^^^^ visible only in its file
+help: declare `Hidden` `pub`, or make `leak` less visible
+
+error[P0105]: `leak` is visible in every package, and its declaration mentions `Inner`, which is visible only in its module
+ --> app/main.prvb:5:27
+  |
+2 | pub(mod) struct Inner {}
+  |                 ----- declared `pub(mod)`
+...
+5 | pub fn leak(h: Hidden) -> Inner { Inner {} }
+  |                           ^^^^^ visible only in its module
+help: declare `Inner` `pub`, or make `leak` less visible
+
+error[P0105]: the field `shown` of `Wrapper` is visible in every package, and its declaration mentions `Inner`, which is visible only in its module
+  --> app/main.prvb:16:16
+   |
+ 2 | pub(mod) struct Inner {}
+   |                 ----- declared `pub(mod)`
+...
+16 |     pub shown: Inner,
+   |                ^^^^^ visible only in its module
+help: declare `Inner` `pub`, or make the field `shown` of `Wrapper` less visible
+
+error[P0106]: a field of `Narrow` is visible in every package, and `Narrow` only in its file
+  --> app/main.prvb:21:17
+   |
+21 | struct Narrow { pub b: u32, pub(mod) c: u32 }
+   |        ------ declared with no visibility, so for its file alone
+   |                 ^^^ wider than the struct
+   |
+   = a field is no more visible than its struct
+
+error[P0106]: a field of `Narrow` is visible in its module, and `Narrow` only in its file
+  --> app/main.prvb:21:29
+   |
+21 | struct Narrow { pub b: u32, pub(mod) c: u32 }
+   |        ------ declared with no visibility, so for its file alone
+   |                             ^^^^^^^^ wider than the struct
+   |
+   = a field is no more visible than its struct
+

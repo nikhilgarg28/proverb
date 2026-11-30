@@ -1,0 +1,21 @@
+struct Hidden {}
+pub(mod) struct Inner {}
+pub struct Open {}
+
+pub fn leak(h: Hidden) -> Inner { Inner {} }
+
+pub fn fine(o: Open) -> Open {
+    let h = Hidden {};      // a body may use what it likes
+    o
+}
+
+pub(mod) fn also_fine(i: Inner) {}
+
+pub struct Wrapper {
+    hidden: Hidden,         // a field for this file alone may be of any type
+    pub shown: Inner,
+    pub(mod) partly: Inner,
+}
+
+pub struct TooWide { pub(mod) a: u32 }
+struct Narrow { pub b: u32, pub(mod) c: u32 }

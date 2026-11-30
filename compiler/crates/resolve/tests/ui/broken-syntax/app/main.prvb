@@ -1,0 +1,6 @@
+fn broken(x: u32) -> u32 {
+    let y = undeclared + ;
+    another_undeclared(y)
+}
+
+fn whole() -> u32 { missing_here() }

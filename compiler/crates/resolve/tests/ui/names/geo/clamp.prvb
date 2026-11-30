@@ -1,0 +1,8 @@
+// another file of the same module: LIMIT needs no import
+pub fn clamp(x: u32) -> u32 {
+    if x > LIMIT { LIMIT } else { x }
+}
+
+fn is_limit(x: u32) -> bool {
+    match x { LIMIT => true, other => other == 0 }
+}
