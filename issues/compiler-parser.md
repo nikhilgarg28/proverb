@@ -31,4 +31,4 @@ A typed view of the tree, name resolution, and everything after. The grammar as 
 
 Tests: the 110 litmus programs parse clean; 4,400 damaged copies of them and 3,000 random sequences of scraps are parsed to the end with every token in the tree and every error node reported; 22 recorded sets of messages, covering every code.
 
-Measured on one thread: 2.9 million lines a second, 77 megabytes a second (`perf/log.jsonl`).
+Measured on one thread: between 2.6 and 2.9 million lines a second, about 70 megabytes a second (`perf/log.jsonl`).
