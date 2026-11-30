@@ -411,7 +411,8 @@ pub fn one(args: &[String]) -> bool {
 }
 
 /// Instructions executed by one check, counted by valgrind; `None` if
-/// valgrind is not installed. Unlike a time, the count is the same from one
+/// valgrind is not installed or the program could not make the measurement.
+/// Unlike a time, the count is the same from one
 /// run to the next on one machine and one build.
 fn instructions(exe: &Path, dir: &Path, file: &Path, which: &str) -> Option<u64> {
     let out = Command::new("valgrind")
@@ -427,10 +428,16 @@ fn instructions(exe: &Path, dir: &Path, file: &Path, which: &str) -> Option<u64>
         .args([which, "1", "once"])
         .output()
         .ok()?;
+    // a program that does not know `bench-one`, or cannot read the file,
+    // fails or counts nothing: that is no measurement
+    if !out.status.success() {
+        return None;
+    }
     String::from_utf8_lossy(&out.stderr)
         .lines()
         .find_map(|l| l.split("Collected :").nth(1))
         .and_then(|n| n.trim().parse().ok())
+        .filter(|n| *n > 0)
 }
 
 fn sh(root: &Path, cmd: &str, args: &[&str]) -> String {
