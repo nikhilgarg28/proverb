@@ -1,7 +1,7 @@
 # Error index
 
 Every error the compiler reports has a code and a page here, `Pnnnn.md`,
-saying what it means and how to fix it. `prvb explain Pnnnn` prints the
+saying what it means and how to fix it. `proverb explain Pnnnn` prints the
 same page. What a diagnostic must contain is in
 [design/diagnostics.md](../design/diagnostics.md). Codes below P0100 are the
 parser's; P0100 to P0199 are name resolution's.

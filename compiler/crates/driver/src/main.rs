@@ -1,4 +1,4 @@
-//! The `prvb` command. So far it reads source and says what is wrong with
+//! The `proverb` command. So far it reads source and says what is wrong with
 //! its syntax; each later stage of the compiler adds a command that prints
 //! what that stage makes.
 
@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const USAGE: &str = "\
-usage: prvb <command>
+usage: proverb <command>
 
   parse [--tree] [--json] <file>..   check the syntax of source files
                                      --tree prints each file's syntax tree

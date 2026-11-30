@@ -9,7 +9,7 @@
 The second stage of [the compiler plan](../design/compiler.md): what each
 name in a package refers to, with the checks of chapter 16 that need no
 types, diagnostics to [the standard](../design/diagnostics.md), and
-`prvb resolve`.
+`proverb resolve`.
 
 ## Required behavior
 

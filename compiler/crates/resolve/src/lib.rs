@@ -129,7 +129,7 @@ impl Resolved {
     }
 
     /// Every use and what it names, one to a line: for tests and for
-    /// `prvb resolve --names`.
+    /// `proverb resolve --names`.
     pub fn dump(&self) -> String {
         let mut out = String::new();
         for (names, file) in self.files.iter().zip(&self.world.files) {

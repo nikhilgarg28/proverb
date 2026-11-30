@@ -1,10 +1,14 @@
 # A litmus program about field visibility is rejected for a second reason
 
-- **Kind:** task
+- **Kind:** decision
 - **Status:** open
 - **Rules:** `mod.vis.default`
 
-## Goal
+## Question
+
+May the program be changed as below, so that it is rejected for one reason?
+
+## What is wrong
 
 `litmus/mod-vis/field-other-file.reject.prvb` is to be rejected because
 the field `n` is visible only in `counter.prvb`. Its struct `Counter` is
@@ -13,7 +17,7 @@ be named: name resolution rejects the program at `&mut Counter` (P0102)
 before the field is reached. A program rejected for two reasons does not
 show that the second reason is checked.
 
-## Required behavior
+## The change
 
 Declare the struct `pub(mod) struct Counter`, so that the field is the one
 reason.

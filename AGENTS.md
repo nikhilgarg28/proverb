@@ -16,6 +16,7 @@ needs them.
 | [litmus/](litmus/README.md) | Programs that must be accepted, must be rejected, or are open questions | Decided outcomes are normative |
 | `litmus-core/` | The same for programs written in the core, exported from the model | Generated; do not edit |
 | [issues/](issues/README.md) | Questions for the owner, design work, tasks and soundness problems | A record. A decision closes only when the owner decides |
+| [QUESTIONS.md](QUESTIONS.md) | Every open question for the owner, from `issues/` | Generated; do not edit |
 | [diagnostics/](diagnostics/README.md) | One page per error code | Describes the compiler |
 | [lean/](lean/LOG.md) | The Lean model of the core: checker, interpreter, proofs | The reference for the core's rules |
 | `compiler/` | The compiler, and `xtask` | Implements the specification |
@@ -61,7 +62,12 @@ ordinary pull requests. Any kind may add, extend and close issues.
    the specification and the accepted records do not answer, do not choose
    the convenient answer. Add a `decision` issue that states the question,
    what it blocks and the options, add an `.open` example if one helps, and
-   stop that part of the work.
+   stop that part of the work. Where work cannot stop (a parser has to
+   parse something), make the least committal choice, say so in the issue,
+   and go on. Every question for the owner is such an issue, never only a
+   line in a pull request's description: [QUESTIONS.md](QUESTIONS.md)
+   lists them all, and is regenerated with `cargo xtask questions` in the
+   same pull request.
 2. **A design record binds only once accepted.** Write new ones as
    `proposed`. Set one to `accepted` only when the owner has decided.
 3. **Do not weaken decided expectations.** Do not change a decided
@@ -142,12 +148,13 @@ cd compiler
 cargo xtask check                 # every repository check; run before each pull request
 cargo xtask context <rule-id>     # one rule with its examples and issues; a prefix lists every rule under it
 cargo xtask coverage              # rules without examples, examples without error lines
+cargo xtask questions             # rewrite QUESTIONS.md from the open issues; check fails if it is stale
 cargo xtask pr-check --base origin/main
 cargo xtask diff-core             # both core checkers against the Lean checker (needs `lake build export`)
 cargo xtask check-core <file>     # both core checkers on one serialized program
-cargo run -p proverb-driver -- parse <file>..   # `prvb parse`: syntax errors; --tree prints the tree, --json the errors
-cargo run -p proverb-driver -- resolve <dir>..  # `prvb resolve`: name errors in packages; --names prints what each name refers to
-cargo run -p proverb-driver -- explain P0014    # `prvb explain`: the page of an error code
+cargo run -p proverb-driver -- parse <file>..   # `proverb parse`: syntax errors; --tree prints the tree, --json the errors
+cargo run -p proverb-driver -- resolve <dir>..  # `proverb resolve`: name errors in packages; --names prints what each name refers to
+cargo run -p proverb-driver -- explain P0014    # `proverb explain`: the page of an error code
 BLESS=1 cargo test -p proverb-syntax            # re-record tests/ui/*.stderr; read the difference before committing it
 BLESS=1 cargo test -p proverb-resolve           # re-record tests/ui/*/errors.txt, names.txt and tests/litmus.txt; likewise
 cargo xtask bench                 # time the core checker; --record --note "<what changed>" adds a line to perf/log.jsonl
