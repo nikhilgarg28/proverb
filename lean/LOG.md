@@ -34,9 +34,9 @@ valid value exists.)
 `core.sound.statement` speaks of stuck states and of the ledger. A
 `!Discard` struct with no permission in it (a ticket, a protocol state)
 appears in neither: duplicating or dropping one reaches no stuck state and
-changes no token. The checker does reject both. Of 3,196 randomly generated
-programs that the checker rejected, only 744 reach a stuck state when run
-anyway; the rest are leaks and reuses of such values. Either the theorem
+changes no token. The checker does reject both. Of 6,593 randomly generated
+programs that the checker rejected, only 1,667 reach a stuck state when run
+anyway; most of the rest are leaks and reuses of such values. Either the theorem
 gains a clause for them (each linear value is consumed exactly once along
 every path that returns), or the text says their linearity is a checked
 discipline outside the theorem.
@@ -111,7 +111,23 @@ Everything below is accepted by Lean's kernel with no `sorry` and no
 | `AuthSet.lean` | The arena's authoritative-set resource satisfies every law of `Resource`, including associativity; the updates for inserting and removing a key are frame-preserving; a fragment beside the full set proves its key is live |
 | `Memory.lean` | Each memory primitive of the interpreter, called with the permission its contract needs, is not stuck, and leaves the heap in agreement with the permissions its contract gives |
 | `Litmus.lean` | 23 programs in the core with required verdicts; each accepted one is run |
-| `Fuzz.lean` | 20,000 random programs with planted mistakes: 16,804 accepted, none of which reaches a stuck state |
+| `Fuzz.lean` | 20,000 random programs with planted mistakes (use after move, use after free, double free, a permission for the wrong pointer, a stale permission packed into a struct, branches that disagree, leaks), using branches, loops and structs that hold permissions: 13,407 accepted, none of which reaches a stuck state |
+
+## Whether the tests can fail
+
+Three rules of the checker were weakened one at a time, to see whether the
+tests notice an unsound checker.
+
+| Rule removed | Litmus programs failing | Accepted random programs that get stuck |
+|---|---|---|
+| A permission argument must have the type the callee needs | 0 | 109 |
+| Branches must leave places and permissions in the same state | 1 | 257 |
+| A permission passed by value leaves the caller | 2 | 0: every program is then rejected at `return` for holding a linear permission |
+
+The first row was 0 and 0 before a wrong-pointer mistake was added to the
+random programs, so the litmus set has a hole there: its one program for
+that rule is also rejected for a leak. A litmus program should be rejected
+for one reason only.
 
 ## What is not proved
 

@@ -80,6 +80,14 @@ def Gen.act (g : Gen) (slip : Nat) : Gen :=
       { g.emit [letv r u32 (call "take" [.val (cp p)] [.own k] [u])] with
         ptrs := (p, u, .uninit) :: g.ptrs.filter (·.1 != p), deadPtrs := (p, k, .pointsTo) :: g.deadPtrs }
   | _ =>
+      let live := g.ptrs.filter (·.2.2 == .uninit)
+      if bad == 1 && live.length ≥ 2 then
+        -- the slip: free one block with the permission for another
+        let (p, _, _) := pick live i
+        let (q, uq, _) := pick (live.filter (·.1 != p)) i
+        { g.emit [letv r .unit (call "free" [.val (cp p)] [.own uq])] with
+          ptrs := g.ptrs.filter (·.1 != q), deadPtrs := (q, uq, .uninit) :: g.deadPtrs }
+      else
       let pool := (if bad == 0 then g.deadPtrs else g.ptrs).filter (·.2.2 == .uninit)
       if pool.isEmpty then g else
       let (p, u, _) := pick pool i
@@ -89,6 +97,52 @@ def Gen.act (g : Gen) (slip : Nat) : Gen :=
 def Gen.acts (g : Gen) (slip : Nat) : Nat → Gen
   | 0 => g
   | n + 1 => (g.act slip).acts slip n
+
+/-- A short run of actions, returned as statements. -/
+def Gen.sub (g : Gen) (slip n : Nat) : List Stmt × Gen :=
+  let g' := ({ g with out := [] }).acts slip n
+  (g'.out, { g' with out := g.out })
+
+/-- An action, or one of three compound forms: a branch, a loop that runs
+once, and a pointer packed into a struct with its permission and taken out
+again. -/
+def Gen.step (g : Gen) (slip : Nat) : Gen :=
+  let (kind, g) := g.rand 11
+  let (bad, g) := g.rand slip
+  let (i, g) := g.rand 1000
+  match kind with
+  | 7 =>
+      let (body, g) := g.sub slip (i % 3 + 1)
+      -- the slip: one branch does the work and the other does nothing
+      g.emit [.ite (.bool (i % 2 == 0)) (blk body) (if bad == 0 then .skip else blk body)]
+  | 8 =>
+      let (l, g) := g.name "L"
+      let (body, g) := g.sub slip (i % 3 + 1)
+      g.emit [.loop l (blk (body ++ [.brk l]))]
+  | 9 =>
+      let pool := g.ptrs.filter (·.2.2 == .pointsTo)
+      if pool.isEmpty then g else
+      let (p, k, _) := pick pool i
+      -- the slip: store the permission of another pointer
+      let others := pool.filter (·.1 != p)
+      let kUsed := if bad == 0 && !others.isEmpty then (pick others i).2.1 else k
+      let (b, g) := g.name "b"
+      let (p2, g) := g.name "p"
+      let (k2, g) := g.name "k"
+      { g.emit [
+          .var b Box,
+          .assign (.field b "p") (.use (mv p)),
+          .put (.field b "own") kUsed,
+          .pack b,
+          .unpack b,
+          .take k2 (.field b "own"),
+          letv p2 ptrT (.use (.move (.field b "p")))] with
+        ptrs := (p2, k2, .pointsTo) :: g.ptrs.filter (·.1 != p) }
+  | _ => g.act slip
+
+def Gen.steps (g : Gen) (slip : Nat) : Nat → Gen
+  | 0 => g
+  | n + 1 => (g.step slip).steps slip n
 
 /-- Release everything still live. With probability 1 in `slip` one thing is
 skipped, which plants a leak. -/
@@ -110,7 +164,7 @@ def Gen.cleanup (g : Gen) (slip : Nat) : Gen :=
 def genProgram (seed : Nat) : Program :=
   let g : Gen := { seed := seed * 7919 + 17 }
   let (n, g) := g.rand 14
-  let g := (g.acts 9 (n + 2)).cleanup 6
+  let g := (g.steps 9 (n + 2)).cleanup 6
   prog .unit (g.out ++ [retU])
 
 structure Tally where
