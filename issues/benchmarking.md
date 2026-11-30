@@ -12,7 +12,7 @@ Benchmarking built in, at least as good as Go's.
 - A `bench` function run by the test tool, which sizes the run itself and reports time per operation with a spread.
 - Allocations per operation, exactly and at no cost to design: allocators are passed as values, so the tool passes one that counts. No global hook is needed.
 - The same for I/O: the tool passes a runtime that counts or simulates.
-- A scope that measures the statements inside it with hardware counters (instructions, cycles, cache misses, branch misses): `using m = counters.measure() { .. }`. `Scope::exit` takes `&self` and returns nothing, so where the reading goes needs a design; the counters are an operating system resource and so come through the runtime argument, as all I/O does.
+- A scope that measures the statements inside it with hardware counters (instructions, cycles, cache misses, branch misses): `using m = counters.measure() { .. }`. `Scope::exit` takes `&self` and returns nothing, so where the reading goes needs a design ([scope-exit-value](scope-exit-value.md)); the counters are an operating system resource and so come through the runtime argument, as all I/O does.
 - Instruction counts as a reported unit, since they vary far less than time.
 - Comparison of two runs with a statistical test, in the tool.
 - A way to stop the compiler from optimizing a benchmark's result away.

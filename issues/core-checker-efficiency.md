@@ -23,3 +23,7 @@ The comparison with the model is the test that the rewrite means the same. Weake
 ### 2026-11-30, conversation with the owner
 
 Raised by the owner.
+
+### 2026-11-30, the compile-time record accepted
+
+The owner accepted decisions T1 to T5 of [design/performance.md](../design/performance.md). This task is to be done before milestone M1.
