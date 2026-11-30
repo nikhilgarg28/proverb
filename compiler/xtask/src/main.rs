@@ -1,0 +1,652 @@
+//! Repository checks for Proverb. See `AGENTS.md` for when to run each.
+
+mod repo;
+
+use repo::{Example, Outcome};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+use std::process::{Command, ExitCode};
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let root = repo::root();
+    let ok = match args.first().map(String::as_str) {
+        Some("check") => check(&root),
+        Some("context") => match args.get(1) {
+            Some(id) => context(&root, id),
+            None => usage(),
+        },
+        Some("coverage") => coverage(&root, args.iter().any(|a| a == "--all")),
+        Some("pr-check") => {
+            let base = flag(&args, "--base").unwrap_or_else(|| "origin/main".to_string());
+            pr_check(&root, &base)
+        }
+        _ => usage(),
+    };
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn flag(args: &[String], name: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+}
+
+fn usage() -> bool {
+    eprintln!(
+        "usage: cargo xtask <command>\n\n\
+         \x20 check                     every repository check\n\
+         \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
+         \x20 coverage [--all]          rules without examples, examples without error lines\n\
+         \x20 pr-check [--base <ref>]   the guards on a pull request"
+    );
+    false
+}
+
+struct Report {
+    errors: Vec<String>,
+    warnings: Vec<String>,
+}
+
+impl Report {
+    fn error(&mut self, at: &str, what: impl AsRef<str>) {
+        self.errors.push(format!("{at}: {}", what.as_ref()));
+    }
+    fn warn(&mut self, what: impl AsRef<str>) {
+        self.warnings.push(what.as_ref().to_string());
+    }
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+fn valid_code(code: &str) -> bool {
+    code.len() == 5 && code.starts_with('P') && code[1..].chars().all(|c| c.is_ascii_digit())
+}
+
+fn check(root: &Path) -> bool {
+    let mut r = Report {
+        errors: Vec::new(),
+        warnings: Vec::new(),
+    };
+    let rules = repo::rules(root);
+    let examples = repo::examples(root);
+    let issues = repo::issues(root);
+
+    // Rules.
+    let mut seen = BTreeMap::new();
+    for rule in &rules {
+        let at = format!("{}:{}", rule.file, rule.line);
+        if !repo::valid_rule_id(&rule.id) {
+            r.error(&at, format!("`{}` is not a valid rule identifier", rule.id));
+        }
+        if rule.text.trim().is_empty() {
+            r.error(&at, format!("rule `{}` has no text", rule.id));
+        }
+        if let Some(first) = seen.insert(rule.id.clone(), at.clone()) {
+            r.error(
+                &at,
+                format!("rule `{}` is already defined at {first}", rule.id),
+            );
+        }
+    }
+    let rule_ids: BTreeSet<&str> = rules.iter().map(|x| x.id.as_str()).collect();
+    let issue_names: BTreeSet<&str> = issues.iter().map(|x| x.name.as_str()).collect();
+    let pages: BTreeSet<String> = repo::files(&root.join("diagnostics"), "md")
+        .iter()
+        .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().to_string()))
+        .collect();
+
+    // Litmus examples.
+    let mut questions: BTreeMap<(String, String), String> = BTreeMap::new();
+    for ex in &examples {
+        let at = ex.path.as_str();
+        for p in &ex.problems {
+            r.error(at, p);
+        }
+        if ex.path.matches('/').count() != 2 {
+            r.error(at, "an example lives in `litmus/<topic>/`");
+        }
+        if !valid_name(&ex.topic) || !valid_name(&ex.name) {
+            r.error(at, "topic and name are lowercase words joined by hyphens");
+        }
+        let Some(outcome) = &ex.outcome else {
+            r.error(
+                at,
+                "the file name must be `<name>.<accept|reject|open>.prvb`",
+            );
+            continue;
+        };
+        match &ex.question {
+            None => r.error(at, "missing `//~ question:`"),
+            Some(q) => {
+                if let Some(other) =
+                    questions.insert((ex.topic.clone(), q.to_lowercase()), ex.path.clone())
+                {
+                    r.error(at, format!("asks the same question as {other}"));
+                }
+            }
+        }
+        for id in &ex.spec {
+            if !rule_ids.contains(id.as_str()) {
+                r.error(at, format!("cites `{id}`, which is not a rule"));
+            }
+        }
+        match outcome {
+            Outcome::Open => match &ex.issue {
+                None => r.error(
+                    at,
+                    "an open example names the issue that will decide it with `//~ issue:`",
+                ),
+                Some(i) if !issue_names.contains(i.as_str()) => {
+                    r.error(at, format!("names issue `{i}`, which does not exist"))
+                }
+                _ => {}
+            },
+            Outcome::Accept => {
+                if ex.spec.is_empty() {
+                    r.error(at, "a decided example cites a rule with `//~ spec:`");
+                }
+                if !ex.errors.is_empty() {
+                    r.error(at, "an accepted example expects no error");
+                }
+                if !ex.if_run.is_empty() {
+                    r.error(at, "`//~ if-run:` belongs on a rejected example");
+                }
+            }
+            Outcome::Reject => {
+                if ex.spec.is_empty() {
+                    r.error(at, "a decided example cites a rule with `//~ spec:`");
+                }
+                if !ex.runs.is_empty() {
+                    r.error(at, "a rejected example never runs; use `//~ if-run:`");
+                }
+            }
+        }
+        for e in &ex.errors {
+            if let Some(code) = &e.code {
+                if !valid_code(code) {
+                    r.error(
+                        at,
+                        format!("line {}: `{code}` is not an error code", e.line),
+                    );
+                } else if !pages.contains(code) {
+                    r.error(
+                        at,
+                        format!(
+                            "line {}: error code {code} has no page in diagnostics/",
+                            e.line
+                        ),
+                    );
+                }
+            }
+            if e.text.is_empty() {
+                r.error(
+                    at,
+                    format!(
+                        "line {}: an error annotation says what the error is",
+                        e.line
+                    ),
+                );
+            }
+        }
+    }
+
+    // Issues.
+    for issue in &issues {
+        let at = format!("issues/{}.md", issue.name);
+        if !valid_name(&issue.name) {
+            r.error(&at, "an issue's name is lowercase words joined by hyphens");
+        }
+        if issue.title.is_empty() {
+            r.error(&at, "missing title");
+        }
+        match issue.fields.get("Kind").map(String::as_str) {
+            Some("decision" | "design" | "task" | "soundness") => {}
+            other => r.error(
+                &at,
+                format!("Kind is {other:?}; expected decision, design, task or soundness"),
+            ),
+        }
+        match issue.fields.get("Status").map(String::as_str) {
+            Some("open" | "later") => {}
+            Some("closed") => {
+                if !issue.fields.contains_key("Closed by") {
+                    r.error(&at, "a closed issue has a `Closed by` line");
+                }
+            }
+            other => r.error(
+                &at,
+                format!("Status is {other:?}; expected open, later or closed"),
+            ),
+        }
+        if let Some(named) = issue.fields.get("Rules") {
+            for id in repo::rules_named(named) {
+                if !rule_ids.contains(id.as_str()) {
+                    r.error(&at, format!("names `{id}`, which is not a rule"));
+                }
+            }
+        }
+        if !issue.has_log {
+            r.error(&at, "the last section is `## Log`");
+        }
+    }
+
+    // Diagnostics pages.
+    for page in &pages {
+        if page == "README" {
+            continue;
+        }
+        let at = format!("diagnostics/{page}.md");
+        if !valid_code(page) {
+            r.error(&at, "a page is named for its code, `Pnnnn.md`");
+            continue;
+        }
+        let text = fs::read_to_string(root.join(&at)).unwrap_or_default();
+        if !text.starts_with(&format!("# {page}: ")) {
+            r.error(&at, format!("the title is `# {page}: <meaning>`"));
+        }
+        if !text.contains(&format!("proverb reject {page}"))
+            && !text.contains("- **Status:** retired")
+        {
+            r.error(
+                &at,
+                "a page shows the error with a `proverb reject` example",
+            );
+        }
+    }
+
+    // Design records.
+    for path in repo::files(&root.join("design"), "md") {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        if name == "README.md" || name == "TRUST.md" {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        let status = text.lines().find_map(|l| l.strip_prefix("- **Status:** "));
+        match status {
+            Some("proposed" | "accepted" | "parked" | "superseded" | "study") => {}
+            other => r.error(
+                &repo::rel(root, &path),
+                format!("Status is {other:?}; see design/README.md"),
+            ),
+        }
+    }
+
+    // The model's table of rules.
+    for id in repo::model_status(root).keys() {
+        if !rule_ids.contains(id.as_str()) {
+            r.error(
+                "lean/RULES.tsv",
+                format!("names `{id}`, which is not a rule"),
+            );
+        }
+    }
+
+    // Backlog, as warnings.
+    let cited: BTreeSet<&str> = examples
+        .iter()
+        .filter(|e| e.outcome != Some(Outcome::Open))
+        .flat_map(|e| e.spec.iter().map(String::as_str))
+        .collect();
+    let uncited = rule_ids.iter().filter(|id| !cited.contains(*id)).count();
+    if uncited > 0 {
+        r.warn(format!(
+            "{uncited} of {} rules have no decided example (cargo xtask coverage)",
+            rule_ids.len()
+        ));
+    }
+    let unmarked = examples
+        .iter()
+        .filter(|e| e.outcome == Some(Outcome::Reject) && e.errors.is_empty())
+        .count();
+    if unmarked > 0 {
+        r.warn(format!(
+            "{unmarked} rejected examples mark no line with `//~ error`"
+        ));
+    }
+
+    for w in &r.warnings {
+        eprintln!("warning: {w}");
+    }
+    for e in &r.errors {
+        eprintln!("error: {e}");
+    }
+    println!(
+        "checked {} rules, {} examples, {} issues: {} errors, {} warnings",
+        rules.len(),
+        examples.len(),
+        issues.len(),
+        r.errors.len(),
+        r.warnings.len()
+    );
+    r.errors.is_empty()
+}
+
+fn context(root: &Path, id: &str) -> bool {
+    let rules = repo::rules(root);
+    let prefix = format!("{id}.");
+    let found: Vec<_> = rules
+        .iter()
+        .filter(|r| r.id == id || r.id.starts_with(&prefix))
+        .collect();
+    if found.is_empty() {
+        eprintln!("no rule is `{id}` or begins with `{id}.`");
+        return false;
+    }
+    let examples = repo::examples(root);
+    let issues = repo::issues(root);
+    let model = repo::model_status(root);
+    for rule in found {
+        println!("r[{}]  ({}:{})", rule.id, rule.file, rule.line);
+        for line in rule.text.lines() {
+            println!("    {line}");
+        }
+        let model_line = match model.get(&rule.id) {
+            Some((status, at)) => format!("{status} ({at})"),
+            None => "not in the model".to_string(),
+        };
+        println!("  model:    {model_line}");
+        println!("  compiler: no stage reads source yet");
+        for (label, outcome) in [
+            ("accept", Outcome::Accept),
+            ("reject", Outcome::Reject),
+            ("open", Outcome::Open),
+        ] {
+            for ex in examples
+                .iter()
+                .filter(|e| e.outcome.as_ref() == Some(&outcome) && e.spec.contains(&rule.id))
+            {
+                println!(
+                    "  {label}:   {}  {}",
+                    ex.path,
+                    ex.question.as_deref().unwrap_or("")
+                );
+            }
+        }
+        for issue in &issues {
+            let named = issue
+                .fields
+                .get("Rules")
+                .map(|f| repo::rules_named(f))
+                .unwrap_or_default();
+            if named.contains(&rule.id)
+                && issue.fields.get("Status").map(String::as_str) != Some("closed")
+            {
+                println!(
+                    "  issue:    issues/{}.md  [{}] {}",
+                    issue.name,
+                    issue.fields.get("Kind").map(String::as_str).unwrap_or("?"),
+                    issue.title
+                );
+            }
+        }
+        println!();
+    }
+    true
+}
+
+fn coverage(root: &Path, all: bool) -> bool {
+    let rules = repo::rules(root);
+    let examples = repo::examples(root);
+    let model = repo::model_status(root);
+    let count = |id: &str, o: Outcome| {
+        examples
+            .iter()
+            .filter(|e| e.outcome.as_ref() == Some(&o) && e.spec.iter().any(|s| s == id))
+            .count()
+    };
+    let (mut both, mut accept_only, mut reject_only, mut none) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for rule in &rules {
+        match (
+            count(&rule.id, Outcome::Accept) > 0,
+            count(&rule.id, Outcome::Reject) > 0,
+        ) {
+            (true, true) => both.push(&rule.id),
+            (true, false) => accept_only.push(&rule.id),
+            (false, true) => reject_only.push(&rule.id),
+            (false, false) => none.push(&rule.id),
+        }
+    }
+    println!("rules: {}", rules.len());
+    println!("  an accepted and a rejected example: {}", both.len());
+    println!(
+        "  an accepted example only:           {}",
+        accept_only.len()
+    );
+    println!(
+        "  a rejected example only:            {}",
+        reject_only.len()
+    );
+    println!("  no example:                         {}", none.len());
+    let modelled = model.values().filter(|(s, _)| s == "modelled").count();
+    let proved = model.values().filter(|(s, _)| s == "proved").count();
+    println!(
+        "  in the Lean model: {} modelled, {} proved",
+        modelled, proved
+    );
+    let decided: Vec<&Example> = examples
+        .iter()
+        .filter(|e| e.outcome != Some(Outcome::Open))
+        .collect();
+    let rejects: Vec<&&Example> = decided
+        .iter()
+        .filter(|e| e.outcome == Some(Outcome::Reject))
+        .collect();
+    let accepts: Vec<&&Example> = decided
+        .iter()
+        .filter(|e| e.outcome == Some(Outcome::Accept))
+        .collect();
+    println!(
+        "examples: {} ({} accept, {} reject, {} open)",
+        examples.len(),
+        accepts.len(),
+        rejects.len(),
+        examples.len() - decided.len()
+    );
+    println!(
+        "  rejected examples with no `//~ error` line: {}",
+        rejects.iter().filter(|e| e.errors.is_empty()).count()
+    );
+    println!(
+        "  rejected examples with no `//~ if-run` line: {}",
+        rejects.iter().filter(|e| e.if_run.is_empty()).count()
+    );
+    println!(
+        "  accepted examples with no `//~ run` line:    {}",
+        accepts.iter().filter(|e| e.runs.is_empty()).count()
+    );
+    println!("  run by a compiler: 0");
+    if all {
+        for (title, list) in [
+            ("accepted example only", &accept_only),
+            ("rejected example only", &reject_only),
+            ("no example", &none),
+        ] {
+            println!("\n{title}:");
+            for id in list {
+                println!("  {id}");
+            }
+        }
+        println!("\nrejected examples with no `//~ error` line:");
+        for e in rejects.iter().filter(|e| e.errors.is_empty()) {
+            println!("  {}", e.path);
+        }
+    }
+    true
+}
+
+fn git(root: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+fn pr_check(root: &Path, base: &str) -> bool {
+    let Some(merge_base) = git(root, &["merge-base", base, "HEAD"]) else {
+        eprintln!("error: cannot find where this branch left `{base}`");
+        return false;
+    };
+    let merge_base = merge_base.trim().to_string();
+    let Some(diff) = git(
+        root,
+        &["diff", "--name-status", "--no-renames", &merge_base, "HEAD"],
+    ) else {
+        eprintln!("error: git diff failed");
+        return false;
+    };
+    let changed: Vec<(char, String)> = diff
+        .lines()
+        .filter_map(|l| {
+            l.split_once('\t')
+                .map(|(s, p)| (s.chars().next().unwrap_or('M'), p.to_string()))
+        })
+        .collect();
+    let mut errors = Vec::new();
+    let mut expectation = Vec::new();
+
+    // A branch changes the design or builds, not both.
+    let design: Vec<&String> = changed
+        .iter()
+        .map(|(_, p)| p)
+        .filter(|p| p.starts_with("spec/") || p.starts_with("design/"))
+        .collect();
+    let build: Vec<&String> = changed
+        .iter()
+        .map(|(_, p)| p)
+        .filter(|p| p.starts_with("compiler/crates/") || p.starts_with("lean/Proverb"))
+        .collect();
+    if !design.is_empty() && !build.is_empty() {
+        errors.push(format!(
+            "this branch changes the design ({}, ...) and builds ({}, ...); split it",
+            design[0], build[0]
+        ));
+    }
+
+    let at_base = |path: &str| git(root, &["show", &format!("{merge_base}:{path}")]);
+
+    // Decided examples.
+    for (status, path) in &changed {
+        if !path.starts_with("litmus/") || !path.ends_with(".prvb") {
+            continue;
+        }
+        let Some(old_text) = at_base(path) else {
+            continue;
+        };
+        let old = repo::parse_example(path, &old_text);
+        if old.outcome.is_none() || old.outcome == Some(Outcome::Open) {
+            continue;
+        }
+        if *status == 'D' {
+            // A renamed example is a deletion here; deciding an open question is the only rename allowed.
+            expectation.push(format!("{path}: a decided example was deleted or renamed"));
+            continue;
+        }
+        let new = repo::parse_example(
+            path,
+            &fs::read_to_string(root.join(path)).unwrap_or_default(),
+        );
+        if old.code != new.code {
+            expectation.push(format!("{path}: the program of a decided example changed"));
+        }
+        for e in &old.errors {
+            let kept = new.errors.iter().any(|n| {
+                n.line == e.line
+                    && (e.code.is_none() || n.code == e.code)
+                    && (e.code.is_some() || n.code.is_some() || n.text == e.text)
+            });
+            if !kept {
+                expectation.push(format!(
+                    "{path}: the expected error on line {} was removed or changed",
+                    e.line
+                ));
+            }
+        }
+        for run in &old.runs {
+            if !new.runs.contains(run) {
+                expectation.push(format!("{path}: `//~ run: {run}` was removed or changed"));
+            }
+        }
+    }
+
+    // Rules.
+    let mut old_rules = BTreeSet::new();
+    for (_, path) in changed
+        .iter()
+        .filter(|(_, p)| p.starts_with("spec/") && p.ends_with(".md"))
+    {
+        if let Some(text) = at_base(path) {
+            for line in text.lines() {
+                if let Some(id) = line.strip_prefix("r[").and_then(|s| s.strip_suffix(']')) {
+                    old_rules.insert(id.to_string());
+                }
+            }
+        }
+    }
+    let now: BTreeSet<String> = repo::rules(root).into_iter().map(|r| r.id).collect();
+    for id in old_rules.difference(&now) {
+        expectation.push(format!("rule `{id}` was removed"));
+    }
+
+    // Issues.
+    for (status, path) in &changed {
+        if !path.starts_with("issues/") || path.ends_with("README.md") {
+            continue;
+        }
+        if *status == 'D' {
+            expectation.push(format!("{path}: an issue was deleted or renamed"));
+            continue;
+        }
+        if let Some(old_text) = at_base(path) {
+            let new_text = fs::read_to_string(root.join(path)).unwrap_or_default();
+            let log = |t: &str| {
+                t.split_once("## Log")
+                    .map(|(_, l)| l.trim().to_string())
+                    .unwrap_or_default()
+            };
+            if !log(&new_text).starts_with(&log(&old_text)) {
+                expectation.push(format!(
+                    "{path}: the log was rewritten; entries are only added"
+                ));
+            }
+        }
+    }
+
+    for e in &errors {
+        eprintln!("error: {e}");
+    }
+    if !expectation.is_empty() {
+        eprintln!(
+            "expectation changes ({}). Each needs the owner's agreement and a reason in the description:",
+            expectation.len()
+        );
+        for e in &expectation {
+            eprintln!("  {e}");
+        }
+    }
+    println!(
+        "pr-check against {base}: {} files changed, {} errors, {} expectation changes",
+        changed.len(),
+        errors.len(),
+        expectation.len()
+    );
+    errors.is_empty() && expectation.is_empty()
+}

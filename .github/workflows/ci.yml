@@ -1,0 +1,32 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  repository:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format
+        working-directory: compiler
+        run: cargo fmt --all --check
+      - name: Lint
+        working-directory: compiler
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        working-directory: compiler
+        run: cargo test --workspace
+      - name: Repository checks
+        working-directory: compiler
+        run: cargo xtask check
+      - name: Pull request guards
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'expectation-change')
+        working-directory: compiler
+        run: cargo xtask pr-check --base origin/${{ github.base_ref }}

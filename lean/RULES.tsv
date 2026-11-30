@@ -1,0 +1,34 @@
+# rule	status	where
+# status is `modelled` (the model implements and tests it) or `proved` (a theorem discharges it)
+core.check.move	modelled	Check.lean evalOp
+core.check.copy	modelled	Check.lean evalOp
+core.check.assign	modelled	Check.lean checkStmt
+core.check.unpack	modelled	Check.lean checkStmt
+core.check.take	modelled	Check.lean checkStmt
+core.check.put	modelled	Check.lean checkStmt
+core.check.pack	modelled	Check.lean checkStmt
+core.check.call	modelled	Check.lean checkCall
+core.check.case	modelled	Check.lean checkArms
+core.check.join	modelled	Check.lean joinSym
+core.check.loop	modelled	Check.lean checkStmt
+core.check.step	modelled	Check.lean checkCall
+core.check.return	modelled	Check.lean checkReturn
+core.check.end	modelled	Check.lean checkStmt
+core.check.prim	modelled	Check.lean evalR
+core.dyn.steps	modelled	Dyn.lean exec
+core.dyn.stuck	modelled	Dyn.lean
+core.dyn.erasure	modelled	Dyn.lean exec
+perm.resource	proved	Ledger.lean Resource
+perm.invariant	proved	Ledger.lean step_inv
+perm.rules	proved	Ledger.lean step_inv, validate
+perm.rules.validate-two	proved	Ledger.lean validate_two
+mem.trusted	proved	Memory.lean alloc_ok, init_ok, read_ok, take_ok, free_ok (one-cell blocks)
+ops.split	modelled	Check.lean evalR (division)
+ops.assert	modelled	Check.lean checkStmt
+logic.prove	modelled	Check.lean checkStmt
+ops.using	modelled	Check.lean lend, unlend
+ops.using.token	modelled	Check.lean unlend, checkReturn
+ops.using.key	modelled	Check.lean lend
+life.lend	modelled	Check.lean lend
+life.lend.final	modelled	Check.lean unlend
+life.alive-explicit	modelled	Check.lean deref
