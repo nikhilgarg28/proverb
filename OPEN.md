@@ -8,7 +8,7 @@ are provisional, and areas with no design.
 | # | Question | Where |
 |---|---|---|
 | O-1 | How a `for` loop keeps a fact that mentions its loop variable, using the ordinary `let mut` mechanism | `design/for-loops-and-kept-facts.md` |
-| O-5 | `for x in &xs` over built-in slices and arrays | |
+| O-5 | `for x in &xs`, and what replaces `Option<&T>` and `Result<&T, E>`: closures, a check then an access by handle, or a result form for "place or else" | [design/optional-places.md](design/optional-places.md) |
 | O-7 | Threads: a thread-bound property of types, or no threads until invariants are designed | `spec/12-deferred.md` |
 | O-8 | Functions callable in a constant, and whether one function can serve as both a runtime helper and a logic function | [design/compile-time.md](design/compile-time.md) |
 | O-9 | Concurrent I/O as a library: fibers, an `io` argument, small I/O interfaces with park and wake, library stacks, three standard runtimes, and `move` closures (decisions C1 to C10) | [design/async.md](design/async.md) |
