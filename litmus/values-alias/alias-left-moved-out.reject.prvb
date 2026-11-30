@@ -1,0 +1,8 @@
+//~ question: Is this rejected: alias left moved out?
+//~ spec: values.alias.whole
+
+fn f(holder: &mut Holder) -> String {
+    let r = &mut holder.name;
+    let old = r;                // moves the String out through the alias
+    return old;                 // the place is moved-out at this exit
+}

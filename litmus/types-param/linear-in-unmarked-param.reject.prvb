@@ -1,0 +1,9 @@
+//~ question: Is this rejected: linear in unmarked param?
+//~ spec: types.param.discard
+
+struct Ticket: !Discard { id: u32 }
+
+fn f(t: Ticket) {
+    let mut v: Vec<Ticket> = Vec::new(); //~ error: Vec<T> does not mark T as ?Discard
+    v.push(t);
+}

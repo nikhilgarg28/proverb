@@ -1,0 +1,6 @@
+//~ question: Is this accepted: index by test?
+//~ spec: ops.proved.flow
+
+fn get_or_zero(xs: &[u8], i: usize) -> u8 {
+    if i < xs.len() { xs[i] } else { 0 }
+}

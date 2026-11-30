@@ -1,0 +1,7 @@
+//~ question: Is this rejected: closure needs kept?
+//~ spec: fn.closure.move.needs
+
+fn bad(io: &mut Io, set: &Set<u32>) {
+    using set = set.lend();
+    io.spawn(move |io| { let _ = set.len(); }); //~ error: spawn requires Needs = (); the body borrows Alive(k)
+}

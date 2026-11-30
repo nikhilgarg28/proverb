@@ -1,5 +1,7 @@
 # A place, or nothing
 
+- **Status:** superseded
+
 Superseded. A lookup that may fail returns `Option<Ref<k, V>>` under a
 `using` scope (chapter 10, Lookups); the language has no optional place.
 The text below is kept for its reasoning.

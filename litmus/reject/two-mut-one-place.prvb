@@ -1,9 +1,0 @@
-// rule: values.exclusive
-// expect: reject
-
-fn both(a: &mut Vec<u32>, b: &mut Vec<u32>) { .. }
-
-fn main() {
-    let mut v = Vec::new();
-    both(&mut v, &mut v);
-}

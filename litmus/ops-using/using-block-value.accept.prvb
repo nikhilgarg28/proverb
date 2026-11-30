@@ -1,0 +1,7 @@
+//~ question: Is this accepted: using block value?
+//~ spec: ops.using.block
+
+fn ok(text: &Vec<u32>) -> u32 {
+    let n = using s = text.lend() { s.len() };
+    n
+}

@@ -1,9 +1,0 @@
-// rule: fn.closure.move.interface
-// expect: reject
-
-interface Once { fn run(self) -> String; }
-
-fn twice<F: Once>(f: F) -> String {
-    let a = f.run();
-    f.run()                                         // f was moved by the first call
-}

@@ -1,0 +1,6 @@
+//~ question: Is this rejected: index without fact?
+//~ spec: ops.split
+
+fn get(xs: &[u8], i: usize) -> u8 {
+    xs[i] //~ error: nothing gives i < xs.len()
+}

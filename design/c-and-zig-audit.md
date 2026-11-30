@@ -1,5 +1,7 @@
 # What C and Zig have that Proverb does not
 
+- **Status:** study
+
 An audit against the specification, excluding threads. "Not specified"
 means no rule mentions it. Any C function can be imported with a `trusted`
 contract, so nothing here is unreachable; the question is what is missing

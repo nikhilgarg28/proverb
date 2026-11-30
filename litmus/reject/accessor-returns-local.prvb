@@ -1,7 +1,0 @@
-// rule: fn.accessor.origin
-// expect: reject
-
-fn bad() -> &u32 {
-    let x = 7u32;
-    x                           // x dies with the call; the place does not come from the caller
-}

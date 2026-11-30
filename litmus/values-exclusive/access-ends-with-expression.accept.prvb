@@ -1,0 +1,7 @@
+//~ question: Is this accepted: access ends with expression?
+//~ spec: values.exclusive.extent
+
+fn main() {
+    let mut v: Vec<usize> = Vec::new();
+    v.push(v.len());            // the read of v.len() ends before the exclusive access begins
+}

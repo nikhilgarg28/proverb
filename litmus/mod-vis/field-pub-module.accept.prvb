@@ -1,0 +1,8 @@
+//~ question: Is this accepted: field pub module?
+//~ spec: mod.vis
+
+// file: point.prvb
+pub(mod) struct Point { pub(mod) x: i32, pub(mod) y: i32 }
+
+// file: other.prvb, same module
+fn ok(p: &Point) -> i32 { p.x }

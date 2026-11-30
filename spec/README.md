@@ -1,7 +1,7 @@
 # The Proverb specification
 
 The specification states the language as rules. Questions that are not
-settled, and rules that are provisional, are tracked in `OPEN.md` at the
+settled, and rules that are provisional, are tracked in `issues/` at the
 top of the repository and not in the chapters.
 
 ## Reading order

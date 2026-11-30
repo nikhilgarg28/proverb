@@ -1,6 +1,0 @@
-// rule: ops.int.convert
-// expect: reject
-
-fn bad(x: u32) -> (r: u8) gives(@(r === x % 256)) {
-    x as u8                             // as aborts when x > 255; truncate is the low bits
-}

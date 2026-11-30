@@ -1,0 +1,7 @@
+//~ question: Is this accepted: assert gives fact?
+//~ spec: ops.assert
+
+fn get(xs: &[u8], i: usize) -> u8 {
+    assert(i < xs.len());       // aborts if false
+    xs[i]
+}

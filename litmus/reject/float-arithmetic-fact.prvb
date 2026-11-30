@@ -1,7 +1,0 @@
-// rule: types.float.opaque
-// expect: reject
-
-fn bad(x: f32) {
-    let y = x + 0.0;
-    prove(snap(y) === snap(x));         // nothing is known about float arithmetic
-}

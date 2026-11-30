@@ -1,5 +1,7 @@
 # Iteration
 
+- **Status:** accepted
+
 A study of `for` over collections, iterators and their adapters. The
 rules are in the specification (`ops.for.iter`, `ops.deref.dot`,
 `gen.std.iter`, `fn.closure.move.needs`, `perm.tuple`); none of the code

@@ -1,0 +1,10 @@
+//~ question: Is this rejected: using key escapes?
+//~ spec: ops.using.key
+
+fn bad(set: &Set<u32>) {
+    let keep;
+    {
+        using r = set.lend();
+        keep = r; //~ error: r's type mentions a key local to the inner block
+    }
+}

@@ -1,0 +1,12 @@
+//~ question: Is this accepted: alias read keeps root readable?
+//~ spec: values.alias.exclusive
+
+fn f(grid: &mut Vec<Vec<u32>>, i: usize)
+    needs(@(i < grid.len() && grid[i].len() > 1 && grid[0].len() > 0))
+{
+    let total = {
+        let row = &grid[i];
+        row[0] + row[1] + grid[0][0]
+    };
+    grid[i][0] = total;
+}

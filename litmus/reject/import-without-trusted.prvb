@@ -1,8 +1,0 @@
-// rule: trust.import.all-trusted
-// expect: reject
-
-import "cache.h" {
-    fn reset_cache();           // no `trusted`: cannot be called
-}
-
-fn f() { reset_cache(); }

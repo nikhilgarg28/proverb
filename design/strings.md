@@ -1,5 +1,7 @@
 # Strings
 
+- **Status:** superseded
+
 A study of text in Proverb, kept for its reasoning. The outcome is chapter
 15 of the specification, which differs from the proposal below in three
 ways: a `str` is always valid UTF-8, with boundary facts required for

@@ -1,0 +1,7 @@
+//~ question: Is this rejected: using token ended?
+//~ spec: ops.using.token
+
+fn bad(set: &Set<u32>) {
+    using (k, r) = set.lend();
+    end(take Alive(k)); //~ error: the exit at the end of the block has no token
+}

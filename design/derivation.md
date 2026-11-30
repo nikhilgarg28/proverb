@@ -1,5 +1,7 @@
 # Deriving implementations
 
+- **Status:** accepted
+
 ## The problem
 
 A user struct needs `Eq`, `Ord`, `Hash` and `Clone`, and writing them by

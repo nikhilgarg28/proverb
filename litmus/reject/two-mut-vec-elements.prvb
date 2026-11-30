@@ -1,8 +1,0 @@
-// rule: values.exclusive.elements
-// expect: reject
-
-fn swap_two(v: &mut Vec<u32>, i: usize, j: usize)
-    needs(@(i < v.len() && j < v.len() && i != j))
-{
-    swap(&mut v[i], &mut v[j]);   // Vec's indexing borrows all of v
-}

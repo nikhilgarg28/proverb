@@ -1,0 +1,6 @@
+//~ question: Is this rejected: as narrowing fact?
+//~ spec: ops.int.convert
+
+fn bad(x: u32) -> (r: u8) gives(@(r === x % 256)) {
+    x as u8 //~ error: as aborts when x > 255; truncate is the low bits
+}

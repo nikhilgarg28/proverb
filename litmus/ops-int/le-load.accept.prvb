@@ -1,0 +1,6 @@
+//~ question: Is this accepted: le load?
+//~ spec: ops.int.bytes
+
+fn load(b: &[u8], i: usize) -> u32 needs(@(i + 4 <= b.len())) {
+    u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+}

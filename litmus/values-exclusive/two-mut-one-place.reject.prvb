@@ -1,0 +1,9 @@
+//~ question: Is this rejected: two mut one place?
+//~ spec: values.exclusive
+
+fn both(a: &mut Vec<u32>, b: &mut Vec<u32>) { .. }
+
+fn main() {
+    let mut v = Vec::new();
+    both(&mut v, &mut v);
+}

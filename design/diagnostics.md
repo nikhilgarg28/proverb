@@ -1,5 +1,7 @@
 # Diagnostics
 
+- **Status:** accepted
+
 What an error from the Proverb compiler must look like. The standard to
 meet is the Rust compiler's; the aim is to beat it where Proverb knows more
 than Rust does, which is at every point where a proof or a permission is
@@ -30,9 +32,12 @@ line 9", "`v` after the call on line 12".
 and produces no further errors. Independent errors are all reported in one
 run.
 
-**A stable code for each error**, which is the identifier of the rule of
-the specification that was broken. `prvb explain <code>` prints the rule,
-a program that breaks it and the same program repaired.
+**A stable code for each error.** Codes are permanent and separate from
+rule identifiers, since one rule can be broken in several ways that deserve
+different messages. Each code has a page in
+[diagnostics/](../diagnostics/README.md) with a program that shows the
+error, the same program repaired, and the rules the error enforces.
+`prvb explain <code>` prints it.
 
 **Plain vocabulary.** The words are the specification's: moved, lent,
 whole, open, cannot be discarded, permission, known, cannot prove. No term
@@ -55,7 +60,7 @@ The message states the goal, the facts that bear on it, and what is
 missing between them. It does not say only that the proof failed.
 
 ```
-error[ops.split]: cannot prove this index is in bounds
+error[P0204]: cannot prove this index is in bounds
   --> src/sum.prvb:14:18
    |
  9 |     while i <= v.len() {
@@ -80,7 +85,7 @@ The message names the value, where it came from and each way out of the
 function that leaves it behind.
 
 ```
-error[ops.try.linear]: `buf` still holds memory when this returns early
+error[P0311]: `buf` still holds memory when this returns early
   --> src/parse.prvb:22:29
    |
 20 |     let buf = VecIn::new();

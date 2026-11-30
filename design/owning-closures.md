@@ -1,5 +1,7 @@
 # Closures that own their captures
 
+- **Status:** accepted
+
 A study of closures as storable values. The rules are in chapter 4 of the
 specification (`fn.closure.move`).
 

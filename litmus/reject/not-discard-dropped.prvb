@@ -1,6 +1,0 @@
-// rule: types.class.discard
-// expect: reject
-
-struct Ticket: !Discard { id: u32 }
-
-fn lose(t: Ticket) { }          // t is never consumed

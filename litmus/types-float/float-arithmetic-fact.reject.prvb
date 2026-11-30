@@ -1,0 +1,7 @@
+//~ question: Is this rejected: float arithmetic fact?
+//~ spec: types.float.opaque
+
+fn bad(x: f32) {
+    let y = x + 0.0;
+    prove(snap(y) === snap(x)); //~ error: nothing is known about float arithmetic
+}

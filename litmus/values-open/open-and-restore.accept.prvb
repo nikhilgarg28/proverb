@@ -1,0 +1,9 @@
+//~ question: Is this accepted: open and restore?
+//~ spec: values.open.close
+
+struct Stack<T> { head: Option<Box<Node<T>>> }
+
+fn push<T>(s: &mut Stack<T>, x: T) {
+    let old = s.head;                                      // s is open
+    s.head = Some(Box::new(Node { elem: x, next: old }));  // s is whole
+}

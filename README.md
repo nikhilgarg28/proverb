@@ -33,12 +33,17 @@ Two rules shape the design:
 
 | Path | Contents |
 |---|---|
-| `spec/` | The specification, as numbered rules with examples; chapters 13 and 14 define the core calculus and the elaboration into it |
-| `DECISIONS.md` | Every design decision taken so far, with its source |
-| `OPEN.md` | Questions that are undecided or undesigned |
-| `design/` | Design notes: explorations that have not become rules |
+| `spec/` | The specification, as rules with identifiers; chapters 13 and 14 define the core and the elaboration into it |
+| `design/` | Design records, the compiler plan, the diagnostics standard and the trust model |
+| `litmus/` | Small programs that must be accepted or rejected, one question each |
+| `litmus-core/` | The same in the core, exported from the Lean model |
+| `issues/` | Open decisions, design work, tasks and soundness questions |
+| `diagnostics/` | One page per error code |
+| `lean/` | The Lean model of the core |
+| `compiler/` | The compiler and the repository's checks |
 | `examples/` | Larger programs from the design studies |
-| `litmus/` | Small programs with an expected verdict, one rule each |
+
+Anyone changing the repository starts with [AGENTS.md](AGENTS.md).
 
 Start with `spec/README.md` for conventions, then `spec/01-overview.md`.
 

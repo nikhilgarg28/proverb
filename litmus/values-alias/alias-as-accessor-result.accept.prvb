@@ -1,0 +1,12 @@
+//~ question: Is this accepted: alias as accessor result?
+//~ spec: values.alias.result
+
+struct Slot { val: Option<u32>, full: @(val.is_some()) }
+
+fn value(s: &Slot) -> (r: &u32)
+    gives(@(Some(r) === s.val))
+{
+    let r = &s.val.get() # (s.full);     // Option::get: needs is_some, gives s.val === Some(r)
+    prove(Some(r) === s.val) by sym(_);
+    r
+}

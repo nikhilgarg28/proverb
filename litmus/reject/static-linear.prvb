@@ -1,6 +1,0 @@
-// rule: static.class
-// expect: reject
-
-struct Ticket: !Discard {}
-
-static T: Ticket = Ticket {};           // nothing could ever consume it

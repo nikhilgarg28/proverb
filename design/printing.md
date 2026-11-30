@@ -1,5 +1,7 @@
 # Printing and formatting
 
+- **Status:** accepted
+
 How a program turns values into text with no macros, no variadic functions
 and no format strings interpreted at run time. The rules are in chapter 15 of the specification (`text.fmt`,
 `text.debug`); there the sink takes `&str`.

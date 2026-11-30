@@ -1,0 +1,7 @@
+//~ question: Is this rejected: using place held?
+//~ spec: ops.using
+
+fn bad(set: &mut Set<u32>) {
+    using r = set.lend();
+    set.insert(3); //~ error: set is held shared for the block
+}
