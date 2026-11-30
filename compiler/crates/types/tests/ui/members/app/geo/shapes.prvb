@@ -1,0 +1,13 @@
+pub(pkg) struct Point { pub(pkg) x: i32, secret: i32 }
+
+pub(pkg) struct Circle { pub(pkg) r: u32 }
+
+impl Circle {
+    fn area(&self) -> u32 { 3 * self.r * self.r }
+}
+
+import app::{Rect};
+
+pub(pkg) interface Area { fn len(&self) -> u32; }
+
+impl Area for Rect { fn len(&self) -> u32 { 2 } }

@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (23)
+## Decisions (25)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -112,6 +112,12 @@ May the program be changed as below, so that it is rejected for one reason?
 
 **Raised:** 2026-11-30, name resolution
 
+### [Two litmus programs pass a borrowed parameter on without a mode](issues/litmus-unmarked-borrow.md)
+
+`values.modes.call-site` says an argument is marked with the mode of its parameter, and `values.alias` says a parameter or alias held by `&` is "passed on as `&x` or `&mut x`".
+
+**Raised:** 2026-11-30, type checking
+
 ### [The contents of the prelude](issues/prelude-contents.md)
 
 `mod.prelude` says a fixed set of standard names is usable in every file without an import, and nothing says which. Which names are they?
@@ -147,6 +153,12 @@ Work that builds on an unmerged pull request is opened as a branch on top of it.
 The core checker written for M0 mirrors the Lean model function for function. The rewrite for speed did not replace it: it is kept as `proverb_core::reference`, and `cargo xtask diff-core` compares the model, the reference and the checker the compiler uses.
 
 **Raised:** 2026-11-30, the core checker rewrite
+
+### [Choices type checking made where the specification is silent](issues/type-checking-choices.md)
+
+Type checking checks the runtime code of each body. Where the specification does not say, it chose. [compiler/crates/types/TYPES.md](../compiler/crates/types/TYPES.md) lists thirteen choices.
+
+**Raised:** 2026-11-30, type checking
 
 ## Soundness problems (2)
 

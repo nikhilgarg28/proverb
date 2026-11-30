@@ -1,0 +1,95 @@
+error[P0202]: `sum` takes `b` by `&`, and the argument is passed by value
+  --> app/main.prvb:14:12
+   |
+ 9 | fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
+   |                   ---- taken by `&`
+...
+14 |     sum(x, x, &mut x);
+   |            ^ passed by value
+   |
+   = an argument is written with the mode of its parameter
+help: borrow it
+   |
+14 |     sum(x, &x, &mut x);
+
+error[P0202]: `sum` takes `a` by value, and the argument is passed by `&`
+  --> app/main.prvb:15:9
+   |
+ 9 | fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
+   |           --- taken by value
+...
+15 |     sum(&x, &x, &mut x);
+   |         ^^ passed by `&`
+   |
+   = an argument is written with the mode of its parameter
+help: pass the value
+   |
+15 |     sum(x, &x, &mut x);
+
+error[P0202]: `sum` takes `b` by `&`, and the argument is passed by `&mut`
+  --> app/main.prvb:16:12
+   |
+ 9 | fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
+   |                   ---- taken by `&`
+...
+16 |     sum(x, &mut x, &x);
+   |            ^^^^^^ passed by `&mut`
+   |
+   = an argument is written with the mode of its parameter
+help: borrow it shared
+   |
+16 |     sum(x, &x, &x);
+
+error[P0202]: `sum` takes `c` by `&mut`, and the argument is passed by `&`
+  --> app/main.prvb:16:20
+   |
+ 9 | fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
+   |                            -------- taken by `&mut`
+...
+16 |     sum(x, &mut x, &x);
+   |                    ^^ passed by `&`
+   |
+   = an argument is written with the mode of its parameter
+help: borrow it exclusively
+   |
+16 |     sum(x, &mut x, &mut x);
+
+error[P0201]: `sum` takes 3 arguments, and 2 are given
+  --> app/main.prvb:17:8
+   |
+ 9 | fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
+   |    --- declared here
+...
+17 |     sum(x, &x);
+   |        ^^^^^^^ 2 given
+
+error[P0201]: `bump` takes 1 argument, and 2 are given
+  --> app/main.prvb:18:11
+   |
+ 6 |     fn bump(&mut self, by: u32) { self.n = self.n + by; }
+   |        ---- declared here
+...
+18 |     c.bump(1, 2);
+   |           ^^^^^^ 2 given
+
+error[P0201]: the variant `Event::Key` holds 2 values, and 1 is given
+  --> app/main.prvb:19:23
+   |
+ 3 | enum Event { Key(u32, bool), Quit }
+   |              --- declared here
+...
+19 |     let e = Event::Key(1);
+   |                       ^^^ 1 given
+
+error[P0201]: the variant `Event::Quit` holds no value, and is written without `(..)`
+  --> app/main.prvb:20:24
+   |
+ 3 | enum Event { Key(u32, bool), Quit }
+   |                              ---- declared here
+...
+20 |     let q = Event::Quit(3);
+   |                        ^^^ values given to it
+help: remove the parentheses
+   |
+20 |     let q = Event::Quit;
+

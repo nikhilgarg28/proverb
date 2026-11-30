@@ -1,0 +1,29 @@
+error[P0212]: `break` outside a loop
+ --> app/main.prvb:2:5
+  |
+2 |     break;
+  |     ^^^^^ not inside `loop`, `while` or `for`
+
+error[P0212]: `continue` outside a loop
+ --> app/main.prvb:3:5
+  |
+3 |     continue;
+  |     ^^^^^^^^ not inside `loop`, `while` or `for`
+
+error[P0212]: `break` with a value is only for `loop`
+ --> app/main.prvb:7:30
+  |
+7 |         if i == 5u32 { break 7u32; }
+  |                              ^^^^ a value given here
+  |
+  = `while` and `for` have no value: they may stop without a `break`
+
+error[P0200]: expected `u32`, found `bool`
+  --> app/main.prvb:11:27
+   |
+ 9 |     let v: u32 = loop {
+   |            --- annotated as `u32`
+...
+11 |         if i > 20 { break true; }
+   |                           ^^^^ this is `bool`
+

@@ -1,0 +1,68 @@
+// A program every check accepts; `types.txt` records the type found for
+// each local.
+
+struct Point: Copy { x: i64, y: i64 }
+
+enum Shape { Circle(Point, u32), Rect(Point, Point), Empty }
+
+struct Stack<T> { items: [T; 4], len: usize }
+
+impl Point {
+    fn origin() -> Point { Point { x: 0, y: 0 } }
+    fn moved(self, dx: i64) -> Point { Point { x: self.x + dx, y: self.y } }
+    fn shift(&mut self, dy: i64) { self.y = self.y + dy; }
+    fn norm1(&self) -> i64 { abs(self.x) + abs(self.y) }
+}
+
+impl<T> Stack<T> {
+    fn size(&self) -> usize { self.len }
+}
+
+fn abs(v: i64) -> i64 { if v < 0 { -v } else { v } }
+
+fn area(s: &Shape) -> u64 {
+    match &s {
+        Shape::Circle(_, r) => 3 * (r as u64) * (r as u64),
+        Shape::Rect(a, b) => (abs(b.x - a.x) * abs(b.y - a.y)) as u64,
+        Shape::Empty => 0,
+    }
+}
+
+fn first<T>(s: &Stack<T>) -> &T {
+    s.items[0]
+}
+
+fn count(limit: u32) -> u32 {
+    let mut n = 0;
+    let mut total = 0u32;
+    while n < limit {
+        n += 1;
+        if n % 2 == 0 { continue; }
+        total = total + n;
+    }
+    let found = loop {
+        if total > 10 { break total; }
+        total += 3;
+    };
+    found
+}
+
+fn pick(flag: bool) -> Option<u8> {
+    let small = 7;
+    if flag { Some(small) } else { None }
+}
+
+fn use_all(s: &Stack<u8>) -> usize {
+    let mut p = Point::origin();
+    p.shift(2);
+    let q = p.moved(3);
+    let shape = Shape::Circle(q, 2);
+    let a = area(&shape);
+    let (left, right) = (a, q.norm1());
+    let bits = 0xff_u16 & 0x0f;
+    let chars = ['a', 'b'];
+    let label = "done";
+    let neg = -128i8;
+    let _ = (left, right, bits, chars, label, neg);
+    s.size() + first(&s) as usize
+}

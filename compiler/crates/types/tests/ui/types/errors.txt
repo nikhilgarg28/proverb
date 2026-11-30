@@ -1,0 +1,30 @@
+error[P0217]: `&` is a mode, and cannot be part of a type
+ --> app/main.prvb:1:20
+  |
+1 | struct Holder { r: &u32 }
+  |                    ^ a mode inside a type
+  |
+  = `&` and `&mut` mark how a parameter or a result is passed; no type contains a borrow, so a local, a field or a type argument cannot have one
+help: a reference that is a value is a library type, such as `Ref<k, T>`
+
+error[P0218]: the type `Loop` is defined in terms of itself
+ --> app/main.prvb:4:14
+  |
+4 | type Wrap = (Loop, u32);
+  |              ^^^^ expanding this needs `Loop` again
+
+error[P0201]: `Pair` takes 2 generic arguments, and 1 is given
+ --> app/main.prvb:8:13
+  |
+8 | fn f(p: Pair<u32>, q: Option<&mut u32>) -> u32 { 1 }
+  |             ^^^^^ 1 here
+
+error[P0217]: `&mut` is a mode, and cannot be part of a type
+ --> app/main.prvb:8:30
+  |
+8 | fn f(p: Pair<u32>, q: Option<&mut u32>) -> u32 { 1 }
+  |                              ^ a mode inside a type
+  |
+  = `&` and `&mut` mark how a parameter or a result is passed; no type contains a borrow, so a local, a field or a type argument cannot have one
+help: a reference that is a value is a library type, such as `Ref<k, T>`
+

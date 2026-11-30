@@ -1,0 +1,25 @@
+enum Light { Red, Amber, Green }
+
+fn name(l: Light, n: u32, o: Option<u32>, b: bool) -> u32 {
+    let a = match l {
+        Light::Red => 1u32,
+        Light::Amber => 2u32,
+    };
+    let c = match n {
+        0 => 1u32,
+        1 => 2u32,
+    };
+    let d = match o {
+        Some(x) if x > 3 => x,
+        None => 0u32,
+    };
+    let e = match b {
+        true => 1u32,
+    };
+    let f = match l {
+        Light::Red => 1u32,
+        Light::Amber(x) => 2u32,
+        _ => 3u32,
+    };
+    a + c + d + e + f
+}

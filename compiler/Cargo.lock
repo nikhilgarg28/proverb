@@ -37,6 +37,7 @@ version = "0.0.0"
 dependencies = [
  "proverb-resolve",
  "proverb-syntax",
+ "proverb-types",
 ]
 
 [[package]]
@@ -49,6 +50,14 @@ dependencies = [
 [[package]]
 name = "proverb-syntax"
 version = "0.0.0"
+
+[[package]]
+name = "proverb-types"
+version = "0.0.0"
+dependencies = [
+ "proverb-resolve",
+ "proverb-syntax",
+]
 
 [[package]]
 name = "quote"
@@ -126,6 +135,7 @@ dependencies = [
  "proverb-core",
  "proverb-resolve",
  "proverb-syntax",
+ "proverb-types",
  "serde_json",
 ]
 

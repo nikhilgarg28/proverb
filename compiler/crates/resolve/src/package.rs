@@ -47,7 +47,8 @@ impl Vis {
         }
     }
 
-    pub(crate) fn of(item: Node<'_>, text: &str) -> Vis {
+    /// The visibility written on a declaration or a field.
+    pub fn of(item: Node<'_>, text: &str) -> Vis {
         match item.child(Kind::Vis) {
             None => Vis::File,
             Some(v) => match v.child(Kind::Ident).map(|i| i.text(text)) {

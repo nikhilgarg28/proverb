@@ -1,0 +1,19 @@
+struct Ticket: !Discard { id: u32 }
+
+struct Name { text: [u8; 8] }
+
+struct Point: Copy { x: i32, name: Name }
+
+enum Holder { One(Ticket), None }
+
+struct Pair { a: Ticket, b: u32 }
+
+struct Both: !Discard { t: Ticket }
+impl Drop for Both { fn drop(&mut self) { } }
+
+struct Fine: !Discard { t: Ticket }
+
+struct Dropped { t: Ticket }
+impl Drop for Dropped { fn drop(&mut self) { } }
+
+struct Generic<T: ?Discard> { value: T }

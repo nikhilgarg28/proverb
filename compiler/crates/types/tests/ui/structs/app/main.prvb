@@ -1,0 +1,12 @@
+struct Point { x: i32, y: i32 }
+
+enum Kind { A, B }
+
+fn main() {
+    let p = Point { x: 1i32 };
+    let q = Point { x: 1i32, y: 2i32, x: 3i32 };
+    let r = Point { x: 1i32, y: 2i32, z: 3i32 };
+    let k = Kind { a: 1u8 };
+    let Point { x } = p;
+    let _ = (q, r, k, x);
+}

@@ -1,0 +1,3530 @@
+//! Checking the runtime code of one function body.
+//!
+//! Types are inferred inside a body, bidirectionally: what an expression
+//! is expected to be is passed down, and what it is found to be is
+//! unified with that. A literal's type is a variable until something fixes
+//! it. Nothing is inferred across a declaration: a signature is what it
+//! says (`mod.declaration.complete`).
+
+use crate::codes;
+use crate::items::{
+    AdtKind, AdtSig, FnId, FnSig, GenericKind, Lower, Mode, Reader, Sigs, segments,
+};
+use crate::ty::{FastMap, IntTy, Kind, List, Std, Store, Ty, Types};
+use proverb_resolve::names::PRELUDE;
+use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
+use proverb_syntax::diag::{Edit, Help};
+use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
+
+/// A literal's suffix.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Suffix {
+    Int(IntTy),
+    Float(u8),
+}
+
+/// The value of an integer literal and its suffix. `None` if the value
+/// does not fit in 128 bits.
+pub(crate) fn int_value(text: &str) -> Option<(i128, Option<Suffix>)> {
+    let s: String = text.chars().filter(|c| *c != '_').collect();
+    let (radix, body) = if let Some(r) = s.strip_prefix("0x") {
+        (16, r)
+    } else if let Some(r) = s.strip_prefix("0o") {
+        (8, r)
+    } else if let Some(r) = s.strip_prefix("0b") {
+        (2, r)
+    } else {
+        (10, s.as_str())
+    };
+    // a suffix starts at an `i` or `u`, or an `f` in a decimal number
+    let cut = body
+        .char_indices()
+        .find(|(_, c)| *c == 'i' || *c == 'u' || (radix == 10 && *c == 'f'))
+        .map_or(body.len(), |(i, _)| i);
+    let (digits, suffix) = body.split_at(cut);
+    let suffix = match suffix {
+        "" => None,
+        "f32" => Some(Suffix::Float(32)),
+        "f64" => Some(Suffix::Float(64)),
+        s => Some(Suffix::Int(IntTy::from_name(s)?)),
+    };
+    let value = i128::from_str_radix(digits, radix).ok()?;
+    Some((value, suffix))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum VarKind {
+    Any,
+    Int,
+    Float,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Var {
+    kind: VarKind,
+    bound: Option<Ty>,
+    /// the literal it was made for
+    origin: Option<Span>,
+}
+
+/// Why an expression is expected to have a type: a place to point at, and
+/// what to say of it. The text is made only for an error.
+#[derive(Clone, Debug)]
+struct Why<'r> {
+    file: FileId,
+    span: Span,
+    reason: Reason<'r>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Reason<'r> {
+    /// the type is expected because of what is there
+    Plain,
+    Returns,
+    Annotated,
+    Param(&'r str),
+    Field(&'r str),
+    FirstBranch,
+    FirstArm,
+    FirstBreak,
+    Said(&'static str),
+}
+
+impl Reason<'_> {
+    /// What to say, where `want` is the type expected.
+    fn text(self, want: &str) -> String {
+        match self {
+            Reason::Plain => format!("`{want}` is expected because of this"),
+            Reason::Returns => format!("the function returns `{want}`"),
+            Reason::Annotated => format!("annotated as `{want}`"),
+            Reason::Param(name) => format!("the parameter `{name}` is `{want}`"),
+            Reason::Field(name) => format!("the field `{name}` is `{want}`"),
+            Reason::FirstBranch => format!("the first branch is `{want}`"),
+            Reason::FirstArm => format!("the first arm is `{want}`"),
+            Reason::FirstBreak => format!("the first `break` gives `{want}`"),
+            Reason::Said(text) => text.to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Exp<'r> {
+    ty: Ty,
+    why: Option<Why<'r>>,
+}
+
+#[derive(Clone, Debug)]
+struct Local {
+    name: String,
+    ty: Ty,
+    mutable: bool,
+    /// how the body holds it: owned, or held by `&` or `&mut` (a
+    /// parameter so taken, an alias, a binding of a `match` on a borrow)
+    mode: Mode,
+    span: Span,
+    /// `let x;`: declared without a value, to be assigned one later
+    deferred: bool,
+    origin: Origin,
+}
+
+/// What declared a local: for saying how to make it changeable.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Origin {
+    Param,
+    Receiver,
+    /// `let x = e;` or a pattern of one
+    Let,
+    /// `let x = &p;`
+    Alias,
+    /// a binding of a `match` on a borrow
+    Match,
+}
+
+/// What a method's name finds.
+enum Method {
+    Fn(FnId),
+    /// one exists, and its signature is not declared to this stage
+    Unknown,
+    /// none; the error is reported
+    Missing,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoopKind {
+    Loop,
+    While,
+    For,
+}
+
+struct LoopCx<'r> {
+    kind: LoopKind,
+    /// what a `break` of a `loop` gives: what the loop is expected to be,
+    /// or what its first `break` gave
+    value: Option<Exp<'r>>,
+    /// whether a `break` leaves it
+    breaks: bool,
+}
+
+/// What a body's check found.
+#[derive(Default)]
+pub struct FnResult {
+    /// with the file each is in
+    pub diags: Vec<(FileId, Diagnostic)>,
+    /// each local the body binds, with the type found for it
+    pub locals: Vec<(Span, String, String)>,
+}
+
+pub(crate) struct Cx<'r> {
+    pub reader: Reader<'r>,
+    pub sigs: &'r Sigs,
+    /// keep the type found for each local
+    pub locals: bool,
+}
+
+struct Fcx<'c, 'r> {
+    cx: &'c Cx<'r>,
+    file: FileId,
+    text: &'r str,
+    f: &'r FnSig,
+    tys: Types<'r>,
+    vars: Vec<Var>,
+    locals: FastMap<u32, Local>,
+    loops: Vec<LoopCx<'r>>,
+    /// with the file each is in
+    diags: Vec<(FileId, Diagnostic)>,
+    /// integer literals to hold to their type's range: where, the type,
+    /// the value with its sign
+    literals: Vec<(Span, Ty, i128)>,
+    /// negations to hold to signed types
+    negations: Vec<(Span, Ty)>,
+    /// the expression about to be checked is the function's result: the
+    /// value of its body, or of a `return`. An accessor may end in a borrow.
+    result: bool,
+    common: Common,
+}
+
+/// The types made most often, made once.
+struct Common {
+    unit: Ty,
+    bool: Ty,
+    unknown: Ty,
+    error: Ty,
+    never: Ty,
+}
+
+fn is_expr(k: K) -> bool {
+    !k.is_token()
+        && !matches!(
+            k,
+            K::Error
+                | K::Args
+                | K::MatchArm
+                | K::FieldInit
+                | K::PathSeg
+                | K::GenericArgs
+                | K::ValueArgs
+                | K::Params
+                | K::ClosureParam
+        )
+        && !is_pattern(k)
+        && !is_type(k)
+}
+
+fn is_pattern(k: K) -> bool {
+    matches!(
+        k,
+        K::WildPat
+            | K::IdentPat
+            | K::LitPat
+            | K::RefPat
+            | K::TuplePat
+            | K::PathPat
+            | K::TupleStructPat
+            | K::StructPat
+            | K::RestPat
+            | K::WitnessPat
+    )
+}
+
+fn is_type(k: K) -> bool {
+    matches!(
+        k,
+        K::PathType
+            | K::RefType
+            | K::ProofType
+            | K::ArrayType
+            | K::SliceType
+            | K::TupleType
+            | K::FnType
+            | K::ClosureType
+            | K::ArrowType
+            | K::QualifiedType
+    )
+}
+
+fn block_like(k: K) -> bool {
+    matches!(
+        k,
+        K::IfExpr
+            | K::MatchExpr
+            | K::WhileExpr
+            | K::LoopExpr
+            | K::ForExpr
+            | K::Block
+            | K::UsingExpr
+    )
+}
+
+/// The expressions directly inside a node.
+fn exprs(n: Node<'_>) -> Vec<Node<'_>> {
+    n.children().filter(|c| is_expr(c.kind())).collect()
+}
+
+/// The first expression directly inside a node.
+fn first_expr(n: Node<'_>) -> Option<Node<'_>> {
+    n.children().find(|c| is_expr(c.kind()))
+}
+
+/// A body written as `{ .. }`: elided, not checked.
+fn elided(block: Node<'_>) -> bool {
+    let stmts: Vec<Node<'_>> = block.children().filter(|c| !c.is_token()).collect();
+    match stmts.as_slice() {
+        [s] => {
+            let inner = s.children().find(|c| !c.is_token());
+            inner.is_some_and(|e| e.kind() == K::RangeExpr && exprs(e).is_empty())
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
+    let sigs = cx.sigs;
+    let f = &sigs.fns[id.0 as usize];
+    let tree = cx.reader.tree(f.file);
+    let decl = tree.node(f.node);
+    let Some(body) = decl.child(K::Block) else {
+        return FnResult::default();
+    };
+    if f.logic || elided(body) {
+        return FnResult::default();
+    }
+    // where the syntax is wrong, the tree may be the parser's guess
+    let file = cx.reader.resolved.world.file(f.file);
+    let span = decl.span();
+    if !file.parsed.diags.is_empty()
+        && (decl.has_error()
+            || file
+                .parsed
+                .diags
+                .iter()
+                .any(|d| (span.start..=span.end).contains(&d.primary.span.start)))
+    {
+        return FnResult::default();
+    }
+    let mut fcx = Fcx {
+        cx,
+        file: f.file,
+        text: cx.reader.text(f.file),
+        f,
+        tys: Types::new(&sigs.interner),
+        vars: Vec::new(),
+        locals: FastMap::default(),
+        loops: Vec::new(),
+        diags: Vec::new(),
+        literals: Vec::new(),
+        negations: Vec::new(),
+        result: false,
+        common: Common {
+            unit: Ty::default(),
+            bool: Ty::default(),
+            unknown: Ty::default(),
+            error: Ty::default(),
+            never: Ty::default(),
+        },
+    };
+    fcx.common = Common {
+        unit: fcx.tys.unit(),
+        bool: fcx.tys.mk(Kind::Bool),
+        unknown: fcx.tys.mk(Kind::Unknown),
+        error: fcx.tys.mk(Kind::Error),
+        never: fcx.tys.mk(Kind::Never),
+    };
+    fcx.params(decl);
+    let why = f.ret_span.map(|span| Why {
+        file: f.file,
+        span,
+        reason: Reason::Returns,
+    });
+    fcx.body(body, f.ret, why);
+    fcx.finish()
+}
+
+impl<'c, 'r> Fcx<'c, 'r> {
+    // ---- types ---------------------------------------------------------
+
+    fn mk(&mut self, k: Kind) -> Ty {
+        self.tys.mk(k)
+    }
+
+    fn unit(&mut self) -> Ty {
+        self.common.unit
+    }
+
+    fn bool(&mut self) -> Ty {
+        self.common.bool
+    }
+
+    fn unknown(&mut self) -> Ty {
+        self.common.unknown
+    }
+
+    fn error_ty(&mut self) -> Ty {
+        self.common.error
+    }
+
+    fn never(&mut self) -> Ty {
+        self.common.never
+    }
+
+    fn fresh(&mut self, kind: VarKind, origin: Option<Span>) -> Ty {
+        self.vars.push(Var {
+            kind,
+            bound: None,
+            origin,
+        });
+        self.mk(Kind::Var(self.vars.len() as u32 - 1))
+    }
+
+    fn shallow(&self, mut t: Ty) -> Ty {
+        while let Kind::Var(i) = self.tys.kind(t) {
+            match self.vars[i as usize].bound {
+                Some(b) => t = b,
+                None => break,
+            }
+        }
+        t
+    }
+
+    fn kind(&self, t: Ty) -> Kind {
+        let t = self.shallow(t);
+        self.tys.kind(t)
+    }
+
+    /// The type with every bound variable replaced.
+    fn zonk(&mut self, t: Ty) -> Ty {
+        let t = self.shallow(t);
+        let each = |s: &mut Self, l: List| {
+            let parts: Vec<Ty> = s.tys.list(l).to_vec();
+            let parts: Vec<Ty> = parts.into_iter().map(|t| s.zonk(t)).collect();
+            s.tys.mk_list(&parts)
+        };
+        match self.tys.kind(t) {
+            Kind::Tuple(l) => {
+                let l = each(self, l);
+                self.mk(Kind::Tuple(l))
+            }
+            Kind::Array(e, n) => {
+                let e = self.zonk(e);
+                self.mk(Kind::Array(e, n))
+            }
+            Kind::Slice(e) => {
+                let e = self.zonk(e);
+                self.mk(Kind::Slice(e))
+            }
+            Kind::Adt(id, l) => {
+                let l = each(self, l);
+                self.mk(Kind::Adt(id, l))
+            }
+            Kind::Std(s, l) => {
+                let l = each(self, l);
+                self.mk(Kind::Std(s, l))
+            }
+            _ => t,
+        }
+    }
+
+    fn occurs(&self, v: u32, t: Ty) -> bool {
+        let t = self.shallow(t);
+        match self.tys.kind(t) {
+            Kind::Var(w) => w == v,
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+                self.tys.list(l).iter().any(|t| self.occurs(v, *t))
+            }
+            Kind::Array(e, _) | Kind::Slice(e) => self.occurs(v, e),
+            _ => false,
+        }
+    }
+
+    fn fits(&self, kind: VarKind, t: Ty) -> bool {
+        match kind {
+            VarKind::Any => true,
+            VarKind::Int => matches!(self.tys.kind(t), Kind::Int(_)),
+            VarKind::Float => matches!(self.tys.kind(t), Kind::Float(_)),
+        }
+    }
+
+    fn unify(&mut self, a: Ty, b: Ty) -> bool {
+        let (a, b) = (self.shallow(a), self.shallow(b));
+        if a == b {
+            return true;
+        }
+        let (ka, kb) = (self.tys.kind(a), self.tys.kind(b));
+        match (ka, kb) {
+            // a variable that meets a type nothing is known of becomes it,
+            // so that what follows is not checked against a guess
+            (Kind::Unknown | Kind::Error, Kind::Var(i)) => {
+                self.vars[i as usize].bound = Some(a);
+                true
+            }
+            (Kind::Var(i), Kind::Unknown | Kind::Error) => {
+                self.vars[i as usize].bound = Some(b);
+                true
+            }
+            (Kind::Unknown | Kind::Error, _) | (_, Kind::Unknown | Kind::Error) => true,
+            (Kind::Never, _) | (_, Kind::Never) => true,
+            (Kind::Var(i), Kind::Var(j)) => {
+                let (vi, vj) = (self.vars[i as usize].kind, self.vars[j as usize].kind);
+                let kind = match (vi, vj) {
+                    (VarKind::Any, k) | (k, VarKind::Any) => k,
+                    (k, l) if k == l => k,
+                    _ => return false,
+                };
+                self.vars[j as usize].kind = kind;
+                if self.vars[j as usize].origin.is_none() {
+                    self.vars[j as usize].origin = self.vars[i as usize].origin;
+                }
+                self.vars[i as usize].bound = Some(b);
+                true
+            }
+            (Kind::Var(i), _) => {
+                if self.fits(self.vars[i as usize].kind, b) && !self.occurs(i, b) {
+                    self.vars[i as usize].bound = Some(b);
+                    true
+                } else {
+                    false
+                }
+            }
+            (_, Kind::Var(j)) => {
+                if self.fits(self.vars[j as usize].kind, a) && !self.occurs(j, a) {
+                    self.vars[j as usize].bound = Some(a);
+                    true
+                } else {
+                    false
+                }
+            }
+            (Kind::Tuple(x), Kind::Tuple(y)) => self.unify_lists(x, y),
+            (Kind::Array(x, n), Kind::Array(y, m)) => {
+                (n == m || n.is_none() || m.is_none()) && self.unify(x, y)
+            }
+            (Kind::Slice(x), Kind::Slice(y)) => self.unify(x, y),
+            (Kind::Adt(i, x), Kind::Adt(j, y)) if i == j => self.unify_lists(x, y),
+            (Kind::Std(s, x), Kind::Std(t, y)) if s == t => self.unify_lists(x, y),
+            _ => false,
+        }
+    }
+
+    fn unify_lists(&mut self, x: List, y: List) -> bool {
+        let n = self.tys.list(x).len();
+        n == self.tys.list(y).len()
+            && (0..n).all(|i| {
+                let (a, b) = (self.tys.list(x)[i], self.tys.list(y)[i]);
+                self.unify(a, b)
+            })
+    }
+
+    /// A type that goes where nothing is known: what it holds is not
+    /// checked against a guess later.
+    fn absorb(&mut self, t: Ty) {
+        let u = self.unknown();
+        self.unify(t, u);
+    }
+
+    fn show(&mut self, t: Ty) -> String {
+        let t = self.zonk(t);
+        self.show_zonked(t)
+    }
+
+    fn show_zonked(&self, t: Ty) -> String {
+        let list = |s: &Self, l: List| -> Vec<String> {
+            s.tys.list(l).iter().map(|t| s.show_zonked(*t)).collect()
+        };
+        match self.tys.kind(t) {
+            Kind::Int(i) => i.name().to_string(),
+            Kind::Float(w) => format!("f{w}"),
+            Kind::Bool => "bool".to_string(),
+            Kind::Char => "char".to_string(),
+            Kind::Str => "str".to_string(),
+            Kind::Tuple(l) => {
+                let parts = list(self, l);
+                if parts.len() == 1 {
+                    format!("({},)", parts[0])
+                } else {
+                    format!("({})", parts.join(", "))
+                }
+            }
+            Kind::Array(e, Some(n)) => format!("[{}; {n}]", self.show_zonked(e)),
+            Kind::Array(e, None) => format!("[{}; _]", self.show_zonked(e)),
+            Kind::Slice(e) => format!("[{}]", self.show_zonked(e)),
+            Kind::Adt(id, l) => {
+                let name = &self.cx.reader.resolved.world.item(id).name;
+                let args = list(self, l);
+                if args.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{name}<{}>", args.join(", "))
+                }
+            }
+            Kind::Std(s, l) => format!("{}<{}>", s.name(), list(self, l).join(", ")),
+            Kind::Param(i) => self
+                .f
+                .generics
+                .get(i as usize)
+                .map_or_else(|| "_".to_string(), |g| g.name.clone()),
+            Kind::Never => "!".to_string(),
+            Kind::Var(i) => match self.vars[i as usize].kind {
+                VarKind::Int => "{integer}".to_string(),
+                VarKind::Float => "{float}".to_string(),
+                VarKind::Any => "_".to_string(),
+            },
+            Kind::Unknown | Kind::Error => "_".to_string(),
+        }
+    }
+
+    // ---- reporting -----------------------------------------------------
+
+    fn report(&mut self, d: Diagnostic) {
+        self.diags.push((self.file, d));
+    }
+
+    fn source_of(&self, file: FileId) -> Source<'r> {
+        let f = self.cx.reader.resolved.world.file(file);
+        Source::new(&f.path, &f.text)
+    }
+
+    /// Point at a place that bears on an error, in this file or another.
+    fn point(&self, d: Diagnostic, file: FileId, span: Span, label: String) -> Diagnostic {
+        if file == self.file {
+            d.also(span, label)
+        } else {
+            d.related(&self.source_of(file), span, label)
+        }
+    }
+
+    fn mismatch(&mut self, n: Node<'r>, exp: &Exp<'r>, found: Ty) {
+        let (want, got) = (self.show(exp.ty), self.show(found));
+        let mut d = Diagnostic::new(
+            codes::MISMATCH,
+            format!("expected `{want}`, found `{got}`"),
+            n.span(),
+            format!("this is `{got}`"),
+        );
+        if let Some(why) = &exp.why {
+            let text = why.reason.text(&want);
+            d = self.point(d, why.file, why.span, text);
+        }
+        let (kw, kg) = (self.kind(exp.ty), self.kind(found));
+        if let (Kind::Int(to), Kind::Int(from)) = (kw, kg) {
+            d = self.int_help(d, n, from, to);
+        }
+        self.report(d);
+    }
+
+    /// How to make an integer of one type an integer of another.
+    fn int_help(&self, mut d: Diagnostic, n: Node<'r>, from: IntTy, to: IntTy) -> Diagnostic {
+        let name = to.name();
+        // a literal with a suffix is written with the other one
+        if n.kind() == K::Lit
+            && let Some(tok) = n.child(K::Int)
+            && let Some((value, Some(Suffix::Int(_)))) = int_value(tok.text(self.text))
+            && (to.min()..=to.max()).contains(&value)
+        {
+            let text = tok.text(self.text);
+            // the suffix starts at its letter; no digit of any radix is `i` or `u`
+            let cut = text.rfind(['i', 'u']).unwrap_or(text.len());
+            return d.fix(
+                format!("write it as a `{name}`"),
+                tok.span(),
+                format!("{}{name}", &text[..cut]),
+            );
+        }
+        let always = from.min() >= to.min() && from.max() <= to.max();
+        let text = if always {
+            format!(
+                "convert it with `as {name}`; every `{}` is a `{name}`",
+                from.name()
+            )
+        } else {
+            format!(
+                "convert it with `as {name}`, which aborts when the value does not fit; `{name}::truncate` and `{name}::try_from` do not abort"
+            )
+        };
+        let span = n.span();
+        // an operand of an operator is put in parentheses first
+        let simple = matches!(
+            n.kind(),
+            K::PathExpr
+                | K::FieldExpr
+                | K::CallExpr
+                | K::MethodCall
+                | K::IndexExpr
+                | K::ParenExpr
+                | K::Lit
+        );
+        let edits = if simple {
+            vec![Edit {
+                span: Span::at(span.end),
+                replacement: format!(" as {name}"),
+            }]
+        } else {
+            vec![
+                Edit {
+                    span: Span::at(span.start),
+                    replacement: "(".to_string(),
+                },
+                Edit {
+                    span: Span::at(span.end),
+                    replacement: format!(") as {name}"),
+                },
+            ]
+        };
+        d.help.push(Help { text, edits });
+        d
+    }
+
+    fn expect(&mut self, n: Node<'r>, found: Ty, exp: Option<&Exp<'r>>) {
+        if let Some(exp) = exp
+            && !self.unify(found, exp.ty)
+        {
+            self.mismatch(n, exp, found);
+        }
+    }
+
+    fn why(&self, span: Span, reason: Reason<'r>) -> Option<Why<'r>> {
+        Some(Why {
+            file: self.file,
+            span,
+            reason,
+        })
+    }
+
+    // ---- the signature ---------------------------------------------------
+
+    fn params(&mut self, decl: Node<'r>) {
+        let f = self.f;
+        if let Some((mode, tok)) = f.receiver {
+            let self_ty = match f.owner {
+                Some(i) => self.cx.sigs.impls[i.0 as usize].self_ty,
+                None => self.unknown(),
+            };
+            let span = self.cx.reader.tree(self.file).node(tok).span();
+            self.locals.insert(
+                tok,
+                Local {
+                    name: "self".to_string(),
+                    ty: self_ty,
+                    mutable: mode == Mode::Mut,
+                    mode,
+                    span,
+                    deferred: false,
+                    origin: Origin::Receiver,
+                },
+            );
+        }
+        let _ = decl;
+        for p in &f.params {
+            let span = self.cx.reader.tree(self.file).node(p.decl).span();
+            self.locals.insert(
+                p.decl,
+                Local {
+                    name: p.name.clone(),
+                    ty: p.ty,
+                    mutable: p.mutable || p.mode == Mode::Mut,
+                    mode: p.mode,
+                    span,
+                    deferred: false,
+                    origin: Origin::Param,
+                },
+            );
+        }
+    }
+
+    /// A function's body against its result.
+    fn body(&mut self, block: Node<'r>, ret: Ty, why: Option<Why<'r>>) {
+        let exp = Exp { ty: ret, why };
+        self.result = true;
+        self.block(block, Some(&exp), true);
+    }
+
+    fn finish(mut self) -> FnResult {
+        // a number whose type nothing fixed
+        let mut seen = Vec::new();
+        for i in 0..self.vars.len() {
+            let v = self.vars[i];
+            if v.bound.is_some() || v.kind == VarKind::Any {
+                continue;
+            }
+            let Some(origin) = v.origin else { continue };
+            if seen.contains(&origin.start) {
+                continue;
+            }
+            seen.push(origin.start);
+            let (what, example) = match v.kind {
+                VarKind::Float => ("number", "`1.5f64`"),
+                _ => ("integer", "`1u32`"),
+            };
+            let d = Diagnostic::new(
+                codes::AMBIGUOUS_NUMBER,
+                format!("nothing says which type this {what} is"),
+                origin,
+                "its type is not known",
+            )
+            .note("a number takes its type from where it is used; nothing here fixes it, and no type is assumed")
+            .help(format!(
+                "write the type after the number, as in {example}, or give the local it is bound to a type"
+            ));
+            self.report(d);
+        }
+        // a literal must fit in its type
+        for (span, ty, value) in std::mem::take(&mut self.literals) {
+            // a negative unsigned number is reported as a negation
+            if let Kind::Int(t) = self.kind(ty)
+                && (value < t.min() || value > t.max())
+                && !(value < 0 && !t.signed())
+            {
+                let text = &self.text[span.start as usize..span.end as usize];
+                let d = Diagnostic::new(
+                    codes::LITERAL_RANGE,
+                    format!("`{text}` is not a value of `{}`", t.name()),
+                    span,
+                    format!("out of the range of `{}`", t.name()),
+                )
+                .note(format!(
+                    "the values of `{}` are {} to {}",
+                    t.name(),
+                    t.min(),
+                    t.max()
+                ));
+                self.report(d);
+            }
+        }
+        for (span, ty) in std::mem::take(&mut self.negations) {
+            if let Kind::Int(t) = self.kind(ty)
+                && !t.signed()
+            {
+                let d = Diagnostic::new(
+                    codes::NO_OPERATOR,
+                    format!("`-` is not defined for the unsigned type `{}`", t.name()),
+                    span,
+                    "negation of an unsigned value",
+                )
+                .help("use a signed type, or subtract from a larger value");
+                self.report(d);
+            }
+        }
+        let mut locals: Vec<(Span, String, String)> = Vec::new();
+        let all: Vec<(Span, String, Ty, Mode)> = self
+            .locals
+            .values()
+            .filter(|_| self.cx.locals)
+            .map(|l| (l.span, l.name.clone(), l.ty, l.mode))
+            .collect();
+        for (span, name, ty, mode) in all {
+            let mut shown = self.show(ty);
+            if mode != Mode::Val {
+                shown.push_str(&format!(", held {}", mode.written()));
+            }
+            locals.push((span, name, shown));
+        }
+        locals.sort_by_key(|(s, _, _)| s.start);
+        self.diags.sort_by_key(|(_, d)| d.primary.span.start);
+        FnResult {
+            diags: self.diags,
+            locals,
+        }
+    }
+
+    // ---- statements ------------------------------------------------------
+
+    /// A block, against what it is expected to be. `body`: it is a
+    /// function's body, so a missing value is reported as such.
+    fn block(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, body: bool) -> Ty {
+        let result = std::mem::take(&mut self.result);
+        let stmts: Vec<Node<'r>> = n.children().filter(|c| !c.is_token()).collect();
+        // the value of a block is its last statement if that is an
+        // expression with no `;`
+        let tail = stmts
+            .last()
+            .copied()
+            .filter(|s| s.kind() == K::ExprStmt && s.child(K::Semi).is_none());
+        let mut diverges = false;
+        let last_index = stmts.len().saturating_sub(1);
+        for (i, s) in stmts.iter().enumerate() {
+            if tail.is_some_and(|t| t.index() == s.index()) {
+                break;
+            }
+            let t = self.statement(*s, i == last_index);
+            if matches!(self.kind(t), Kind::Never) {
+                diverges = true;
+            }
+        }
+        match tail.and_then(|s| s.children().find(|c| is_expr(c.kind()))) {
+            Some(e) => {
+                self.result = result;
+                self.check(e, exp)
+            }
+            None => {
+                if diverges {
+                    return self.never();
+                }
+                let unit = self.unit();
+                if let Some(exp) = exp
+                    && !self.unify(unit, exp.ty)
+                {
+                    let want = self.show(exp.ty);
+                    let close = n.children().last().map_or(n.span(), |c| c.span());
+                    let mut d = Diagnostic::new(
+                        codes::MISMATCH,
+                        if body {
+                            format!(
+                                "the function returns `{want}`, and its body ends without a value"
+                            )
+                        } else {
+                            format!("expected `{want}`, and the block ends without a value")
+                        },
+                        close,
+                        "the block ends here",
+                    );
+                    if let Some(why) = &exp.why {
+                        let text = why.reason.text(&want);
+                        d = self.point(d, why.file, why.span, text);
+                    }
+                    // a last expression with a `;` that would be the value
+                    if let Some(last) = stmts.last()
+                        && last.kind() == K::ExprStmt
+                        && let Some(semi) = last.child(K::Semi)
+                    {
+                        d = d.fix(
+                            "remove the `;` to make the last expression the value",
+                            semi.span(),
+                            "",
+                        );
+                    }
+                    self.report(d);
+                }
+                unit
+            }
+        }
+    }
+
+    /// A statement; its type if it is an expression.
+    fn statement(&mut self, s: Node<'r>, last: bool) -> Ty {
+        match s.kind() {
+            K::LetStmt => {
+                self.let_stmt(s);
+                self.unit()
+            }
+            K::UsingStmt => {
+                for e in exprs(s) {
+                    self.check(e, None);
+                }
+                for p in s.children().filter(|c| is_pattern(c.kind())) {
+                    let u = self.unknown();
+                    self.pattern(p, u, Mode::Val);
+                }
+                self.unit()
+            }
+            K::ExprStmt => {
+                let Some(e) = s.children().find(|c| is_expr(c.kind())) else {
+                    return self.unit();
+                };
+                // a block-like expression with no `;` before the end is a
+                // statement, and has no value
+                if block_like(e.kind()) && s.child(K::Semi).is_none() && !last {
+                    let unit = self.unit();
+                    let exp = Exp {
+                        ty: unit,
+                        why: None,
+                    };
+                    return self.check(e, Some(&exp));
+                }
+                self.check(e, None)
+            }
+            // a declaration inside a block, a rewrite: not this stage's
+            _ => self.unit(),
+        }
+    }
+
+    fn let_stmt(&mut self, s: Node<'r>) {
+        let pat = s.children().find(|c| is_pattern(c.kind()));
+        let annot = s.children().find(|c| is_type(c.kind()));
+        let init = s
+            .children()
+            .skip_while(|c| c.kind() != K::Eq)
+            .find(|c| is_expr(c.kind()));
+        let annotated = annot.map(|t| (self.lower(t), t.span()));
+        // `let x = &p;` names a place
+        if let Some(init) = init
+            && init.kind() == K::RefExpr
+        {
+            let mutable = init.child(K::Mut).is_some();
+            let place = first_expr(init);
+            let ty = match place {
+                Some(p) => {
+                    if !self.is_place(p) {
+                        self.report(
+                            Diagnostic::new(
+                                codes::NOT_A_PLACE,
+                                "only a place can be named by `let x = &..`",
+                                p.span(),
+                                "a value, not a place",
+                            )
+                            .note("`let x = &p;` makes `x` another name for the place `p`; a value is bound with `let x = ..`")
+                            .fix("bind the value", Span::new(init.span().start, p.span().start), ""),
+                        );
+                    }
+                    let t = self.check(p, None);
+                    if mutable {
+                        self.require_mutable(p, "borrowed by `&mut`");
+                    }
+                    t
+                }
+                None => self.unknown(),
+            };
+            if let Some((a, span)) = annotated {
+                let exp = Exp {
+                    ty: a,
+                    why: self.why(span, Reason::Plain),
+                };
+                if let Some(p) = place {
+                    self.expect(p, ty, Some(&exp));
+                }
+            }
+            if let Some(p) = pat {
+                self.pattern(p, ty, if mutable { Mode::Mut } else { Mode::Shr });
+                if let Some(name) = p.child(K::Ident)
+                    && let Some(local) = self.locals.get_mut(&name.index())
+                {
+                    local.origin = Origin::Alias;
+                }
+            }
+            return;
+        }
+        let exp = annotated.map(|(ty, span)| Exp {
+            ty,
+            why: self.why(span, Reason::Annotated),
+        });
+        let ty = match init {
+            Some(e) => self.check(e, exp.as_ref()),
+            None => exp
+                .as_ref()
+                .map(|e| e.ty)
+                .unwrap_or_else(|| self.fresh(VarKind::Any, None)),
+        };
+        let ty = exp.as_ref().map_or(ty, |e| e.ty);
+        if let Some(p) = pat {
+            self.pattern(p, ty, Mode::Val);
+            if init.is_none()
+                && p.kind() == K::IdentPat
+                && let Some(name) = p.child(K::Ident)
+                && let Some(local) = self.locals.get_mut(&name.index())
+            {
+                local.deferred = true;
+            }
+        }
+    }
+
+    fn lower(&mut self, t: Node<'r>) -> Ty {
+        let self_ty = self
+            .f
+            .owner
+            .map(|i| self.cx.sigs.impls[i.0 as usize].self_ty);
+        let mut lower = Lower {
+            reader: &self.cx.reader,
+            interner: &mut self.tys,
+            file: self.file,
+            generics: &self.f.generics,
+            self_ty,
+            // an alias is expanded here, and its errors are in its own file
+            diags: &mut self.diags,
+            aliases: &self.cx.sigs.aliases,
+            expanding: Vec::new(),
+        };
+        lower.ty(t)
+    }
+
+    // ---- places ----------------------------------------------------------
+
+    /// The local a place expression is rooted in.
+    fn root(&self, mut e: Node<'r>) -> Option<(u32, &Local)> {
+        loop {
+            match e.kind() {
+                K::PathExpr => {
+                    let names = segments(e);
+                    if names.len() != 1 {
+                        return None;
+                    }
+                    let def = self.cx.reader.def(self.file, names[0].index())?;
+                    if let Def::Local(l) = def {
+                        return self.locals.get(&l.decl).map(|loc| (l.decl, loc));
+                    }
+                    return None;
+                }
+                K::FieldExpr | K::IndexExpr | K::ParenExpr | K::WithPerms => {
+                    e = first_expr(e)?;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Whether an expression is a place (`values.place`). A call is one if
+    /// what it calls may be an accessor: one that returns by `&` or `&mut`,
+    /// or one this stage knows nothing of.
+    fn is_place(&self, e: Node<'r>) -> bool {
+        match e.kind() {
+            K::PathExpr | K::FieldExpr | K::IndexExpr => true,
+            // `e # (p)` is `e`, given what it needs
+            K::ParenExpr | K::WithPerms => first_expr(e).is_some_and(|i| self.is_place(i)),
+            K::PrefixExpr => e.child(K::Star).is_some(),
+            K::CallExpr => self.called(e).is_none_or(|f| f.ret_mode != Mode::Val),
+            K::MethodCall => true,
+            _ => false,
+        }
+    }
+
+    /// The function of the program a call names by its path, if it names one.
+    fn called(&self, call: Node<'r>) -> Option<&'r FnSig> {
+        let callee = call.children().find(|c| is_expr(c.kind()))?;
+        if callee.kind() != K::PathExpr {
+            return None;
+        }
+        let last = segments(callee).last().copied()?;
+        match self.cx.reader.def(self.file, last.index())? {
+            Def::Item(id) => {
+                let sigs = self.cx.sigs;
+                sigs.fn_of_item.get(&id).map(|f| &sigs.fns[f.0 as usize])
+            }
+            _ => None,
+        }
+    }
+
+    /// `values.local`: a place that is assigned or borrowed by `&mut` is
+    /// rooted in a local declared `mut`, or in a parameter or alias held
+    /// by `&mut`.
+    fn require_mutable(&mut self, e: Node<'r>, doing: &str) {
+        let Some((decl, local)) = self.root(e) else {
+            return;
+        };
+        // a local declared without a value is given one by assignment;
+        // whether it is given one twice is for the stage that follows moves
+        let whole = e.kind() == K::PathExpr;
+        if local.mutable || (local.deferred && whole && doing == "assigned") {
+            return;
+        }
+        let (name, span, mode, origin) = (local.name.clone(), local.span, local.mode, local.origin);
+        let _ = decl;
+        let shown = &self.text[e.span().start as usize..e.span().end as usize];
+        let mut d = Diagnostic::new(
+            codes::NOT_MUTABLE,
+            match mode {
+                Mode::Shr => format!("`{name}` is held by `&`, so `{shown}` cannot be {doing}"),
+                _ => format!("`{name}` is not declared `mut`, so `{shown}` cannot be {doing}"),
+            },
+            e.span(),
+            format!("{doing} here"),
+        );
+        d = match (mode, origin) {
+            (Mode::Shr, Origin::Param) => d
+                .also(span, "taken by `&`")
+                .help(format!("take `{name}` by `&mut` to change it")),
+            (Mode::Shr, Origin::Receiver) => d
+                .also(span, "taken by `&`")
+                .help("take `&mut self` to change it"),
+            (Mode::Shr, Origin::Alias) => d.also(span, "named by `&`").help(format!(
+                "name the place with `let {name} = &mut ..` to change it"
+            )),
+            (Mode::Shr, _) => d
+                .also(span, "bound by a `match` on a borrow by `&`")
+                .help("match on `&mut ..` to change it"),
+            (_, Origin::Receiver) => d
+                .also(span, "taken by value")
+                .help("take `&mut self` to change it"),
+            _ => d.also(span, "declared here").fix(
+                format!("declare `{name}` with `mut`"),
+                Span::at(span.start),
+                "mut ",
+            ),
+        };
+        self.report(d);
+    }
+
+    // ---- expressions -----------------------------------------------------
+
+    /// An expression against what it is expected to be.
+    fn check(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let result = std::mem::take(&mut self.result);
+        match n.kind() {
+            K::Block => {
+                self.result = result;
+                self.block(n, exp, false)
+            }
+            K::ParenExpr if exprs(n).len() == 1 => {
+                self.result = result;
+                self.check(exprs(n)[0], exp)
+            }
+            K::IfExpr => self.if_expr(n, exp, result),
+            K::MatchExpr => self.match_expr(n, exp, result),
+            // what each `break` gives is checked against what is expected
+            K::LoopExpr => self.loop_body(n, LoopKind::Loop, exp),
+            K::RefExpr if result && self.f.ret_mode != Mode::Val => self.returned_borrow(n, exp),
+            K::Lit => {
+                let t = self.lit(n);
+                self.expect(n, t, exp);
+                t
+            }
+            _ => {
+                let t = self.infer(n);
+                self.expect(n, t, exp);
+                t
+            }
+        }
+    }
+
+    /// `&p` or `&mut p` as an accessor's result: the place it yields.
+    fn returned_borrow(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let written = if n.child(K::Mut).is_some() {
+            Mode::Mut
+        } else {
+            Mode::Shr
+        };
+        let Some(place) = first_expr(n) else {
+            return self.unknown();
+        };
+        if !self.is_place(place) {
+            self.report(
+                Diagnostic::new(
+                    codes::NOT_A_PLACE,
+                    "only a place can be borrowed",
+                    place.span(),
+                    "a value, not a place",
+                )
+                .note("an accessor yields a place: a parameter it borrows, a part of one, or what another accessor yields"),
+            );
+        }
+        let t = self.check(place, exp);
+        let mode = self.f.ret_mode;
+        if written != mode {
+            let start = n.span().start;
+            let d = Diagnostic::new(
+                codes::WRONG_MODE,
+                format!(
+                    "`{}` returns its result {}, and it is borrowed {}",
+                    self.f.name,
+                    mode.written(),
+                    written.written()
+                ),
+                n.span(),
+                format!("borrowed {}", written.written()),
+            );
+            let d = match self.f.ret_span {
+                Some(span) => d.also(span, format!("returned {}", mode.written())),
+                None => d,
+            };
+            let d = d.fix(
+                "borrow it as the function returns it",
+                Span::new(start, place.span().start),
+                if mode == Mode::Mut { "&mut " } else { "&" },
+            );
+            self.report(d);
+        } else if written == Mode::Mut {
+            self.require_mutable(place, "borrowed by `&mut`");
+        }
+        t
+    }
+
+    fn infer(&mut self, n: Node<'r>) -> Ty {
+        match n.kind() {
+            K::Lit => self.lit(n),
+            K::PathExpr => self.path_value(n),
+            K::ParenExpr | K::TupleExpr => {
+                let parts: Vec<Ty> = exprs(n).into_iter().map(|e| self.check(e, None)).collect();
+                if n.kind() == K::ParenExpr && parts.len() == 1 {
+                    return parts[0];
+                }
+                let l = self.tys.mk_list(&parts);
+                self.mk(Kind::Tuple(l))
+            }
+            K::ArrayExpr => {
+                let elems = exprs(n);
+                let elem = self.fresh(VarKind::Any, None);
+                let mut first: Option<Span> = None;
+                for e in &elems {
+                    let exp = Exp {
+                        ty: elem,
+                        why: first.map(|s| Why {
+                            file: self.file,
+                            span: s,
+                            reason: Reason::Said("the first element"),
+                        }),
+                    };
+                    self.check(*e, Some(&exp));
+                    first.get_or_insert(e.span());
+                }
+                self.mk(Kind::Array(elem, Some(elems.len() as u64)))
+            }
+            K::RepeatExpr => {
+                let parts = exprs(n);
+                let elem = match parts.first() {
+                    Some(e) => self.check(*e, None),
+                    None => self.unknown(),
+                };
+                let len = parts.get(1).and_then(|l| {
+                    (l.kind() == K::Lit)
+                        .then(|| l.child(K::Int))
+                        .flatten()
+                        .and_then(|i| int_value(i.text(self.text)))
+                        .and_then(|(v, _)| u64::try_from(v).ok())
+                });
+                if let Some(l) = parts.get(1) {
+                    let usize_ty = self.mk(Kind::Int(IntTy::Usize));
+                    let exp = Exp {
+                        ty: usize_ty,
+                        why: None,
+                    };
+                    self.check(*l, Some(&exp));
+                }
+                self.mk(Kind::Array(elem, len))
+            }
+            K::CallExpr => self.call(n),
+            K::MethodCall => self.method_call(n),
+            K::FieldExpr => self.field(n),
+            K::IndexExpr => self.index(n),
+            K::BinExpr => self.binary(n),
+            K::PrefixExpr => self.prefix(n),
+            K::CastExpr => self.cast(n),
+            K::AssignExpr => self.assign(n),
+            K::StructExpr => self.struct_expr(n),
+            K::WhileExpr => {
+                let parts = exprs(n);
+                if let Some(c) = parts.first() {
+                    let b = self.bool();
+                    let kw = n.child(K::While).map_or(n.span(), |k| k.span());
+                    let exp = Exp {
+                        ty: b,
+                        why: self.why(kw, Reason::Said("the condition of `while` is a `bool`")),
+                    };
+                    self.check(*c, Some(&exp));
+                }
+                self.loop_body(n, LoopKind::While, None);
+                self.unit()
+            }
+            K::ForExpr => {
+                for e in exprs(n).into_iter().filter(|e| e.kind() != K::Block) {
+                    let inner = if e.kind() == K::RefExpr {
+                        first_expr(e)
+                    } else {
+                        Some(e)
+                    };
+                    if let Some(i) = inner {
+                        let t = self.check(i, None);
+                        self.absorb(t);
+                    }
+                }
+                for p in n.children().filter(|c| is_pattern(c.kind())) {
+                    let u = self.unknown();
+                    self.pattern(p, u, Mode::Val);
+                }
+                self.loop_body(n, LoopKind::For, None);
+                self.unit()
+            }
+            K::BreakExpr => {
+                let value = first_expr(n);
+                match self.loops.last().map(|l| l.kind) {
+                    None => {
+                        self.report(Diagnostic::new(
+                            codes::OUTSIDE_LOOP,
+                            "`break` outside a loop",
+                            n.span(),
+                            "not inside `loop`, `while` or `for`",
+                        ));
+                    }
+                    Some(LoopKind::Loop) => {
+                        let prev = self.loops.last().and_then(|l| l.value.clone());
+                        let ty = match (value, &prev) {
+                            (Some(v), _) => self.check(v, prev.as_ref()),
+                            (None, Some(exp)) => {
+                                let unit = self.unit();
+                                self.expect(n, unit, Some(exp));
+                                unit
+                            }
+                            (None, None) => self.unit(),
+                        };
+                        let why = self.why(n.span(), Reason::FirstBreak);
+                        if let Some(l) = self.loops.last_mut() {
+                            l.breaks = true;
+                            if l.value.is_none() {
+                                l.value = Some(Exp { ty, why });
+                            }
+                        }
+                    }
+                    Some(_) => {
+                        if let Some(v) = value {
+                            self.check(v, None);
+                            self.report(
+                                Diagnostic::new(
+                                    codes::OUTSIDE_LOOP,
+                                    "`break` with a value is only for `loop`",
+                                    v.span(),
+                                    "a value given here",
+                                )
+                                .note("`while` and `for` have no value: they may stop without a `break`"),
+                            );
+                        }
+                    }
+                }
+                self.never()
+            }
+            K::ContinueExpr => {
+                if self.loops.is_empty() {
+                    self.report(Diagnostic::new(
+                        codes::OUTSIDE_LOOP,
+                        "`continue` outside a loop",
+                        n.span(),
+                        "not inside `loop`, `while` or `for`",
+                    ));
+                }
+                self.never()
+            }
+            K::ReturnExpr => {
+                let f = self.f;
+                let exp = Exp {
+                    ty: f.ret,
+                    why: f.ret_span.map(|span| Why {
+                        file: self.file,
+                        span,
+                        reason: Reason::Returns,
+                    }),
+                };
+                match first_expr(n) {
+                    Some(v) => {
+                        self.result = true;
+                        self.check(v, Some(&exp));
+                    }
+                    None => {
+                        let unit = self.unit();
+                        if !self.unify(unit, f.ret) {
+                            self.mismatch(n, &exp, unit);
+                        }
+                    }
+                }
+                self.never()
+            }
+            K::RefExpr => {
+                for e in exprs(n) {
+                    self.check(e, None);
+                }
+                self.report(
+                    Diagnostic::new(
+                        codes::BORROW_AS_VALUE,
+                        "a borrow is not a value",
+                        n.span(),
+                        "a borrow where a value is needed",
+                    )
+                    .note("`&x` and `&mut x` are written as arguments, as the scrutinee of a `match`, and in `let y = &x;`, which names the place; no expression has a borrow as its value")
+                    .help("pass the value itself, or name the place with `let`"),
+                );
+                self.error_ty()
+            }
+            K::UsingExpr => {
+                for e in exprs(n).into_iter().filter(|e| e.kind() != K::Block) {
+                    let t = self.check(e, None);
+                    self.absorb(t);
+                }
+                for p in n.children().filter(|c| is_pattern(c.kind())) {
+                    let u = self.unknown();
+                    self.pattern(p, u, Mode::Val);
+                }
+                if let Some(b) = n.child(K::Block) {
+                    self.block(b, None, false);
+                }
+                self.unknown()
+            }
+            K::WithPerms | K::WitnessExpr | K::TryExpr => {
+                // the runtime part is the first expression; the rest is logic
+                if let Some(e) = first_expr(n) {
+                    let t = self.check(e, None);
+                    if n.kind() != K::TryExpr {
+                        return t;
+                    }
+                    self.absorb(t);
+                }
+                self.unknown()
+            }
+            K::RangeExpr => {
+                for e in exprs(n) {
+                    let t = self.check(e, None);
+                    self.absorb(t);
+                }
+                self.unknown()
+            }
+            // logical code and closures: not this stage's
+            K::ClosureExpr | K::QuantExpr | K::ProveExpr | K::TakeExpr | K::Hole => self.unknown(),
+            _ => self.unknown(),
+        }
+    }
+
+    /// The body of a loop; `exp`: what a `loop` is expected to give.
+    fn loop_body(&mut self, n: Node<'r>, kind: LoopKind, exp: Option<&Exp<'r>>) -> Ty {
+        self.loops.push(LoopCx {
+            kind,
+            value: exp.cloned(),
+            breaks: false,
+        });
+        if let Some(b) = n.child(K::Block) {
+            let unit = self.unit();
+            let exp = Exp {
+                ty: unit,
+                why: None,
+            };
+            self.block(b, Some(&exp), false);
+        }
+        let l = self.loops.pop().expect("pushed above");
+        let broke = l.breaks;
+        match (kind, l.value) {
+            (LoopKind::Loop, Some(v)) if broke => v.ty,
+            // a `loop` no `break` leaves does not end
+            (LoopKind::Loop, _) if !broke => self.never(),
+            (LoopKind::Loop, _) => self.unit(),
+            _ => self.unit(),
+        }
+    }
+
+    /// A literal expression.
+    fn lit(&mut self, n: Node<'r>) -> Ty {
+        match n.children().next() {
+            Some(tok) => self.lit_token(tok),
+            None => self.unknown(),
+        }
+    }
+
+    /// The token of a literal, in an expression or a pattern.
+    fn lit_token(&mut self, tok: Node<'r>) -> Ty {
+        match tok.kind() {
+            K::True | K::False => self.bool(),
+            K::Char => self.mk(Kind::Char),
+            K::Str => {
+                let text = tok.text(self.text);
+                if text.starts_with("b\"") {
+                    let u8_ty = self.mk(Kind::Int(IntTy::U8));
+                    self.mk(Kind::Slice(u8_ty))
+                } else if text.starts_with('"') {
+                    self.mk(Kind::Str)
+                } else {
+                    // a C string, `c".."`: the library's type
+                    self.unknown()
+                }
+            }
+            K::Int => self.int_lit(tok, None),
+            K::Float => match int_value_float_suffix(tok.text(self.text)) {
+                Some(w) => self.mk(Kind::Float(w)),
+                None => self.fresh(VarKind::Float, Some(tok.span())),
+            },
+            _ => self.unknown(),
+        }
+    }
+
+    /// An integer literal; `negated`: the span of `-` and it, when it is
+    /// negated.
+    fn int_lit(&mut self, tok: Node<'r>, negated: Option<Span>) -> Ty {
+        let text = tok.text(self.text);
+        // a character byte, `b'x'`, is a `u8`
+        if text.starts_with("b'") {
+            return self.mk(Kind::Int(IntTy::U8));
+        }
+        let parsed = int_value(text);
+        let ty = match parsed.and_then(|(_, s)| s) {
+            Some(Suffix::Int(t)) => self.mk(Kind::Int(t)),
+            Some(Suffix::Float(w)) => self.mk(Kind::Float(w)),
+            None => self.fresh(VarKind::Int, Some(tok.span())),
+        };
+        let value = match parsed {
+            Some((v, _)) if negated.is_some() => -v,
+            Some((v, _)) => v,
+            None => i128::MAX,
+        };
+        self.literals
+            .push((negated.unwrap_or(tok.span()), ty, value));
+        ty
+    }
+
+    /// The type of what a path names, used as a value.
+    fn path_value(&mut self, n: Node<'r>) -> Ty {
+        let names = segments(n);
+        let Some(last) = names.last().copied() else {
+            return self.unknown();
+        };
+        let name = last.text(self.text);
+        match self.cx.reader.def(self.file, last.index()) {
+            Some(Def::Local(l)) => match self.locals.get(&l.decl) {
+                Some(loc) => loc.ty,
+                None => self.unknown(),
+            },
+            Some(Def::Item(id)) => {
+                let item = self.cx.reader.resolved.world.item(id);
+                match item.kind {
+                    ItemKind::Const | ItemKind::Static => self
+                        .cx
+                        .sigs
+                        .values
+                        .get(&id)
+                        .copied()
+                        .unwrap_or_else(|| self.unknown()),
+                    // a function's address, a logical item
+                    ItemKind::Fn | ItemKind::Perm | ItemKind::Prop => self.unknown(),
+                    _ => {
+                        let noun = item.kind.noun();
+                        self.not_a_value(
+                            last,
+                            format!("`{name}` is a {noun}, where a value is needed"),
+                        );
+                        self.error_ty()
+                    }
+                }
+            }
+            Some(Def::Variant(id, i)) => match self.cx.sigs.adts.get(&id) {
+                Some(adt) => {
+                    let v = &adt.variants[i as usize];
+                    if !v.payload.is_empty() {
+                        let msg = format!(
+                            "the variant `{}` holds a payload, and is written with it: `{}::{}(..)`",
+                            v.name, adt.name, v.name
+                        );
+                        self.not_a_value(last, msg);
+                        return self.error_ty();
+                    }
+                    let args = self.fresh_args(adt.generics.len());
+                    let l = self.tys.mk_list(&args);
+                    self.mk(Kind::Adt(id, l))
+                }
+                None => self.unknown(),
+            },
+            Some(Def::Prelude(i)) => match PRELUDE[i as usize].0 {
+                "None" => {
+                    let v = self.fresh(VarKind::Any, None);
+                    let l = self.tys.mk_list(&[v]);
+                    self.mk(Kind::Std(Std::Option, l))
+                }
+                "Some" | "Ok" | "Err" => {
+                    self.not_a_value(
+                        last,
+                        format!("the variant `{name}` holds a payload, and is written with it: `{name}(..)`"),
+                    );
+                    self.error_ty()
+                }
+                _ => self.unknown(),
+            },
+            Some(Def::Builtin(_)) | Some(Def::SelfType) => {
+                self.not_a_value(last, format!("`{name}` is a type, where a value is needed"));
+                self.error_ty()
+            }
+            Some(Def::Member) => {
+                // `Type::name`: an associated function or constant
+                self.unknown()
+            }
+            Some(Def::Unresolved) | Some(Def::Module(_)) => self.error_ty(),
+            None => self.unknown(),
+        }
+    }
+
+    fn not_a_value(&mut self, at: Node<'r>, message: String) {
+        self.report(Diagnostic::new(
+            codes::NOT_A_VALUE,
+            message,
+            at.span(),
+            "not a value",
+        ));
+    }
+
+    fn fresh_args(&mut self, n: usize) -> Vec<Ty> {
+        (0..n).map(|_| self.fresh(VarKind::Any, None)).collect()
+    }
+
+    /// Fresh variables for a function's generic parameters; a logical or
+    /// const one is not a type, and nothing is known of it here.
+    fn instantiate(&mut self, f: &FnSig) -> Vec<Ty> {
+        f.generics
+            .iter()
+            .map(|g| match g.kind {
+                GenericKind::Type => self.fresh(VarKind::Any, None),
+                _ => self.unknown(),
+            })
+            .collect()
+    }
+
+    // ---- calls -----------------------------------------------------------
+
+    fn args_of(n: Node<'r>) -> Vec<Node<'r>> {
+        n.child(K::Args).map(exprs).unwrap_or_default()
+    }
+
+    fn call(&mut self, n: Node<'r>) -> Ty {
+        let Some(callee) = n.children().find(|c| is_expr(c.kind())) else {
+            return self.unknown();
+        };
+        let args = Self::args_of(n);
+        if callee.kind() != K::PathExpr {
+            let t = self.check(callee, None);
+            self.absorb(t);
+            return self.unchecked_args(&args);
+        }
+        let names = segments(callee);
+        let Some(last) = names.last().copied() else {
+            return self.unchecked_args(&args);
+        };
+        let def = self.cx.reader.def(self.file, last.index());
+        let name = last.text(self.text).to_string();
+        match def {
+            Some(Def::Item(id)) => {
+                let item = self.cx.reader.resolved.world.item(id);
+                match (item.kind, self.cx.sigs.fn_of_item.get(&id)) {
+                    (ItemKind::Fn, Some(&fid)) => self.call_fn(n, fid, last, &args, None),
+                    (ItemKind::Fn, None) => self.unchecked_args(&args),
+                    (ItemKind::Struct | ItemKind::Enum | ItemKind::Union, _) => {
+                        let noun = item.kind.noun();
+                        self.not_a_value(
+                            last,
+                            format!("`{name}` is a {noun}, and is not called: a struct is built with `{name} {{ .. }}`"),
+                        );
+                        self.unchecked_args(&args);
+                        self.error_ty()
+                    }
+                    _ => self.unchecked_args(&args),
+                }
+            }
+            Some(Def::Variant(id, i)) => {
+                let Some(adt) = self.cx.sigs.adts.get(&id) else {
+                    return self.unchecked_args(&args);
+                };
+                let targs = self.fresh_args(adt.generics.len());
+                let payload: Vec<Ty> = adt.variants[i as usize]
+                    .payload
+                    .iter()
+                    .map(|t| self.tys.subst(*t, &targs))
+                    .collect();
+                let what = format!(
+                    "the variant `{}::{}`",
+                    adt.name, adt.variants[i as usize].name
+                );
+                let decl = Some((adt.file, adt.variants[i as usize].span));
+                self.payload_args(n, &args, &payload, &what, decl);
+                let l = self.tys.mk_list(&targs);
+                self.mk(Kind::Adt(id, l))
+            }
+            Some(Def::Prelude(i)) => {
+                let pname = PRELUDE[i as usize].0;
+                let (std, slot) = match pname {
+                    "Some" => (Std::Option, 0),
+                    "Ok" => (Std::Result, 0),
+                    "Err" => (Std::Result, 1),
+                    _ => return self.unchecked_args(&args),
+                };
+                let targs = self.fresh_args(std.params());
+                let payload = [targs[slot]];
+                let what = format!("the variant `{pname}`");
+                self.payload_args(n, &args, &payload, &what, None);
+                let l = self.tys.mk_list(&targs);
+                self.mk(Kind::Std(std, l))
+            }
+            Some(Def::Member) => {
+                // `Type::f(..)`: an associated function of a type of the program
+                let base = names
+                    .iter()
+                    .rev()
+                    .skip(1)
+                    .find_map(|t| match self.cx.reader.def(self.file, t.index()) {
+                        Some(Def::Member) => None,
+                        d => Some(d),
+                    })
+                    .flatten();
+                if names.len() >= 2
+                    && let Some(Def::Item(id)) = base
+                    && self.cx.sigs.adts.contains_key(&id)
+                {
+                    match self.find_method(id, &name, last, true) {
+                        Method::Fn(fid) => return self.call_fn(n, fid, last, &args, None),
+                        Method::Missing => {
+                            self.unchecked_args(&args);
+                            return self.error_ty();
+                        }
+                        Method::Unknown => {}
+                    }
+                }
+                self.unchecked_args(&args)
+            }
+            _ => {
+                let t = self.check(callee, None);
+                self.absorb(t);
+                self.unchecked_args(&args)
+            }
+        }
+    }
+
+    /// Arguments of a call this stage cannot check: each is checked on its
+    /// own, and its type joins nothing.
+    fn unchecked_args(&mut self, args: &[Node<'r>]) -> Ty {
+        for a in args {
+            let inner = if a.kind() == K::RefExpr {
+                exprs(*a).first().copied()
+            } else {
+                Some(*a)
+            };
+            if let Some(e) = inner {
+                let t = self.check(e, None);
+                self.absorb(t);
+            }
+        }
+        self.unknown()
+    }
+
+    /// The values given to a variant, against its payload. `decl`: where
+    /// the variant is declared, if the program declares it.
+    fn payload_args(
+        &mut self,
+        n: Node<'r>,
+        args: &[Node<'r>],
+        payload: &[Ty],
+        what: &str,
+        decl: Option<(FileId, Span)>,
+    ) {
+        let at = n.child(K::Args).map_or(n.span(), |a| a.span());
+        if args.len() != payload.len() {
+            let mut d = if payload.is_empty() {
+                Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    format!("{what} holds no value, and is written without `(..)`"),
+                    at,
+                    "values given to it",
+                )
+                .fix("remove the parentheses", at, "")
+            } else {
+                Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    format!(
+                        "{what} holds {} value{}, and {} {} given",
+                        payload.len(),
+                        if payload.len() == 1 { "" } else { "s" },
+                        args.len(),
+                        if args.len() == 1 { "is" } else { "are" }
+                    ),
+                    at,
+                    format!("{} given", args.len()),
+                )
+            };
+            if let Some((file, span)) = decl {
+                d = self.point(d, file, span, "declared here".to_string());
+            }
+            self.report(d);
+        }
+        for (a, t) in args.iter().zip(payload) {
+            let exp = Exp { ty: *t, why: None };
+            self.check(*a, Some(&exp));
+        }
+        // what has nowhere to go is checked on its own
+        self.unchecked_args(args.get(payload.len()..).unwrap_or_default());
+    }
+
+    /// A call of a function of the program, with `receiver` the type of
+    /// the value a method is called on.
+    fn call_fn(
+        &mut self,
+        n: Node<'r>,
+        fid: FnId,
+        at: Node<'r>,
+        args: &[Node<'r>],
+        receiver: Option<(Ty, Node<'r>)>,
+    ) -> Ty {
+        let sigs = self.cx.sigs;
+        let f = &sigs.fns[fid.0 as usize];
+        let targs = self.instantiate(f);
+        // a method's receiver
+        if let Some((rty, rnode)) = receiver
+            && let Some(owner) = f.owner
+        {
+            let self_ty = self.tys.subst(sigs.impls[owner.0 as usize].self_ty, &targs);
+            self.unify(self_ty, rty);
+            if let Some((Mode::Mut, _)) = f.receiver {
+                self.require_mutable(rnode, "borrowed by `&mut`");
+            }
+        }
+        // `Type::method(x, ..)` passes the receiver as the first argument
+        let mut params: Vec<(&'r str, Mode, Ty, Span, FileId)> = Vec::new();
+        if receiver.is_none()
+            && let (Some((mode, tok)), Some(owner)) = (f.receiver, f.owner)
+        {
+            let self_ty = self.tys.subst(sigs.impls[owner.0 as usize].self_ty, &targs);
+            let span = self.cx.reader.tree(f.file).node(tok).span();
+            params.push(("self", mode, self_ty, span, f.file));
+        }
+        for p in &f.params {
+            let ty = self.tys.subst(p.ty, &targs);
+            params.push((&p.name, p.mode, ty, p.span, f.file));
+        }
+        if args.len() != params.len() {
+            let given = args.len();
+            let d = Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!(
+                    "`{}` takes {} argument{}, and {given} {} given",
+                    f.name,
+                    params.len(),
+                    if params.len() == 1 { "" } else { "s" },
+                    if given == 1 { "is" } else { "are" }
+                ),
+                n.child(K::Args).map_or(at.span(), |a| a.span()),
+                format!("{given} given"),
+            );
+            let d = self.point(d, f.file, f.name_span, "declared here".to_string());
+            self.report(d);
+        }
+        for (a, (pname, mode, ty, span, file)) in args.iter().zip(&params) {
+            let is_ref = a.kind() == K::RefExpr;
+            let is_mut = is_ref && a.child(K::Mut).is_some();
+            // a string literal is passed by `&` with no `&` (`text.lit.bare`)
+            let bare = a.kind() == K::Lit && a.child(K::Str).is_some();
+            let written = match (is_ref, is_mut) {
+                (false, _) if bare && *mode == Mode::Shr => Mode::Shr,
+                (false, _) => Mode::Val,
+                (true, false) => Mode::Shr,
+                (true, true) => Mode::Mut,
+            };
+            let inner = if is_ref {
+                exprs(*a).first().copied()
+            } else {
+                Some(*a)
+            };
+            let exp = Exp {
+                ty: *ty,
+                why: Some(Why {
+                    file: *file,
+                    span: *span,
+                    reason: Reason::Param(pname),
+                }),
+            };
+            if written != *mode {
+                self.wrong_mode(*a, inner, &f.name, pname, *mode, written, *file, *span);
+            }
+            if let Some(e) = inner {
+                if is_ref && !self.is_place(e) {
+                    self.report(
+                        Diagnostic::new(
+                            codes::NOT_A_PLACE,
+                            "only a place can be borrowed",
+                            e.span(),
+                            "a value, not a place",
+                        )
+                        .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
+                    );
+                }
+                self.check(e, Some(&exp));
+                if written == Mode::Mut && *mode == Mode::Mut {
+                    self.require_mutable(e, "borrowed by `&mut`");
+                }
+            }
+        }
+        self.unchecked_args(args.get(params.len()..).unwrap_or_default());
+        self.tys.subst(f.ret, &targs)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn wrong_mode(
+        &mut self,
+        arg: Node<'r>,
+        inner: Option<Node<'r>>,
+        fname: &str,
+        pname: &str,
+        mode: Mode,
+        written: Mode,
+        file: FileId,
+        span: Span,
+    ) {
+        let mut d = Diagnostic::new(
+            codes::WRONG_MODE,
+            format!(
+                "`{fname}` takes `{pname}` {}, and the argument is passed {}",
+                mode.written(),
+                written.written()
+            ),
+            arg.span(),
+            format!("passed {}", written.written()),
+        );
+        d = self.point(d, file, span, format!("taken {}", mode.written()));
+        d = d.note("an argument is written with the mode of its parameter");
+        let start = arg.span().start;
+        let inner_start = inner.map_or(start, |i| i.span().start);
+        d = match (mode, written) {
+            (Mode::Val, _) => d.fix("pass the value", Span::new(start, inner_start), ""),
+            (Mode::Shr, Mode::Val) => d.fix("borrow it", Span::at(start), "&"),
+            (Mode::Mut, Mode::Val) => d.fix("borrow it exclusively", Span::at(start), "&mut "),
+            (Mode::Shr, Mode::Mut) => d.fix("borrow it shared", Span::new(start, inner_start), "&"),
+            (Mode::Mut, Mode::Shr) => d.fix(
+                "borrow it exclusively",
+                Span::new(start, inner_start),
+                "&mut ",
+            ),
+            _ => d,
+        };
+        self.report(d);
+    }
+
+    /// The method named `name` of an ADT of the program, or an error.
+    /// `associated`: called as `Type::name`, so a function without `self`
+    /// is wanted too.
+    fn find_method(&mut self, adt: ItemId, name: &str, at: Node<'r>, associated: bool) -> Method {
+        let sigs = self.cx.sigs;
+        let found: Vec<FnId> = sigs
+            .impls_of
+            .get(&adt)
+            .into_iter()
+            .flatten()
+            .flat_map(|i| sigs.impls[i.0 as usize].methods.iter().copied())
+            .filter(|f| sigs.fns[f.0 as usize].name == name)
+            .collect();
+        let a = &sigs.adts[&adt];
+        match found.as_slice() {
+            [] => {
+                // a default body of an interface it implements, or a method
+                // of a standard interface, whose functions are not declared
+                // to this stage
+                let supplied = sigs
+                    .impls_of
+                    .get(&adt)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|i| sigs.impls[i.0 as usize].interface.as_ref())
+                    .any(|(def, _)| match def {
+                        Def::Item(iface) => sigs
+                            .interface_fns
+                            .get(iface)
+                            .is_some_and(|fns| fns.iter().any(|f| f == name)),
+                        _ => true,
+                    });
+                if supplied {
+                    return Method::Unknown;
+                }
+                let methods: Vec<String> = sigs
+                    .impls_of
+                    .get(&adt)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|i| sigs.impls[i.0 as usize].methods.iter())
+                    .map(|f| format!("`{}`", sigs.fns[f.0 as usize].name))
+                    .collect();
+                let mut d = Diagnostic::new(
+                    codes::NO_MEMBER,
+                    format!(
+                        "`{}` has no {} `{name}`",
+                        a.name,
+                        if associated { "function" } else { "method" }
+                    ),
+                    at.span(),
+                    "not found",
+                );
+                d = if methods.is_empty() {
+                    d.note(format!(
+                        "no `impl` block of `{}` declares a function",
+                        a.name
+                    ))
+                } else {
+                    d.note(format!(
+                        "the functions of `{}` are {}",
+                        a.name,
+                        methods.join(", ")
+                    ))
+                };
+                self.report(d);
+                Method::Missing
+            }
+            [one] => {
+                let f = &sigs.fns[one.0 as usize];
+                if !self.visible(f.vis, f.file) {
+                    let d = Diagnostic::new(
+                        codes::MEMBER_NOT_VISIBLE,
+                        format!(
+                            "the method `{name}` of `{}` is visible only in {}",
+                            a.name,
+                            f.vis.reach()
+                        ),
+                        at.span(),
+                        "used here, outside it",
+                    );
+                    let d = self.point(d, f.file, f.name_span, "declared here".to_string());
+                    self.report(d);
+                }
+                Method::Fn(*one)
+            }
+            many => {
+                // two own methods of one name are reported where the later
+                // is declared (`mod.method.clash`)
+                let world = &self.cx.reader.resolved.world;
+                let module = world.item(adt).module;
+                let own = |f: &FnId| world.file(sigs.fns[f.0 as usize].file).module == module;
+                if many.iter().all(own) {
+                    return Method::Fn(many[0]);
+                }
+                let mut d = Diagnostic::new(
+                    codes::METHOD_CLASH,
+                    format!("`{}` has {} methods named `{name}`", a.name, many.len()),
+                    at.span(),
+                    "which one is meant is not known",
+                );
+                let mut ways = Vec::new();
+                for f in many {
+                    let sig = &sigs.fns[f.0 as usize];
+                    let owner = sig.owner.map(|o| &sigs.impls[o.0 as usize]);
+                    let (label, way) = match owner.and_then(|o| o.interface.as_ref()) {
+                        Some((_, iface)) => (
+                            format!("from the implementation of `{iface}`"),
+                            format!("`{iface}::{name}(..)`"),
+                        ),
+                        None => (
+                            "one of its own".to_string(),
+                            format!("`{}::{name}(..)`", a.name),
+                        ),
+                    };
+                    d = self.point(d, sig.file, sig.name_span, label);
+                    if !ways.contains(&way) {
+                        ways.push(way);
+                    }
+                }
+                d = d.help(format!("say which is meant: {}", ways.join(" or ")));
+                self.report(d);
+                Method::Fn(many[0])
+            }
+        }
+    }
+
+    fn method_call(&mut self, n: Node<'r>) -> Ty {
+        let parts: Vec<Node<'r>> = n.children().collect();
+        let Some(recv) = parts.iter().copied().find(|c| is_expr(c.kind())) else {
+            return self.unknown();
+        };
+        let name_tok = parts
+            .iter()
+            .copied()
+            .skip_while(|c| c.kind() != K::Dot)
+            .find(|c| c.kind() == K::Ident);
+        let args = Self::args_of(n);
+        let rty = self.check(recv, None);
+        let Some(name_tok) = name_tok else {
+            return self.unchecked_args(&args);
+        };
+        let name = name_tok.text(self.text).to_string();
+        match self.kind(rty) {
+            Kind::Adt(id, _) => match self.find_method(id, &name, name_tok, false) {
+                Method::Fn(fid) => {
+                    let f = &self.cx.sigs.fns[fid.0 as usize];
+                    if f.receiver.is_none() {
+                        let adt = self.cx.sigs.adts[&id].name.clone();
+                        self.report(
+                            Diagnostic::new(
+                                codes::NO_MEMBER,
+                                format!("`{name}` takes no `self`, so it is not called on a value"),
+                                name_tok.span(),
+                                "an associated function",
+                            )
+                            .help(format!("call it as `{adt}::{name}(..)`")),
+                        );
+                        self.unchecked_args(&args);
+                        return self.error_ty();
+                    }
+                    self.call_fn(n, fid, name_tok, &args, Some((rty, recv)))
+                }
+                Method::Unknown => self.unchecked_args(&args),
+                Method::Missing => {
+                    self.unchecked_args(&args);
+                    self.error_ty()
+                }
+            },
+            Kind::Error => {
+                self.unchecked_args(&args);
+                self.error_ty()
+            }
+            // a method of the standard library, of a bound, of a primitive
+            _ => {
+                self.absorb(rty);
+                self.unchecked_args(&args)
+            }
+        }
+    }
+
+    // ---- members ---------------------------------------------------------
+
+    /// Whether a declaration with this visibility, in this file, can be
+    /// used here.
+    fn visible(&self, vis: Vis, file: FileId) -> bool {
+        let w = &self.cx.reader.resolved.world;
+        let (here, there) = (w.file(self.file).module, w.file(file).module);
+        file == self.file
+            || match vis {
+                Vis::File => false,
+                Vis::Module => here == there,
+                Vis::Package => w.module(here).package == w.module(there).package,
+                Vis::Public => true,
+            }
+    }
+
+    fn field_not_visible(&mut self, at: Node<'r>, adt: &AdtSig, field: usize) {
+        let f = &adt.fields[field];
+        let d = Diagnostic::new(
+            codes::MEMBER_NOT_VISIBLE,
+            format!(
+                "the field `{}` of `{}` is visible only in {}",
+                f.name,
+                adt.name,
+                f.vis.reach()
+            ),
+            at.span(),
+            "used here, outside it",
+        );
+        let label = match f.vis {
+            Vis::File => "declared with no visibility, so for its file alone".to_string(),
+            v => format!("declared {}", v.written()),
+        };
+        let d = self.point(d, adt.file, f.span, label);
+        self.report(d);
+    }
+
+    fn field(&mut self, n: Node<'r>) -> Ty {
+        let Some(base) = n.children().find(|c| is_expr(c.kind())) else {
+            return self.unknown();
+        };
+        let name_tok = n
+            .children()
+            .skip_while(|c| c.kind() != K::Dot)
+            .find(|c| matches!(c.kind(), K::Ident | K::Int));
+        let bty = self.check(base, None);
+        let Some(name_tok) = name_tok else {
+            return self.unknown();
+        };
+        let name = name_tok.text(self.text).to_string();
+        let shown = self.show(bty);
+        match self.kind(bty) {
+            Kind::Adt(id, l) => {
+                let adt = &self.cx.sigs.adts[&id];
+                if adt.kind != AdtKind::Struct {
+                    self.report(
+                        Diagnostic::new(
+                            codes::NO_MEMBER,
+                            format!(
+                                "`{shown}` is an {}, and has no fields",
+                                if adt.kind == AdtKind::Enum {
+                                    "enum"
+                                } else {
+                                    "union"
+                                }
+                            ),
+                            name_tok.span(),
+                            "not a field",
+                        )
+                        .help("take it apart with `match`"),
+                    );
+                    return self.error_ty();
+                }
+                match adt.fields.iter().position(|f| f.name == name) {
+                    Some(i) => {
+                        if !self.visible(adt.fields[i].vis, adt.file) {
+                            self.field_not_visible(name_tok, adt, i);
+                        }
+                        let args = self.tys.list(l).to_vec();
+                        if adt.fields[i].logical {
+                            return self.unknown();
+                        }
+                        self.tys.subst(adt.fields[i].ty, &args)
+                    }
+                    None => {
+                        let names: Vec<String> = adt
+                            .fields
+                            .iter()
+                            .filter(|f| self.visible(f.vis, adt.file))
+                            .map(|f| format!("`{}`", f.name))
+                            .collect();
+                        let mut d = Diagnostic::new(
+                            codes::NO_MEMBER,
+                            format!("`{shown}` has no field `{name}`"),
+                            name_tok.span(),
+                            "not a field",
+                        );
+                        d = if names.is_empty() {
+                            d.note(format!("no field of `{shown}` is visible here"))
+                        } else {
+                            d.note(format!("its fields are {}", names.join(", ")))
+                        };
+                        if self.find_method_quiet(id, &name) {
+                            d = d.help(format!("`{name}` is a method: call it, `{name}(..)`"));
+                        }
+                        self.report(d);
+                        self.error_ty()
+                    }
+                }
+            }
+            Kind::Tuple(l) => {
+                let parts = self.tys.list(l).to_vec();
+                match name.parse::<usize>().ok().and_then(|i| parts.get(i)) {
+                    Some(t) => *t,
+                    None => {
+                        self.report(Diagnostic::new(
+                            codes::NO_MEMBER,
+                            format!("`{shown}` has no field `{name}`"),
+                            name_tok.span(),
+                            format!(
+                                "a tuple of {} has fields `0` to `{}`",
+                                parts.len(),
+                                parts.len().saturating_sub(1)
+                            ),
+                        ));
+                        self.error_ty()
+                    }
+                }
+            }
+            Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Array(..) => {
+                self.report(Diagnostic::new(
+                    codes::NO_MEMBER,
+                    format!("`{shown}` has no fields"),
+                    name_tok.span(),
+                    "not a field",
+                ));
+                self.error_ty()
+            }
+            _ => {
+                self.absorb(bty);
+                self.unknown()
+            }
+        }
+    }
+
+    fn find_method_quiet(&self, adt: ItemId, name: &str) -> bool {
+        let sigs = self.cx.sigs;
+        sigs.impls_of
+            .get(&adt)
+            .into_iter()
+            .flatten()
+            .flat_map(|i| sigs.impls[i.0 as usize].methods.iter())
+            .any(|f| sigs.fns[f.0 as usize].name == name)
+    }
+
+    fn index(&mut self, n: Node<'r>) -> Ty {
+        let parts = exprs(n);
+        let (Some(base), Some(idx)) = (parts.first().copied(), parts.get(1).copied()) else {
+            return self.unknown();
+        };
+        let bty = self.check(base, None);
+        match self.kind(bty) {
+            Kind::Array(e, _) | Kind::Slice(e) => {
+                if idx.kind() == K::RangeExpr {
+                    self.check(idx, None);
+                    return self.mk(Kind::Slice(e));
+                }
+                let usize_ty = self.mk(Kind::Int(IntTy::Usize));
+                let exp = Exp {
+                    ty: usize_ty,
+                    why: self.why(
+                        base.span(),
+                        Reason::Said("an index of an array is a `usize`"),
+                    ),
+                };
+                self.check(idx, Some(&exp));
+                e
+            }
+            _ => {
+                self.absorb(bty);
+                let t = self.check(idx, None);
+                self.absorb(t);
+                self.unknown()
+            }
+        }
+    }
+
+    // ---- operators -------------------------------------------------------
+
+    /// The operator of a binary or assignment expression, as written.
+    fn operator(&self, n: Node<'r>) -> (String, Span) {
+        let toks: Vec<Node<'r>> = n.children().filter(|c| c.is_token()).collect();
+        match (toks.first(), toks.last()) {
+            (Some(a), Some(b)) => {
+                let span = Span::new(a.span().start, b.span().end);
+                (
+                    self.text[span.start as usize..span.end as usize].to_string(),
+                    span,
+                )
+            }
+            _ => (String::new(), n.span()),
+        }
+    }
+
+    fn numeric(&self, t: Ty, ints_only: bool) -> bool {
+        match self.kind(t) {
+            // a generic parameter's bounds are not checked yet
+            Kind::Int(_) | Kind::Unknown | Kind::Error | Kind::Never | Kind::Param(_) => true,
+            Kind::Float(_) => !ints_only,
+            Kind::Var(i) => match self.vars[i as usize].kind {
+                VarKind::Int => true,
+                VarKind::Float => !ints_only,
+                // not yet known: its use here is checked when it is
+                VarKind::Any => true,
+            },
+            _ => false,
+        }
+    }
+
+    /// Whether the program declares an implementation of the standard
+    /// interface `iface` for this ADT.
+    fn implements(&self, adt: ItemId, iface: &str) -> bool {
+        let sigs = self.cx.sigs;
+        sigs.impls_of
+            .get(&adt)
+            .into_iter()
+            .flatten()
+            .any(|i| matches!(&sigs.impls[i.0 as usize].interface, Some((_, n)) if n == iface))
+    }
+
+    fn comparable(&self, t: Ty, ordered: bool) -> bool {
+        match self.kind(t) {
+            Kind::Int(_) | Kind::Float(_) | Kind::Char => true,
+            Kind::Bool | Kind::Str => !ordered,
+            Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) | Kind::Param(_) => true,
+            Kind::Std(Std::Ptr, _) => !ordered,
+            Kind::Std(_, l) => {
+                !ordered && self.tys.list(l).iter().all(|t| self.comparable(*t, false))
+            }
+            Kind::Tuple(l) => self
+                .tys
+                .list(l)
+                .iter()
+                .all(|t| self.comparable(*t, ordered)),
+            Kind::Adt(id, _) => {
+                if ordered {
+                    self.implements(id, "PartialOrd") || self.implements(id, "Ord")
+                } else {
+                    self.implements(id, "PartialEq") || self.implements(id, "Eq")
+                }
+            }
+            Kind::Array(..) | Kind::Slice(_) => false,
+        }
+    }
+
+    fn no_operator(&mut self, op: &str, span: Span, t: Ty, what: &str) {
+        let shown = self.show(t);
+        let mut d = Diagnostic::new(
+            codes::NO_OPERATOR,
+            format!("`{op}` is not defined for `{shown}`"),
+            span,
+            format!("`{op}` on `{shown}`"),
+        )
+        .note(what.to_string());
+        if let Kind::Adt(id, _) = self.kind(t)
+            && matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=")
+        {
+            let iface = if matches!(op, "==" | "!=") {
+                "PartialEq"
+            } else {
+                "PartialOrd"
+            };
+            let name = &self.cx.sigs.adts[&id].name;
+            d = d.help(format!("implement `{iface}` for `{name}`"));
+        }
+        self.report(d);
+    }
+
+    fn binary(&mut self, n: Node<'r>) -> Ty {
+        let parts = exprs(n);
+        let (Some(l), Some(r)) = (parts.first().copied(), parts.get(1).copied()) else {
+            return self.unknown();
+        };
+        let (op, span) = self.operator(n);
+        match op.as_str() {
+            "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
+                let lt = self.check(l, None);
+                let exp = Exp {
+                    ty: lt,
+                    why: self.why(l.span(), Reason::Said("the other operand")),
+                };
+                self.check(r, Some(&exp));
+                let ints_only = !matches!(op.as_str(), "+" | "-" | "*" | "/" | "%");
+                if !self.numeric(lt, ints_only) {
+                    let what = if ints_only {
+                        "the bit and shift operators are defined on integers of one type"
+                    } else {
+                        "the arithmetic operators are defined on integers and floats of one type"
+                    };
+                    self.no_operator(&op, span, lt, what);
+                    return self.error_ty();
+                }
+                lt
+            }
+            "&&" | "||" => {
+                let b = self.bool();
+                let exp = Exp {
+                    ty: b,
+                    why: self.why(
+                        span,
+                        Reason::Said(if op == "&&" {
+                            "`&&` joins two `bool`s"
+                        } else {
+                            "`||` joins two `bool`s"
+                        }),
+                    ),
+                };
+                self.check(l, Some(&exp));
+                self.check(r, Some(&exp));
+                b
+            }
+            "==" | "!=" | "<" | "<=" | ">" | ">=" => {
+                let lt = self.check(l, None);
+                let exp = Exp {
+                    ty: lt,
+                    why: self.why(l.span(), Reason::Said("the other operand")),
+                };
+                self.check(r, Some(&exp));
+                let ordered = !matches!(op.as_str(), "==" | "!=");
+                if !self.comparable(lt, ordered) {
+                    let what = if ordered {
+                        "ordering is defined on numbers and characters, and on types that implement `PartialOrd`"
+                    } else {
+                        "equality is defined on primitive types, and on types that implement `PartialEq`"
+                    };
+                    self.no_operator(&op, span, lt, what);
+                }
+                self.bool()
+            }
+            "===" | "!==" | "==>" | "<==>" => {
+                self.report(
+                    Diagnostic::new(
+                        codes::LOGICAL_IN_RUNTIME,
+                        format!("`{op}` is an operator of the logic, not of runtime code"),
+                        span,
+                        "in runtime code",
+                    )
+                    .note("`===`, `!==`, `==>` and `<==>` are written in contracts and proofs; at run time, `==` compares values")
+                    .help(match op.as_str() {
+                        "===" => "write `==`",
+                        "!==" => "write `!=`",
+                        _ => "write the condition with `&&`, `||` and `!`",
+                    }),
+                );
+                for e in [l, r] {
+                    let t = self.check(e, None);
+                    self.absorb(t);
+                }
+                self.error_ty()
+            }
+            _ => {
+                for e in [l, r] {
+                    let t = self.check(e, None);
+                    self.absorb(t);
+                }
+                self.unknown()
+            }
+        }
+    }
+
+    fn prefix(&mut self, n: Node<'r>) -> Ty {
+        let Some(e) = first_expr(n) else {
+            return self.unknown();
+        };
+        let op = n
+            .children()
+            .find(|c| c.is_token())
+            .map_or(K::Error, |t| t.kind());
+        let span = n.children().next().map_or(n.span(), |t| t.span());
+        match op {
+            K::Minus => {
+                // a negative literal is one value
+                if e.kind() == K::Lit
+                    && let Some(tok) = e.child(K::Int)
+                {
+                    let t = self.int_lit(tok, Some(n.span()));
+                    self.negations.push((span, t));
+                    return t;
+                }
+                let t = self.check(e, None);
+                if !self.numeric(t, false) {
+                    self.no_operator(
+                        "-",
+                        span,
+                        t,
+                        "negation is defined on signed integers and floats",
+                    );
+                    return self.error_ty();
+                }
+                self.negations.push((span, t));
+                t
+            }
+            K::Bang => {
+                let t = self.check(e, None);
+                match self.kind(t) {
+                    Kind::Bool
+                    | Kind::Int(_)
+                    | Kind::Param(_)
+                    | Kind::Unknown
+                    | Kind::Error
+                    | Kind::Never => t,
+                    Kind::Var(i) if self.vars[i as usize].kind != VarKind::Float => t,
+                    _ => {
+                        self.no_operator(
+                            "!",
+                            span,
+                            t,
+                            "`!` is defined on `bool`, and on integers bit by bit",
+                        );
+                        self.error_ty()
+                    }
+                }
+            }
+            // `*r`: through `Deref`, which is the library's
+            _ => {
+                let t = self.check(e, None);
+                self.absorb(t);
+                self.unknown()
+            }
+        }
+    }
+
+    fn cast(&mut self, n: Node<'r>) -> Ty {
+        let e = first_expr(n);
+        let target = n.children().find(|c| is_type(c.kind()));
+        let to = match target {
+            Some(t) => self.lower(t),
+            None => self.unknown(),
+        };
+        let Some(e) = e else { return to };
+        let from = self.check(e, None);
+        let ok = |s: &Self, t: Ty| {
+            matches!(
+                s.kind(t),
+                Kind::Int(_) | Kind::Unknown | Kind::Error | Kind::Never
+            ) || matches!(s.kind(t), Kind::Var(i) if s.vars[i as usize].kind == VarKind::Int)
+        };
+        if !ok(self, from) || !ok(self, to) {
+            let (a, b) = (self.show(from), self.show(to));
+            self.report(
+                Diagnostic::new(
+                    codes::NO_OPERATOR,
+                    format!("`as` does not convert `{a}` to `{b}`"),
+                    n.span(),
+                    "not a conversion between integers",
+                )
+                .note("`as` converts between integer types; other conversions are functions, such as `f32::from_bits`"),
+            );
+            return to;
+        }
+        // a literal converted takes the type it is converted to
+        if let Kind::Var(i) = self.kind(from)
+            && self.vars[i as usize].kind == VarKind::Int
+        {
+            self.unify(from, to);
+        }
+        to
+    }
+
+    fn assign(&mut self, n: Node<'r>) -> Ty {
+        let parts = exprs(n);
+        let (Some(l), Some(r)) = (parts.first().copied(), parts.get(1).copied()) else {
+            return self.unit();
+        };
+        let (op, span) = self.operator(n);
+        if !self.is_place(l) {
+            let mut d = Diagnostic::new(
+                codes::NOT_A_PLACE,
+                "only a place can be assigned",
+                l.span(),
+                "not a place",
+            );
+            d = match self.called(l) {
+                Some(f) => {
+                    let d = d.note(format!(
+                        "`{}` returns a value; a call is a place only if the function returns by `&mut`",
+                        f.name
+                    ));
+                    let at = f.ret_span.unwrap_or(f.name_span);
+                    self.point(d, f.file, at, "returned by value".to_string())
+                }
+                None => d.note("a place is a local, a field of a place, an element of one, or what an accessor yields"),
+            };
+            self.report(d);
+            let t = self.check(r, None);
+            self.absorb(t);
+            return self.unit();
+        }
+        let lt = self.check(l, None);
+        self.require_mutable(l, "assigned");
+        let exp = Exp {
+            ty: lt,
+            why: self.why(l.span(), Reason::Said("the place assigned")),
+        };
+        self.check(r, Some(&exp));
+        if op != "=" {
+            let base = op.trim_end_matches('=');
+            let ints_only = !matches!(base, "+" | "-" | "*" | "/" | "%");
+            if !self.numeric(lt, ints_only) {
+                self.no_operator(
+                    &op,
+                    span,
+                    lt,
+                    "a compound assignment is defined where its operator is",
+                );
+            }
+        }
+        self.unit()
+    }
+
+    fn struct_expr(&mut self, n: Node<'r>) -> Ty {
+        let Some(path) = n.child(K::PathExpr) else {
+            return self.unknown();
+        };
+        let inits: Vec<Node<'r>> = n.children().filter(|c| c.kind() == K::FieldInit).collect();
+        let names = segments(path);
+        let Some(last) = names.last().copied() else {
+            return self.unknown();
+        };
+        let def = self.cx.reader.def(self.file, last.index());
+        let adt_id = match def {
+            Some(Def::Item(id)) => self.cx.sigs.adts.get(&id).map(|_| id),
+            Some(Def::SelfType) => self.f.owner.and_then(|o| {
+                match self.tys.kind(self.cx.sigs.impls[o.0 as usize].self_ty) {
+                    Kind::Adt(id, _) => Some(id),
+                    _ => None,
+                }
+            }),
+            _ => None,
+        };
+        let Some(id) = adt_id else {
+            for i in &inits {
+                self.field_init(*i, None);
+            }
+            return match def {
+                Some(Def::Unresolved) => self.error_ty(),
+                _ => self.unknown(),
+            };
+        };
+        let adt = &self.cx.sigs.adts[&id];
+        if adt.kind != AdtKind::Struct {
+            let name = adt.name.clone();
+            self.report(Diagnostic::new(
+                codes::NOT_A_VALUE,
+                format!("`{name}` is not a struct; only a struct is built with `{{ .. }}`"),
+                last.span(),
+                format!(
+                    "an {}",
+                    if adt.kind == AdtKind::Enum {
+                        "enum"
+                    } else {
+                        "union"
+                    }
+                ),
+            ));
+            for i in &inits {
+                self.field_init(*i, None);
+            }
+            return self.error_ty();
+        }
+        let args = self.fresh_args(adt.generics.len());
+        let mut given: Vec<(String, Span)> = Vec::new();
+        for init in &inits {
+            let Some(name_tok) = init.child(K::Ident) else {
+                continue;
+            };
+            let name = name_tok.text(self.text).to_string();
+            if let Some((_, first)) = given.iter().find(|(g, _)| *g == name) {
+                let first = *first;
+                self.report(
+                    Diagnostic::new(
+                        codes::STRUCT_FIELDS,
+                        format!("the field `{name}` is given twice"),
+                        name_tok.span(),
+                        "given again",
+                    )
+                    .also(first, "given first"),
+                );
+                self.field_init(*init, None);
+                continue;
+            }
+            given.push((name.clone(), name_tok.span()));
+            match adt.fields.iter().position(|f| f.name == name) {
+                Some(i) => {
+                    if !self.visible(adt.fields[i].vis, adt.file) {
+                        self.field_not_visible(name_tok, adt, i);
+                    }
+                    if adt.fields[i].logical {
+                        self.field_init(*init, None);
+                        continue;
+                    }
+                    let ty = self.tys.subst(adt.fields[i].ty, &args);
+                    let exp = Exp {
+                        ty,
+                        why: Some(Why {
+                            file: adt.file,
+                            span: adt.fields[i].span,
+                            reason: Reason::Field(&adt.fields[i].name),
+                        }),
+                    };
+                    self.field_init(*init, Some(&exp));
+                }
+                None => {
+                    let names: Vec<String> =
+                        adt.fields.iter().map(|f| format!("`{}`", f.name)).collect();
+                    self.report(
+                        Diagnostic::new(
+                            codes::STRUCT_FIELDS,
+                            format!("`{}` has no field `{name}`", adt.name),
+                            name_tok.span(),
+                            "not a field",
+                        )
+                        .note(format!("its fields are {}", names.join(", "))),
+                    );
+                    self.field_init(*init, None);
+                }
+            }
+        }
+        // every runtime field is given; a proof or permission is the logic's
+        let missing: Vec<&str> = adt
+            .fields
+            .iter()
+            .filter(|f| !f.logical && !given.iter().any(|(g, _)| *g == f.name))
+            .map(|f| f.name.as_str())
+            .collect();
+        if !missing.is_empty() {
+            let list: Vec<String> = missing.iter().map(|m| format!("`{m}`")).collect();
+            self.report(Diagnostic::new(
+                codes::STRUCT_FIELDS,
+                format!(
+                    "`{}` is built without {} {}",
+                    adt.name,
+                    if missing.len() == 1 {
+                        "its field"
+                    } else {
+                        "its fields"
+                    },
+                    list.join(", ")
+                ),
+                path.span(),
+                format!(
+                    "{} missing",
+                    if missing.len() == 1 {
+                        "a field"
+                    } else {
+                        "fields"
+                    }
+                ),
+            ));
+        }
+        let l = self.tys.mk_list(&args);
+        self.mk(Kind::Adt(id, l))
+    }
+
+    /// `name: value`, or `name` alone, which is the local of that name.
+    fn field_init(&mut self, init: Node<'r>, exp: Option<&Exp<'r>>) {
+        match init.children().find(|c| is_expr(c.kind())) {
+            Some(e) => {
+                let t = self.check(e, exp);
+                if exp.is_none() {
+                    self.absorb(t);
+                }
+            }
+            None => {
+                let Some(name) = init.child(K::Ident) else {
+                    return;
+                };
+                let ty = match self.cx.reader.def(self.file, name.index()) {
+                    Some(Def::Local(l)) => self.locals.get(&l.decl).map(|l| l.ty),
+                    _ => None,
+                };
+                if let Some(ty) = ty {
+                    self.expect(name, ty, exp);
+                }
+            }
+        }
+    }
+
+    // ---- control flow ----------------------------------------------------
+
+    /// Two branches meet: what the whole is.
+    fn join(&mut self, a: Ty, b: Ty) -> Ty {
+        if matches!(self.kind(a), Kind::Never) {
+            b
+        } else {
+            a
+        }
+    }
+
+    /// `at_result`: the `if` is the function's result, and so are its
+    /// branches.
+    fn if_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {
+        let cond = exprs(n).into_iter().find(|e| e.kind() != K::Block);
+        if let Some(c) = cond {
+            let b = self.bool();
+            let kw = n.child(K::If).map_or(n.span(), |k| k.span());
+            let cexp = Exp {
+                ty: b,
+                why: self.why(kw, Reason::Said("the condition of `if` is a `bool`")),
+            };
+            self.check(c, Some(&cexp));
+        }
+        let then = n.child(K::Block);
+        let els = n
+            .children()
+            .skip_while(|c| c.kind() != K::Else)
+            .find(|c| matches!(c.kind(), K::Block | K::IfExpr));
+        let Some(then) = then else {
+            return self.unknown();
+        };
+        match els {
+            None => {
+                // no `else`: the value is `()`
+                let unit = self.unit();
+                let uexp = Exp {
+                    ty: unit,
+                    why: None,
+                };
+                self.block(then, Some(&uexp), false);
+                self.expect(n, unit, exp);
+                unit
+            }
+            Some(e) => match exp {
+                Some(exp) => {
+                    self.result = at_result;
+                    let a = self.block(then, Some(exp), false);
+                    self.result = at_result;
+                    let b = self.check(e, Some(exp));
+                    self.join(a, b)
+                }
+                None => {
+                    self.result = at_result;
+                    let a = self.block(then, None, false);
+                    let tail = then
+                        .children()
+                        .filter(|c| c.kind() == K::ExprStmt)
+                        .last()
+                        .map_or(then.span(), |s| s.span());
+                    let bexp = Exp {
+                        ty: a,
+                        why: (!matches!(self.kind(a), Kind::Never))
+                            .then(|| self.why(tail, Reason::FirstBranch))
+                            .flatten(),
+                    };
+                    self.result = at_result;
+                    let b = self.check(e, Some(&bexp));
+                    self.join(a, b)
+                }
+            },
+        }
+    }
+
+    fn match_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {
+        let scrut = n.children().find(|c| is_expr(c.kind()));
+        let (sty, mode) = match scrut {
+            Some(s) if s.kind() == K::RefExpr => {
+                let mode = if s.child(K::Mut).is_some() {
+                    Mode::Mut
+                } else {
+                    Mode::Shr
+                };
+                let inner = first_expr(s);
+                let t = match inner {
+                    Some(i) => self.check(i, None),
+                    None => self.unknown(),
+                };
+                if let (Some(i), Mode::Mut) = (inner, mode) {
+                    self.require_mutable(i, "borrowed by `&mut`");
+                }
+                (t, mode)
+            }
+            Some(s) => (self.check(s, None), Mode::Val),
+            None => (self.unknown(), Mode::Val),
+        };
+        let arms: Vec<Node<'r>> = n.children().filter(|c| c.kind() == K::MatchArm).collect();
+        let mut result: Option<(Ty, Option<Why>)> = exp.map(|e| (e.ty, e.why.clone()));
+        let mut out = None;
+        for arm in &arms {
+            if let Some(p) = arm.children().find(|c| is_pattern(c.kind())) {
+                self.pattern(p, sty, mode);
+            }
+            let mut es = arm
+                .children()
+                .filter(|c| is_expr(c.kind()))
+                .collect::<Vec<_>>();
+            // a guard is the expression after `if`, before `=>`
+            let has_guard = arm.child(K::If).is_some();
+            if has_guard && !es.is_empty() {
+                let g = es.remove(0);
+                let b = self.bool();
+                let gexp = Exp { ty: b, why: None };
+                self.check(g, Some(&gexp));
+            }
+            let Some(body) = es.first().copied() else {
+                continue;
+            };
+            self.result = at_result;
+            let t = match &result {
+                Some((ty, why)) => {
+                    let e = Exp {
+                        ty: *ty,
+                        why: why.clone(),
+                    };
+                    self.check(body, Some(&e))
+                }
+                None => self.check(body, None),
+            };
+            if result.is_none() && !matches!(self.kind(t), Kind::Never) {
+                result = Some((t, self.why(body.span(), Reason::FirstArm)));
+            }
+            out = Some(match out {
+                None => t,
+                Some(o) => self.join(o, t),
+            });
+        }
+        self.exhaustive(n, sty, &arms);
+        match (out, result) {
+            (_, Some((t, _))) if exp.is_none() => t,
+            (Some(o), _) => o,
+            (None, _) => self.never(),
+        }
+    }
+
+    // ---- patterns --------------------------------------------------------
+
+    fn bind(&mut self, name: Node<'r>, ty: Ty, mutable: bool, mode: Mode) {
+        self.locals.insert(
+            name.index(),
+            Local {
+                name: name.text(self.text).to_string(),
+                ty,
+                mutable: mutable || mode == Mode::Mut,
+                mode,
+                span: name.span(),
+                deferred: false,
+                origin: if mode == Mode::Val {
+                    Origin::Let
+                } else {
+                    Origin::Match
+                },
+            },
+        );
+    }
+
+    /// A pattern against the type of what it takes apart. `mode`: how the
+    /// bindings hold their parts.
+    fn pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
+        let shown = |s: &mut Self, t: Ty| s.show(t);
+        match p.kind() {
+            K::WildPat | K::RestPat => {}
+            K::IdentPat => {
+                let Some(name) = p.child(K::Ident) else {
+                    return;
+                };
+                match self.cx.reader.def(self.file, name.index()) {
+                    // a constant or a variant matched against
+                    Some(Def::Item(id)) => {
+                        if let Some(&t) = self.cx.sigs.values.get(&id) {
+                            let exp = Exp { ty, why: None };
+                            self.expect(name, t, Some(&exp));
+                        }
+                    }
+                    Some(Def::Prelude(_)) => {
+                        let v = self.fresh(VarKind::Any, None);
+                        let l = self.tys.mk_list(&[v]);
+                        let none = self.mk(Kind::Std(Std::Option, l));
+                        let exp = Exp { ty, why: None };
+                        self.expect(name, none, Some(&exp));
+                    }
+                    _ => self.bind(name, ty, p.child(K::Mut).is_some(), mode),
+                }
+            }
+            K::LitPat => {
+                let negated = p.child(K::Minus).is_some();
+                let t = match p.children().find(|c| c.kind() != K::Minus) {
+                    Some(tok) if tok.kind() == K::Int => {
+                        self.int_lit(tok, negated.then(|| p.span()))
+                    }
+                    Some(tok) => self.lit_token(tok),
+                    None => self.unknown(),
+                };
+                let exp = Exp { ty, why: None };
+                self.expect(p, t, Some(&exp));
+            }
+            K::TuplePat => {
+                let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
+                let rest = subs.iter().any(|s| s.kind() == K::RestPat);
+                match self.kind(ty) {
+                    Kind::Tuple(l) => {
+                        let parts = self.tys.list(l).to_vec();
+                        if !rest && parts.len() != subs.len() {
+                            let s = shown(self, ty);
+                            self.report(Diagnostic::new(
+                                codes::MISMATCH,
+                                format!(
+                                    "the pattern has {} parts, and `{s}` has {}",
+                                    subs.len(),
+                                    parts.len()
+                                ),
+                                p.span(),
+                                format!("{} parts", subs.len()),
+                            ));
+                            return;
+                        }
+                        let before = subs.iter().take_while(|s| s.kind() != K::RestPat).count();
+                        let after = subs.len().saturating_sub(before + usize::from(rest));
+                        for (i, s) in subs.iter().enumerate() {
+                            if s.kind() == K::RestPat {
+                                continue;
+                            }
+                            let part = if i < before {
+                                parts.get(i)
+                            } else {
+                                parts
+                                    .len()
+                                    .checked_sub(after - (i - before - 1))
+                                    .and_then(|k| parts.get(k))
+                            };
+                            let part = part.copied().unwrap_or_else(|| self.unknown());
+                            self.pattern(*s, part, mode);
+                        }
+                    }
+                    Kind::Var(_) if !rest => {
+                        let parts: Vec<Ty> = subs
+                            .iter()
+                            .map(|_| self.fresh(VarKind::Any, None))
+                            .collect();
+                        let l = self.tys.mk_list(&parts);
+                        let t = self.mk(Kind::Tuple(l));
+                        self.unify(ty, t);
+                        for (s, t) in subs.iter().zip(parts) {
+                            self.pattern(*s, t, mode);
+                        }
+                    }
+                    Kind::Unknown | Kind::Error | Kind::Var(_) => {
+                        for s in subs {
+                            let u = self.unknown();
+                            self.pattern(s, u, mode);
+                        }
+                    }
+                    _ => {
+                        let s = shown(self, ty);
+                        self.report(Diagnostic::new(
+                            codes::MISMATCH,
+                            format!("a tuple pattern, where the value is `{s}`"),
+                            p.span(),
+                            "a tuple pattern",
+                        ));
+                    }
+                }
+            }
+            K::TupleStructPat | K::PathPat => self.variant_pattern(p, ty, mode),
+            K::StructPat => self.struct_pattern(p, ty, mode),
+            K::WitnessPat => {
+                if let Some(inner) = p.children().find(|c| is_pattern(c.kind())) {
+                    self.pattern(inner, ty, mode);
+                }
+            }
+            // `&p`: through a library reference
+            _ => {}
+        }
+    }
+
+    fn variant_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
+        let names: Vec<Node<'r>> = p
+            .children()
+            .take_while(|c| !matches!(c.kind(), K::LParen | K::LBrace))
+            .filter(|c| matches!(c.kind(), K::Ident | K::SelfUpper | K::SelfLower))
+            .collect();
+        let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
+        let Some(last) = names.last().copied() else {
+            return;
+        };
+        let def = self.cx.reader.def(self.file, last.index());
+        let (made, payload, what): (Ty, Vec<Ty>, String) = match def {
+            Some(Def::Variant(id, i)) => {
+                let Some(adt) = self.cx.sigs.adts.get(&id) else {
+                    return;
+                };
+                let args = self.fresh_args(adt.generics.len());
+                let payload: Vec<Ty> = adt.variants[i as usize]
+                    .payload
+                    .iter()
+                    .map(|t| self.tys.subst(*t, &args))
+                    .collect();
+                let l = self.tys.mk_list(&args);
+                let what = format!("`{}::{}`", adt.name, adt.variants[i as usize].name);
+                (self.mk(Kind::Adt(id, l)), payload, what)
+            }
+            Some(Def::Prelude(i)) => {
+                let name = PRELUDE[i as usize].0;
+                let (std, slot) = match name {
+                    "Some" => (Std::Option, Some(0)),
+                    "None" => (Std::Option, None),
+                    "Ok" => (Std::Result, Some(0)),
+                    "Err" => (Std::Result, Some(1)),
+                    _ => {
+                        for s in subs {
+                            let u = self.unknown();
+                            self.pattern(s, u, mode);
+                        }
+                        return;
+                    }
+                };
+                let args = self.fresh_args(std.params());
+                let payload = slot.map(|s| vec![args[s]]).unwrap_or_default();
+                let l = self.tys.mk_list(&args);
+                (self.mk(Kind::Std(std, l)), payload, format!("`{name}`"))
+            }
+            Some(Def::Item(id)) => {
+                if let Some(&t) = self.cx.sigs.values.get(&id) {
+                    let exp = Exp { ty, why: None };
+                    self.expect(p, t, Some(&exp));
+                }
+                return;
+            }
+            _ => {
+                for s in subs {
+                    let u = self.unknown();
+                    self.pattern(s, u, mode);
+                }
+                return;
+            }
+        };
+        let exp = Exp { ty, why: None };
+        self.expect(p, made, Some(&exp));
+        let rest = subs.iter().any(|s| s.kind() == K::RestPat);
+        if p.kind() == K::TupleStructPat && payload.is_empty() && !subs.is_empty() {
+            let open = p.child(K::LParen).map_or(p.span().end, |l| l.span().start);
+            self.report(
+                Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    format!("{what} holds no value, and is matched without `(..)`"),
+                    p.span(),
+                    "values matched in it",
+                )
+                .fix("remove the parentheses", Span::new(open, p.span().end), ""),
+            );
+        } else if p.kind() == K::TupleStructPat && !rest && subs.len() != payload.len() {
+            self.report(Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!(
+                    "{what} holds {} value{}, and the pattern has {}",
+                    payload.len(),
+                    if payload.len() == 1 { "" } else { "s" },
+                    subs.len()
+                ),
+                p.span(),
+                format!("{} here", subs.len()),
+            ));
+        } else if p.kind() == K::PathPat && !payload.is_empty() {
+            self.report(Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!("{what} holds a value, and the pattern takes none"),
+                p.span(),
+                "write `(..)` after it, or name the values",
+            ));
+        }
+        for (s, t) in subs.iter().filter(|s| s.kind() != K::RestPat).zip(payload) {
+            self.pattern(*s, t, mode);
+        }
+    }
+
+    fn struct_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
+        let names: Vec<Node<'r>> = p
+            .children()
+            .take_while(|c| c.kind() != K::LBrace)
+            .filter(|c| matches!(c.kind(), K::Ident | K::SelfUpper))
+            .collect();
+        let fields: Vec<Node<'r>> = p.children().filter(|c| c.kind() == K::FieldPat).collect();
+        let rest = p.children().any(|c| c.kind() == K::RestPat);
+        let def = names
+            .last()
+            .and_then(|n| self.cx.reader.def(self.file, n.index()));
+        let adt = match def {
+            Some(Def::Item(id)) => self
+                .cx
+                .sigs
+                .adts
+                .get(&id)
+                .filter(|a| a.kind == AdtKind::Struct),
+            _ => None,
+        };
+        let Some(adt) = adt else {
+            for f in fields {
+                let u = self.unknown();
+                self.field_pattern(f, u, mode);
+            }
+            return;
+        };
+        let args = self.fresh_args(adt.generics.len());
+        let l = self.tys.mk_list(&args);
+        let made = self.mk(Kind::Adt(adt.item, l));
+        let exp = Exp { ty, why: None };
+        self.expect(p, made, Some(&exp));
+        let mut named = Vec::new();
+        for f in fields {
+            let Some(name_tok) = f.child(K::Ident) else {
+                continue;
+            };
+            let name = name_tok.text(self.text);
+            named.push(name);
+            match adt.fields.iter().position(|x| x.name == name) {
+                Some(i) => {
+                    if !self.visible(adt.fields[i].vis, adt.file) {
+                        self.field_not_visible(name_tok, adt, i);
+                    }
+                    let t = if adt.fields[i].logical {
+                        self.unknown()
+                    } else {
+                        self.tys.subst(adt.fields[i].ty, &args)
+                    };
+                    self.field_pattern(f, t, mode);
+                }
+                None => {
+                    self.report(Diagnostic::new(
+                        codes::STRUCT_FIELDS,
+                        format!("`{}` has no field `{name}`", adt.name),
+                        name_tok.span(),
+                        "not a field",
+                    ));
+                    let u = self.unknown();
+                    self.field_pattern(f, u, mode);
+                }
+            }
+        }
+        if !rest {
+            let missing: Vec<String> = adt
+                .fields
+                .iter()
+                .filter(|f| !named.contains(&f.name.as_str()))
+                .map(|f| format!("`{}`", f.name))
+                .collect();
+            if !missing.is_empty() {
+                let last = p.children().filter(|c| c.kind() == K::FieldPat).last();
+                let (at, text) = match last {
+                    Some(f) => (Span::at(f.span().end), ", .."),
+                    None => {
+                        let close = p.children().last().map_or(p.span(), |c| c.span());
+                        (Span::at(close.start), ".. ")
+                    }
+                };
+                self.report(
+                    Diagnostic::new(
+                        codes::STRUCT_FIELDS,
+                        format!("the pattern does not name {}", missing.join(", ")),
+                        p.span(),
+                        "fields left out",
+                    )
+                    .note("a struct pattern names every field, or ends with `..` for the rest")
+                    .fix("write `..` for the fields not named", at, text),
+                );
+            }
+        }
+    }
+
+    /// `name: pattern`, or `name` alone, which binds it.
+    fn field_pattern(&mut self, f: Node<'r>, ty: Ty, mode: Mode) {
+        match f.children().find(|c| is_pattern(c.kind())) {
+            Some(sub) => self.pattern(sub, ty, mode),
+            None => {
+                if let Some(name) = f.child(K::Ident) {
+                    self.bind(name, ty, f.child(K::Mut).is_some(), mode);
+                }
+            }
+        }
+    }
+
+    // ---- exhaustiveness --------------------------------------------------
+
+    /// Whether a pattern matches every value of its type.
+    fn irrefutable(&self, p: Node<'_>) -> bool {
+        match p.kind() {
+            K::WildPat | K::RestPat => true,
+            K::IdentPat => {
+                // a binding, not a constant or a variant matched against
+                p.child(K::Ident).is_some_and(|n| {
+                    !matches!(
+                        self.cx.reader.def(self.file, n.index()),
+                        Some(Def::Item(_)) | Some(Def::Prelude(_))
+                    )
+                })
+            }
+            K::TuplePat | K::StructPat => p
+                .children()
+                .filter(|c| is_pattern(c.kind()) || c.kind() == K::FieldPat)
+                .all(|c| {
+                    if c.kind() == K::FieldPat {
+                        c.children()
+                            .find(|x| is_pattern(x.kind()))
+                            .is_none_or(|x| self.irrefutable(x))
+                    } else {
+                        self.irrefutable(c)
+                    }
+                }),
+            K::WitnessPat => p
+                .children()
+                .find(|c| is_pattern(c.kind()))
+                .is_some_and(|c| self.irrefutable(c)),
+            _ => false,
+        }
+    }
+
+    /// The variant a pattern takes, if it takes one with sub-patterns that
+    /// match every value.
+    fn covered_variant(&self, p: Node<'_>) -> Option<String> {
+        let p = if p.kind() == K::WitnessPat {
+            p.children().find(|c| is_pattern(c.kind()))?
+        } else {
+            p
+        };
+        match p.kind() {
+            K::TupleStructPat | K::PathPat | K::IdentPat => {
+                let subs_ok = p
+                    .children()
+                    .filter(|c| is_pattern(c.kind()))
+                    .all(|c| self.irrefutable(c));
+                if !subs_ok {
+                    return None;
+                }
+                let name = p.children().filter(|c| c.kind() == K::Ident).last()?;
+                Some(name.text(self.text).to_string())
+            }
+            _ => None,
+        }
+    }
+
+    fn exhaustive(&mut self, n: Node<'r>, sty: Ty, arms: &[Node<'r>]) {
+        let unguarded: Vec<Node<'r>> = arms
+            .iter()
+            .filter(|a| a.child(K::If).is_none())
+            .filter_map(|a| a.children().find(|c| is_pattern(c.kind())))
+            .collect();
+        if unguarded.iter().any(|p| self.irrefutable(*p)) {
+            return;
+        }
+        let variants: Vec<String> = match self.kind(sty) {
+            Kind::Adt(id, _) => match self.cx.sigs.adts.get(&id) {
+                Some(a) if a.kind != AdtKind::Struct => {
+                    a.variants.iter().map(|v| v.name.clone()).collect()
+                }
+                _ => Vec::new(),
+            },
+            Kind::Std(s, _) if s != Std::Ptr => {
+                s.variants().iter().map(|(v, _)| v.to_string()).collect()
+            }
+            Kind::Bool => vec!["true".to_string(), "false".to_string()],
+            Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) | Kind::Param(_) => return,
+            _ => Vec::new(),
+        };
+        let covered: Vec<String> = unguarded
+            .iter()
+            .filter_map(|p| {
+                if p.kind() == K::LitPat {
+                    p.children()
+                        .find(|c| matches!(c.kind(), K::True | K::False))
+                        .map(|l| l.text(self.text).to_string())
+                } else {
+                    self.covered_variant(*p)
+                }
+            })
+            .collect();
+        let shown = self.show(sty);
+        let close = n.children().last().map_or(n.span(), |c| c.span());
+        if variants.is_empty() {
+            self.report(
+                Diagnostic::new(
+                    codes::NOT_EXHAUSTIVE,
+                    format!("the `match` on `{shown}` does not match every value"),
+                    n.children().next().map_or(n.span(), |m| m.span()),
+                    "some values match no arm",
+                )
+                .help("add an arm `_ => ..` for the values not matched"),
+            );
+            return;
+        }
+        let missing: Vec<String> = variants
+            .into_iter()
+            .filter(|v| !covered.contains(v))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let _ = close;
+        let list = and_list(&missing);
+        let what = if matches!(self.kind(sty), Kind::Bool) {
+            "value"
+        } else {
+            "variant"
+        };
+        let mut d = Diagnostic::new(
+            codes::NOT_EXHAUSTIVE,
+            format!("the `match` on `{shown}` has no arm for {list}"),
+            n.children().next().map_or(n.span(), |m| m.span()),
+            format!(
+                "{} not matched",
+                if missing.len() == 1 {
+                    format!("a {what}")
+                } else {
+                    format!("{what}s")
+                }
+            ),
+        );
+        // a variant an arm names, with a part that not every value matches
+        let partly: Vec<String> = missing
+            .iter()
+            .filter(|m| unguarded.iter().any(|p| self.names_variant(*p, m)))
+            .cloned()
+            .collect();
+        if !partly.is_empty() {
+            d = d.note(format!(
+                "the arms for {} match only some of its values",
+                and_list(&partly)
+            ));
+        }
+        if arms.iter().any(|a| a.child(K::If).is_some()) {
+            d = d.note("an arm with a guard does not count, since its guard may be false");
+        }
+        d = d.help(format!("add an arm for {list}"));
+        self.report(d);
+    }
+
+    /// Whether a pattern names a variant or a `bool` value, whatever its
+    /// parts.
+    fn names_variant(&self, p: Node<'_>, name: &str) -> bool {
+        match p.kind() {
+            K::TupleStructPat | K::PathPat | K::StructPat => p
+                .children()
+                .take_while(|c| !matches!(c.kind(), K::LParen | K::LBrace))
+                .filter(|c| c.kind() == K::Ident)
+                .last()
+                .is_some_and(|n| n.text(self.text) == name),
+            K::WitnessPat => p
+                .children()
+                .find(|c| is_pattern(c.kind()))
+                .is_some_and(|c| self.names_variant(c, name)),
+            _ => false,
+        }
+    }
+}
+
+/// `` `a` ``, `` `a` and `b` ``, `` `a`, `b` and `c` ``.
+fn and_list(names: &[String]) -> String {
+    let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    match quoted.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
+}
+
+fn int_value_float_suffix(text: &str) -> Option<u8> {
+    let s: String = text.chars().filter(|c| *c != '_').collect();
+    if s.ends_with("f32") {
+        Some(32)
+    } else if s.ends_with("f64") {
+        Some(64)
+    } else {
+        None
+    }
+}

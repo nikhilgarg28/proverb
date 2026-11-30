@@ -1,0 +1,10 @@
+struct Holder { r: &u32 }
+
+type Loop = Wrap;
+type Wrap = (Loop, u32);
+
+struct Pair<A, B> { a: A, b: B }
+
+fn f(p: Pair<u32>, q: Option<&mut u32>) -> u32 { 1 }
+
+fn g(x: Loop) {}
