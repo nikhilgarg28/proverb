@@ -32,6 +32,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-driver"
+version = "0.0.0"
+dependencies = [
+ "proverb-syntax",
+]
+
+[[package]]
+name = "proverb-syntax"
+version = "0.0.0"
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"

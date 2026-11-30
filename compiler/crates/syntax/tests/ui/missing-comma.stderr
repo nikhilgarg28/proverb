@@ -1,0 +1,18 @@
+error[P0010]: expected `,` between the parameters, found `b`
+ --> missing-comma.prvb:1:12
+  |
+1 | fn f(a: u32 b: u32) -> u32 { a + b }
+  |            ^ `,` belongs here
+help: add `,`
+  |
+1 | fn f(a: u32, b: u32) -> u32 { a + b }
+
+error[P0010]: expected `,` between the fields, found `y`
+ --> missing-comma.prvb:3:18
+  |
+3 | struct P { x: u32 y: u32 }
+  |                  ^ `,` belongs here
+help: add `,`
+  |
+3 | struct P { x: u32, y: u32 }
+

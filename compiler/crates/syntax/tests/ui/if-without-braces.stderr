@@ -1,0 +1,16 @@
+error[P0010]: expected `{` and what to do when it holds, found `return`
+ --> if-without-braces.prvb:2:14
+  |
+2 |     if x > 0 return 1;
+  |              ^^^^^^ expected `{`
+  |
+  = a body is always in braces, and a condition needs no parentheses: `if x > 0 { .. }`
+
+error[P0010]: expected `{` and what to do when it holds, found `x`
+ --> if-without-braces.prvb:3:17
+  |
+3 |     if (x == 0) x else { 2 }
+  |                 ^ expected `{`
+  |
+  = a body is always in braces, and a condition needs no parentheses: `if x > 0 { .. }`
+

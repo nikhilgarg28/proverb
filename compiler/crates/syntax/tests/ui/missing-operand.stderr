@@ -1,0 +1,6 @@
+error[P0010]: expected an expression, found `;`
+ --> missing-operand.prvb:2:17
+  |
+2 |     let y = x + ;
+  |                 ^ expected an expression
+

@@ -1,0 +1,7 @@
+error[P0011]: this `(` is never closed
+ --> unclosed-paren.prvb:1:8
+  |
+1 | fn area(w: u32, h: u32 -> u32 {
+  |        ^ the parameters opened here
+  |                               - `{` cannot be inside the parameters, so a `)` is missing before it
+

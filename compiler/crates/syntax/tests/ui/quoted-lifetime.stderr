@@ -1,0 +1,9 @@
+error[P0005]: `'a` is not how a lifetime is written
+ --> quoted-lifetime.prvb:1:10
+  |
+1 | fn first<'a>(xs: &'a [u32]) -> &'a u32 { &xs[0] }
+  |          ^^ a quote starts a character, as in `'x'`
+  |
+  = a lifetime is a logical parameter like any other, with the type `Lifetime`
+help: declare it among the generic parameters as `a: Lifetime` and use it as `a`, as in `Ref<a, T>`
+

@@ -1,0 +1,797 @@
+//! Declarations: what a file is made of. `GRAMMAR.md` has the grammar.
+
+use crate::codes;
+use crate::diag::{Diagnostic, Span};
+use crate::kind::Kind::{self, *};
+use crate::parser::P;
+
+/// A token that starts a declaration, whatever came before it. Lists that
+/// meet one have lost their closing bracket.
+pub(crate) const ITEM_START: &[Kind] = &[
+    Fn, Struct, Enum, Union, Interface, Impl, Import, Static, Pub, Logic, Trusted, Prop,
+];
+
+impl P<'_> {
+    pub(crate) fn file(&mut self) {
+        let m = self.open();
+        while !self.at(Eof) {
+            if self.at_item_start() {
+                self.item();
+            } else if self.at_any(&[RBrace, RParen, RBracket]) {
+                self.stray_closer();
+            } else {
+                self.not_an_item("a declaration");
+            }
+        }
+        self.close(m, File);
+    }
+
+    /// A closing bracket where nothing is open.
+    pub(crate) fn stray_closer(&mut self) {
+        self.report(|p| {
+            Diagnostic::new(
+                codes::STRAY_CLOSER,
+                format!("this {} closes nothing", p.found()),
+                p.tok(0).span(),
+                "nothing is open here",
+            )
+            .fix("remove it", p.tok(0).span(), "")
+        });
+        self.skip();
+    }
+
+    pub(crate) fn at_item_start(&self) -> bool {
+        self.at_any(ITEM_START)
+            || self.at_any(&[Type, Const, Extern])
+            || (self.at(Hash) && self.nth(1) == LBracket)
+            || (self.at_word(0, "derive") && self.nth(1) == Impl)
+            || (self.at_word(0, "perm") && self.nth(1) == Ident)
+            || self.word_from_rust().is_some()
+    }
+
+    /// Something that is not a declaration stands where one must. Report it
+    /// once, and pass over everything up to the next declaration.
+    fn not_an_item(&mut self, what: &str) {
+        self.report(|p| {
+            let d = Diagnostic::new(
+                codes::EXPECTED,
+                format!("expected {what}, found {}", p.found()),
+                p.tok(0).span(),
+                format!("expected {what}"),
+            );
+            if p.at_any(&[
+                Let, If, While, For, Loop, Match, Return, Using, Prove, Rewrite,
+            ]) {
+                d.note("a statement belongs in the body of a function")
+            } else {
+                d
+            }
+        });
+        let m = self.open();
+        let mut depth = 0usize;
+        loop {
+            match self.nth(0) {
+                Eof => break,
+                LBrace | LParen | LBracket => depth += 1,
+                RBrace | RParen | RBracket if depth == 0 => break,
+                RBrace | RParen | RBracket => depth -= 1,
+                _ if depth == 0 && self.at_item_start() => break,
+                _ => {}
+            }
+            self.bump();
+        }
+        self.close(m, Error);
+    }
+
+    /// A word that starts a declaration in Rust and is a plain name here.
+    fn word_from_rust(&self) -> Option<&'static str> {
+        if !self.at(Ident) || !matches!(self.nth(1), Ident | LBrace | Fn | Impl) {
+            return None;
+        }
+        ["trait", "use", "mod", "unsafe"]
+            .into_iter()
+            .find(|w| self.text_of(0) == *w)
+    }
+
+    /// Whether a declaration starts here, as a statement of a block.
+    pub(crate) fn at_item_in_block(&self) -> bool {
+        // `const` and `static` aside, a block's statements start otherwise
+        self.at_any(&[
+            Fn, Struct, Enum, Union, Interface, Impl, Import, Static, Const, Pub,
+        ]) || (self.at(Logic) && self.nth(1) == Fn)
+    }
+
+    /// One declaration, with the current token one that starts one.
+    pub(crate) fn item(&mut self) {
+        let m = self.open();
+        while self.at(Hash) && self.nth(1) == LBracket {
+            self.attr();
+        }
+        if self.at(Pub) {
+            let v = self.open();
+            self.bump();
+            if self.at(LParen) {
+                self.bump();
+                if self.at_word(0, "mod") || self.at_word(0, "pkg") {
+                    self.bump();
+                } else if self.at_any(&[Ident, SelfLower, In]) && self.nth(1) == RParen {
+                    self.report(|p| {
+                        let word = p.text_of(0);
+                        let d = Diagnostic::new(
+                            codes::EXPECTED,
+                            format!("`pub({word})` is not a visibility"),
+                            p.tok(0).span(),
+                            "expected `mod` or `pkg`",
+                        )
+                        .note("a declaration is visible in its file; `pub(mod)` makes it visible in its module, `pub(pkg)` in its package, and `pub` everywhere");
+                        if word == "crate" {
+                            d.fix("a package is what Rust calls a crate: write `pkg`", p.tok(0).span(), "pkg")
+                        } else {
+                            d
+                        }
+                    });
+                    self.bump();
+                } else {
+                    self.expected("`mod` or `pkg`");
+                }
+                self.expect(RParen, "`)`");
+            }
+            self.close(v, Vis);
+        }
+        let kind = match self.nth(0) {
+            Import => self.import(),
+            Trusted | Logic | Extern | Fn => self.function(),
+            Struct => self.structure(),
+            Enum | Union => self.enumeration(),
+            Interface => self.interface(),
+            Impl => self.implementation(),
+            Type => self.type_item(),
+            Const | Static => self.constant(),
+            Prop => self.proposition(),
+            Ident if self.at_word(0, "derive") && self.nth(1) == Impl => {
+                self.bump();
+                self.implementation()
+            }
+            Ident if self.at_word(0, "perm") && self.nth(1) == Ident => self.proposition(),
+            Ident if self.word_from_rust().is_some() => self.rust_word(),
+            _ => {
+                // attributes or `pub` with no declaration after them
+                self.expected("a declaration");
+                Error
+            }
+        };
+        self.close(m, kind);
+    }
+
+    fn rust_word(&mut self) -> Kind {
+        let word = self.word_from_rust().unwrap_or_default();
+        let span = self.tok(0).span();
+        let d = |msg: &str, label: &str| Diagnostic::new(codes::WORD_FROM_RUST, msg, span, label);
+        match word {
+            "trait" => {
+                self.report(|_| {
+                    d(
+                        "`trait` is Rust's word; Proverb's is `interface`",
+                        "not a keyword here",
+                    )
+                    .fix("write `interface`", span, "interface")
+                });
+                self.interface()
+            }
+            "use" => {
+                self.report(|_| {
+                    d(
+                        "`use` is Rust's word; Proverb's is `import`",
+                        "not a keyword here",
+                    )
+                    .fix("write `import`", span, "import")
+                });
+                self.import()
+            }
+            "mod" => {
+                self.report(|_| {
+                    d("Proverb has no `mod` declaration", "not a keyword here")
+                        .note("a module is a directory, and every file in it is part of the module")
+                        .help("put the file in a directory of that name, and `import` the module where it is used")
+                });
+                self.bump();
+                self.eat(Ident);
+                if self.at(LBrace) {
+                    self.item_list();
+                } else {
+                    self.eat(Semi);
+                }
+                Error
+            }
+            _ => {
+                self.report(|_| {
+                    d("Proverb has no `unsafe`", "not a keyword here")
+                        .note("every function is checked; what is taken on trust is a declaration marked `trusted`, in an `import` of a C header")
+                        .fix("remove it", span, "")
+                });
+                self.bump();
+                Error
+            }
+        }
+    }
+
+    /// `#[...]`: its contents are kept as tokens.
+    fn attr(&mut self) {
+        let m = self.open();
+        self.bump();
+        let open = self.tok(0);
+        self.bump();
+        let mut depth = 1;
+        while depth > 0 {
+            match self.nth(0) {
+                LBracket => depth += 1,
+                RBracket => depth -= 1,
+                Eof => {
+                    self.unclosed(open, "the attribute");
+                    break;
+                }
+                _ => {}
+            }
+            self.bump();
+        }
+        self.close(m, Attr);
+    }
+
+    fn import(&mut self) -> Kind {
+        self.bump();
+        if self.at(Str) {
+            // a C header: what it declares, as this program is to see it
+            self.bump();
+            if self.at(LBrace) {
+                self.item_list();
+            } else {
+                self.expected("`{` and the declarations taken from the header");
+            }
+            return ForeignBlock;
+        }
+        self.expect(Ident, "the name of a module");
+        while self.at(ColonColon) {
+            self.bump();
+            if self.at(LBrace) {
+                self.list(
+                    RBrace,
+                    ImportList,
+                    "the names imported",
+                    |p| p.at(Ident),
+                    |p| p.bump(),
+                );
+                break;
+            }
+            if !self.expect(Ident, "a name") {
+                break;
+            }
+        }
+        if self.eat(As) {
+            self.expect(Ident, "the name to import it as");
+        }
+        self.expect_after(Semi, "after an import");
+        ImportItem
+    }
+
+    /// `{ declarations }`, with the current token the `{`.
+    fn item_list(&mut self) -> Kind {
+        let m = self.open();
+        let open = self.tok(0);
+        self.bump();
+        loop {
+            if self.eat(RBrace) {
+                break;
+            }
+            if self.at(Eof) {
+                self.unclosed(open, "the declarations");
+                break;
+            }
+            if self.at_item_start() {
+                self.item();
+            } else if self.at(DotDot) {
+                // `..` stands for declarations that do not matter here
+                let e = self.open();
+                self.bump();
+                self.close(e, Elided);
+            } else if self.at_any(&[RParen, RBracket]) {
+                self.stray_closer();
+            } else {
+                self.not_an_item("a declaration or `}`");
+            }
+        }
+        self.close(m, ItemList);
+        ItemList
+    }
+
+    fn function(&mut self) -> Kind {
+        if self.at(Trusted) {
+            let m = self.open();
+            self.bump();
+            self.expect(Str, "a string saying what is being trusted");
+            self.close(m, TrustedNote);
+        }
+        let trouble = self.trouble;
+        if !self.eat(Logic) {
+            self.eat(Extern);
+        }
+        if !self.expect(Fn, "`fn`") {
+            return Error;
+        }
+        self.expect(Ident, "the name of the function");
+        if self.at(Lt) {
+            self.generics();
+        }
+        if self.at(LParen) {
+            self.params(RParen);
+        } else {
+            self.expected("`(` and the function's parameters");
+        }
+        if self.eat(Arrow) {
+            self.ret();
+        }
+        loop {
+            if self.at(Where) {
+                self.where_clause();
+            } else if self.nth(1) == LParen
+                && (self.at_word(0, "needs") || self.at_word(0, "gives"))
+            {
+                self.contract();
+            } else {
+                break;
+            }
+        }
+        if self.trouble > trouble {
+            // the signature is broken; find the body
+            self.skip_until(|p| p.at(LBrace) || p.at(Semi) || p.at_item_start());
+        }
+        if self.at(LBrace) {
+            self.block();
+        } else if !self.eat(Semi) {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    format!("expected the function's body or `;`, found {}", p.found()),
+                    Span::at(p.prev_end()),
+                    "the body, or `;`, belongs here",
+                )
+                .note("a function with no body, as in an interface, ends with `;`")
+            });
+        }
+        FnItem
+    }
+
+    /// The result of a function: a type, or named results `(r: T, ..)`.
+    fn ret(&mut self) {
+        let m = self.open();
+        if self.at(LParen) && self.nth(1) == Ident && self.nth(2) == Colon {
+            self.list(
+                RParen,
+                NamedRet,
+                "the results",
+                |p| p.at(Ident),
+                |p| {
+                    let m = p.open();
+                    p.bump();
+                    p.expect(Colon, "`:` and the result's type");
+                    p.ty();
+                    p.close(m, Param);
+                },
+            );
+        } else {
+            self.ty();
+        }
+        self.close(m, Ret);
+    }
+
+    /// `needs(..)` or `gives(..)`, with the current token the word.
+    fn contract(&mut self) {
+        let m = self.open();
+        let kind = if self.at_word(0, "needs") {
+            Needs
+        } else {
+            Gives
+        };
+        self.bump();
+        self.list_here(
+            RParen,
+            "what the function needs or gives",
+            P::at_contract_item,
+            |p| {
+                if p.at(DotDot) {
+                    let m = p.open();
+                    p.bump();
+                    p.close(m, Elided);
+                    return;
+                }
+                let m = p.open();
+                if p.at(Ident) && p.nth(1) == Colon {
+                    p.bump();
+                    p.bump();
+                }
+                p.ty();
+                if p.eat(If) {
+                    p.expr();
+                }
+                p.close(m, ContractItem);
+            },
+        );
+        self.close(m, kind);
+    }
+
+    fn at_contract_item(&self) -> bool {
+        self.at(DotDot) || self.at_type_start()
+    }
+
+    /// `(` parameters `)`, or between bars for a closure's type.
+    pub(crate) fn params(&mut self, close: Kind) {
+        self.list(
+            close,
+            Params,
+            "the parameters",
+            |p| p.at_any(&[Ident, SelfLower, Amp, Mut]),
+            |p| {
+                let m = p.open();
+                if p.at(Amp) {
+                    p.bump();
+                    p.eat(Mut);
+                    p.expect(SelfLower, "`self`");
+                    p.close(m, SelfParam);
+                    return;
+                }
+                if p.at(SelfLower) {
+                    p.bump();
+                    if p.eat(Colon) {
+                        p.ty();
+                    }
+                    p.close(m, SelfParam);
+                    return;
+                }
+                p.eat(Mut);
+                p.expect(Ident, "the name of the parameter");
+                p.expect(Colon, "`:` and the parameter's type");
+                p.ty();
+                p.close(m, Param);
+            },
+        );
+    }
+
+    pub(crate) fn generics(&mut self) {
+        self.list(
+            Gt,
+            Generics,
+            "the generic parameters",
+            |p| p.at_any(&[Ident, Const]),
+            |p| {
+                let m = p.open();
+                if p.eat(Const) {
+                    p.expect(Ident, "the name of the constant parameter");
+                    p.expect(Colon, "`:` and the parameter's type");
+                    p.ty();
+                    p.close(m, ConstParam);
+                    return;
+                }
+                p.bump();
+                if p.eat(Colon) {
+                    p.bounds();
+                }
+                if p.eat(Eq) {
+                    p.ty();
+                }
+                p.close(m, GenericParam);
+            },
+        );
+    }
+
+    /// `A + ?B + !C`
+    fn bounds(&mut self) {
+        let m = self.open();
+        loop {
+            let b = self.open();
+            if !self.eat(Question) {
+                self.eat(Bang);
+            }
+            self.ty_no_arrow();
+            self.close(b, Bound);
+            if !self.eat(Plus) {
+                break;
+            }
+        }
+        self.close(m, Bounds);
+    }
+
+    fn where_clause(&mut self) {
+        let m = self.open();
+        self.bump();
+        loop {
+            let w = self.open();
+            self.ty_no_arrow();
+            self.expect(Colon, "`:` and what the type must implement");
+            self.bounds();
+            self.close(w, WherePred);
+            if !self.eat(Comma) || !self.at_type_start() {
+                break;
+            }
+        }
+        self.close(m, WhereClause);
+    }
+
+    /// What follows the name of a struct, enum, union or interface, up to
+    /// its body: generic parameters, logical indices, bounds, `where`.
+    fn header(&mut self, what: &str, indices: bool) {
+        self.bump();
+        self.expect(Ident, what);
+        if self.at(Lt) {
+            self.generics();
+        }
+        if indices && self.at(LParen) {
+            self.params(RParen);
+        }
+        if self.eat(Colon) {
+            self.bounds();
+        }
+        if self.at(Where) {
+            self.where_clause();
+        }
+    }
+
+    fn structure(&mut self) -> Kind {
+        self.header("the name of the struct", true);
+        if self.at(LBrace) {
+            self.list(RBrace, FieldList, "the fields", P::at_field, |p| {
+                if p.at(DotDot) {
+                    let m = p.open();
+                    p.bump();
+                    p.close(m, Elided);
+                    return;
+                }
+                let m = p.open();
+                while p.at(Hash) {
+                    p.attr();
+                }
+                if p.at(Pub) {
+                    let v = p.open();
+                    p.bump();
+                    if p.eat(LParen) {
+                        p.eat(Ident);
+                        p.expect(RParen, "`)`");
+                    }
+                    p.close(v, Vis);
+                }
+                p.expect(Ident, "the name of the field");
+                p.expect(Colon, "`:` and the field's type");
+                p.ty();
+                p.close(m, Field);
+            });
+        } else if !self.eat(Semi) {
+            self.expected("`{` and the struct's fields, or `;`");
+        }
+        StructItem
+    }
+
+    fn at_field(&self) -> bool {
+        // `pub` starts a field here, where elsewhere it starts a declaration
+        self.at_any(&[Ident, Pub, DotDot]) || (self.at(Hash) && self.nth(1) == LBracket)
+    }
+
+    fn enumeration(&mut self) -> Kind {
+        let kind = if self.at(Enum) { EnumItem } else { UnionItem };
+        self.header("the name of the type", false);
+        if self.at(LBrace) {
+            self.list(
+                RBrace,
+                VariantList,
+                "the variants",
+                |p| p.at(Ident),
+                |p| {
+                    let m = p.open();
+                    p.bump();
+                    if p.at(LParen) {
+                        p.list(
+                            RParen,
+                            TupleType,
+                            "the variant's contents",
+                            P::at_type_start,
+                            P::ty,
+                        );
+                    }
+                    p.close(m, Variant);
+                },
+            );
+        } else {
+            self.expected("`{` and the variants");
+        }
+        kind
+    }
+
+    fn interface(&mut self) -> Kind {
+        self.header("the name of the interface", false);
+        if self.at(LBrace) {
+            self.item_list();
+        } else {
+            self.expected("`{` and the interface's functions");
+        }
+        InterfaceItem
+    }
+
+    fn implementation(&mut self) -> Kind {
+        self.bump();
+        if self.at(Lt) {
+            self.generics();
+        }
+        self.ty_no_arrow();
+        if self.eat(For) {
+            self.ty_no_arrow();
+        }
+        if self.at(Where) {
+            self.where_clause();
+        }
+        if self.at(LBrace) {
+            self.item_list();
+        } else {
+            self.expected("`{` and the functions implemented");
+        }
+        ImplItem
+    }
+
+    /// `type A<T> = U;`, or in an interface `type A: Bound;`.
+    fn type_item(&mut self) -> Kind {
+        self.bump();
+        self.expect(Ident, "the name of the type");
+        if self.at(Lt) {
+            self.generics();
+        }
+        if self.eat(Colon) {
+            self.bounds();
+        }
+        if self.eat(Eq) {
+            self.ty();
+        }
+        self.expect_after(Semi, "after a type declaration");
+        TypeItem
+    }
+
+    fn constant(&mut self) -> Kind {
+        let kind = if self.at(Const) {
+            ConstItem
+        } else {
+            StaticItem
+        };
+        self.bump();
+        if kind == StaticItem {
+            self.eat(Mut);
+        }
+        self.expect(Ident, "the name of the constant");
+        if self.expect(Colon, "`:` and the type") {
+            self.ty();
+        }
+        if self.expect(Eq, "`=` and the value") {
+            self.expr();
+        }
+        self.expect_after(Semi, "after a constant");
+        kind
+    }
+
+    /// `prop P(params) { Ctor(params) => { .. } .. }` or `perm K(params);`
+    fn proposition(&mut self) -> Kind {
+        let kind = if self.at(Prop) { PropItem } else { PermItem };
+        self.bump();
+        self.expect(Ident, "the name");
+        if self.at(Lt) {
+            self.generics();
+        }
+        if self.at(LParen) {
+            self.params(RParen);
+        }
+        if kind == PropItem && self.at(LBrace) {
+            let open = self.tok(0);
+            self.bump();
+            loop {
+                if self.eat(RBrace) {
+                    break;
+                }
+                if !self.at(Ident) {
+                    if self.at(Eof) || self.at_any(ITEM_START) {
+                        self.unclosed(open, "the proposition");
+                    } else {
+                        self.expected("a way to prove the proposition, as `Name(..) => { .. }`");
+                        self.skip();
+                        continue;
+                    }
+                    break;
+                }
+                let m = self.open();
+                self.bump();
+                if self.at(LParen) {
+                    self.params(RParen);
+                }
+                self.expect(FatArrow, "`=>` and what must hold");
+                if self.at(LBrace) {
+                    self.block();
+                } else {
+                    self.expected("`{` and what must hold");
+                }
+                self.eat(Comma);
+                self.close(m, PropCtor);
+            }
+        } else {
+            self.expect_after(Semi, "after the declaration");
+        }
+        kind
+    }
+
+    // Lists.
+
+    /// A bracketed list with commas between its elements. The current token
+    /// is the opening bracket. `what` names the contents for messages.
+    pub(crate) fn list(
+        &mut self,
+        close: Kind,
+        kind: Kind,
+        what: &str,
+        at_elem: impl std::ops::Fn(&Self) -> bool,
+        elem: impl FnMut(&mut Self),
+    ) {
+        let m = self.open();
+        self.list_here(close, what, at_elem, elem);
+        self.close(m, kind);
+    }
+
+    /// The same without a node of its own.
+    pub(crate) fn list_here(
+        &mut self,
+        close: Kind,
+        what: &str,
+        at_elem: impl std::ops::Fn(&Self) -> bool,
+        mut elem: impl FnMut(&mut Self),
+    ) {
+        let open = self.tok(0);
+        self.bump();
+        // inside brackets, `{` after a path is a struct literal again
+        let no_struct = std::mem::replace(&mut self.no_struct, false);
+        loop {
+            if self.eat(close) {
+                break;
+            }
+            if at_elem(self) {
+                let (before, trouble) = (self.pos, self.trouble);
+                elem(self);
+                if self.pos == before {
+                    self.skip();
+                }
+                if self.trouble > trouble {
+                    // the rest of a broken element says nothing new
+                    self.skip_until(|p| p.at(Comma) || p.at(close) || p.gives_up_list(close));
+                }
+                if self.at(close) || self.eat(Comma) {
+                    continue;
+                }
+                if at_elem(self) {
+                    // two elements with nothing between them
+                    self.expect_after(Comma, &format!("between {what}"));
+                    continue;
+                }
+            }
+            // a `{` that is no element starts a body: the list was not closed
+            if self.gives_up_list(close) || self.at(LBrace) {
+                self.unclosed(open, what);
+                break;
+            }
+            let closer = close.describe();
+            self.expected(&format!("`,` or {closer} in {what}"));
+            self.skip();
+        }
+        self.no_struct = no_struct;
+    }
+
+    /// Whether the current token cannot be inside a list closed by `close`,
+    /// so that the list's closing bracket must be missing.
+    pub(crate) fn gives_up_list(&self, close: Kind) -> bool {
+        let k = self.nth(0);
+        k == Eof
+            || (k != close && matches!(k, RParen | RBracket | RBrace))
+            // in a list of fields a `;` is a slip for `,`; elsewhere it ends a statement
+            || (k == Semi && close != RBrace)
+            || ITEM_START.contains(&k)
+            || matches!(k, Let | Return | While | For | Loop)
+    }
+}

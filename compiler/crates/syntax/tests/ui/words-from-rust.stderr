@@ -1,0 +1,38 @@
+error[P0016]: `use` is Rust's word; Proverb's is `import`
+ --> words-from-rust.prvb:1:1
+  |
+1 | use std::vec;
+  | ^^^ not a keyword here
+help: write `import`
+  |
+1 | import std::vec;
+
+error[P0016]: Proverb has no `mod` declaration
+ --> words-from-rust.prvb:3:1
+  |
+3 | mod inner { fn f() {} }
+  | ^^^ not a keyword here
+  |
+  = a module is a directory, and every file in it is part of the module
+help: put the file in a directory of that name, and `import` the module where it is used
+
+error[P0016]: `trait` is Rust's word; Proverb's is `interface`
+ --> words-from-rust.prvb:5:1
+  |
+5 | trait Shape { fn area(&self) -> u32; }
+  | ^^^^^ not a keyword here
+help: write `interface`
+  |
+5 | interface Shape { fn area(&self) -> u32; }
+
+error[P0016]: Proverb has no `unsafe`
+ --> words-from-rust.prvb:7:1
+  |
+7 | unsafe fn poke(p: Ptr<u8>) {}
+  | ^^^^^^ not a keyword here
+  |
+  = every function is checked; what is taken on trust is a declaration marked `trusted`, in an `import` of a C header
+help: remove it
+  |
+7 |  fn poke(p: Ptr<u8>) {}
+

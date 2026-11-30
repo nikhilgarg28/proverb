@@ -1,0 +1,276 @@
+//! The kinds of token and of tree node.
+
+macro_rules! kinds {
+    (
+        tokens { $($tok:ident $tok_text:literal,)* }
+        keywords { $($kw:ident $kw_text:literal,)* }
+        nodes { $($node:ident,)* }
+    ) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        #[repr(u8)]
+        pub enum Kind {
+            $($tok,)*
+            $($kw,)*
+            $($node,)*
+        }
+
+        impl Kind {
+            /// The keyword a word is, if it is one.
+            pub fn keyword(word: &str) -> Option<Kind> {
+                match word {
+                    $($kw_text => Some(Kind::$kw),)*
+                    _ => None,
+                }
+            }
+
+            pub fn is_keyword(self) -> bool {
+                matches!(self, $(Kind::$kw)|*)
+            }
+
+            pub fn is_token(self) -> bool {
+                matches!(self, $(Kind::$tok)|* | $(Kind::$kw)|*)
+            }
+
+            /// How a token of this kind is named in a message: its text in
+            /// backquotes if it has one text, else what it is.
+            pub fn describe(self) -> &'static str {
+                match self {
+                    $(Kind::$tok => $tok_text,)*
+                    $(Kind::$kw => concat!("`", $kw_text, "`"),)*
+                    _ => "syntax",
+                }
+            }
+
+            /// The name of the kind, as trees are printed.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Kind::$tok => stringify!($tok),)*
+                    $(Kind::$kw => stringify!($kw),)*
+                    $(Kind::$node => stringify!($node),)*
+                }
+            }
+        }
+    };
+}
+
+kinds! {
+    tokens {
+        Ident "a name",
+        Int "a number",
+        Float "a number",
+        Str "a string",
+        Char "a character",
+        Underscore "`_`",
+        LParen "`(`",
+        RParen "`)`",
+        LBrace "`{`",
+        RBrace "`}`",
+        LBracket "`[`",
+        RBracket "`]`",
+        Comma "`,`",
+        Semi "`;`",
+        Colon "`:`",
+        ColonColon "`::`",
+        Dot "`.`",
+        DotDot "`..`",
+        DotDotEq "`..=`",
+        Arrow "`->`",
+        FatArrow "`=>`",
+        Eq "`=`",
+        EqEq "`==`",
+        EqEqEq "`===`",
+        Implies "`==>`",
+        Ne "`!=`",
+        NeEq "`!==`",
+        // `<`, `>`, `&` and `|` are always tokens of one character. The
+        // parser reads two that touch as `<<`, `>=`, `&&`, `||` and so on
+        // where an operator can stand, and one at a time where a list of
+        // generic arguments or of closure parameters opens or closes.
+        Lt "`<`",
+        Gt "`>`",
+        Amp "`&`",
+        Pipe "`|`",
+        Plus "`+`",
+        Minus "`-`",
+        Star "`*`",
+        Slash "`/`",
+        Percent "`%`",
+        Caret "`^`",
+        Bang "`!`",
+        PlusEq "`+=`",
+        MinusEq "`-=`",
+        StarEq "`*=`",
+        SlashEq "`/=`",
+        PercentEq "`%=`",
+        CaretEq "`^=`",
+        Question "`?`",
+        At "`@`",
+        Hash "`#`",
+        // text the lexer could make nothing of; it has been reported
+        Unknown "text that is not Proverb",
+        Eof "the end of the file",
+    }
+    keywords {
+        As "as",
+        Break "break",
+        Const "const",
+        Continue "continue",
+        Else "else",
+        Enum "enum",
+        Exists "exists",
+        Extern "extern",
+        False "false",
+        Fn "fn",
+        For "for",
+        Forall "forall",
+        If "if",
+        Impl "impl",
+        Import "import",
+        In "in",
+        Interface "interface",
+        Let "let",
+        Logic "logic",
+        Loop "loop",
+        Match "match",
+        Move "move",
+        Mut "mut",
+        Prop "prop",
+        Prove "prove",
+        Pub "pub",
+        Return "return",
+        Rewrite "rewrite",
+        SelfLower "self",
+        SelfUpper "Self",
+        Static "static",
+        Struct "struct",
+        True "true",
+        Trusted "trusted",
+        Type "type",
+        Union "union",
+        Using "using",
+        Where "where",
+        While "while",
+    }
+    nodes {
+        File,
+        // tokens that fit nowhere; they have been reported
+        Error,
+
+        // items
+        Attr,
+        Vis,
+        ImportItem,
+        ImportList,
+        ForeignBlock,
+        FnItem,
+        TrustedNote,
+        StructItem,
+        EnumItem,
+        UnionItem,
+        InterfaceItem,
+        ImplItem,
+        TypeItem,
+        ConstItem,
+        StaticItem,
+        PropItem,
+        PermItem,
+        Generics,
+        GenericParam,
+        ConstParam,
+        Bounds,
+        Bound,
+        WhereClause,
+        WherePred,
+        Params,
+        Param,
+        SelfParam,
+        Ret,
+        NamedRet,
+        Needs,
+        Gives,
+        ContractItem,
+        Elided,
+        FieldList,
+        Field,
+        VariantList,
+        Variant,
+        ItemList,
+        PropCtor,
+
+        // types
+        PathType,
+        RefType,
+        ProofType,
+        ArrayType,
+        SliceType,
+        TupleType,
+        FnType,
+        ClosureType,
+        ArrowType,
+        QualifiedType,
+        GenericArgs,
+        ValueArgs,
+
+        // patterns
+        WildPat,
+        IdentPat,
+        LitPat,
+        RefPat,
+        TuplePat,
+        PathPat,
+        TupleStructPat,
+        StructPat,
+        FieldPat,
+        RestPat,
+        WitnessPat,
+        PermBinds,
+
+        // statements
+        LetStmt,
+        UsingStmt,
+        RewriteStmt,
+        ExprStmt,
+
+        // expressions
+        Lit,
+        PathExpr,
+        PathSeg,
+        Hole,
+        ParenExpr,
+        TupleExpr,
+        ArrayExpr,
+        RepeatExpr,
+        StructExpr,
+        FieldInit,
+        Block,
+        IfExpr,
+        MatchExpr,
+        MatchArm,
+        WhileExpr,
+        LoopExpr,
+        ForExpr,
+        UsingExpr,
+        ReturnExpr,
+        BreakExpr,
+        ContinueExpr,
+        ClosureExpr,
+        ClosureParam,
+        QuantExpr,
+        ProveExpr,
+        TakeExpr,
+        PrefixExpr,
+        RefExpr,
+        BinExpr,
+        AssignExpr,
+        RangeExpr,
+        CastExpr,
+        CallExpr,
+        MethodCall,
+        FieldExpr,
+        IndexExpr,
+        TryExpr,
+        WithPerms,
+        WitnessExpr,
+        Args,
+    }
+}

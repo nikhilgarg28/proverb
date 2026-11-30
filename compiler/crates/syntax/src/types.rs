@@ -1,0 +1,194 @@
+//! Types.
+
+use crate::codes;
+use crate::diag::Diagnostic;
+use crate::kind::Kind::*;
+use crate::parser::{Closed, P};
+
+impl P<'_> {
+    pub(crate) fn at_type_start(&self) -> bool {
+        self.at_any(&[
+            Ident, SelfUpper, Amp, At, LBracket, LParen, Fn, Extern, Pipe, Lt,
+        ])
+    }
+
+    /// A type. `A -> B`, the type of a logic function, binds loosest.
+    pub(crate) fn ty(&mut self) {
+        let start = self.pos;
+        let inner = self.ty_no_arrow();
+        if self.pos > start && self.at(Arrow) {
+            let m = self.open_before(inner);
+            self.bump();
+            self.ty();
+            self.close(m, ArrowType);
+        }
+    }
+
+    pub(crate) fn ty_no_arrow(&mut self) -> Closed {
+        let m = self.open();
+        let kind = match self.nth(0) {
+            Amp => {
+                self.bump();
+                self.eat(Mut);
+                self.ty_no_arrow();
+                RefType
+            }
+            At => {
+                // the type of proofs of a proposition
+                self.bump();
+                if self.at(LParen) {
+                    self.paren_expr();
+                } else if self.at(Ident) {
+                    self.path_type();
+                } else {
+                    self.expected("a proposition after `@`");
+                }
+                ProofType
+            }
+            LBracket => {
+                let open = self.tok(0);
+                self.bump();
+                self.ty();
+                let kind = if self.eat(Semi) {
+                    self.expr_in_brackets();
+                    ArrayType
+                } else {
+                    SliceType
+                };
+                if !self.eat(RBracket) {
+                    self.unclosed(open, "the array type");
+                }
+                kind
+            }
+            LParen => {
+                self.list_here(RParen, "the types of a tuple", P::at_type_start, P::ty);
+                TupleType
+            }
+            Fn | Extern => {
+                self.eat(Extern);
+                self.expect(Fn, "`fn`");
+                if self.at(LParen) {
+                    self.list_here(RParen, "the parameter types", P::at_type_start, P::ty);
+                } else {
+                    self.expected("`(` and the parameter types");
+                }
+                if self.eat(Arrow) {
+                    self.ty();
+                }
+                FnType
+            }
+            Pipe => {
+                // the type of a closure: `|x: A, B| -> C`
+                self.list_here(
+                    Pipe,
+                    "the closure's parameter types",
+                    P::at_type_start,
+                    |p| {
+                        let m = p.open();
+                        if p.at(Ident) && p.nth(1) == Colon {
+                            p.bump();
+                            p.bump();
+                        }
+                        p.ty();
+                        p.close(m, Param);
+                    },
+                );
+                if self.eat(Arrow) {
+                    self.ty();
+                }
+                ClosureType
+            }
+            Lt => {
+                // `<T as I>::Name`
+                let open = self.tok(0);
+                self.bump();
+                self.ty();
+                self.expect(As, "`as` and an interface");
+                self.ty();
+                if !self.eat(Gt) {
+                    self.unclosed(open, "the qualified type");
+                }
+                while self.eat(ColonColon) {
+                    self.expect(Ident, "a name");
+                    if self.at(Lt) {
+                        self.generic_args();
+                    }
+                }
+                QualifiedType
+            }
+            Ident | SelfUpper => {
+                self.path_type_here();
+                PathType
+            }
+            _ => {
+                self.expected("a type");
+                Error
+            }
+        };
+        self.close(m, kind)
+    }
+
+    fn path_type(&mut self) {
+        let m = self.open();
+        self.path_type_here();
+        self.close(m, PathType);
+    }
+
+    /// `a::B<T>::C(t, u)`: a path, each part with its type arguments, then
+    /// the logical indices of a permission or dependent type.
+    fn path_type_here(&mut self) {
+        loop {
+            let seg = self.open();
+            self.bump();
+            if self.at(Lt) {
+                self.generic_args();
+            }
+            self.close(seg, PathSeg);
+            if !(self.at(ColonColon) && matches!(self.nth(1), Ident | SelfUpper | Lt)) {
+                break;
+            }
+            self.bump();
+            if self.at(Lt) {
+                self.turbofish();
+                self.generic_args();
+                break;
+            }
+        }
+        if self.at(LParen) {
+            self.args(ValueArgs);
+        }
+    }
+
+    /// `::<` is how Rust writes type arguments in an expression. The
+    /// current token is the `<`; the `::` has been taken.
+    pub(crate) fn turbofish(&mut self) {
+        self.report(|p| {
+            let before = p.prev_end();
+            let span = crate::diag::Span::new(before - 2, before);
+            Diagnostic::new(
+                codes::TURBOFISH,
+                "type arguments follow the name directly, with no `::`",
+                span,
+                "not needed",
+            )
+            .fix("remove the `::`", span, "")
+        });
+    }
+
+    /// `<T, 4, "x">`
+    pub(crate) fn generic_args(&mut self) {
+        self.list(
+            Gt,
+            GenericArgs,
+            "the type arguments",
+            |p| p.at_type_start() || p.at_any(&[Int, Str, Char, True, False, Minus, LBrace]),
+            |p| match p.nth(0) {
+                Int | Str | Char | True | False | Minus => p.literal(),
+                LBrace => {
+                    p.block();
+                }
+                _ => p.ty(),
+            },
+        );
+    }
+}

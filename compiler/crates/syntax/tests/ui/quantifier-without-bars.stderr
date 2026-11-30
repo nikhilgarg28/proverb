@@ -1,0 +1,7 @@
+error[P0010]: expected `|` and the names bound, found `i`
+ --> quantifier-without-bars.prvb:2:12
+  |
+2 |     forall i: Nat, i < s.len() ==> s[i] < 10
+  |            ^ expected `|`
+help: the names a quantifier binds are written between bars: `forall |i: Nat| i < n ==> p(i)`
+
