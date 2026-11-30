@@ -1,0 +1,7 @@
+fn f(x: Option<u32>) -> u32 {
+    match x {
+        Some(n) -> n,
+        None => 0
+        _ => 1,
+    }
+}

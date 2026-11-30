@@ -6,4 +6,5 @@ publish.workspace = true
 
 [dependencies]
 proverb-core = { path = "../crates/core" }
+proverb-syntax = { path = "../crates/syntax" }
 serde_json = "1"

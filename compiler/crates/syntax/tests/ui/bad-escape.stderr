@@ -1,0 +1,8 @@
+error[P0003]: `\q` is not an escape
+ --> bad-escape.prvb:1:21
+  |
+1 | fn tab() -> str { "a\qb" }
+  |                     ^^ not an escape
+  |
+  = the escapes are `\n`, `\r`, `\t`, `\\`, `\"`, `\'`, `\0`, `\xNN` and `\u{..}`
+

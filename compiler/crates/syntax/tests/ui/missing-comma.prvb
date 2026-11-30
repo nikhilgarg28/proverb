@@ -1,0 +1,3 @@
+fn f(a: u32 b: u32) -> u32 { a + b }
+
+struct P { x: u32 y: u32 }

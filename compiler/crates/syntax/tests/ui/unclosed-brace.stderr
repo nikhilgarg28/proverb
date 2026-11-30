@@ -1,0 +1,11 @@
+error[P0011]: this `{` is never closed
+ --> unclosed-brace.prvb:1:21
+  |
+1 | fn f(x: u32) -> u32 {
+  |                     ^ the block opened here
+2 |     if x > 0 {
+  |              - this `{` is closed by a `}` indented differently; the missing `}` may be its own
+...
+7 | 
+  | - the file ends here, so a `}` is missing before it
+

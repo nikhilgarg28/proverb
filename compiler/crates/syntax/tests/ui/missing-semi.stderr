@@ -1,0 +1,9 @@
+error[P0013]: expected `;` after a `let`, found `let`
+ --> missing-semi.prvb:2:18
+  |
+2 |     let y = x + 1
+  |                  ^ `;` belongs here
+help: add `;`
+  |
+2 |     let y = x + 1;
+

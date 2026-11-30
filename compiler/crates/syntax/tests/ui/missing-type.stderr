@@ -1,0 +1,24 @@
+error[P0010]: expected `:` and the parameter's type, found `)`
+ --> missing-type.prvb:1:7
+  |
+1 | fn f(x) -> u32 { x }
+  |       ^ expected `:` and the parameter's type
+
+error[P0010]: expected a type, found `)`
+ --> missing-type.prvb:3:9
+  |
+3 | fn g(y: ) -> { y }
+  |         ^ expected a type
+
+error[P0010]: expected a type, found `{`
+ --> missing-type.prvb:3:14
+  |
+3 | fn g(y: ) -> { y }
+  |              ^ expected a type
+
+error[P0010]: expected `:` and the field's type, found `,`
+ --> missing-type.prvb:5:13
+  |
+5 | struct S { a, b: u32 }
+  |             ^ expected `:` and the field's type
+

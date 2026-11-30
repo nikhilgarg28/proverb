@@ -1,0 +1,31 @@
+error[P0010]: expected a type, found `>`
+ --> generic-params.prvb:1:9
+  |
+1 | fn f<T: >(x: T) {}
+  |         ^ expected a type
+
+error[P0010]: expected `,` between the generic parameters, found `B`
+ --> generic-params.prvb:2:14
+  |
+2 | struct Pair<A B> { a: A, b: B }
+  |              ^ `,` belongs here
+help: add `,`
+  |
+2 | struct Pair<A, B> { a: A, b: B }
+
+error[P0011]: this `<` is never closed
+ --> generic-params.prvb:3:5
+  |
+3 | impl<T Show for Pair<T, T> {}
+  |     ^ the generic parameters opened here
+  |             --- `for` cannot be inside the generic parameters, so a `>` is missing before it
+
+error[P0010]: expected `,` between the generic parameters, found `Show`
+ --> generic-params.prvb:3:7
+  |
+3 | impl<T Show for Pair<T, T> {}
+  |       ^ `,` belongs here
+help: add `,`
+  |
+3 | impl<T, Show for Pair<T, T> {}
+

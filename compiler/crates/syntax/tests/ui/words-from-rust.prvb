@@ -1,0 +1,7 @@
+use std::vec;
+
+mod inner { fn f() {} }
+
+trait Shape { fn area(&self) -> u32; }
+
+unsafe fn poke(p: Ptr<u8>) {}

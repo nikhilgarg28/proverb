@@ -1,0 +1,13 @@
+[package]
+name = "proverb-driver"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "The `prvb` command"
+
+[[bin]]
+name = "prvb"
+path = "src/main.rs"
+
+[dependencies]
+proverb-syntax = { path = "../syntax" }

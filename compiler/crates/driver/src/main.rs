@@ -1,0 +1,122 @@
+//! The `prvb` command. So far it reads source and says what is wrong with
+//! its syntax; each later stage of the compiler adds a command that prints
+//! what that stage makes.
+
+use proverb_syntax::{Source, parse, render_json, render_text};
+use std::process::ExitCode;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const USAGE: &str = "\
+usage: prvb <command>
+
+  parse [--tree] [--json] <file>..   check the syntax of source files
+                                     --tree prints each file's syntax tree
+                                     --json prints each error as one line of JSON
+  explain <code>                     what an error code means and how to fix it
+";
+
+/// The pages of `diagnostics/`, by code.
+const PAGES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/pages.rs"));
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("parse") => parse_files(&args[1..]),
+        Some("explain") => explain(args.get(1)),
+        _ => {
+            eprint!("{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn parse_files(args: &[String]) -> ExitCode {
+    let tree = args.iter().any(|a| a == "--tree");
+    let json = args.iter().any(|a| a == "--json");
+    let files: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    if files.is_empty() {
+        eprint!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    // Files are independent: each is read and parsed on whichever thread
+    // takes it, and what was found is printed in the order they were named.
+    let next = AtomicUsize::new(0);
+    let done: Vec<Mutex<Option<(String, usize)>>> =
+        files.iter().map(|_| Mutex::new(None)).collect();
+    let work = || {
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(file) = files.get(i) else { break };
+            *done[i].lock().unwrap() = Some(parse_file(file, tree, json));
+        }
+    };
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(files.len());
+    std::thread::scope(|scope| {
+        for _ in 1..threads {
+            scope.spawn(work);
+        }
+        work();
+    });
+    let mut errors = 0;
+    for slot in done {
+        let (out, n) = slot.into_inner().unwrap().unwrap_or_default();
+        // the tree goes to standard output, as do errors as JSON
+        if tree || json {
+            print!("{out}");
+        } else {
+            eprint!("{out}");
+        }
+        errors += n;
+    }
+    if errors > 0 {
+        if !json {
+            eprintln!("{errors} error{}", if errors == 1 { "" } else { "s" });
+        }
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+/// What is to be printed for one file, and how many errors it has.
+fn parse_file(file: &str, tree: bool, json: bool) -> (String, usize) {
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) => return (format!("error: cannot read {file}: {e}\n"), 1),
+    };
+    let parsed = parse(&text);
+    let mut out = String::new();
+    if tree {
+        out.push_str(&parsed.tree.dump(&text));
+    }
+    let source = Source::new(file, &text);
+    for d in &parsed.diags {
+        if json {
+            out.push_str(&render_json(&source, d));
+            out.push('\n');
+        } else if !tree {
+            out.push_str(&render_text(&source, d));
+            out.push('\n');
+        }
+    }
+    (out, parsed.diags.len())
+}
+
+fn explain(code: Option<&String>) -> ExitCode {
+    let Some(code) = code else {
+        eprint!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    match PAGES.iter().find(|(c, _)| c.eq_ignore_ascii_case(code)) {
+        Some((_, page)) => {
+            print!("{page}");
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!("error: there is no error code `{code}`; codes are written like P0010");
+            ExitCode::FAILURE
+        }
+    }
+}

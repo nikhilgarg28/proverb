@@ -368,10 +368,6 @@ pub fn one(args: &[String]) -> bool {
         eprintln!("usage: bench-one <file> <checker> <threads> [once]");
         return false;
     };
-    let Some(run) = checker(which) else {
-        eprintln!("error: no checker named {which}");
-        return false;
-    };
     let threads: usize = threads.parse().unwrap_or(1);
     let runs = if args.get(3).is_some_and(|a| a == "once") {
         1
@@ -379,6 +375,13 @@ pub fn one(args: &[String]) -> bool {
         5
     };
     let text = fs::read_to_string(file).unwrap_or_default();
+    if which == "parse" {
+        return one_parse(&text, runs);
+    }
+    let Some(run) = checker(which) else {
+        eprintln!("error: no checker named {which}");
+        return false;
+    };
     let t0 = Instant::now();
     let prog: Program = match serde_json::from_str(&text) {
         Ok(p) => p,
@@ -408,6 +411,106 @@ pub fn one(args: &[String]) -> bool {
     });
     println!("{out}");
     true
+}
+
+/// The parser's measured call; see `measured`.
+#[inline(never)]
+fn measured_parse(text: &str) -> proverb_syntax::Parsed {
+    proverb_syntax::parse(text)
+}
+
+/// One measurement of the parser on source text.
+fn one_parse(text: &str, runs: usize) -> bool {
+    let started = Instant::now();
+    let mut best = f64::MAX;
+    let (mut errors, mut elements) = (0, 0);
+    for _ in 0..runs {
+        let t = Instant::now();
+        let parsed = measured_parse(text);
+        best = best.min(t.elapsed().as_secs_f64());
+        errors = parsed.diags.len();
+        elements = parsed.tree.len();
+        if started.elapsed().as_secs_f64() > 1.0 {
+            break;
+        }
+    }
+    let out = json!({
+        "parse_ms": 0.0,
+        "check_ms": best * 1e3,
+        "rss_kb": peak_rss_kb(),
+        "accepted": errors == 0,
+        "error": (errors > 0).then(|| format!("{errors} syntax errors")),
+        "elements": elements,
+    });
+    println!("{out}");
+    true
+}
+
+/// Source text for the parser: every litmus program, one after another,
+/// repeated until there are at least `bytes` of it. A file is a list of
+/// declarations, so the whole is one long file.
+fn source(root: &Path, bytes: usize) -> String {
+    let mut once = String::new();
+    for path in crate::repo::files(&root.join("litmus"), "prvb") {
+        once.push_str(&fs::read_to_string(&path).unwrap_or_default());
+        once.push('\n');
+    }
+    let mut text = String::with_capacity(bytes + once.len());
+    while text.len() < bytes && !once.is_empty() {
+        text.push_str(&once);
+    }
+    text
+}
+
+/// Measure the parser on `source`, print the line of the table, and give
+/// the entry for the log.
+fn bench_parse(root: &Path, dir: &Path, exe: &Path) -> Option<Value> {
+    let text = source(root, 4 << 20);
+    let file = dir.join("source.prvb");
+    fs::write(&file, &text).expect("target/bench is writable");
+    let out = Command::new(exe)
+        .arg("bench-one")
+        .arg(&file)
+        .args(["parse", "1"])
+        .output()
+        .ok()?;
+    let m: Value = serde_json::from_slice(&out.stdout).ok()?;
+    if m["accepted"] != json!(true) {
+        eprintln!(
+            "error: the parser rejects the litmus programs: {}",
+            m["error"]
+        );
+        return None;
+    }
+    let ms = m["check_ms"].as_f64()?;
+    let lines = text.lines().count();
+    let rate = lines as f64 / (ms / 1e3);
+    println!(
+        "{:<8} {:>7} {:>9} {:<10} {:>7} {:>10} {:>10.2} {:>12.0} {:>9.1}   (lines, lines/s; {:.0} MB/s)",
+        "source",
+        "",
+        lines,
+        "parse",
+        1,
+        "",
+        ms,
+        rate,
+        m["rss_kb"].as_f64().unwrap_or(0.0) / 1024.0,
+        text.len() as f64 / 1e6 / (ms / 1e3),
+    );
+    Some(json!({
+        "stage": "parse",
+        "program": "source",
+        "lines": lines,
+        "bytes": text.len(),
+        "elements": m["elements"],
+        "threads": 1,
+        "parse_ms": round(ms),
+        "lines_per_s": rate.round(),
+        "mb_per_s": round(text.len() as f64 / 1e6 / (ms / 1e3)),
+        "rss_kb": m["rss_kb"],
+        "instructions": instructions(exe, dir, &file, "parse"),
+    }))
 }
 
 /// Instructions executed by one check, counted by valgrind; `None` if
@@ -487,6 +590,12 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
         "stmts/s",
         "rss MB"
     );
+    if only.is_none_or(|o| o == "source") {
+        match bench_parse(root, &dir, &exe) {
+            Some(entry) => results.push(entry),
+            None => ok = false,
+        }
+    }
     for spec in SPECS {
         if only.is_some_and(|o| o != spec.name) {
             continue;
@@ -542,6 +651,7 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
                 .then(|| instructions(&exe, &dir, &file, which))
                 .flatten();
             results.push(json!({
+                "stage": "core-check",
                 "instructions": instrs,
                 "program": spec.name,
                 "fns": spec.fns,
@@ -632,19 +742,22 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
     let dir = root.join("compiler/target/bench");
     let _ = fs::create_dir_all(&dir);
     let exe = std::env::current_exe().expect("this program has a path");
-    let files: Vec<(&str, PathBuf)> = SPECS
+    let mut files: Vec<(&str, PathBuf, &str)> = SPECS
         .iter()
         .filter(|s| GATED.contains(&s.name))
         .map(|spec| {
             let file = dir.join(format!("{}.json", spec.name));
             let text = serde_json::to_string(&generate(spec)).expect("a program serializes");
             fs::write(&file, text).expect("target/bench is writable");
-            (spec.name, file)
+            (spec.name, file, "interned")
         })
         .collect();
+    let file = dir.join("source.prvb");
+    fs::write(&file, source(root, 1 << 20)).expect("target/bench is writable");
+    files.push(("source", file, "parse"));
     let Some(here): Option<Vec<u64>> = files
         .iter()
-        .map(|(_, f)| instructions(&exe, &dir, f, "interned"))
+        .map(|(_, f, which)| instructions(&exe, &dir, f, which))
         .collect()
     else {
         eprintln!("error: instructions could not be counted; is valgrind installed?");
@@ -672,28 +785,33 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
         .status()
         .is_ok_and(|s| s.success());
     let base_exe = target.join("release/xtask");
-    let there: Option<Vec<u64>> = built
-        .then(|| {
-            files
-                .iter()
-                .map(|(_, f)| instructions(&base_exe, &dir, f, "interned"))
-                .collect()
+    // what the base cannot measure, because it has no such stage, is not compared
+    let there: Vec<Option<u64>> = files
+        .iter()
+        .map(|(_, f, which)| {
+            built
+                .then(|| instructions(&base_exe, &dir, f, which))
+                .flatten()
         })
-        .flatten();
+        .collect();
     sh(root, "git", &["worktree", "remove", "--force", &tree_str]);
-    let Some(there) = there else {
+    if there.iter().all(Option::is_none) {
         // a base from before the bench existed, or one that reads another
         // serialized form: there is nothing to compare with
         println!("bench-gate: {base} cannot be measured on these programs; nothing compared");
         return true;
-    };
+    }
 
     let mut ok = true;
     println!(
         "{:<8} {:>14} {:>14} {:>8}",
         "program", "base", "here", "change"
     );
-    for (((name, _), b), h) in files.iter().zip(&there).zip(&here) {
+    for (((name, _, _), b), h) in files.iter().zip(&there).zip(&here) {
+        let Some(b) = b else {
+            println!("{name:<8} {:>14} {h:>14} {:>8}", "none", "new");
+            continue;
+        };
         let change = (*h as f64 / *b as f64 - 1.0) * 100.0;
         println!("{name:<8} {b:>14} {h:>14} {change:>+7.2}%");
         if change > limit {
@@ -702,7 +820,7 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
     }
     if !ok {
         eprintln!(
-            "error: the core checker executes over {limit}% more instructions than at {base}"
+            "error: a measured stage executes over {limit}% more instructions than at {base}"
         );
     }
     ok

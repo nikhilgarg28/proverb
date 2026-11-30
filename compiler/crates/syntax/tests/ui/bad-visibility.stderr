@@ -1,0 +1,17 @@
+error[P0010]: `pub(crate)` is not a visibility
+ --> bad-visibility.prvb:1:5
+  |
+1 | pub(crate) fn f() {}
+  |     ^^^^^ expected `mod` or `pkg`
+  |
+  = a declaration is visible in its file; `pub(mod)` makes it visible in its module, `pub(pkg)` in its package, and `pub` everywhere
+help: a package is what Rust calls a crate: write `pkg`
+  |
+1 | pub(pkg) fn f() {}
+
+error[P0010]: expected the name of the struct, found `;`
+ --> bad-visibility.prvb:3:11
+  |
+3 | pub struct;
+  |           ^ expected the name of the struct
+

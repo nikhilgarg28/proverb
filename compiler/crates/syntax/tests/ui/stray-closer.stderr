@@ -1,0 +1,18 @@
+error[P0012]: this `}` closes nothing
+ --> stray-closer.prvb:2:1
+  |
+2 | }
+  | ^ nothing is open here
+help: remove it
+  |
+2 | 
+
+error[P0012]: this `)` closes nothing
+ --> stray-closer.prvb:4:21
+  |
+4 | fn g() -> u32 { 2 } )
+  |                     ^ nothing is open here
+help: remove it
+  |
+4 | fn g() -> u32 { 2 } 
+
