@@ -64,9 +64,8 @@ io.spawn(move |io| { let _ = handle(io, conn); })
 // an anonymous struct { conn: Conn } implementing Entry<I>, with run(self, io) as the body
 ```
 
-The language learns no interface by name. This is the feature the
-specification lists as "escaping closures", needed also for callbacks
-stored in data structures.
+The language learns no interface by name. The feature is set out in full
+in [owning closures](owning-closures.md).
 
 ## The trusted primitives
 

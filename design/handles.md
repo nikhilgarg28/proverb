@@ -176,16 +176,17 @@ It is usable with any collection whose arrangement is `a`, which the
 checker asks for where it is used. This is the same device as a node
 number tied to its graph.
 
-## What is not covered
+## What is not covered here
 
-| Case | Why | Instead |
-|---|---|---|
-| `for x in xs`, consuming the collection | A different operation: each step moves an element out | The `Iterator` interface, whose `for` is still open |
-| Adapters: `filter`, `map`, `zip`, `enumerate`, `rev` | An adapter is a value holding a borrow | Closures (`xs.each(..)`), or the loop written out |
-| Characters of a string | The items are decoded values, not places | A loop with `decode_at`, or a closure |
-| `for (k, v) in &mut map` with `k` read-only and `v` writable | One `at_mut` yields one item at one mode | `for v in &mut map`, or the loop written out with the map's own accessor |
-| Removing elements while walking | It changes the arrangement | `retain` with a closure |
-| A handle that is not `Copy` | Every use would consume it | Not supported |
+| Case | Where it is taken up |
+|---|---|
+| `for x in xs`, consuming the collection | [iteration](iteration.md) |
+| A loop body as a closure: `each`, `try_each` | [iteration](iteration.md) |
+| Adapters: `filter`, `map`, `zip`, `enumerate` | [iteration](iteration.md), over the lifetime library |
+| Several walks of one collection, and characters of a string | [views](views.md) and `Scan` in [iteration](iteration.md) |
+| `for (k, v) in &mut map` with `k` read-only and `v` writable | Not designed: one `at_mut` yields one item at one mode |
+| Removing elements while walking | `retain` with a closure |
+| A handle that is not `Copy` | Not supported |
 
 ## Decisions needed
 
