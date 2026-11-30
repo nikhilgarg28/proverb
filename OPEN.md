@@ -3,12 +3,33 @@
 Three lists: questions with a design note, rules in the specification that
 are provisional, and areas with no design.
 
+## Order of work
+
+What a first release for single-threaded systems software needs, in the
+order it is to be taken. Each line names the entry below that holds it.
+
+1. Cleanup on early exit (O-15).
+2. Binary data and machine arithmetic (O-17).
+3. Modules, visibility and the C boundary (not yet designed, below).
+4. Functions callable in a constant (O-8).
+5. A worked example that needs all four: a package that decodes a
+   length-prefixed column of `f32`, rejects truncated input, round-trips
+   every bit pattern, releases its buffer on every error path, and is
+   callable from C.
+6. Text, second pass: an owned string and borrowing interfaces; iteration
+   leftovers (O-21).
+
+After the first release, in no fixed order: threads (O-7), interface
+values and function pointer types with contracts, invariants and shared
+mutation, concurrent I/O (O-9), layout and views (O-20, O-25). The
+deferred table of the specification says what each waits on.
+
 ## Questions under discussion
 
 | # | Question | Where |
 |---|---|---|
 | O-1 | How a `for` loop keeps a fact that mentions its loop variable, using the ordinary `let mut` mechanism | `design/for-loops-and-kept-facts.md` |
-| O-7 | Threads: a thread-bound property of types, or no threads until invariants are designed | `spec/12-deferred.md` |
+| O-7 | Native threads. Needs a way for a type to say it must stay on its thread; shared state between threads needs invariants (locks, atomics); `acquire` of a `static mut` needs an atomic flag | `spec/12-deferred.md` |
 | O-8 | Functions callable in a constant, and whether one function can serve as both a runtime helper and a logic function. Two designs wait on it: `static mut` becoming a library cell `Slot<T>`, and the set-once cell `Once<T>` (`static.mut.model`) | [design/compile-time.md](design/compile-time.md) |
 | O-9 | Concurrent I/O as a library: fibers, an `io` argument, small I/O interfaces with park and wake, library stacks, three standard runtimes (decisions C2 to C10; C1 is adopted as `fn.closure.move`) | [design/async.md](design/async.md) |
 | O-13 | Should the authoritative-set resource be a generic library type, so its laws are proved once? The arena and the allocator record both use it, and `assoc` is long by hand | [examples/arena.prvb](examples/arena.prvb) |
