@@ -1,0 +1,7 @@
+//~ question: Is this rejected: accessor returns local?
+//~ spec: fn.accessor.origin
+
+fn bad() -> &u32 {
+    let x = 7u32;
+    x //~ error: x dies with the call; the place does not come from the caller
+}

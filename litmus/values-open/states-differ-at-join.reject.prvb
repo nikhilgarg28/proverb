@@ -1,0 +1,9 @@
+//~ question: Is this rejected: states differ at join?
+//~ spec: values.open.join
+
+struct Pair { a: Vec<u8>, b: Vec<u8> }
+
+fn f(p: Pair, c: bool) {
+    if c { consume(p.a); } //~ error: p.a is moved on one path only
+    consume(p.b);
+}

@@ -1,0 +1,10 @@
+//~ question: Is this accepted: negated condition no break?
+//~ spec: logic.facts.loop-exit
+
+fn climb(n: u32) -> (r: u32)
+    gives(@(r >= n))
+{
+    let mut i = 0u32;
+    while i < n { i += 1; }
+    i                           // no break in the loop, so !(i < n) is known
+}

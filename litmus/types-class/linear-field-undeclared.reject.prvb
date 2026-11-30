@@ -1,0 +1,6 @@
+//~ question: Is this rejected: linear field undeclared?
+//~ spec: types.class.discard.fields
+
+struct Ticket: !Discard { id: u32 }
+
+struct Wallet { t: Ticket } //~ error: neither declared !Discard nor implementing Drop

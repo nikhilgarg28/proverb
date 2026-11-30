@@ -1,9 +1,0 @@
-// rule: ops.try.linear
-// expect: reject
-
-struct Ticket: !Discard { id: u32 }
-
-fn f(t: Ticket) -> Result<u32, Error> {
-    let n = step()?;            // would return with t unconsumed
-    Ok(redeem(t) + n)
-}

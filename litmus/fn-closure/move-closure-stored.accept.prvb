@@ -1,0 +1,13 @@
+//~ question: Is this accepted: move closure stored?
+//~ spec: fn.closure.move
+
+interface Step { fn apply(&self, n: u32) -> u32; }
+
+struct Stage<F> { f: F }
+
+fn run<F: Step>(s: &Stage<F>, n: u32) -> u32 { s.f.apply(n) }
+
+fn build(k: u32) -> u32 {
+    let stage = Stage { f: move |n| n + k };       // k is copied in; the closure is a value
+    run(&stage, 1)
+}

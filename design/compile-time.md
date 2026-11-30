@@ -1,5 +1,7 @@
 # What happens when a program is compiled
 
+- **Status:** proposed
+
 A study of constants, code for particular targets, and functions that can
 be evaluated at compile time. Constants are in the specification
 (`const.item`). The rest is not.

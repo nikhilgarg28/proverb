@@ -1,0 +1,10 @@
+//~ question: Is this rejected: closure consumes capture?
+//~ spec: fn.closure.no-consume
+
+struct Ticket: !Discard {}
+fn redeem(t: Ticket) { let Ticket {} = t; }
+fn twice(f: ||) { f(); f(); }
+
+fn bad(t: Ticket) {
+    twice(|| redeem(t)); //~ error: the body moves out of a captured place
+}

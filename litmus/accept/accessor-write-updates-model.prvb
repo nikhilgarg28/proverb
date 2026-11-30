@@ -1,9 +1,0 @@
-// rule: fn.accessor.final
-// expect: accept
-
-fn set_first(v: &mut Vec<u32>)
-    needs(@(v.len() > 0))
-    gives(@(final(v) === v.update(0, 7)))
-{
-    v[0] = 7;                   // at_mut's gives block, with final(e) the value written
-}

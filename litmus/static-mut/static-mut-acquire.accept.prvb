@@ -1,0 +1,12 @@
+//~ question: Is this accepted: static mut acquire?
+//~ spec: static.mut.acquire
+
+static mut COUNT: u32 = 0;
+
+fn bump() -> Option<u32> {
+    let p = COUNT.acquire()?;
+    *cell_mut(p) = 1;
+    let n = *cell_ref(p);
+    COUNT.release(p);
+    Some(n)
+}

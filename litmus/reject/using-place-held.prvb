@@ -1,7 +1,0 @@
-// rule: ops.using
-// expect: reject
-
-fn bad(set: &mut Set<u32>) {
-    using r = set.lend();
-    set.insert(3);              // set is held shared for the block
-}

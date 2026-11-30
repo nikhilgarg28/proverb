@@ -1,6 +1,0 @@
-// rule: types.param.discard
-// expect: reject
-
-fn first<T: ?Discard>(a: T, b: T) -> T {
-    a                           // b may be linear and is never consumed
-}

@@ -1,0 +1,8 @@
+//~ question: Is this accepted: for lend?
+//~ spec: ops.for.lend
+
+fn sum(xs: &Vec<u32>) -> u32 {
+    let mut t = 0;
+    for x in &xs { t += *x; }
+    t
+}

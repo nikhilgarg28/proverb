@@ -1,0 +1,7 @@
+//~ question: Is this rejected: negated condition after break?
+//~ spec: logic.facts.loop-exit
+
+fn absurd() -> @False {
+    while true { break; }
+    _ //~ error: the loop exited by break; `!true` is not known
+}

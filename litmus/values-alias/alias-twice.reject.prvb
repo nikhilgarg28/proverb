@@ -1,0 +1,9 @@
+//~ question: Is this rejected: alias twice?
+//~ spec: values.alias.exclusive
+
+fn f(p: &mut Pair) {
+    let a = &mut p.x;
+    let b = &mut p.x; //~ error: overlaps a
+    a = 1;
+    b = 2;
+}

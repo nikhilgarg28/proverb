@@ -1,0 +1,10 @@
+//~ question: Is this accepted: for range fact?
+//~ spec: ops.for
+
+fn sum<const N: usize>(a: &[u32; N]) -> u32 {
+    let mut total = 0u32;
+    for i in 0..N {
+        total += a[i];          // i < N is known in the body
+    }
+    total
+}

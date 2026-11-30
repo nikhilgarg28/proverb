@@ -1,7 +1,0 @@
-// rule: fn.closure.move.needs
-// expect: reject
-
-fn bad(io: &mut Io, set: &Set<u32>) {
-    using set = set.lend();
-    io.spawn(move |io| { let _ = set.len(); });   // spawn requires Needs = (); the body borrows Alive(k)
-}

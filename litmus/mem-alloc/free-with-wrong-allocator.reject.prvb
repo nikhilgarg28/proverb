@@ -1,0 +1,8 @@
+//~ question: Is this rejected: free with wrong allocator?
+//~ spec: mem.alloc.block
+
+fn mix<a: AllocId, b: AllocId, A: Allocator<a>, B: Allocator<b>>(x: &mut A, y: &mut B) {
+    let mut v: VecIn<a, u32> = VecIn::new();
+    let _ = v.push(x, 1);
+    v.deinit(y); //~ error: y is an Allocator<b>; the vector's block belongs to a
+}

@@ -1,0 +1,8 @@
+//~ question: Is this accepted: model of opaque element?
+//~ spec: types.logical.model.structural
+
+struct Ticket: !Discard {}                  // declares no model; its structural model is an empty struct
+
+fn keep<a: AllocId, A: Allocator<a>>(v: &mut VecIn<a, Ticket>, alloc: &mut A, t: Ticket) -> (r: Result<(), Ticket>)
+    gives(@(match r { Ok(_) => final(v).len() === v.len() + 1, Err(_) => final(v) === v }))
+{ v.push(alloc, t) }

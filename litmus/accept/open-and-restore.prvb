@@ -1,9 +1,0 @@
-// rule: values.open.close
-// expect: accept
-
-struct Stack<T> { head: Option<Box<Node<T>>> }
-
-fn push<T>(s: &mut Stack<T>, x: T) {
-    let old = s.head;                                      // s is open
-    s.head = Some(Box::new(Node { elem: x, next: old }));  // s is whole
-}

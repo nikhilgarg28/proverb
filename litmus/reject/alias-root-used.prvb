@@ -1,8 +1,0 @@
-// rule: values.alias.exclusive
-// expect: reject
-
-fn f(v: &mut Vec<u32>) needs(@(v.len() > 1)) {
-    let s = &mut v[1..];
-    v.push(0);                  // v overlaps s, and s lasts to the end of the block
-    s[0] = 1;
-}

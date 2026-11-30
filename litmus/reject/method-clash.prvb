@@ -1,8 +1,0 @@
-// rule: mod.method.clash
-// expect: reject
-
-import geo;
-import shapes::area;                        // implements Area for geo::Rect, with a method len
-                                            // geo::Rect has its own method len
-
-fn bad(r: &geo::Rect) -> u32 { r.len() }    // ambiguous: write geo::Rect::len(r) or area::Area::len(r)

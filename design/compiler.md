@@ -1,5 +1,7 @@
 # The compiler
 
+- **Status:** accepted
+
 The shape of the reference compiler, at the level of its stages and the
 boundaries between them. Internal design is left to the work.
 
@@ -96,3 +98,21 @@ After it the language is widened along one real program, feature by
 feature, in this order each time: the Lean model with its litmus and random
 tests, then the compiler, then the comparison of the two. The
 specification is corrected by what breaks.
+
+## Language work ahead of the compiler
+
+What a first release for single-threaded systems software still needs from
+the design, in the order it is to be taken. Each is an
+[issue](../issues/README.md).
+
+1. [Cleanup on early exit](../issues/cleanup-on-early-exit.md).
+2. [Functions callable in a constant](../issues/constant-functions.md).
+3. A worked example that needs both and the binary operations of chapter 6:
+   a package that decodes a length-prefixed column of `f32`, rejects
+   truncated input, round-trips every bit pattern, releases its buffer on
+   every error path, and is callable from C.
+4. Text, second pass, and [what is left of iteration](../issues/iteration-leftovers.md).
+
+After the first release, in no fixed order: threads, interface values and
+function pointer types with contracts, invariants and shared mutation,
+concurrent I/O, layout and views.

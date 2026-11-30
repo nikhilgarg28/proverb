@@ -1,5 +1,7 @@
 # Scopes: `using`
 
+- **Status:** accepted
+
 A study of a statement that enters something for a block and is guaranteed
 to leave it. Its first use is to let a stored closure read a local through
 the lifetime library. The rules are in chapter 6 (`ops.using`) and chapter

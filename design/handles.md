@@ -1,5 +1,7 @@
 # Handles
 
+- **Status:** superseded
+
 Superseded. Iteration and lookups use references from the lifetime library
 (chapter 10); there are no handle interfaces. The text below is kept for
 its reasoning.

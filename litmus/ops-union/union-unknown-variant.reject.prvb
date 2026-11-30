@@ -1,0 +1,11 @@
+//~ question: Is this rejected: union unknown variant?
+//~ spec: ops.union
+
+union Slot<T> { Empty, Full(T) }
+
+fn peek<T: Copy>(s: &Slot<T>) -> Option<T> {
+    match &s { //~ error: no tag exists at run time to branch on
+        Full(x) => Some(x),
+        Empty => None,
+    }
+}

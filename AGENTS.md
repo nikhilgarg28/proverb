@@ -1,25 +1,89 @@
-# Working on this repository
+# Working on Proverb
 
-Standing instructions for anyone, human or AI, who changes this repository.
+Proverb is a small systems language with proofs. This file is the map, the
+rules and the commands. Read it in full; read other files only as the task
+needs them.
 
-## Who decides
+## The map
 
-Design decisions belong to the project's owner. Put a decision to them with
-the options, a recommendation and what each costs, before it is written
-into the specification or built. Findings that would change the
-specification are recorded and raised; they are not applied on your own.
+| Path | What it holds | Authority |
+|---|---|---|
+| [spec/](spec/README.md) | The language, as rules with identifiers | Normative |
+| [design/](design/README.md) | Design records: proposals and the reasons for each decision | Binding once accepted |
+| [design/TRUST.md](design/TRUST.md) | What must be trusted for a checked program to mean what it says | Normative |
+| [DECISIONS.md](DECISIONS.md) | The reason for each choice in the initial design | A record |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in the specification, and what it was before | A record |
+| [litmus/](litmus/README.md) | Programs that must be accepted, must be rejected, or are open questions | Decided outcomes are normative |
+| `litmus-core/` | The same for programs written in the core, exported from the model | Generated; do not edit |
+| [issues/](issues/README.md) | Questions for the owner, design work, tasks and soundness problems | A record. A decision closes only when the owner decides |
+| [diagnostics/](diagnostics/README.md) | One page per error code | Describes the compiler |
+| [lean/](lean/LOG.md) | The Lean model of the core: checker, interpreter, proofs | The reference for the core's rules |
+| `compiler/` | The compiler, and `xtask` | Implements the specification |
+| [examples/](examples/README.md) | Larger programs from the design studies | Illustration; none has been run |
+| [spikes/](spikes/README.md) | Throwaway experiments | None |
+
+Before editing files in a directory, read its README.
+
+## Read only what the task needs
+
+Start from `cargo xtask context <rule-id>` for each rule the task cites. It
+prints the rule, the examples on either side of it, the open issues about
+it and where the model and the compiler stand on it.
 
 ## The three artifacts
 
 | | Role |
 |---|---|
-| `spec/` | What is intended |
-| `lean/` | The precise version of the core's rules; the reference when the others disagree about a core program |
-| `compiler/` | The only thing that reads source text, so the only test of elaboration |
+| The specification | What is intended |
+| The Lean model | The precise version of the core's rules; the reference when the others disagree about a core program |
+| The compiler | The only thing that reads source text, so the only test of elaboration |
 
-A new feature goes into the Lean model first, with litmus and random
-tests, then into the compiler. When the three disagree, the usual cause is
-that the specification was vague or wrong; fix it there.
+A feature goes into the model first, with litmus and random tests, then
+into the compiler. When the three disagree, none wins: raise a `decision`
+issue. The usual cause is that the specification was vague or wrong.
+
+## Every pull request is one of three kinds
+
+- **Design**: design records, rules, litmus examples, the trust model. No
+  compiler code.
+- **Build**: compiler or model code and tests that implement accepted
+  rules. Never changes the specification, the records or the trust model.
+- **Review**: no commits; comments only.
+
+Tooling, documentation and process changes that change no meaning are
+ordinary pull requests. Any kind may add, extend and close issues.
+`cargo xtask pr-check` rejects a branch that changes both the design
+(`spec/`, `design/`) and `compiler/` or `lean/`.
+
+## Rules
+
+1. **Only the owner decides what Proverb means.** When you meet a question
+   the specification and the accepted records do not answer, do not choose
+   the convenient answer. Add a `decision` issue that states the question,
+   what it blocks and the options, add an `.open` example if one helps, and
+   stop that part of the work.
+2. **A design record binds only once accepted.** Write new ones as
+   `proposed`. Set one to `accepted` only when the owner has decided.
+3. **Do not weaken decided expectations.** Do not change a decided
+   example's outcome, program, expected error or `run` line, delete one, or
+   remove a rule, unless the owner asked for it. Do not delete or rename an
+   issue or change what its log says. A pull request that does any of this
+   says so and why in its description; `pr-check` reports each one.
+4. **Every rule has examples.** A rule needs a decided example that cites
+   it, and a rule about what is allowed needs an accepted and a rejected
+   example on either side of its line. A rejected example is rejected by
+   the rule it cites and by nothing else.
+5. **No new trust without an accepted record.** Do not add a trusted
+   function, an assumption or an unchecked shortcut unless an accepted
+   record names it in the trust model.
+6. **Do not merge, and do not push to `main`.** Open a pull request from a
+   branch; the owner merges.
+7. **Report what actually happened.** Say which commands ran and what they
+   printed, what failed and what was skipped. Never describe unchecked code
+   as checked, or a test that cannot fail as a test.
+8. **Check that tests can fail.** Weaken the rule a test is for and see
+   that the test notices.
+9. **Spikes stay spikes.** Nothing outside `spikes/` depends on one.
 
 ## Diagnostics
 
@@ -33,32 +97,41 @@ writing or changing any message. In short:
 - for a proof that cannot be found, show the goal, the relevant facts and
   the gap;
 - one mistake, one error;
-- every diagnostic has a test of its rendered text;
+- every diagnostic has a test of its rendered text and a page for its code;
 - a rejection by the core checker is the compiler's bug and says so.
 
 ## Writing
 
 - Documents are canonical. They describe the language as it is, not how it
-  got there, and do not refer to other projects. History and reasons for
-  change go in `CHANGELOG.md`; reasons for a decision go in `DECISIONS.md`;
-  what is undecided goes in `OPEN.md`.
-- A rule of the specification is `r[rule.id]` followed by a paragraph. The
-  identifier is also the code of the error for breaking it.
+  got there, and do not refer to other projects. History goes in
+  `CHANGELOG.md` and in the logs of issues.
+- A rule is `r[rule.id]` on its own line, followed by a paragraph that says
+  one thing an example could show to be false. Identifiers are permanent.
+  Text no example could test is explanation and has no marker.
 - Prefer what is explicit to what is implicit, and a library to a language
   feature.
 
-## Tests
+## Commands
 
-- A litmus program that must be rejected is rejected for exactly one
-  reason. If removing the rule it tests would still leave it rejected, it
-  tests nothing.
-- Check that tests can fail: weaken a rule and see that something notices.
-- Nothing in `examples/` or `litmus/` has been run by a compiler until the
-  compiler says otherwise. Do not describe unchecked code as checked.
+```sh
+cd compiler
+cargo xtask check                 # every repository check; run before each pull request
+cargo xtask context <rule-id>     # one rule with its examples and issues; a prefix lists every rule under it
+cargo xtask coverage              # rules without examples, examples without error lines
+cargo xtask pr-check --base origin/main
+cargo xtask diff-core             # the compiler's core checker against the Lean checker
+cargo test --workspace
+cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
 
-## The Lean model
+cd lean && lake build litmus && ./.lake/build/bin/litmus    # Lean 4.36.0, no dependencies
+```
 
-Lean 4.36.0, no dependencies. `cd lean && lake build litmus &&
-./.lake/build/bin/litmus`. Definitions are total; there is no `sorry`.
-What the model found and where it departs from the text is in
-`lean/LOG.md`.
+## Playbooks
+
+Step-by-step instructions for recurring work are in
+[.claude/skills/](.claude/skills/). They are plain Markdown and apply to
+any agent: [litmus](.claude/skills/litmus/SKILL.md),
+[design-record](.claude/skills/design-record/SKILL.md),
+[implement](.claude/skills/implement/SKILL.md),
+[review](.claude/skills/review/SKILL.md),
+[decision-brief](.claude/skills/decision-brief/SKILL.md).

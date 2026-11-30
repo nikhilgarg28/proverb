@@ -1,5 +1,7 @@
 # Naming a place
 
+- **Status:** accepted
+
 A study of a binding that gives a name to a place for the rest of a block.
 The rules are in chapter 3 of the specification (`values.alias`).
 

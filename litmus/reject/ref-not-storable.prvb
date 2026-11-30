@@ -1,4 +1,0 @@
-// rule: values.second-class
-// expect: reject
-
-struct Holder { r: &u32 }       // no type contains a reference

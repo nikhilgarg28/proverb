@@ -3,7 +3,7 @@
 What writing the specification as Lean definitions forced to be made
 sharper, what was found, and where the model departs from the text. Entries
 are in the order they came up. Nothing here has been applied to the
-specification.
+specification; each entry of the first section is an issue in `issues/`.
 
 ## Gaps and questions for the specification
 

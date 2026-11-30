@@ -1,0 +1,9 @@
+//~ question: Is this rejected: static mut not released?
+//~ spec: static.mut.release
+
+static mut COUNT: u32 = 0;
+
+fn bad() -> Option<()> {
+    let p = COUNT.acquire()?;
+    Some(()) //~ error: the permission is linear and still held
+}

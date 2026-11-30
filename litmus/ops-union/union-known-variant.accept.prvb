@@ -1,0 +1,13 @@
+//~ question: Is this accepted: union known variant?
+//~ spec: ops.union
+
+union Slot<T> { Empty, Full(T) }
+
+fn take_full<T>(s: &mut Slot<T>) -> T
+    needs(@(s.is_full()))
+{
+    match replace(&mut s, Empty) {
+        Full(x) => x,
+        Empty => unreachable(_),
+    }
+}

@@ -1,0 +1,9 @@
+//~ question: Is this rejected: fn pointer result fact?
+//~ spec: fn.pointer.call
+
+fn inc(x: u32) -> (r: u32) { x + 1 }
+
+fn bad() {
+    let f: fn(u32) -> u32 = inc;
+    assert(f(1) == 2); //~ error: nothing is known about what f returns
+}

@@ -1,0 +1,8 @@
+//~ question: Is this rejected: use handle after remove?
+//~ spec: types.class.default
+
+fn stale<a: ArenaId>(arena: &mut Arena<a, u32>) -> u32 {
+    let h = arena.insert(10);
+    arena.remove(h);            // h is moved
+    arena.get(&h)               // use after move
+}

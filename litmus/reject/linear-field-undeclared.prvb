@@ -1,6 +1,0 @@
-// rule: types.class.discard.fields
-// expect: reject
-
-struct Ticket: !Discard { id: u32 }
-
-struct Wallet { t: Ticket }     // neither declared !Discard nor implementing Drop

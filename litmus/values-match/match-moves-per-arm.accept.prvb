@@ -1,0 +1,13 @@
+//~ question: Is this accepted: match moves per arm?
+//~ spec: values.match.move
+
+fn pop<T>(s: &mut Stack<T>) -> Option<T> {
+    match s.head {
+        None => None,           // binds nothing: s.head is untouched
+        Some(b) => {
+            let Node { elem, next } = b.into_inner();
+            s.head = next;
+            Some(elem)
+        }
+    }
+}

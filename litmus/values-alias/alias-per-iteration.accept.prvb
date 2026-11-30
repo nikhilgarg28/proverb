@@ -1,0 +1,10 @@
+//~ question: Is this accepted: alias per iteration?
+//~ spec: values.alias.extent
+
+fn f(cells: &mut [Cell; 8]) {
+    for i in 0..8 {
+        let cell = &mut cells[i];
+        cell.count = cell.count + 1;
+        cell.seen = true;
+    }
+}

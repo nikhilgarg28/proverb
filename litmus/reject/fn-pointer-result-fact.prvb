@@ -1,9 +1,0 @@
-// rule: fn.pointer.call
-// expect: reject
-
-fn inc(x: u32) -> (r: u32) { x + 1 }
-
-fn bad() {
-    let f: fn(u32) -> u32 = inc;
-    assert(f(1) == 2);                  // nothing is known about what f returns
-}

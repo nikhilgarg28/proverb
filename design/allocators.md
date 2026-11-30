@@ -1,5 +1,7 @@
 # Custom allocators
 
+- **Status:** study
+
 A study of whether Proverb can support custom allocators from the ground
 up: an allocator written in Proverb, standard containers that work with any
 allocator, and static rejection of the usual mistakes. Everything here is

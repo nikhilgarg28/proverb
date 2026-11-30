@@ -1,0 +1,12 @@
+//~ question: Is this rejected: conditional result perm unmatched?
+//~ spec: trust.conditional
+
+fn grab(size: usize) -> Ptr<u8>
+    needs(@(size > 0))
+{
+    let r # (block, bytes, aligned) = aligned_alloc(8, size);
+    let p = r.unwrap(); //~ error: no proof that r is Some
+    leak(block);
+    leak(bytes);
+    p
+}

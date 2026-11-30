@@ -1,0 +1,6 @@
+//~ question: Is this accepted: static table?
+//~ spec: static.read
+
+static SQUARES: [u32; 4] = [0, 1, 4, 9];
+
+fn square(i: usize) -> u32 needs(@(i < 4)) { SQUARES[i] }

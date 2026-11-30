@@ -1,9 +1,0 @@
-// rule: static.mut.release
-// expect: reject
-
-static mut COUNT: u32 = 0;
-
-fn bad() -> Option<()> {
-    let p = COUNT.acquire()?;
-    Some(())                            // the permission is linear and still held
-}

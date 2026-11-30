@@ -1,8 +1,0 @@
-// rule: values.exclusive.elements
-// expect: accept
-
-fn swap_ends(xs: &mut [u32])
-    needs(@(xs.len() >= 2))
-{
-    swap(&mut xs[0], &mut xs[xs.len() - 1]);     // 0 !== len - 1, by the hole
-}

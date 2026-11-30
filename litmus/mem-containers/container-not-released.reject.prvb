@@ -1,0 +1,7 @@
+//~ question: Is this rejected: container not released?
+//~ spec: mem.containers
+
+fn leak<a: AllocId, A: Allocator<a>>(alloc: &mut A) {
+    let mut v: VecIn<a, u32> = VecIn::new();
+    let _ = v.push(alloc, 1);
+} //~ error: VecIn is !Discard and v was never passed to deinit

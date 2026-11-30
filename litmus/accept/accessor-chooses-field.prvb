@@ -1,8 +1,0 @@
-// rule: fn.accessor.origin
-// expect: accept
-
-struct Pair { a: u32, b: u32 }
-
-fn pick(p: &Pair, first: bool) -> &u32 {
-    if first { p.a } else { p.b }       // both arms are parts of a borrowed parameter
-}

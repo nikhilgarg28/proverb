@@ -1,0 +1,11 @@
+//~ question: Is this accepted: alias slice?
+//~ spec: values.alias
+
+fn f(v: &mut Vec<u32>) needs(@(v.len() > 1)) {
+    {
+        let s = &mut v[1..];
+        s.sort();
+        s.reverse();
+    }
+    v.push(0);                  // the alias ended with its block
+}

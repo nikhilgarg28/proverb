@@ -1,7 +1,0 @@
-// rule: ops.assert
-// expect: accept
-
-fn get(xs: &[u8], i: usize) -> u8 {
-    assert(i < xs.len());       // aborts if false
-    xs[i]
-}

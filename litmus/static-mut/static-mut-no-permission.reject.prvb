@@ -1,0 +1,6 @@
+//~ question: Is this rejected: static mut no permission?
+//~ spec: static.mut
+
+static mut COUNT: u32 = 0;
+
+fn bad() { COUNT = 1; } //~ error: no permission for the storage

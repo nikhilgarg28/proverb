@@ -1,0 +1,13 @@
+//~ question: Is this rejected: stale field?
+//~ spec: values.open.dependent
+
+struct Ring<const N: usize> {
+    buf: [u8; N],
+    head: usize,
+    len: usize,
+    inv: @(head < N && len <= N),
+}
+
+fn grow_one<const N: usize>(r: &mut Ring<N>) {
+    r.len += 1; //~ error: inv is stale and is never reassigned
+}

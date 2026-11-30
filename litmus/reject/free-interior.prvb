@@ -1,8 +1,0 @@
-// rule: mem.alloc.block
-// expect: reject
-
-fn free_second(p: Ptr<u64>)
-    needs(cells: UninitRange<u64>(p.addr, 0, 4))
-{
-    free(p.offset(1).cast());   // no Block for an interior address
-}

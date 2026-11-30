@@ -1,0 +1,6 @@
+//~ question: Is this rejected: divide without fact?
+//~ spec: ops.split
+
+fn ratio(a: u32, b: u32) -> u32 {
+    a / b //~ error: nothing gives b !== 0
+}

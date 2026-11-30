@@ -1,5 +1,7 @@
 # Async as a library
 
+- **Status:** proposed
+
 A study of whether concurrent I/O in the style of `async` can be a library
 in Proverb, with a small extension to the language, in the way first-class
 references are. Nothing here is in the specification, and nothing has been

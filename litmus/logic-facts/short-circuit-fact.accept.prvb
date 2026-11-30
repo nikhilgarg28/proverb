@@ -1,0 +1,8 @@
+//~ question: Is this accepted: short circuit fact?
+//~ spec: logic.facts.flow
+
+fn prev_is_larger(xs: &[i64], j: usize) -> bool
+    needs(@(j < xs.len()))
+{
+    j > 0 && xs[j - 1] > xs[j]  // the right operand is checked knowing j > 0
+}

@@ -1,0 +1,12 @@
+//~ question: Is this rejected: perm ambiguous?
+//~ spec: fn.contract.discharge
+
+fn read_one(p: Ptr<u8>) -> u8
+    needs(&PointsTo<u8>(p.addr, f))
+{ .. }
+
+fn f(p: Ptr<u8>)
+    needs(a: PointsTo<u8>(p.addr, 1/2), b: PointsTo<u8>(p.addr, 1/2))
+{
+    read_one(p); //~ error: two permissions of the needed type: pass one with #
+}

@@ -1,0 +1,11 @@
+//~ question: Is this rejected: static mut initial value?
+//~ spec: static.mut.acquire
+
+static mut COUNT: u32 = 0;
+
+fn bad() -> Option<()> {
+    let p = COUNT.acquire()?;
+    assert(*cell_ref(p) == 0); //~ error: an earlier holder may have left another value
+    COUNT.release(p);
+    Some(())
+}

@@ -1,0 +1,6 @@
+//~ question: Is this rejected: using enter called?
+//~ spec: ops.using.only
+
+fn bad(set: &Set<u32>) {
+    let r = Scope::enter(set.lend()); //~ error: enter is called only by using
+}

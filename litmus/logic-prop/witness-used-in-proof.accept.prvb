@@ -1,0 +1,11 @@
+//~ question: Is this accepted: witness used in proof?
+//~ spec: logic.prop.match
+
+prop Among(x: Int, s: Seq<Int>) {
+    At(i: Nat) => { i < s.len() && s[i] === x }
+}
+
+logic fn nonempty(x: Int, s: Seq<Int>, found: @Among(x, s)) -> @(s.len() > 0) {
+    let Among::At(i) @ here = found;
+    _
+}

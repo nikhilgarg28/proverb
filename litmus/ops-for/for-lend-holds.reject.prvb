@@ -1,0 +1,8 @@
+//~ question: Is this rejected: for lend holds?
+//~ spec: ops.for.lend
+
+fn bad(xs: &mut Vec<u32>) {
+    for x in &xs {
+        xs.push(*x); //~ error: xs is held for the loop
+    }
+}

@@ -1,5 +1,7 @@
 # `for` loops and kept facts
 
+- **Status:** proposed
+
 ## The problem
 
 A fact kept across a loop is a `let mut` binding with a declared type, a

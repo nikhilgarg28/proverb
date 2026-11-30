@@ -1,0 +1,6 @@
+//~ question: Is this rejected: signature leaks private?
+//~ spec: mod.vis.signature
+
+struct Hidden {}
+
+pub fn bad() -> Hidden { Hidden {} } //~ error: a pub function cannot mention a file-private type

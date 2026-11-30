@@ -1,6 +1,0 @@
-// rule: ops.proved.flow
-// expect: accept
-
-fn get_or_zero(xs: &[u8], i: usize) -> u8 {
-    if i < xs.len() { xs[i] } else { 0 }
-}

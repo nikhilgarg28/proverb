@@ -1,0 +1,9 @@
+//~ question: Is this accepted: forall applied?
+//~ spec: logic.prop.forall
+
+fn first_is_small(xs: &[u8])
+    needs(all: @(forall |i: Nat| i < xs.len() ==> xs[i] < 10), @(xs.len() > 0))
+    gives(@(xs[0] < 10))
+{
+    () # (all(0, _))
+}

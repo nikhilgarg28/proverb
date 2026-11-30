@@ -1,0 +1,8 @@
+//~ question: Is this rejected: open at end of borrow?
+//~ spec: values.open.borrowed
+
+struct Stack<T> { head: Option<Box<Node<T>>> }
+
+fn steal<T>(s: &mut Stack<T>) -> Option<Box<Node<T>>> {
+    s.head //~ error: moved out and never restored
+}
