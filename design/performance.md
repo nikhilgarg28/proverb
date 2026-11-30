@@ -1,10 +1,10 @@
 # Compile time
 
-- **Status:** proposed
+- **Status:** accepted
 
 The owner's requirement: Proverb compiles much faster than equivalent Rust
 and is comparable to C and Go, and the compiler is built for that from the
-start, with every stage parallel and measured. This record proposes how.
+start, with every stage parallel and measured. This record says how.
 
 ## Why it is reachable
 
@@ -84,10 +84,10 @@ says so and why.
 
 ## Decisions
 
-| # | Decision | Recommendation |
-|---|---|---|
-| T1 | The item is the unit of parallel work in every stage after declarations | Yes |
-| T2 | Interned terms and types, state changed in place, per-item arenas, from the first stage that is not a mirror of the model | Yes |
-| T3 | `cargo xtask bench` with a committed log, and an instruction-count gate in continuous integration | Yes |
-| T4 | The compiler's core checker is rewritten for speed now, keeping the comparison with the model as the test that it means the same | Yes: the present one copies its state at every statement, and more code will soon be written in its image |
-| T5 | A direct code generator for development builds, after the C backend works | Yes, as the plan; when is a later decision |
+| # | Decision |
+|---|---|
+| T1 | The item is the unit of parallel work in every stage after declarations |
+| T2 | Interned terms and types, state changed in place, per-item arenas, from the first stage that is not a mirror of the model |
+| T3 | `cargo xtask bench` with a committed log, and an instruction-count gate in continuous integration |
+| T4 | The compiler's core checker is rewritten for speed before later stages are built, with the comparison against the model as the test that it means the same |
+| T5 | A direct code generator for development builds, after the C backend works; when is a later decision |
