@@ -100,6 +100,15 @@ writing or changing any message. In short:
 - every diagnostic has a test of its rendered text and a page for its code;
 - a rejection by the core checker is the compiler's bug and says so.
 
+## Compile time
+
+Compile time is a first-class requirement: much faster than equivalent Rust,
+comparable to C and Go. Read [design/performance.md](design/performance.md)
+before adding a stage or a data structure to the compiler. In short: the
+item is the unit of parallel work, nothing unchanged is recomputed, terms
+and types are interned, state is not copied, and every stage is in the
+compile-time log.
+
 ## Writing
 
 - Documents are canonical. They describe the language as it is, not how it
