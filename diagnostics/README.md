@@ -3,8 +3,8 @@
 Every error the compiler reports has a code and a page here, `Pnnnn.md`,
 saying what it means and how to fix it. `prvb explain Pnnnn` prints the
 same page. What a diagnostic must contain is in
-[design/diagnostics.md](../design/diagnostics.md). There are no codes yet;
-pages arrive as the compiler starts to report errors.
+[design/diagnostics.md](../design/diagnostics.md). Codes below P0100 are the
+parser's.
 
 ## A page
 
@@ -29,8 +29,10 @@ Enforces: [ops.split](../spec/06-operations.md)
 
 - The title is `# Pnnnn: <meaning>`.
 - At least one `proverb reject Pnnnn` example shows the error, and each
-  example that fixes it is `proverb check`. Every example is run once a
-  compiler exists.
+  example that fixes it is `proverb check`. `cargo xtask check` runs every
+  example through the stages that exist: a `reject` example must be
+  reported with its page's code and no other, and a `check` example must
+  be accepted.
 - The page links the rules the error enforces. One rule may be enforced by
   several codes, and one code may enforce several rules.
 

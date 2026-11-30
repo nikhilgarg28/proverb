@@ -1,0 +1,5 @@
+fn f(x) -> u32 { x }
+
+fn g(y: ) -> { y }
+
+struct S { a, b: u32 }

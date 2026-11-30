@@ -1,0 +1,9 @@
+error[P0002]: this string is never closed
+ --> unclosed-string.prvb:2:13
+  |
+2 |     let s = "hello;
+  |             ^ the string starts here
+  |                    - and has no closing `"` by the end of the line
+  |
+  = a string ends on the line it starts on; write `\n` for a line break inside one
+

@@ -1,0 +1,8 @@
+error[P0010]: expected a declaration, found `let`
+ --> statement-outside-function.prvb:1:1
+  |
+1 | let limit = 10;
+  | ^^^ expected a declaration
+  |
+  = a statement belongs in the body of a function
+

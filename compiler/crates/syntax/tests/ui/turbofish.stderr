@@ -1,0 +1,27 @@
+error[P0015]: type arguments follow the name directly, with no `::`
+ --> turbofish.prvb:2:16
+  |
+2 |     let v = Vec::<u32>::new();
+  |                ^^ not needed
+help: remove the `::`
+  |
+2 |     let v = Vec<u32>::new();
+
+error[P0015]: type arguments follow the name directly, with no `::`
+ --> turbofish.prvb:3:12
+  |
+3 |     size_of::<u64>() + v.iter().map::<u32>(id).len()
+  |            ^^ not needed
+help: remove the `::`
+  |
+3 |     size_of<u64>() + v.iter().map::<u32>(id).len()
+
+error[P0015]: type arguments follow the name directly, with no `::`
+ --> turbofish.prvb:3:36
+  |
+3 |     size_of::<u64>() + v.iter().map::<u32>(id).len()
+  |                                    ^^ not needed
+help: remove the `::`
+  |
+3 |     size_of::<u64>() + v.iter().map<u32>(id).len()
+
