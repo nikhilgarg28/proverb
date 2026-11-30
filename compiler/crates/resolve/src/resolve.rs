@@ -1,0 +1,1317 @@
+//! Resolving the names of one file against the tables of the world.
+//!
+//! A name is looked for, in this order: among the locals in scope (the
+//! innermost first), among what the file imports, among the declarations
+//! of the file's module that the file can see, among the built-in names,
+//! and among the standard names. Only the first name of a path is looked
+//! for this way; a later one is a member of what the one before it names.
+
+use crate::codes;
+use crate::names::{self, BUILTIN, PRELUDE, Standing};
+use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World};
+use crate::{File, FileNames};
+use proverb_syntax::{Diagnostic, Kind, Node, Source, Span};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LocalKind {
+    Let,
+    Param,
+    Generic,
+    /// an earlier field, in the type of a later one
+    Field,
+    /// a permission or proof named in a contract or bound by a call
+    Held,
+    /// a named result, in what the function gives
+    Result,
+    /// a type or constant of the interface or implementation around
+    Associated,
+    /// a declaration inside a block
+    Nested,
+    SelfValue,
+}
+
+impl LocalKind {
+    pub fn noun(self) -> &'static str {
+        match self {
+            LocalKind::Let => "local",
+            LocalKind::Param => "parameter",
+            LocalKind::Generic => "generic parameter",
+            LocalKind::Field => "field",
+            LocalKind::Held => "permission or proof",
+            LocalKind::Result => "result",
+            LocalKind::Associated => "associated name",
+            LocalKind::Nested => "nested declaration",
+            LocalKind::SelfValue => "`self`",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Local {
+    /// the token that declares it, in the same file
+    pub decl: u32,
+    pub kind: LocalKind,
+}
+
+/// What a name refers to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Def {
+    Item(ItemId),
+    /// a variant of an enum or union, or a constructor of a proposition
+    Variant(ItemId, u32),
+    Module(ModuleId),
+    Local(Local),
+    /// an entry of `names::BUILTIN`
+    Builtin(u16),
+    SelfType,
+    /// an entry of `names::PRELUDE`
+    Prelude(u16),
+    /// a later name of a path whose meaning depends on types
+    Member,
+    /// nothing; an error has been reported
+    Unresolved,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Use {
+    /// the token of the name, in the file's tree
+    pub at: u32,
+    pub def: Def,
+}
+
+fn is_pattern(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::WildPat
+            | Kind::IdentPat
+            | Kind::LitPat
+            | Kind::RefPat
+            | Kind::TuplePat
+            | Kind::PathPat
+            | Kind::TupleStructPat
+            | Kind::StructPat
+            | Kind::RestPat
+            | Kind::WitnessPat
+    )
+}
+
+fn is_name(kind: Kind) -> bool {
+    matches!(kind, Kind::Ident | Kind::SelfLower | Kind::SelfUpper)
+}
+
+/// A kind of declaration that a signature exposes when it mentions it
+/// (`mod.vis.signature` speaks of types).
+fn is_type_like(kind: ItemKind) -> bool {
+    !matches!(kind, ItemKind::Fn | ItemKind::Const | ItemKind::Static)
+}
+
+/// How far apart two names are: the number of single-character changes.
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut diagonal = row[0];
+        row[0] = i;
+        for j in 1..=b.len() {
+            let above = row[j];
+            row[j] = if a[i - 1] == b[j - 1] {
+                diagonal
+            } else {
+                1 + diagonal.min(above).min(row[j - 1])
+            };
+            diagonal = above;
+        }
+    }
+    row[b.len()]
+}
+
+/// What a file's imports bring in.
+struct Imported<'w> {
+    name: &'w str,
+    def: Def,
+    /// where the import names it
+    span: Span,
+}
+
+/// A name that was not found, with every place it is used.
+struct Missing<'w> {
+    name: &'w str,
+    spans: Vec<Span>,
+    /// what was in scope at the first use that it might be a slip for
+    near: Option<String>,
+}
+
+struct R<'w> {
+    w: &'w World,
+    id: FileId,
+    f: &'w File,
+    imports: Vec<Imported<'w>>,
+    locals: Vec<(&'w str, Local)>,
+    uses: Vec<Use>,
+    diags: Vec<Diagnostic>,
+    missing: Vec<Missing<'w>>,
+    /// inside a declaration with a syntax error, where a name may be the
+    /// parser's guess: nothing is reported there
+    quiet: bool,
+    /// in the signature of a declaration this visible, with this name
+    signature: Option<(Vis, &'w str)>,
+    /// whether `Self` means something here
+    in_container: bool,
+}
+
+/// The errors that concern more than one file: a name declared twice in a
+/// module, and packages that use each other. Each with the file it is
+/// reported in.
+pub(crate) fn across_files(w: &World) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    for module in &w.modules {
+        let mut names: Vec<_> = module.names.iter().collect();
+        names.sort_by_key(|(n, _)| n.as_str());
+        for (name, ids) in names {
+            for (i, &later) in ids.iter().enumerate().skip(1) {
+                let b = w.item(later);
+                // two that cannot both be seen from any one file do not clash
+                let clash = ids[..i]
+                    .iter()
+                    .map(|id| w.item(*id))
+                    .find(|a| a.file == b.file || a.vis >= Vis::Module || b.vis >= Vis::Module);
+                let Some(a) = clash else { continue };
+                let (fa, fb) = (w.file(a.file), w.file(b.file));
+                let d = Diagnostic::new(
+                    codes::DECLARED_TWICE,
+                    format!(
+                        "`{name}` is declared twice in the module `{}`",
+                        module.shown()
+                    ),
+                    b.name_span,
+                    format!("a second {} named `{name}`", b.kind.noun()),
+                );
+                let first = format!("the {} declared first", a.kind.noun());
+                let d = if a.file == b.file {
+                    d.also(a.name_span, first)
+                } else {
+                    d.related(&Source::new(&fa.path, &fa.text), a.name_span, first)
+                        .note("the files of a module share one set of names")
+                };
+                let _ = fb;
+                out.push((b.file, d));
+            }
+        }
+    }
+    out.extend(package_cycles(w));
+    out
+}
+
+/// `mod.cycles`: if a package uses another, the other does not use it.
+fn package_cycles(w: &World) -> Vec<(FileId, Diagnostic)> {
+    // for each package, the packages its imports name, with one import of each
+    let n = w.packages.len();
+    let mut uses: Vec<Vec<(usize, FileId, Span)>> = vec![Vec::new(); n];
+    for (i, file) in w.files.iter().enumerate() {
+        let from = w.module(file.module).package.0 as usize;
+        for import in file.parsed.tree.root().children() {
+            if import.kind() != Kind::ImportItem {
+                continue;
+            }
+            let Some(first) = import.child(Kind::Ident) else {
+                continue;
+            };
+            if let Some(to) = w.package_named(first.text(&file.text))
+                && to.0 as usize != from
+                && !uses[from].iter().any(|(t, _, _)| *t == to.0 as usize)
+            {
+                uses[from].push((to.0 as usize, FileId(i as u32), first.span()));
+            }
+        }
+    }
+    // a cycle is reported once, at the import that closes it from the
+    // package that comes first
+    let mut out = Vec::new();
+    for start in 0..n {
+        let mut path = vec![start];
+        if let Some(cycle) = find_cycle(&uses, start, &mut path)
+            && cycle.iter().min() == Some(&start)
+        {
+            let (_, file, span) = uses[start]
+                .iter()
+                .find(|(t, _, _)| *t == cycle[1 % cycle.len()])
+                .copied()
+                .expect("the first step of the cycle is an import");
+            let names: Vec<&str> = cycle
+                .iter()
+                .chain(std::iter::once(&start))
+                .map(|p| w.packages[*p].name.as_str())
+                .collect();
+            out.push((
+                file,
+                Diagnostic::new(
+                    codes::PACKAGE_CYCLE,
+                    format!("the package `{}` uses itself through others", names[0]),
+                    span,
+                    "this import closes the cycle",
+                )
+                .note(format!("the cycle: {}", names.join(" uses ")))
+                .note("the modules of one package may use each other freely; packages may not"),
+            ));
+        }
+    }
+    out
+}
+
+/// A path from `path[0]` back to itself, if there is one, as the packages
+/// on it in order.
+fn find_cycle(
+    uses: &[Vec<(usize, FileId, Span)>],
+    start: usize,
+    path: &mut Vec<usize>,
+) -> Option<Vec<usize>> {
+    let at = *path.last().expect("a path has a start");
+    for (to, _, _) in &uses[at] {
+        if *to == start {
+            return Some(path.clone());
+        }
+        if !path.contains(to) {
+            path.push(*to);
+            if let Some(found) = find_cycle(uses, start, path) {
+                return Some(found);
+            }
+            path.pop();
+        }
+    }
+    None
+}
+
+pub(crate) fn file(w: &World, id: FileId) -> FileNames {
+    let f = w.file(id);
+    let mut r = R {
+        w,
+        id,
+        f,
+        imports: Vec::new(),
+        locals: Vec::new(),
+        uses: Vec::new(),
+        diags: Vec::new(),
+        missing: Vec::new(),
+        quiet: false,
+        signature: None,
+        in_container: false,
+    };
+    let root = f.parsed.tree.root();
+    for import in root.children().filter(|c| c.kind() == Kind::ImportItem) {
+        r.import(import);
+    }
+    for item in root.children() {
+        r.top(item);
+    }
+    r.report_missing();
+    r.uses.sort_by_key(|u| u.at);
+    FileNames {
+        uses: r.uses,
+        diags: r.diags,
+    }
+}
+
+impl<'w> R<'w> {
+    fn text(&self, n: Node<'w>) -> &'w str {
+        n.text(&self.f.text)
+    }
+
+    fn error(&mut self, d: Diagnostic) {
+        if !self.quiet {
+            self.diags.push(d);
+        }
+    }
+
+    fn used(&mut self, at: Node<'w>, def: Def) {
+        self.uses.push(Use {
+            at: at.index(),
+            def,
+        });
+    }
+
+    fn source_of(&self, item: &'w Item) -> Source<'w> {
+        let f = self.w.file(item.file);
+        Source::new(&f.path, &f.text)
+    }
+
+    /// Point at a declaration, which may be in another file.
+    fn at_declaration(&self, d: Diagnostic, item: &'w Item, label: String) -> Diagnostic {
+        if item.file == self.id {
+            d.also(item.name_span, label)
+        } else {
+            d.related(&self.source_of(item), item.name_span, label)
+        }
+    }
+
+    // ---- imports -------------------------------------------------------
+
+    /// `import a::b::c;`, `.. as x;`, `..::{A, B};` (`mod.import`).
+    fn import(&mut self, n: Node<'w>) {
+        if n.has_error() {
+            return;
+        }
+        let mut path: Vec<Node<'w>> = Vec::new();
+        let mut alias = None;
+        let mut after_as = false;
+        for c in n.children() {
+            match c.kind() {
+                Kind::As => after_as = true,
+                Kind::Ident if after_as => alias = Some(c),
+                Kind::Ident => path.push(c),
+                _ => {}
+            }
+        }
+        let Some(first) = path.first().copied() else {
+            return;
+        };
+        let Some(package) = self.w.package_named(self.text(first)) else {
+            let known: Vec<String> = self
+                .w
+                .packages
+                .iter()
+                .map(|p| format!("`{}`", p.name))
+                .collect();
+            self.error(
+                Diagnostic::new(
+                    codes::BAD_IMPORT,
+                    format!("there is no package `{}`", self.text(first)),
+                    first.span(),
+                    "not a package",
+                )
+                .note("a path in an import begins with the name of a package; the package a file belongs to is named like any other")
+                .note(format!("the packages here are {}", known.join(", "))),
+            );
+            return;
+        };
+        let mut module = self.w.packages[package.0 as usize].root;
+        self.used(first, Def::Module(module));
+        for seg in &path[1..] {
+            let name = self.text(*seg);
+            match self.w.module(module).children.get(name) {
+                Some(&child) => {
+                    module = child;
+                    self.used(*seg, Def::Module(module));
+                }
+                None => {
+                    let m = self.w.module(module);
+                    let mut d = Diagnostic::new(
+                        codes::BAD_IMPORT,
+                        format!(
+                            "the module `{}` has no module `{name}` inside it",
+                            m.shown()
+                        ),
+                        seg.span(),
+                        "not a directory of the package",
+                    );
+                    if m.names.contains_key(name) {
+                        d = d.help(format!(
+                            "`{name}` is a declaration of `{}`; to bring it into the file write `import {}::{{{name}}};`",
+                            m.shown(),
+                            m.shown()
+                        ));
+                    } else {
+                        let mut inside: Vec<&str> = m.children.keys().map(String::as_str).collect();
+                        inside.sort();
+                        d = d.note(if inside.is_empty() {
+                            format!("`{}` has no modules inside it", m.shown())
+                        } else {
+                            format!(
+                                "the modules inside `{}` are: {}",
+                                m.shown(),
+                                inside.join(", ")
+                            )
+                        });
+                    }
+                    self.error(d);
+                    return;
+                }
+            }
+        }
+        let list = n.child(Kind::ImportList);
+        if let Some(list) = list {
+            for name in list.children().filter(|c| c.kind() == Kind::Ident) {
+                let def = self.member_of_module(module, name);
+                self.bring_in(name, def);
+            }
+        }
+        // the module itself is named in the file unless only names were asked for
+        if list.is_none() || alias.is_some() {
+            let name = alias.unwrap_or(*path.last().expect("a path has a name"));
+            self.bring_in(name, Def::Module(module));
+        }
+    }
+
+    /// Add a name to what the file imports, unless it is taken
+    /// (`mod.import.clash`).
+    fn bring_in(&mut self, name: Node<'w>, def: Def) {
+        let text = self.text(name);
+        if let Some(earlier) = self.imports.iter().find(|i| i.name == text) {
+            let span = earlier.span;
+            self.error(
+                Diagnostic::new(
+                    codes::IMPORT_CLASH,
+                    format!("`{text}` is imported twice"),
+                    name.span(),
+                    "a second import of the name",
+                )
+                .also(span, "the first")
+                .help("give one of the modules another name with `as`, or use the name through its module"),
+            );
+            return;
+        }
+        let here = self.w.module(self.f.module);
+        let declared = here
+            .names
+            .get(text)
+            .into_iter()
+            .flatten()
+            .find(|id| self.w.visible(self.w.item(**id), self.id) && Def::Item(**id) != def);
+        if let Some(item) = declared.map(|id| self.w.item(*id)) {
+            let d = Diagnostic::new(
+                codes::IMPORT_CLASH,
+                format!(
+                    "the import of `{text}` clashes with the {} `{text}` of this module",
+                    item.kind.noun()
+                ),
+                name.span(),
+                "already a name of the module",
+            );
+            let d = self
+                .at_declaration(d, item, "declared here".to_string())
+                .help("give the import another name with `as`, or use the name through its module");
+            self.error(d);
+            return;
+        }
+        self.imports.push(Imported {
+            name: text,
+            def,
+            span: name.span(),
+        });
+    }
+
+    /// `name` as a declaration of `module`, used from this file.
+    fn member_of_module(&mut self, module: ModuleId, name: Node<'w>) -> Def {
+        let text = self.text(name);
+        let m = self.w.module(module);
+        let Some(ids) = m.names.get(text) else {
+            let near = self.nearest(text, m.names.keys().map(String::as_str));
+            let mut d = Diagnostic::new(
+                codes::UNRESOLVED,
+                format!("the module `{}` declares no `{text}`", m.shown()),
+                name.span(),
+                "not found in the module",
+            );
+            if let Some(near) = near {
+                d = d.fix(format!("it declares `{near}`"), name.span(), near);
+            }
+            self.error(d);
+            self.used(name, Def::Unresolved);
+            return Def::Unresolved;
+        };
+        let seen = ids
+            .iter()
+            .find(|id| self.w.visible(self.w.item(**id), self.id));
+        let id = *seen.unwrap_or(&ids[0]);
+        if seen.is_none() {
+            self.not_visible(name, self.w.item(id));
+        }
+        self.used(name, Def::Item(id));
+        Def::Item(id)
+    }
+
+    fn not_visible(&mut self, at: Node<'w>, item: &'w Item) {
+        let here = self.w.module(self.f.module);
+        let there = self.w.module(item.module);
+        // the narrowest visibility that would reach this file
+        let needed = if item.module == self.f.module {
+            Vis::Module
+        } else if there.package == here.package {
+            Vis::Package
+        } else {
+            Vis::Public
+        };
+        let d = Diagnostic::new(
+            codes::NOT_VISIBLE,
+            format!(
+                "the {} `{}` is visible only in {}",
+                item.kind.noun(),
+                item.name,
+                item.vis.reach()
+            ),
+            at.span(),
+            "used here, outside it",
+        );
+        let label = match item.vis {
+            Vis::File => "declared with no visibility, so for its file alone".to_string(),
+            v => format!("declared {}", v.written()),
+        };
+        let d = self
+            .at_declaration(d, item, label)
+            .help(format!("to use it here, declare it {}", needed.written()));
+        self.error(d);
+    }
+
+    // ---- looking a name up ---------------------------------------------
+
+    /// The names in scope that `name` could be a slip for.
+    fn nearest<'a>(&self, name: &str, among: impl Iterator<Item = &'a str>) -> Option<String> {
+        let limit = (name.chars().count() / 3).max(1);
+        among
+            .filter(|c| *c != name)
+            .map(|c| (distance(name, c), c))
+            .filter(|(d, c)| *d <= limit && c.chars().count() > 1)
+            .min()
+            .map(|(_, c)| c.to_string())
+    }
+
+    /// Outside the locals: imports, the module, built-in and standard names.
+    fn lookup_outer(&mut self, name: Node<'w>) -> Option<Def> {
+        let text = self.text(name);
+        if let Some(i) = self.imports.iter().find(|i| i.name == text) {
+            return Some(i.def);
+        }
+        if let Some(ids) = self.w.module(self.f.module).names.get(text) {
+            let seen = ids
+                .iter()
+                .find(|id| self.w.visible(self.w.item(**id), self.id));
+            let id = *seen.unwrap_or(&ids[0]);
+            if seen.is_none() {
+                self.not_visible(name, self.w.item(id));
+            }
+            return Some(Def::Item(id));
+        }
+        if let Some(i) = names::find(BUILTIN, text) {
+            return Some(Def::Builtin(i as u16));
+        }
+        names::find(PRELUDE, text).map(|i| Def::Prelude(i as u16))
+    }
+
+    /// The first name of a path.
+    fn lookup(&mut self, name: Node<'w>) -> Def {
+        let text = self.text(name);
+        if name.kind() == Kind::SelfUpper {
+            if !self.in_container {
+                self.error(
+                    Diagnostic::new(
+                        codes::UNRESOLVED,
+                        "`Self` means nothing here",
+                        name.span(),
+                        "not inside an interface or an implementation",
+                    )
+                    .note("`Self` is the type an interface is implemented for, or the type of the `impl` block it is written in"),
+                );
+                return Def::Unresolved;
+            }
+            return Def::SelfType;
+        }
+        if let Some((_, local)) = self.locals.iter().rev().find(|(n, _)| *n == text) {
+            return Def::Local(*local);
+        }
+        if name.kind() == Kind::SelfLower {
+            self.error(
+                Diagnostic::new(
+                    codes::UNRESOLVED,
+                    "`self` means nothing here",
+                    name.span(),
+                    "not inside a method",
+                )
+                .note("`self` is the first parameter of a method: `fn area(&self) -> u32`"),
+            );
+            return Def::Unresolved;
+        }
+        if let Some(def) = self.lookup_outer(name) {
+            return def;
+        }
+        if !self.quiet {
+            match self.missing.iter_mut().find(|m| m.name == text) {
+                Some(m) => m.spans.push(name.span()),
+                None => {
+                    let here = self.w.module(self.f.module);
+                    let near = self.nearest(
+                        text,
+                        self.locals
+                            .iter()
+                            .map(|(n, _)| *n)
+                            .chain(self.imports.iter().map(|i| i.name))
+                            .chain(
+                                here.names
+                                    .iter()
+                                    .filter(|(_, ids)| {
+                                        ids.iter()
+                                            .any(|id| self.w.visible(self.w.item(*id), self.id))
+                                    })
+                                    .map(|(n, _)| n.as_str()),
+                            )
+                            .chain(BUILTIN.iter().map(|(n, _)| *n))
+                            .chain(PRELUDE.iter().map(|(n, _)| *n)),
+                    );
+                    self.missing.push(Missing {
+                        name: text,
+                        spans: vec![name.span()],
+                        near,
+                    });
+                }
+            }
+        }
+        Def::Unresolved
+    }
+
+    /// One error for each name that was not found, at its first use.
+    fn report_missing(&mut self) {
+        for m in std::mem::take(&mut self.missing) {
+            let mut d = Diagnostic::new(
+                codes::UNRESOLVED,
+                format!("nothing named `{}` is in scope", m.name),
+                m.spans[0],
+                "not found",
+            );
+            for span in m.spans.iter().skip(1).take(2) {
+                d = d.also(*span, "and here");
+            }
+            if m.spans.len() > 3 {
+                d = d.note(format!("it is used {} times in this file", m.spans.len()));
+            }
+            // a declaration of that name somewhere this file could import from
+            let elsewhere = self.w.items.iter().find(|item| {
+                item.name == m.name && item.module != self.f.module && self.w.visible(item, self.id)
+            });
+            let hidden = self.w.items.iter().find(|item| {
+                item.name == m.name
+                    && item.module != self.f.module
+                    && !self.w.visible(item, self.id)
+            });
+            if let Some(item) = elsewhere {
+                let module = self.w.module(item.module).shown();
+                let first = self
+                    .f
+                    .parsed
+                    .tree
+                    .root()
+                    .children()
+                    .next()
+                    .map_or(0, |c| c.span().start);
+                d = d.fix(
+                    format!(
+                        "the module `{module}` declares a {} `{}`: import it",
+                        item.kind.noun(),
+                        m.name
+                    ),
+                    Span::at(first),
+                    format!("import {module}::{{{}}};\n", m.name),
+                );
+            } else if let Some(near) = &m.near {
+                d = d.fix(
+                    format!("a name in scope is `{near}`"),
+                    m.spans[0],
+                    near.clone(),
+                );
+            } else if let Some(item) = hidden {
+                d = d.note(format!(
+                    "the module `{}` declares a {} `{}`, visible only in {}",
+                    self.w.module(item.module).shown(),
+                    item.kind.noun(),
+                    m.name,
+                    item.vis.reach()
+                ));
+            }
+            self.diags.push(d);
+        }
+    }
+
+    /// `mod.vis.signature`: a declaration's signature mentions only what
+    /// is visible wherever the declaration is.
+    fn check_exposed(&mut self, at: Node<'w>, def: Def) {
+        let (Some((vis, owner)), Def::Item(id)) = (self.signature, def) else {
+            return;
+        };
+        let item = self.w.item(id);
+        if item.vis >= vis || !is_type_like(item.kind) {
+            return;
+        }
+        let d = Diagnostic::new(
+            codes::SIGNATURE_EXPOSES,
+            format!(
+                "`{owner}` is visible in {}, and its declaration mentions `{}`, which is visible only in {}",
+                vis.reach(),
+                item.name,
+                item.vis.reach()
+            ),
+            at.span(),
+            format!("visible only in {}", item.vis.reach()),
+        );
+        let label = match item.vis {
+            Vis::File => "declared with no visibility".to_string(),
+            v => format!("declared {}", v.written()),
+        };
+        let d = self.at_declaration(d, item, label).help(format!(
+            "declare `{}` {}, or make `{owner}` less visible",
+            item.name,
+            vis.written()
+        ));
+        self.error(d);
+    }
+
+    /// A path, given the tokens of its names. The first is looked up; each
+    /// later one is a member of the one before.
+    fn path(&mut self, names: &[Node<'w>], alone_ok: bool) -> Def {
+        let Some(first) = names.first().copied() else {
+            return Def::Unresolved;
+        };
+        let mut def = self.lookup(first);
+        self.used(first, def);
+        self.check_exposed(first, def);
+        for name in &names[1..] {
+            if let Def::Module(m) = def {
+                // `member_of_module` records the use
+                def = self.member_of_module(m, *name);
+                self.check_exposed(*name, def);
+                continue;
+            }
+            def = match def {
+                Def::Item(id) => {
+                    let text = self.text(*name);
+                    match self.w.item(id).variants.iter().position(|(v, _)| v == text) {
+                        Some(i) => Def::Variant(id, i as u32),
+                        None => Def::Member,
+                    }
+                }
+                Def::Unresolved => Def::Unresolved,
+                _ => Def::Member,
+            };
+            self.used(*name, def);
+        }
+        if let (Def::Module(m), false) = (def, alone_ok) {
+            let last = *names.last().expect("a path has a name");
+            self.error(
+                Diagnostic::new(
+                    codes::NOT_A_VALUE,
+                    format!("`{}` is a module", self.text(last)),
+                    last.span(),
+                    "a module, where a value or a type is needed",
+                )
+                .help(format!(
+                    "name something the module declares: `{}::Name`",
+                    self.text(last)
+                ))
+                .note(format!("it is the module `{}`", self.w.module(m).shown())),
+            );
+        }
+        def
+    }
+
+    // ---- binding -------------------------------------------------------
+
+    fn bind(&mut self, name: Node<'w>, kind: LocalKind) {
+        self.locals.push((
+            self.text(name),
+            Local {
+                decl: name.index(),
+                kind,
+            },
+        ));
+    }
+
+    /// Bind names that are declared together, none of which may repeat:
+    /// the parameters of one function, the names of one pattern.
+    fn bind_group(&mut self, from: usize, name: Node<'w>, kind: LocalKind) {
+        let text = self.text(name);
+        if let Some((_, earlier)) = self.locals[from..].iter().find(|(n, _)| *n == text) {
+            let first = self.f.parsed.tree.node(earlier.decl).span();
+            let what = kind.noun();
+            self.error(
+                Diagnostic::new(
+                    codes::DECLARED_TWICE,
+                    format!("`{text}` is declared twice"),
+                    name.span(),
+                    format!("a second {what} named `{text}`"),
+                )
+                .also(first, "the first"),
+            );
+        }
+        self.bind(name, kind);
+    }
+
+    /// The names a pattern binds, and the paths it uses.
+    fn pattern(&mut self, p: Node<'w>, group: usize) {
+        match p.kind() {
+            Kind::IdentPat => {
+                let Some(name) = p.child(Kind::Ident) else {
+                    return;
+                };
+                // a name that is a constant or a variant with no payload is
+                // matched against, not bound
+                let text = self.text(name);
+                let outer = self
+                    .imports
+                    .iter()
+                    .find(|i| i.name == text)
+                    .map(|i| i.def)
+                    .or_else(|| {
+                        self.w
+                            .module(self.f.module)
+                            .names
+                            .get(text)
+                            .and_then(|ids| {
+                                ids.iter()
+                                    .find(|id| self.w.visible(self.w.item(**id), self.id))
+                            })
+                            .map(|id| Def::Item(*id))
+                    })
+                    .or_else(|| names::find(PRELUDE, text).map(|i| Def::Prelude(i as u16)));
+                let matched = match outer {
+                    Some(Def::Item(id)) => {
+                        matches!(self.w.item(id).kind, ItemKind::Const | ItemKind::Static)
+                    }
+                    Some(Def::Prelude(i)) => PRELUDE[i as usize].1 == Standing::Unit,
+                    _ => false,
+                };
+                match (matched, outer) {
+                    (true, Some(def)) => self.used(name, def),
+                    _ => self.bind_group(group, name, LocalKind::Let),
+                }
+            }
+            Kind::PathPat | Kind::TupleStructPat | Kind::StructPat => {
+                let names: Vec<Node<'w>> = p
+                    .children()
+                    .take_while(|c| !matches!(c.kind(), Kind::LParen | Kind::LBrace))
+                    .filter(|c| is_name(c.kind()))
+                    .collect();
+                self.path(&names, false);
+                for c in p.children() {
+                    if is_pattern(c.kind()) {
+                        self.pattern(c, group);
+                    } else if c.kind() == Kind::FieldPat {
+                        // `x: pattern`, or `x` alone, which binds `x`
+                        match c.children().find(|s| is_pattern(s.kind())) {
+                            Some(sub) => self.pattern(sub, group),
+                            None => {
+                                if let Some(name) = c.child(Kind::Ident) {
+                                    self.bind_group(group, name, LocalKind::Let);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Kind::WitnessPat => {
+                for c in p.children() {
+                    if is_pattern(c.kind()) {
+                        self.pattern(c, group);
+                    } else if c.kind() == Kind::Ident {
+                        self.bind_group(group, c, LocalKind::Held);
+                    }
+                }
+            }
+            Kind::RefPat | Kind::TuplePat => {
+                for c in p.children().filter(|c| is_pattern(c.kind())) {
+                    self.pattern(c, group);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn generics(&mut self, g: Node<'w>) {
+        let from = self.locals.len();
+        // all the names first: a bound may mention a later parameter
+        for p in g.children() {
+            if matches!(p.kind(), Kind::GenericParam | Kind::ConstParam)
+                && let Some(name) = p.child(Kind::Ident)
+            {
+                self.bind_group(from, name, LocalKind::Generic);
+            }
+        }
+        for p in g.children() {
+            self.children(p);
+        }
+    }
+
+    /// Parameters, each visible to the types of those after it.
+    fn params(&mut self, ps: Node<'w>, kind: LocalKind) {
+        let from = self.locals.len();
+        for p in ps.children() {
+            match p.kind() {
+                Kind::SelfParam => {
+                    self.children(p);
+                    if let Some(name) = p.child(Kind::SelfLower) {
+                        self.bind(name, LocalKind::SelfValue);
+                    }
+                }
+                Kind::Param => {
+                    self.children(p);
+                    if let Some(name) = p.child(Kind::Ident) {
+                        self.bind_group(from, name, kind);
+                    }
+                }
+                Kind::ClosureParam => {
+                    for c in p.children().filter(|c| !is_pattern(c.kind())) {
+                        self.walk(c);
+                    }
+                    for c in p.children().filter(|c| is_pattern(c.kind())) {
+                        self.pattern(c, from);
+                    }
+                }
+                _ => self.walk(p),
+            }
+        }
+    }
+
+    /// The items of a contract clause: a name before `:` is bound for what
+    /// follows it.
+    fn contract(&mut self, clause: Node<'w>) {
+        for item in clause.children() {
+            if item.kind() != Kind::ContractItem {
+                continue;
+            }
+            // `name: type` has its name as a token; a bare type does not
+            let named = item
+                .children()
+                .next()
+                .filter(|c| c.kind() == Kind::Ident)
+                .filter(|_| item.child(Kind::Colon).is_some());
+            self.children(item);
+            if let Some(name) = named {
+                self.bind(name, LocalKind::Held);
+            }
+        }
+    }
+
+    // ---- declarations --------------------------------------------------
+
+    /// A declaration at the top of a file or of a C import.
+    fn top(&mut self, n: Node<'w>) {
+        if n.kind() == Kind::ForeignBlock {
+            if let Some(list) = n.child(Kind::ItemList) {
+                for item in list.children() {
+                    self.top(item);
+                }
+            }
+            return;
+        }
+        if ItemKind::of(n.kind()).is_none() && n.kind() != Kind::ImplItem {
+            return;
+        }
+        let quiet = self.quiet;
+        self.quiet = quiet || n.has_error();
+        self.declaration(n, true);
+        self.quiet = quiet;
+    }
+
+    /// Any declaration. `checked`: whether what its signature mentions is
+    /// held to its visibility.
+    fn declaration(&mut self, n: Node<'w>, checked: bool) {
+        let scope = self.locals.len();
+        let outer = (self.signature, self.in_container);
+        let vis = Vis::of(n, &self.f.text);
+        let name = n.child(Kind::Ident).map_or("", |i| self.text(i));
+        self.signature = (checked && vis > Vis::File).then_some((vis, name));
+        match n.kind() {
+            Kind::FnItem => self.function(n),
+            Kind::StructItem => self.structure(n, vis),
+            Kind::InterfaceItem | Kind::ImplItem => self.container(n),
+            Kind::PropItem => {
+                for c in n.children() {
+                    match c.kind() {
+                        Kind::Generics => self.generics(c),
+                        Kind::Params => self.params(c, LocalKind::Param),
+                        Kind::PropCtor => {
+                            let inner = self.locals.len();
+                            for part in c.children() {
+                                match part.kind() {
+                                    Kind::Params => self.params(part, LocalKind::Param),
+                                    _ => self.walk(part),
+                                }
+                            }
+                            self.locals.truncate(inner);
+                        }
+                        _ => self.walk(c),
+                    }
+                }
+            }
+            Kind::ConstItem | Kind::StaticItem => {
+                // the type is the signature; the value is not
+                let mut past_eq = false;
+                for c in n.children() {
+                    if c.kind() == Kind::Eq {
+                        past_eq = true;
+                        self.signature = None;
+                    }
+                    let _ = past_eq;
+                    self.walk(c);
+                }
+            }
+            _ => {
+                for c in n.children() {
+                    match c.kind() {
+                        Kind::Generics => self.generics(c),
+                        Kind::Params => self.params(c, LocalKind::Param),
+                        _ => self.walk(c),
+                    }
+                }
+            }
+        }
+        self.locals.truncate(scope);
+        (self.signature, self.in_container) = outer;
+    }
+
+    fn function(&mut self, n: Node<'w>) {
+        let mut results: Vec<Node<'w>> = Vec::new();
+        for c in n.children() {
+            match c.kind() {
+                Kind::Generics => self.generics(c),
+                Kind::Params => self.params(c, LocalKind::Param),
+                Kind::Ret => {
+                    self.children(c);
+                    if let Some(named) = c.child(Kind::NamedRet) {
+                        results.extend(
+                            named
+                                .children()
+                                .filter(|p| p.kind() == Kind::Param)
+                                .filter_map(|p| p.child(Kind::Ident)),
+                        );
+                    }
+                }
+                Kind::Needs => self.contract(c),
+                Kind::Gives => {
+                    // the results are named in what is given, and what is
+                    // given is named only there
+                    let scope = self.locals.len();
+                    for r in &results {
+                        self.bind_group(scope, *r, LocalKind::Result);
+                    }
+                    self.contract(c);
+                    self.locals.truncate(scope);
+                }
+                Kind::Block => {
+                    self.signature = None;
+                    self.walk(c);
+                }
+                _ => self.walk(c),
+            }
+        }
+    }
+
+    fn structure(&mut self, n: Node<'w>, vis: Vis) {
+        let name = n.child(Kind::Ident).map_or("", |i| self.text(i));
+        let checked = self.signature.is_some();
+        for c in n.children() {
+            match c.kind() {
+                Kind::Generics => self.generics(c),
+                Kind::Params => self.params(c, LocalKind::Param),
+                Kind::FieldList => {
+                    let from = self.locals.len();
+                    for field in c.children().filter(|f| f.kind() == Kind::Field) {
+                        let field_vis = Vis::of(field, &self.f.text);
+                        if field_vis > vis
+                            && let Some(written) = field.child(Kind::Vis)
+                        {
+                            // `mod.vis.fields`
+                            let d = Diagnostic::new(
+                                codes::FIELD_WIDER,
+                                format!(
+                                    "a field of `{name}` is visible in {}, and `{name}` only in {}",
+                                    field_vis.reach(),
+                                    vis.reach()
+                                ),
+                                written.span(),
+                                "wider than the struct",
+                            )
+                            .note("a field is no more visible than its struct");
+                            let d = match n.child(Kind::Vis) {
+                                Some(v) => d.also(v.span(), "the struct's visibility"),
+                                None => d.also(
+                                    n.child(Kind::Ident).map_or(n.span(), |i| i.span()),
+                                    "declared with no visibility, so for its file alone",
+                                ),
+                            };
+                            self.error(d);
+                        }
+                        // a field's type is exposed as far as the field is
+                        self.signature = (checked && field_vis.min(vis) > Vis::File)
+                            .then_some((field_vis.min(vis), name));
+                        self.children(field);
+                        if let Some(field_name) = field.child(Kind::Ident) {
+                            self.bind_group(from, field_name, LocalKind::Field);
+                        }
+                    }
+                }
+                _ => self.walk(c),
+            }
+        }
+    }
+
+    /// An interface or an `impl` block.
+    fn container(&mut self, n: Node<'w>) {
+        self.in_container = true;
+        // what a method's signature may mention is not checked here: the
+        // specification does not yet say how visible a method is by default
+        self.signature = None;
+        for c in n.children() {
+            match c.kind() {
+                Kind::Generics => self.generics(c),
+                Kind::ItemList => {
+                    for member in c.children() {
+                        if matches!(member.kind(), Kind::TypeItem | Kind::ConstItem)
+                            && let Some(name) = member.child(Kind::Ident)
+                        {
+                            self.bind(name, LocalKind::Associated);
+                        }
+                    }
+                    for member in c.children() {
+                        if ItemKind::of(member.kind()).is_some() {
+                            self.declaration(member, false);
+                        }
+                    }
+                }
+                _ => self.walk(c),
+            }
+        }
+    }
+
+    // ---- everything else -----------------------------------------------
+
+    fn children(&mut self, n: Node<'w>) {
+        for c in n.children() {
+            self.walk(c);
+        }
+    }
+
+    fn segments(&self, path: Node<'w>) -> Vec<Node<'w>> {
+        path.children()
+            .filter(|c| c.kind() == Kind::PathSeg)
+            .filter_map(|seg| seg.children().find(|c| is_name(c.kind())))
+            .collect()
+    }
+
+    fn block(&mut self, n: Node<'w>) {
+        let scope = self.locals.len();
+        // a declaration in a block is in scope throughout it
+        for c in n.children() {
+            if ItemKind::of(c.kind()).is_some()
+                && let Some(name) = c.child(Kind::Ident)
+            {
+                self.bind_group(scope, name, LocalKind::Nested);
+            }
+        }
+        self.children(n);
+        self.locals.truncate(scope);
+    }
+
+    fn walk(&mut self, n: Node<'w>) {
+        match n.kind() {
+            k if k.is_token() => {}
+            Kind::Error | Kind::Attr | Kind::Vis | Kind::ImportItem | Kind::TrustedNote => {}
+            Kind::Block => self.block(n),
+            k if ItemKind::of(k).is_some() || k == Kind::ImplItem => {
+                // a declaration inside a block
+                let outer = self.signature;
+                self.declaration(n, false);
+                self.signature = outer;
+            }
+            Kind::PathExpr | Kind::PathType | Kind::QualifiedType => {
+                let names = self.segments(n);
+                self.path(&names, false);
+                // type arguments and logical indices are ordinary uses
+                for c in n.children() {
+                    match c.kind() {
+                        Kind::PathSeg => {
+                            for part in c.children() {
+                                self.walk(part);
+                            }
+                        }
+                        _ => self.walk(c),
+                    }
+                }
+            }
+            Kind::FieldInit => {
+                // `x: e`, or `x` alone, which is the local `x`
+                let value = n.children().find(|c| !c.is_token());
+                match (value, n.child(Kind::Ident)) {
+                    (Some(e), _) => self.walk(e),
+                    (None, Some(name)) => {
+                        let def = self.lookup(name);
+                        self.used(name, def);
+                    }
+                    _ => {}
+                }
+            }
+            Kind::LetStmt => {
+                // the value and the type do not see what the `let` binds
+                for c in n.children() {
+                    if !is_pattern(c.kind()) && c.kind() != Kind::PermBinds {
+                        self.walk(c);
+                    }
+                }
+                let group = self.locals.len();
+                for c in n.children() {
+                    if is_pattern(c.kind()) {
+                        self.pattern(c, group);
+                    } else if c.kind() == Kind::PermBinds {
+                        for name in c.children().filter(|t| t.kind() == Kind::Ident) {
+                            self.bind_group(group, name, LocalKind::Held);
+                        }
+                    }
+                }
+            }
+            Kind::UsingStmt => {
+                for c in n.children().filter(|c| !is_pattern(c.kind())) {
+                    self.walk(c);
+                }
+                let group = self.locals.len();
+                for c in n.children().filter(|c| is_pattern(c.kind())) {
+                    self.pattern(c, group);
+                }
+            }
+            Kind::UsingExpr | Kind::ForExpr => {
+                // the pattern is in scope in the body, not in the value
+                for c in n.children() {
+                    if !is_pattern(c.kind()) && c.kind() != Kind::Block {
+                        self.walk(c);
+                    }
+                }
+                let scope = self.locals.len();
+                for c in n.children().filter(|c| is_pattern(c.kind())) {
+                    self.pattern(c, scope);
+                }
+                for c in n.children().filter(|c| c.kind() == Kind::Block) {
+                    self.walk(c);
+                }
+                self.locals.truncate(scope);
+            }
+            Kind::MatchArm => {
+                let scope = self.locals.len();
+                for c in n.children() {
+                    if is_pattern(c.kind()) {
+                        self.pattern(c, scope);
+                    } else {
+                        self.walk(c);
+                    }
+                }
+                self.locals.truncate(scope);
+            }
+            Kind::ClosureExpr | Kind::QuantExpr | Kind::ClosureType => {
+                let scope = self.locals.len();
+                for c in n.children() {
+                    match c.kind() {
+                        Kind::Params => self.params(c, LocalKind::Param),
+                        Kind::Param | Kind::ClosureParam => {
+                            self.children(c);
+                            if let Some(name) = c.child(Kind::Ident) {
+                                self.bind(name, LocalKind::Param);
+                            }
+                        }
+                        _ => self.walk(c),
+                    }
+                }
+                self.locals.truncate(scope);
+            }
+            Kind::FieldExpr | Kind::MethodCall => {
+                // the name after the dot is a member: types decide it
+                for c in n.children() {
+                    self.walk(c);
+                }
+            }
+            _ => self.children(n),
+        }
+    }
+}

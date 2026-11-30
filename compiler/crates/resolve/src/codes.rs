@@ -1,0 +1,26 @@
+//! The error codes of this crate. Each has a page in `diagnostics/`.
+
+use proverb_syntax::Code;
+
+pub const UNRESOLVED: Code = Code(100);
+pub const DECLARED_TWICE: Code = Code(101);
+pub const NOT_VISIBLE: Code = Code(102);
+pub const BAD_IMPORT: Code = Code(103);
+pub const IMPORT_CLASH: Code = Code(104);
+pub const SIGNATURE_EXPOSES: Code = Code(105);
+pub const FIELD_WIDER: Code = Code(106);
+pub const PACKAGE_CYCLE: Code = Code(107);
+pub const NOT_A_VALUE: Code = Code(108);
+
+/// Every code this crate reports.
+pub const ALL: &[Code] = &[
+    UNRESOLVED,
+    DECLARED_TWICE,
+    NOT_VISIBLE,
+    BAD_IMPORT,
+    IMPORT_CLASH,
+    SIGNATURE_EXPOSES,
+    FIELD_WIDER,
+    PACKAGE_CYCLE,
+    NOT_A_VALUE,
+];

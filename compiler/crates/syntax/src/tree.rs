@@ -39,6 +39,12 @@ impl Tree {
         }
     }
 
+    /// The element at an index that `Node::index` gave.
+    pub fn node(&self, index: u32) -> Node<'_> {
+        assert!((index as usize) < self.elems.len());
+        Node { tree: self, index }
+    }
+
     /// How many nodes and tokens the tree has.
     pub fn len(&self) -> usize {
         self.elems.len()
@@ -84,6 +90,17 @@ impl Tree {
 }
 
 impl<'t> Node<'t> {
+    /// Where this element is in its tree's array. With `Tree::node` it is
+    /// a way to keep hold of an element without borrowing the tree.
+    pub fn index(self) -> u32 {
+        self.index
+    }
+
+    /// The index of the element after this one and everything inside it.
+    pub fn end_index(self) -> u32 {
+        self.elem().next
+    }
+
     fn elem(self) -> &'t Elem {
         &self.tree.elems[self.index as usize]
     }

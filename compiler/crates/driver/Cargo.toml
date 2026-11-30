@@ -11,3 +11,4 @@ path = "src/main.rs"
 
 [dependencies]
 proverb-syntax = { path = "../syntax" }
+proverb-resolve = { path = "../resolve" }

@@ -35,6 +35,14 @@ dependencies = [
 name = "proverb-driver"
 version = "0.0.0"
 dependencies = [
+ "proverb-resolve",
+ "proverb-syntax",
+]
+
+[[package]]
+name = "proverb-resolve"
+version = "0.0.0"
+dependencies = [
  "proverb-syntax",
 ]
 

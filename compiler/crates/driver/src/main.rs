@@ -13,6 +13,9 @@ usage: prvb <command>
   parse [--tree] [--json] <file>..   check the syntax of source files
                                      --tree prints each file's syntax tree
                                      --json prints each error as one line of JSON
+  resolve [--names] <path>..         say what is wrong with the names of packages:
+                                     a directory is a package, a file a package of one file
+                                     --names prints what each name refers to
   explain <code>                     what an error code means and how to fix it
 ";
 
@@ -23,6 +26,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("parse") => parse_files(&args[1..]),
+        Some("resolve") => resolve(&args[1..]),
         Some("explain") => explain(args.get(1)),
         _ => {
             eprint!("{USAGE}");
@@ -102,6 +106,36 @@ fn parse_file(file: &str, tree: bool, json: bool) -> (String, usize) {
         }
     }
     (out, parsed.diags.len())
+}
+
+fn resolve(args: &[String]) -> ExitCode {
+    let names = args.iter().any(|a| a == "--names");
+    let mut sources = Vec::new();
+    for path in args.iter().filter(|a| !a.starts_with("--")) {
+        match proverb_resolve::PackageSource::read(std::path::Path::new(path)) {
+            Ok(source) => sources.push(source),
+            Err(e) => {
+                eprintln!("error: cannot read {path}: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    if sources.is_empty() {
+        eprint!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    let resolved = proverb_resolve::resolve(sources);
+    if names {
+        print!("{}", resolved.dump());
+    }
+    eprint!("{}", resolved.render());
+    match resolved.errors() {
+        0 => ExitCode::SUCCESS,
+        n => {
+            eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn explain(code: Option<&String>) -> ExitCode {
