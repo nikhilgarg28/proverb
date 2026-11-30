@@ -154,6 +154,13 @@ These are restrictions of the first fragment, not findings.
   combined form. Freeze, Project and Split are not modelled.
 - Interfaces, models and text are not modelled.
 
+## Known defects
+
+- A `continue` to an outer loop from inside an inner loop is discarded, so
+  the outer loop is not checked against the state it is re-entered in. A
+  program that consumes a linear value on every pass that way is accepted.
+  See [issues/core-continue-to-an-outer-loop.md](../issues/core-continue-to-an-outer-loop.md).
+
 ## What is checked by Lean
 
 Everything below is accepted by Lean's kernel with no `sorry` and no
@@ -168,7 +175,7 @@ Everything below is accepted by Lean's kernel with no `sorry` and no
 | `AuthSet.lean` | The arena's authoritative-set resource satisfies every law of `Resource`, including associativity; the updates for inserting and removing a key are frame-preserving; a fragment beside the full set proves its key is live |
 | `MemSound.lean` | Soundness for a small language of its own: a straight-line program of memory operations that a permission checker accepts is never stuck when run by the interpreter's primitives, and with no permission left at the end nothing is leaked |
 | `Memory.lean` | Each memory primitive of the interpreter, called with the permission its contract needs, is not stuck, and leaves the heap in agreement with the permissions its contract gives |
-| `Litmus.lean` | 49 programs in the core with required verdicts; each accepted one is run |
+| `Litmus.lean` | 50 programs in the core with required verdicts; each accepted one is run |
 | `Fuzz.lean` | 20,000 random programs with planted mistakes (use after move, use after free, double free, a permission for the wrong pointer, a stale permission packed into a struct, branches that disagree, leaks), using branches, loops and structs that hold permissions, plus division by numbers the checker knows nothing about, guarded by a test, by an assert, by the wrong test or by nothing, and lifetimes with reads through references in and out of them: 15,522 accepted, none of which reaches a stuck state |
 
 ## Whether the tests can fail
@@ -187,6 +194,7 @@ tests notice an unsound checker.
 | A postcondition is checked at `return` | 1 | 0 |
 | A lent local may not go out of scope | 0 at first, 1 after the program was corrected | 2 |
 | Reading through a reference needs its lifetime's token | 2 | 0 |
+| A loop is checked knowing nothing of the locals it changes | 0 at first, 1 after a program was added | 0: no random program states a fact about a loop's variable |
 
 The first row was 0 and 0 before a wrong-pointer mistake was added to the
 random programs, so the litmus set has a hole there: its one program for
@@ -194,6 +202,11 @@ that rule was also rejected for a leak. A program rejected for exactly that
 reason has been added, and the first row is now 1 and 109. A litmus program
 should be rejected for one reason only; the corpus in `litmus/` has not
 been audited for this.
+
+The row for loops was found from the other side: the rule was weakened in
+the compiler's rewritten checker, and neither the litmus programs nor the
+random ones noticed. The same weakening of the model went unnoticed too,
+until the program "a loop keeps a fact about a local it changes" was added.
 
 The tests also caught a mistake in the model itself. The first version of
 the proof search passed its arguments to the rewriting function in the
