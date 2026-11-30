@@ -1,7 +1,7 @@
 # Closures that own their captures
 
-A study of closures as storable values. Nothing here is in the
-specification.
+A study of closures as storable values. The rules are in chapter 4 of the
+specification (`fn.closure.move`).
 
 ## The need
 
@@ -88,20 +88,20 @@ struct value, and an implementation.
   instead, or return a named struct that implements the interface.
 - **Recursion.** A closure cannot call itself.
 
-## Decisions needed
+## Decisions
 
-| # | Decision | Recommendation |
-|---|---|---|
-| OC1 | `move` closures as anonymous structs that own their captures | Yes |
-| OC2 | A `move` closure implements the one-method interface its bound names, with the receiver deciding how it may be called | Yes |
-| OC3 | Its class follows from its captures | Yes |
-| OC4 | No way to name the type, and no opaque result types | Yes, for now |
+| Decision | Reason |
+|---|---|
+| `move` closures as anonymous structs that own their captures | Three designs need a closure that can be kept |
+| The closure implements the one-method interface its bound names, and the receiver decides how it may be called | No interface is known to the language by name |
+| Its class follows from its captures | There is no declaration to write it on |
+| A mention of a field captures that field | It matches partial moves |
+| No name for the type and no result type given only by an interface | A separate feature |
 
 ## Not done
 
 - Whether a function may return a `move` closure at all without a way to
   write its type. A form such as `-> impl Entry<W>` is the usual answer
   and is a feature of its own.
-- Capturing a variable only partly, such as one field of a struct.
 - The exact rule for when a body that needs `self` by value is rejected
   under an interface whose receiver is `&mut self`.

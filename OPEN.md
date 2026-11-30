@@ -11,7 +11,7 @@ are provisional, and areas with no design.
 | O-5 | `for x in &xs`, and what replaces `Option<&T>` and `Result<&T, E>`: a check, then an access by handle. The handle interfaces are decisions H1 to H5 | [design/optional-places.md](design/optional-places.md), [design/handles.md](design/handles.md) |
 | O-7 | Threads: a thread-bound property of types, or no threads until invariants are designed | `spec/12-deferred.md` |
 | O-8 | Functions callable in a constant, and whether one function can serve as both a runtime helper and a logic function | [design/compile-time.md](design/compile-time.md) |
-| O-9 | Concurrent I/O as a library: fibers, an `io` argument, small I/O interfaces with park and wake, library stacks, three standard runtimes, and `move` closures (decisions C1 to C10) | [design/async.md](design/async.md) |
+| O-9 | Concurrent I/O as a library: fibers, an `io` argument, small I/O interfaces with park and wake, library stacks, three standard runtimes (decisions C2 to C10; C1 is adopted as `fn.closure.move`) | [design/async.md](design/async.md) |
 | O-13 | Should the authoritative-set resource be a generic library type, so its laws are proved once? The arena and the allocator record both use it, and `assoc` is long by hand | [examples/arena.prvb](examples/arena.prvb) |
 | O-15 | Cleanup on early exit: `?` is refused while a linear value is live, so fallible code over linear containers nests `match` | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
 | O-17 | Viewing plain data as bytes and back; wrapping and bit-level operations at run time | [design/c-and-zig-audit.md](design/c-and-zig-audit.md) |
@@ -19,7 +19,6 @@ are provisional, and areas with no design.
 | O-19 | Constants attached to fields in a type's shape, for per-field options in derived code | [design/derivation.md](design/derivation.md) |
 | O-20 | A struct of one place as a place: views such as `map.keys()` (decisions V1, V2) | [design/views.md](design/views.md) |
 | O-21 | The forms of `for`, `Scan`, `IntoIter`, and iterators with adapters (decisions I1 to I5) | [design/iteration.md](design/iteration.md) |
-| O-22 | `move` closures that own their captures (decisions OC1 to OC4). The async design, iterator adapters and stored callbacks wait on this | [design/owning-closures.md](design/owning-closures.md) |
 
 ## Provisional rules
 

@@ -39,6 +39,7 @@ r[elab.table]
 | `let y # t = f(x);` | The call's logical results bound to the given names |
 | An unnamed logical result | Bound to a fresh name; it is then a known fact or an available permission |
 | A named result `-> (r: T)` | A local `r` returned at the end |
+| `move \|x\| body` | A struct declaration with one field for each capture, a value of it, and an implementation of the interface its bound names |
 | `match e { .. }` | `case` by the scrutinee's mode; nested patterns become nested cases |
 | `match` on a union | `select p as V using t` for the one live arm; every other arm must elaborate to `unreachable` |
 | `if c { a } else { b }` followed by more code | `case` with both arms jumping to a join point |

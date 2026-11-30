@@ -149,7 +149,7 @@ environment by `&` or `&mut`, and values by move. Its parameters take no
 mode markers; their modes come from the closure type it is checked against.
 
 r[fn.closure.second-class]
-A closure does not escape. It may be passed to a function and called. It
+A closure written without `move` does not escape. It may be passed to a function and called. It
 cannot be stored in a field, returned, or kept after the call it was passed
 to returns.
 
@@ -157,6 +157,48 @@ r[fn.closure.type]
 A closure type is written `|A, &B, &mut C| -> R`. It carries no contract
 blocks. A permission a closure needs is an ordinary parameter of it, and a
 permission it gives back is part of its result.
+
+r[fn.closure.move]
+`move |params| body` is a closure that owns what it captures. It is an
+ordinary value of a type that has no name: it may be stored in a field,
+moved, and kept after the function that made it returns.
+
+r[fn.closure.move.capture]
+Each place the body mentions is moved into the closure where the closure
+is written, or copied if its type is `Copy`, as a move of that place would
+be. Mentioning a field moves that field and leaves its struct open
+([values.open.move](03-values-and-places.md)). A place held by `&` or
+`&mut`, and an alias, cannot be captured. A value that stands for a borrow
+without being one, such as a `Ref<k, T>` or a handle, can be, and so can a
+permission.
+
+r[fn.closure.move.class]
+The closure's type is a struct whose fields are its captures. It is `Copy`
+if every capture is, `!Discard` if any capture is not `Discard`, and
+otherwise move-only and dropped field by field. Its class follows from its
+captures because it has no declaration on which to write one.
+
+r[fn.closure.move.interface]
+Where a type parameter bounded by an interface with exactly one method is
+expected, a `move` closure implements that interface with its body as the
+method. The method's receiver says how the body sees the captures and how
+often the closure may be called: `self` by value and once, `&mut self` by
+`&mut` and many times, `&self` by `&` and many times. The method's `needs`
+and `gives` blocks apply to the body. Associated types of the interface are
+taken from the body.
+
+```
+interface Entry<W> { type Out; fn run(self, w: &mut W) -> Out; }
+
+io.spawn(move |io| { let _ = handle(io, conn); })
+// a struct { conn: Conn } that implements Entry<I>, with the body as run
+```
+
+r[fn.closure.move.unnamed]
+A `move` closure's type cannot be written. A function cannot declare one as
+its result; it takes one through a generic parameter, or returns a named
+struct that implements the interface. A `move` closure may be passed where
+a closure type is expected.
 
 r[fn.closure.forward]
 A function may pass a closure it was given on to a function it calls, and

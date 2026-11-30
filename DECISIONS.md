@@ -43,6 +43,11 @@ is the authority on what a rule says; this file records that it was chosen.
 | Raw bytes, paths and C strings are `[u8]`, with `c_string` a precondition | Not all bytes are text, and no second unsized type is needed |
 | Literal data is read through `Static`, a proof; a literal becomes a value through the `Literal` interface | Data that is never written or freed needs no permission; the language knows an interface and no library type |
 | Stored borrowed text is `Ref<k, str>` | No value holds a second-class borrow |
+| `move` closures own their captures and are anonymous struct values | Tasks, iterator adapters and stored callbacks need a closure that can be kept; the core gains nothing |
+| A `move` closure implements whichever one-method interface its bound names; the receiver decides how often it may be called | The language knows no call interface by name |
+| A `move` closure's class follows from its captures | It has no declaration to carry one |
+| A mention of a field captures that field | The same as a partial move |
+| A `move` closure's type has no name and cannot be a declared result | Result types given only by an interface are a feature of their own |
 | A formatting sink is a closure taking text; `Display`, `Debug` and the radix interfaces take it and a `Spec` | No value can hold a reference to a file or a runtime |
 | `f".."` is sugar for a closure, with Rust's grammar in holes | One piece of syntax bound to interfaces, as `?` and indexing are |
 | `debug(f"..")` writes to standard error with nothing in scope; all other printing takes the runtime | A debugging print should not change signatures; program output must be capturable and visible in signatures |

@@ -9,8 +9,8 @@ The second column says what a design for it would need.
 | Interior mutability | Invariants |
 | Reference-counted pointers | Invariants |
 | Threads | A way for a type to say it must stay on its thread, so that a function running closures on other threads can exclude it |
-| Interface values (dynamic dispatch) | A representation for dictionaries at run time and a rule for laws on erased types |
-| Escaping closures | A closure type that owns its captures |
+| Interface values (dynamic dispatch) | A representation for dictionaries at run time and a rule for laws on erased types. A collection of closures with different bodies needs them |
+| A name for a closure's type, or a result type given only by an interface | Needed for a function to return a `move` closure |
 | A `for` loop over any `Iterator` | A way for an iterator to state, per step, the fact the loop body may rely on |
 | Iterators over references, lazy adapters | Values that contain references, which the language does not have. The lifetime library covers the cases that need them |
 | Green threads | Threads |
