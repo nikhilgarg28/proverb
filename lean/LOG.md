@@ -34,8 +34,8 @@ valid value exists.)
 `core.sound.statement` speaks of stuck states and of the ledger. A
 `!Discard` struct with no permission in it (a ticket, a protocol state)
 appears in neither: duplicating or dropping one reaches no stuck state and
-changes no token. The checker does reject both. Of 6,593 randomly generated
-programs that the checker rejected, only 1,667 reach a stuck state when run
+changes no token. The checker does reject both. Of the randomly generated
+programs that the checker rejected, only about a quarter reach a stuck state when run
 anyway; most of the rest are leaks and reuses of such values. Either the theorem
 gains a clause for them (each linear value is consumed exactly once along
 every path that returns), or the text says their linearity is a checked
@@ -66,6 +66,22 @@ harm comes later (a second free). It means the dynamic semantics cannot be
 used alone to test the move rules, which is why the random tests plant
 frees and reads through pointers.
 
+**9. An open struct with plain fields left in it.** `core.check.end` and
+`core.check.return` need a local to be moved-out or of plain type, and
+`core.check.drop-def` adds that an open place with every field moved-out is
+moved-out. A function that takes a struct apart, moves out the fields that
+matter and leaves a `u32` field in place is then rejected: the struct's
+type is not plain and one field is still whole. The model accepts an open
+place whose every field is moved-out or of plain type. The specification
+should say this.
+
+**10. Where the value in a cell is recorded.** For a caller to learn what
+`read` returns, the permission has to say what the cell holds. The model
+writes it as a second index, `PointsTo(p, v)`, and `read` has a logical
+parameter `v` found by matching the permission passed. The specification
+has it as state of the permission (`.value`). Both work; the index form
+needed no notion of permission state in the checker.
+
 ## Limits of the model
 
 These are restrictions of the first fragment, not findings.
@@ -73,9 +89,17 @@ These are restrictions of the first fragment, not findings.
 - Monomorphic: no type, const or logical parameters.
 - A place is a local or one field of a local. No arrays, no payload places,
   no accessor calls in place position, no aliases.
-- Logical terms are uninterpreted and compared syntactically. There are no
-  propositions and no proofs, so `needs` and `gives` list permissions only
-  and the kernel judgement `L |- t : A` is absent.
+- Propositions are terms built from `eq`, `lt`, `ne`, `not` and arithmetic.
+  A function has preconditions and postconditions, a branch adds its
+  condition or the negation, `assert` adds what it tested, division needs
+  its divisor proved non-zero, and `prove` states a proposition. Facts
+  that hold in only one branch are dropped where branches meet.
+- There are no proof terms and no kernel. A small proof search stands in
+  for holes: rewrite with known equalities, evaluate closed arithmetic,
+  look the result up among known facts, and conclude `t != 0` from a known
+  `k < t`. It is not a model of the logic of chapter 5.
+- A callee's logical parameters are found by matching the permissions
+  passed. The core writes them explicitly.
 - `case` is by value only. There are no unions and no closures.
 - Control flow is structured (`if`, `case`, `loop`) with joins implied at
   the merge, over all places. The core's explicit `join` and `jump` with
@@ -110,8 +134,8 @@ Everything below is accepted by Lean's kernel with no `sorry` and no
 | `Ledger.lean` | For every `Resource`: Create, Split, Join and Update preserve the token invariant; Validate and Validate-two follow from it; so does any sequence of rules |
 | `AuthSet.lean` | The arena's authoritative-set resource satisfies every law of `Resource`, including associativity; the updates for inserting and removing a key are frame-preserving; a fragment beside the full set proves its key is live |
 | `Memory.lean` | Each memory primitive of the interpreter, called with the permission its contract needs, is not stuck, and leaves the heap in agreement with the permissions its contract gives |
-| `Litmus.lean` | 24 programs in the core with required verdicts; each accepted one is run |
-| `Fuzz.lean` | 20,000 random programs with planted mistakes (use after move, use after free, double free, a permission for the wrong pointer, a stale permission packed into a struct, branches that disagree, leaks), using branches, loops and structs that hold permissions: 13,407 accepted, none of which reaches a stuck state |
+| `Litmus.lean` | 34 programs in the core with required verdicts; each accepted one is run |
+| `Fuzz.lean` | 20,000 random programs with planted mistakes (use after move, use after free, double free, a permission for the wrong pointer, a stale permission packed into a struct, branches that disagree, leaks), using branches, loops and structs that hold permissions, plus division by numbers the checker knows nothing about, guarded by a test, by an assert, by the wrong test or by nothing: 13,963 accepted, none of which reaches a stuck state |
 
 ## Whether the tests can fail
 
@@ -123,6 +147,10 @@ tests notice an unsound checker.
 | A permission argument must have the type the callee needs | 0 | 109 |
 | Branches must leave places and permissions in the same state | 1 | 257 |
 | A permission passed by value leaves the caller | 2 | 0: every program is then rejected at `return` for holding a linear permission |
+| Division needs its divisor proved non-zero | 1 | 287 |
+| Where branches meet, only facts from both survive | 0 at first, 1 after a program was added | 37 |
+| A precondition is checked at the call | 1 | 0 |
+| A postcondition is checked at `return` | 1 | 0 |
 
 The first row was 0 and 0 before a wrong-pointer mistake was added to the
 random programs, so the litmus set has a hole there: its one program for
@@ -130,6 +158,11 @@ that rule was also rejected for a leak. A program rejected for exactly that
 reason has been added, and the first row is now 1 and 109. A litmus program
 should be rejected for one reason only; the corpus in `litmus/` has not
 been audited for this.
+
+The tests also caught a mistake in the model itself. The first version of
+the proof search passed its arguments to the rewriting function in the
+wrong order, which made it accept false claims. One litmus program failed
+and four random programs divided by zero after being accepted.
 
 ## What is not proved
 

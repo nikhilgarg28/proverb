@@ -46,6 +46,9 @@ def Content.shapeEq (a b : Content) : Bool :=
 structure Sym where
   G : List (String × Ty × Content) := []
   L : List (String × Ty) := []
+  /-- propositions known to hold; they are about terms, so a later write
+  does not affect them (core.ctx.read) -/
+  facts : List Term := []
   deriving Repr, Inhabited
 
 /-- Agreement of two states at a join (core.check.join, values.open.join). -/
@@ -209,11 +212,12 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
       | _ => err s!"use of a place that is not whole: {repr p}"
 
 /-- Pass the permission arguments of a call or step (core.check.call,
-core.check.step). -/
-def passPerms (env : Env) (m : List (String × Term)) :
-    List Param → List LArg → Sym → Chk Sym
-  | [], [], s => pure s
-  | pp :: ps, la :: ls, s => do
+core.check.step). The callee's logical parameters are found by matching the
+needed types against the types held. Returns what they were bound to. -/
+def passPerms (env : Env) (lps : List String) (m : List (String × Term)) :
+    List Param → List LArg → Sym → List (String × Term) → Chk (Sym × List (String × Term))
+  | [], [], s, b => pure (s, b)
+  | pp :: ps, la :: ls, s, b => do
       let want := pp.ty.substIdx m
       let (k, mode) := match la with
         | .own k => (k, Mode.val)
@@ -221,13 +225,17 @@ def passPerms (env : Env) (m : List (String × Term)) :
         | .mut k => (k, Mode.mut)
       if mode != pp.mode then err s!"permission {k} is passed in the wrong mode" else
       let have_ ← lookupPerm s k
-      if have_ != want then
-        err s!"permission {k} has type {repr have_}, but {repr want} is needed" else
-      if mode == .val && env.borrowed.contains k then
-        err s!"permission {k} is borrowed and cannot be given away" else
-      let s' := if mode == .val then removePerm s k else s
-      passPerms env m ps ls s'
-  | _, _, _ => err "wrong number of permission arguments"
+      let bound := match want, have_ with
+        | .perm kw iw, .perm kh ih => if kw == kh then Term.matchT lps iw ih b else none
+        | _, _ => none
+      match bound with
+      | none => err s!"permission {k} has type {repr have_}, but {repr want} is needed"
+      | some b' =>
+          if mode == .val && env.borrowed.contains k then
+            err s!"permission {k} is borrowed and cannot be given away" else
+          let s' := if mode == .val then removePerm s k else s
+          passPerms env lps m ps ls s' b'
+  | _, _, _, _ => err "wrong number of permission arguments"
 
 def bindGives (m : List (String × Term)) : List (String × Ty) → List String → Sym → Chk Sym
   | [], [], s => pure s
@@ -278,10 +286,17 @@ def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
   let some d := env.prog.fn? f | err s!"unknown function {f}"
   let (m, muts, all, s1, a1) ← passArgs env d.params args s a [] [] []
   if !noOverlap muts all then err s!"call of {f}: a place passed by &mut overlaps another argument" else
-  let s2 ← passPerms env m d.needs largs s1
+  let (s2, lb) ← passPerms env d.lparams m d.needs largs s1 []
+  if !(d.lparams.all fun x => (lb.lookup x).isSome) then
+    err s!"call of {f}: a logical parameter is not determined by the permissions passed" else
+  let m2 := lb ++ m
+  for p in d.needsP do
+    if !Term.provable s2.facts (p.substMany m2) then
+      err s!"call of {f}: cannot prove {repr (p.substMany m2)}"
   let (r, a2) := freshT a1
-  let s3 ← bindGives (("result", r) :: m) d.gives binds s2
-  pure (r, d.ret, s3, a2)
+  let m3 := ("result", r) :: m2
+  let s3 ← bindGives m3 d.gives binds s2
+  pure (r, d.ret, { s3 with facts := s3.facts ++ d.givesP.map (·.substMany m3) }, a2)
 
 def checkOperands (env : Env) : List Ty → List Operand → Sym → Chk Sym
   | [], [], s => pure s
@@ -296,6 +311,9 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       let (tx, tyx, s1) ← evalOp env s x
       let (ty_, tyy, s2) ← evalOp env s1 y
       if tyx != tyy then err s!"{op}: operands differ in type" else
+      -- a proved operation (ops.split): the obligation is discharged here
+      if op == "div" && !Term.provable s2.facts (Term.mk2 "ne" ty_ (.nat 0)) then
+        err "division: the divisor is not known to be non-zero" else
       let res := if op == "eq" || op == "lt" then Ty.bool else tyx
       pure (.app (.app (.const op) tx) ty_, res, s2, a)
   | .call f args largs binds => checkCall env s a f args largs binds
@@ -342,7 +360,7 @@ def mergeG : List (String × Ty × Content) → List (String × Ty × Content) �
 def joinSym (what : String) (x y : Sym) (a : Aux) : Chk (Sym × Aux) :=
   if !x.shapeEq y then err s!"{what}: the branches leave places or permissions in different states" else
   let (g, a') := mergeG x.G y.G a
-  pure ({ x with G := g }, a')
+  pure ({ x with G := g, facts := x.facts.filter y.facts.contains }, a')
 
 def joinOpt (what : String) (x y : Option Sym) (a : Aux) : Chk (Option Sym × Aux) :=
   match x, y with
@@ -380,6 +398,32 @@ def freshenLocals (xs : List String) : List (String × Ty × Content) → Aux �
       let (rest', a2) := freshenLocals xs rest a1
       ((x, t, c') :: rest', a2)
 
+/-- A local that may go out of scope: moved-out, of plain type, or open with
+every field moved-out or of plain type. -/
+def discardable (prog : Program) (ty : Ty) (c : Content) : Bool :=
+  isPlain prog ty ||
+  match c.norm with
+  | .flat .moved => true
+  | .opened fs =>
+      match prog, ty with
+      | prog, .named n =>
+          match prog.struct? n with
+          | some d => fs.all fun (f, fc) =>
+              fc == .moved || (match fc, d.fields.lookup f with
+                | .whole _, some ft => isPlain prog ft
+                | _, _ => false)
+          | none => false
+      | _, _ => false
+  | _ => false
+
+/-- The content term of each whole local, for a proposition written with
+local names. -/
+def localTerms (s : Sym) : List (String × Term) :=
+  s.G.filterMap fun (x, _, c) =>
+    match c.norm with
+    | .flat (.whole t) => some (x, t)
+    | _ => none
+
 /-- core.check.return. -/
 def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk Unit := do
   let (t, ty, s1) ← evalOp env s o
@@ -395,6 +439,13 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
         give gs ks (removePerm s k)
     | _, _, _ => err "wrong number of returned permissions"
   let s2 ← give env.fn.gives gives s1
+  let finals := s2.G.filterMap fun (x, _, c) =>
+    match env.paramMode x, c.norm with
+    | some .mut, .flat (.whole t) => some ("final " ++ x, t)
+    | _, _ => none
+  for p in env.fn.givesP do
+    if !Term.provable s2.facts (p.substMany (finals ++ m)) then
+      err s!"at return, cannot prove {repr (p.substMany (finals ++ m))}"
   for (x, ty, c) in s2.G do
     match env.paramMode x with
     | some .shr | some .mut =>
@@ -402,7 +453,7 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
         | .flat (.whole _) => pure ()
         | _ => err s!"at return, the borrowed parameter {x} is not whole"
     | _ =>
-        if c.norm == .flat .moved || isPlain env.prog ty then pure ()
+        if discardable env.prog ty c then pure ()
         else err s!"at return, {x} still holds a value that cannot be discarded"
   for (k, ty) in s2.L do
     if env.borrowed.contains k then pure ()
@@ -492,13 +543,14 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
                   err s!"pack {x}: field {f} holds {repr hty}, but {repr (ft.substIdx sibs)} is needed"
             | _ => err s!"pack {x}: field {f} is moved-out"
           let (v, a1) := freshT a
-          pure (some (setLocal s x (.flat (.whole v))), a1)
+          let known := sibs.map fun (f, t) => Term.mk2 "eq" (v.proj f) t
+          pure (some { setLocal s x (.flat (.whole v)) with facts := s.facts ++ known }, a1)
       | _ => err s!"pack {x}: the place is not open"
   | .ite o t e, s, a => do
-      let (_, ty, s0) ← evalOp env s o
+      let (c, ty, s0) ← evalOp env s o
       if ty != .bool then err "the condition is not a bool" else
-      let (r1, a1) ← checkStmt env heads t s0 a
-      let (r2, a2) ← checkStmt env heads e s0 a1
+      let (r1, a1) ← checkStmt env heads t { s0 with facts := s0.facts ++ [c] } a
+      let (r2, a2) ← checkStmt env heads e { s0 with facts := s0.facts ++ [c.not_] } a1
       joinOpt "if" r1 r2 a2
   | .caseE o arms, s, a => do
       let (_, ty, s0) ← evalOp env s o
@@ -536,11 +588,19 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       checkReturn env s o gives
       pure (none, a)
   | .abort, _, a => pure (none, a)
+  | .prove p, s, a =>
+      let q := p.substMany (localTerms s)
+      if Term.provable s.facts q then pure (some { s with facts := s.facts ++ [q] }, a)
+      else err s!"cannot prove {repr q}"
+  | .assert o, s, a => do
+      let (c, ty, s0) ← evalOp env s o
+      if ty != .bool then err "assert of a value that is not a bool" else
+      pure (some { s0 with facts := s0.facts ++ [c] }, a)
   | .end_ x, s, a => do
       let (ty, c) ← getLocal s x
       if (env.paramMode x).isSome && env.paramMode x != some .val then
         err s!"end {x}: a borrowed parameter does not leave scope" else
-      if c.norm == .flat .moved || isPlain env.prog ty then
+      if discardable env.prog ty c then
         pure (some { s with G := s.G.filter (·.1 != x) }, a)
       else err s!"end {x}: it still holds a value that cannot be discarded"
 
@@ -576,7 +636,7 @@ def checkFn (prog : Program) (f : FnDecl) : Chk Unit :=
         prog := prog, fn := f,
         borrowed := (f.needs.filter (·.mode != .val)).map (·.name),
         paramTerms := pt }
-      match ← checkStmt env [] body { G := g, L := l } {} with
+      match ← checkStmt env [] body { G := g, L := l, facts := f.needsP.map (·.substMany pt) } {} with
       | (some _, _) => err "control reaches the end of the function without a return"
       | (none, _) => pure ()
 

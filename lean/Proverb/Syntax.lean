@@ -32,6 +32,86 @@ def substMany (m : List (String × Term)) : Term → Term
 /-- The snapshot of field `f` of the value described by `t`. -/
 def proj (t : Term) (f : String) : Term := app (const ("." ++ f)) t
 
+/-- A binary operation or relation applied to two terms. -/
+def mk2 (op : String) (a b : Term) : Term := app (app (const op) a) b
+
+def not_ (a : Term) : Term := app (const "not") a
+
+/-- Replace every occurrence of `a` by `b`. -/
+def replace (a b : Term) (t : Term) : Term :=
+  if t == a then b else
+  match t with
+  | app f x => app (replace a b f) (replace a b x)
+  | t => t
+
+/-- Evaluate what is closed: arithmetic and comparison of literals. This is
+the `compute` procedure of the logic, for this fragment. Arithmetic is that
+of the natural numbers. -/
+def eval : Term → Term
+  | app (app (const op) x) y =>
+      let x' := eval x
+      let y' := eval y
+      match op, x', y' with
+      | "add", nat m, nat n => nat (m + n)
+      | "mul", nat m, nat n => nat (m * n)
+      | "sub", nat m, nat n => if n ≤ m then nat (m - n) else mk2 op x' y'
+      | "div", nat m, nat n => if n == 0 then mk2 op x' y' else nat (m / n)
+      | "lt", nat m, nat n => bool (m < n)
+      | "ne", nat m, nat n => bool (m != n)
+      | "eq", nat m, nat n => bool (m == n)
+      | "eq", bool m, bool n => bool (m == n)
+      | "eq", a, b => if a == b then bool true else mk2 "eq" a b
+      | _, _, _ => mk2 op x' y'
+  | app (const "not") x =>
+      match eval x with
+      | bool b => bool (!b)
+      | x' => not_ x'
+  | app f x => app (eval f) (eval x)
+  | t => t
+
+/-- Rewrite with the equalities among `facts`, left to right. -/
+def rewriteWith (facts : List Term) (t : Term) : Term :=
+  facts.foldl (fun t f =>
+    match f with
+    | app (app (const "eq") l) r =>
+        match l with
+        | nat _ | bool _ => t
+        | _ => replace l r t
+    | _ => t) t
+
+def norm (facts : List Term) (t : Term) : Term :=
+  eval (rewriteWith facts (rewriteWith facts (rewriteWith facts t)))
+
+/-- The proof search of this model: evaluation after rewriting with known
+equalities, a known fact, or `t != 0` from a known `k < t`. It stands in for
+holes (chapter 5). It is sound for the standard meaning of the operations
+and is not complete. -/
+def provable (facts : List Term) (p : Term) : Bool :=
+  let q := norm facts p
+  q == bool true || facts.contains p || (facts.map (norm facts)).contains q ||
+  match q with
+  | app (app (const "ne") t) (nat 0) =>
+      facts.any fun f =>
+        match norm facts f with
+        | app (app (const "lt") (nat _)) u => u == t
+        | _ => false
+  | _ => false
+
+/-- One-way matching: `vars` are the variables of the pattern that may be
+bound. -/
+def matchT (vars : List String) : Term → Term → List (String × Term) → Option (List (String × Term))
+  | var x, t, b =>
+      if vars.contains x then
+        match b.lookup x with
+        | some u => if u == t then some b else none
+        | none => some ((x, t) :: b)
+      else if t == var x then some b else none
+  | app f a, app g c, b =>
+      match matchT vars f g b with
+      | some b' => matchT vars a c b'
+      | none => none
+  | p, t, b => if p == t then some b else none
+
 end Term
 
 inductive Ty where
@@ -110,6 +190,11 @@ inductive Stmt where
   | ret (o : Operand) (gives : List String)
   | abort
   | end_ (x : String)
+  /-- `let h := prove(P)`: `P` must follow from what is known; it is then known.
+  A local's name in `P` stands for the local's content. -/
+  | prove (p : Term)
+  /-- `assert(c)`: aborts when `c` is false; afterwards `c` is known. -/
+  | assert (o : Operand)
 inductive Arms where
   | nil
   | cons (v : String) (binds : List String) (s : Stmt) (rest : Arms)
@@ -143,15 +228,21 @@ structure Param where
   ty : Ty
   deriving Repr, Inhabited
 
-/-- A function. `needs` and `gives` list permissions only. A permission type
-may mention parameter names, and in `gives` the name `result`. `body = none`
-is a trusted primitive. -/
+/-- A function. `needs` and `gives` list permissions; `needsP` and `givesP`
+list propositions. Each may mention parameter names and the logical
+parameters `lparams`; `gives` and `givesP` may also mention `result` and,
+for a parameter `x` taken by `&mut`, `final x`. `body = none` is a trusted
+primitive. -/
 structure FnDecl where
   name : String
   params : List Param := []
+  /-- logical parameters, found by matching the permission arguments -/
+  lparams : List String := []
   needs : List Param := []
+  needsP : List Term := []
   ret : Ty := .unit
   gives : List (String × Ty) := []
+  givesP : List Term := []
   body : Option Stmt := none
   deriving Inhabited
 

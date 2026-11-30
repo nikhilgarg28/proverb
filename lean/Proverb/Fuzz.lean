@@ -24,6 +24,8 @@ structure Gen where
   /-- names that were live once: a ticket, or a pointer with a permission -/
   deadTickets : List String := []
   deadPtrs : List (String × String × PState) := []
+  /-- locals holding a number the checker knows nothing about -/
+  ints : List String := []
   out : List Stmt := []
   deriving Inhabited
 
@@ -65,7 +67,7 @@ def Gen.act (g : Gen) (slip : Nat) : Gen :=
       if pool.isEmpty then g else
       let (p, u, _) := pick pool i
       let (k, g) := g.name "k"
-      { g.emit [letv r .unit (call "init" [.val (cp p), .val (.nat i)] [.own u] [k])] with
+      { g.emit [letv r .unit (call "init" [.val (cp p), .val (.nat 7)] [.own u] [k])] with
         ptrs := (p, k, .pointsTo) :: g.ptrs.filter (·.1 != p), deadPtrs := (p, u, .uninit) :: g.deadPtrs }
   | 4 =>
       let pool := (if bad == 0 then g.deadPtrs else g.ptrs).filter (·.2.2 == .pointsTo)
@@ -107,10 +109,26 @@ def Gen.sub (g : Gen) (slip n : Nat) : List Stmt × Gen :=
 once, and a pointer packed into a struct with its permission and taken out
 again. -/
 def Gen.step (g : Gen) (slip : Nat) : Gen :=
-  let (kind, g) := g.rand 11
+  let (kind, g) := g.rand 14
   let (bad, g) := g.rand slip
   let (i, g) := g.rand 1000
   match kind with
+  | 10 | 11 =>
+      let (x, g) := g.name "x"
+      { g.emit [letv x u32 (call "opaque" [.val (.nat (i % 3))])] with ints := x :: g.ints }
+  | 12 | 13 =>
+      if g.ints.isEmpty then g else
+      let x := pick g.ints i
+      let (c, g) := g.name "c"
+      let (d, g) := g.name "d"
+      -- the slip: the test is about another number, or there is no test
+      let others := g.ints.filter (· != x)
+      let tested := if bad == 0 && !others.isEmpty then pick others (i / 7) else x
+      let test := letv c .bool (.prim "lt" (.nat 0) (cp tested))
+      let divide := letv d u32 (.prim "div" (.nat 100) (cp x))
+      if bad == 1 then g.emit [divide]
+      else if i % 2 == 0 then g.emit [test, .ite (cp c) (blk [divide, .end_ d]) .skip]
+      else g.emit [test, .assert (cp c), divide]
   | 7 =>
       let (body, g) := g.sub slip (i % 3 + 1)
       -- the slip: one branch does the work and the other does nothing
@@ -132,6 +150,7 @@ def Gen.step (g : Gen) (slip : Nat) : Gen :=
       { g.emit [
           .var b Box,
           .assign (.field b "p") (.use (mv p)),
+          .assign (.field b "val") (.use (.nat 7)),
           .put (.field b "own") kUsed,
           .pack b,
           .unpack b,

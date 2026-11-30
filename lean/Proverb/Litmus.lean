@@ -15,7 +15,11 @@ def ptrT : Ty := .ptr u32
 def mv (n : String) : Operand := .move (.loc n)
 def cp (n : String) : Operand := .copy (.loc n)
 def tv (n : String) : Term := .var n
-def PointsTo (t : Term) : Ty := .perm "PointsTo" t
+/-- `PointsTo(p, v)`: the cell at `p` holds `v`. -/
+def PointsTo (p v : Term) : Ty := .perm "PointsTo" (Term.mk2 "at" p v)
+def eq (a b : Term) : Term := Term.mk2 "eq" a b
+def lt (a b : Term) : Term := Term.mk2 "lt" a b
+def add (a b : Term) : Term := Term.mk2 "add" a b
 def Uninit (t : Term) : Ty := .perm "Uninit" t
 def Ticket : Ty := .named "Ticket"
 def Box : Ty := .named "Box"
@@ -31,16 +35,20 @@ def retU : Stmt := .ret .unit []
 def base : Program := {
   structs := [
     { name := "Ticket", fields := [] },
-    { name := "Box", fields := [("p", ptrT), ("own", PointsTo (tv "p"))] } ],
+    { name := "Box", fields := [("p", ptrT), ("val", u32), ("own", PointsTo (tv "p") (tv "val"))] } ],
   enums := [ { name := "Res", variants := [("Ok", []), ("Err", [Ticket])] } ],
   perms := [("PointsTo", true), ("Uninit", true)],
   fns := [
     { name := "alloc", ret := ptrT, gives := [("u", Uninit (tv "result"))] },
     { name := "init", params := [⟨"p", .val, ptrT⟩, ⟨"x", .val, u32⟩],
-      needs := [⟨"u", .val, Uninit (tv "p")⟩], gives := [("pt", PointsTo (tv "p"))] },
-    { name := "read", params := [⟨"p", .val, ptrT⟩], needs := [⟨"pt", .shr, PointsTo (tv "p")⟩], ret := u32 },
-    { name := "take", params := [⟨"p", .val, ptrT⟩], needs := [⟨"pt", .val, PointsTo (tv "p")⟩],
-      ret := u32, gives := [("u", Uninit (tv "p"))] },
+      needs := [⟨"u", .val, Uninit (tv "p")⟩], gives := [("pt", PointsTo (tv "p") (tv "x"))] },
+    { name := "read", params := [⟨"p", .val, ptrT⟩], lparams := ["v"],
+      needs := [⟨"pt", .shr, PointsTo (tv "p") (tv "v")⟩], ret := u32, givesP := [eq (tv "result") (tv "v")] },
+    { name := "take", params := [⟨"p", .val, ptrT⟩], lparams := ["v"],
+      needs := [⟨"pt", .val, PointsTo (tv "p") (tv "v")⟩],
+      ret := u32, gives := [("u", Uninit (tv "p"))], givesP := [eq (tv "result") (tv "v")] },
+    -- returns its argument; its contract says nothing, so the result is unknown to the checker
+    { name := "opaque", params := [⟨"x", .val, u32⟩], ret := u32, body := some (.ret (.move (.loc "x")) []) },
     { name := "free", params := [⟨"p", .val, ptrT⟩], needs := [⟨"u", .val, Uninit (tv "p")⟩] },
     { name := "mint", ret := Ticket },
     { name := "redeem", params := [⟨"t", .val, Ticket⟩] } ] }
@@ -65,6 +73,7 @@ def makeBox : FnDecl := { name := "make", ret := Box, body := some (blk (
   allocInit "p" "u" "pt" 5 ++ [
   .var "b" Box,
   .assign (.field "b" "p") (.use (mv "p")),
+  .assign (.field "b" "val") (.use (.nat 5)),
   .put (.field "b" "own") "pt",
   .pack "b",
   .ret (mv "b") [] ])) }
@@ -77,7 +86,11 @@ def destroyBox : FnDecl := { name := "destroy", params := [⟨"b", .val, Box⟩]
   letv "r" .unit (call "free" [.val (cp "p")] [.own "u"]),
   .ret (mv "w") [] ]) }
 
-def bump : FnDecl := { name := "bump", params := [⟨"x", .mut, u32⟩], body := some (blk [
+def recip : FnDecl := { name := "recip", params := [⟨"d", .val, u32⟩], needsP := [lt (.nat 0) (tv "d")], ret := u32, body := some (blk [
+    letv "r" u32 (.prim "div" (.nat 100) (cp "d")),
+    .ret (mv "r") [] ]) }
+
+def bump : FnDecl := { name := "bump", params := [⟨"x", .mut, u32⟩], givesP := [eq (tv "final x") (add (tv "x") (.nat 1))], body := some (blk [
   letv "t" u32 (.prim "add" (mv "x") (.nat 1)),
   .assign (.loc "x") (.use (mv "t")),
   retU ]) }
@@ -147,6 +160,7 @@ def tests : List Test := [
     prog := prog .unit (allocInit "p" "u" "pt" 5 ++ allocInit "q" "v" "pt2" 6 ++ [
       .var "b" Box,
       .assign (.field "b" "p") (.use (mv "p")),
+      .assign (.field "b" "val") (.use (.nat 6)),
       .put (.field "b" "own") "pt2",
       .pack "b",
       retU ]) },
@@ -217,6 +231,67 @@ def tests : List Test := [
       letv "e" Res (call "fail" [.val (mv "t")]),
       .caseE (mv "e") (.cons "Ok" [] .skip (.cons "Err" ["t2"] (.end_ "t2") .nil)),
       retU ]] },
+  { name := "a read returns what was written", rule := "core.check.call", accept := true, run := some (.returned "7"),
+    prog := prog u32 (allocInit "p" "u" "pt" 7 ++ [
+      letv "v" u32 (call "read" [.val (cp "p")] [.shr "pt"]),
+      .prove (eq (tv "v") (.nat 7)),
+      letv "w" u32 (call "take" [.val (cp "p")] [.own "pt"] ["u2"]),
+      letv "r" .unit (call "free" [.val (cp "p")] [.own "u2"]),
+      .ret (mv "v") [] ]) },
+  { name := "a false claim about a cell", rule := "logic.prove", accept := false,
+    prog := prog u32 (allocInit "p" "u" "pt" 7 ++ [
+      letv "v" u32 (call "read" [.val (cp "p")] [.shr "pt"]),
+      .prove (eq (tv "v") (.nat 8)),
+      letv "w" u32 (call "take" [.val (cp "p")] [.own "pt"] ["u2"]),
+      letv "r" .unit (call "free" [.val (cp "p")] [.own "u2"]),
+      .ret (mv "v") [] ]) },
+  { name := "the caller learns what &mut did", rule := "fn.accessor.final", accept := true, run := some (.returned "2"),
+    prog := withFns [bump, mainFn u32 [
+      letv "a" u32 (.use (.nat 1)),
+      letv "r" .unit (call "bump" [.mut (.loc "a")]),
+      .prove (eq (tv "a") (.nat 2)),
+      .ret (mv "a") [] ]] },
+  { name := "a postcondition the body does not meet", rule := "core.check.return", accept := false,
+    prog := withFns [
+      { name := "bump2", params := [⟨"x", .mut, u32⟩],
+        givesP := [eq (tv "final x") (add (tv "x") (.nat 1))], body := some (blk [
+          letv "t" u32 (.prim "add" (mv "x") (.nat 2)),
+          .assign (.loc "x") (.use (mv "t")),
+          retU ]) },
+      mainFn .unit [ retU ]] },
+  { name := "division guarded by a test", rule := "ops.proved.flow", accept := true, run := some (.returned "()"),
+    prog := prog .unit [
+      letv "x" u32 (call "opaque" [.val (.nat 0)]),
+      letv "c" .bool (.prim "lt" (.nat 0) (cp "x")),
+      .ite (cp "c") (blk [letv "d" u32 (.prim "div" (.nat 100) (cp "x")), .end_ "d"]) .skip,
+      retU ] },
+  { name := "division by a value not known to be non-zero", rule := "ops.split", accept := false,
+    prog := prog .unit [
+      letv "x" u32 (call "opaque" [.val (.nat 0)]),
+      letv "d" u32 (.prim "div" (.nat 100) (cp "x")),
+      retU ] },
+  { name := "a fact from one branch used after the branches meet", rule := "core.check.join", accept := false,
+    prog := prog .unit [
+      letv "x" u32 (call "opaque" [.val (.nat 0)]),
+      letv "c" .bool (.prim "lt" (.nat 0) (cp "x")),
+      .ite (cp "c") .skip .skip,
+      letv "d" u32 (.prim "div" (.nat 100) (cp "x")),
+      retU ] },
+  { name := "assert, then divide", rule := "ops.assert", accept := true, run := some .aborted,
+    prog := prog .unit [
+      letv "x" u32 (call "opaque" [.val (.nat 0)]),
+      letv "c" .bool (.prim "lt" (.nat 0) (cp "x")),
+      .assert (cp "c"),
+      letv "d" u32 (.prim "div" (.nat 100) (cp "x")),
+      retU ] },
+  { name := "a precondition met by a literal", rule := "core.check.call", accept := true, run := some (.returned "20"),
+    prog := withFns [recip, mainFn u32 [
+      letv "r" u32 (call "recip" [.val (.nat 5)]),
+      .ret (mv "r") [] ]] },
+  { name := "a precondition not met", rule := "core.check.call", accept := false,
+    prog := withFns [recip, mainFn u32 [
+      letv "r" u32 (call "recip" [.val (.nat 0)]),
+      .ret (mv "r") [] ]] },
   { name := "field moved without unpack", rule := "core.check.move", accept := false,
     prog := withFns [makeBox, mainFn .unit [
       letv "b" Box (call "make" []),

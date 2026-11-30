@@ -147,6 +147,9 @@ def evalPrim (op : String) (a b : Val) : Run Val :=
   | "eq", .int x, .int y => pure (.bool (x == y))
   | "eq", .bool x, .bool y => pure (.bool (x == y))
   | "lt", .int x, .int y => pure (.bool (x < y))
+  | "ne", .int x, .int y => pure (.bool (x != y))
+  -- a proved operation: no check is emitted, so a zero divisor is undefined behaviour
+  | "div", .int x, .int y => if y == 0 then stuck "division by zero" else pure (.int (x / y))
   | _, _, _ => stuck s!"primitive {op} applied to the wrong values"
 
 /-- The trusted memory primitives, on one-cell blocks. -/
@@ -203,7 +206,12 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
   | 0, _, _ => .error .fuel
   | n + 1, s, st =>
     match s with
-    | .skip | .step _ _ _ | .take _ _ | .put _ _ | .unpack _ | .pack _ => pure (.next, st)
+    | .skip | .step _ _ _ | .take _ _ | .put _ _ | .unpack _ | .pack _ | .prove _ => pure (.next, st)
+    | .assert o => do
+        match ← evalOperand st o with
+        | .bool true => pure (.next, st)
+        | .bool false => .error .abort
+        | _ => stuck "assert of a value that is not a bool"
     | .seq a b => do
         match ← exec prog n a st with
         | (.next, st1) => exec prog n b st1
