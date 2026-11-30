@@ -105,6 +105,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "proverb-core",
+ "serde_json",
 ]
 
 [[package]]

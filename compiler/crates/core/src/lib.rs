@@ -3,11 +3,10 @@
 //! Nothing here depends on the front end. A core program is read from a
 //! file and checked; `lean/` holds the reference these are compared with.
 
-pub mod check;
-pub mod logic;
+pub mod reference;
 pub mod syntax;
 
-pub use check::{check_fn, check_program};
+pub use reference::{check_fn, check_program};
 pub use syntax::*;
 
 use serde::{Deserialize, Serialize};

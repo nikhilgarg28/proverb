@@ -5,7 +5,7 @@
 //! by `cargo xtask diff-core`. State is passed and returned by value, as
 //! there, so that the correspondence can be read off.
 
-use crate::logic::{Binds, lookup, provable};
+use super::logic::{Binds, lookup, provable};
 use crate::syntax::*;
 
 /// The content of a local or of one field.

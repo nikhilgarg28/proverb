@@ -1,0 +1,556 @@
+//! `cargo xtask bench`: how long the core checker takes on programs of known
+//! size, and the log of those times in `perf/log.jsonl`.
+//!
+//! The programs are generated, so that their size can be chosen and so that
+//! a time can be divided by a count of statements. Each function is a run of
+//! units, and each unit is a few statements of one kind the checker treats
+//! differently: heap cells, arithmetic under a test, a loop, a struct that
+//! owns a permission, a lifetime, a call that changes its argument, and a
+//! `case`. Every measurement is taken in a process of its own, so that the
+//! peak memory reported belongs to that measurement alone.
+
+use proverb_core::syntax::*;
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+/// A generated program: `fns` functions of `units` units each. With
+/// `scoped`, a unit ends its locals; without, they stay live to the return.
+struct Spec {
+    name: &'static str,
+    fns: usize,
+    units: usize,
+    scoped: bool,
+}
+
+const SPECS: &[Spec] = &[
+    Spec {
+        name: "small",
+        fns: 100,
+        units: 7,
+        scoped: true,
+    },
+    Spec {
+        name: "medium",
+        fns: 1000,
+        units: 7,
+        scoped: true,
+    },
+    Spec {
+        name: "large",
+        fns: 10000,
+        units: 7,
+        scoped: true,
+    },
+    Spec {
+        name: "long",
+        fns: 20,
+        units: 140,
+        scoped: true,
+    },
+    Spec {
+        name: "wide",
+        fns: 20,
+        units: 140,
+        scoped: false,
+    },
+];
+
+fn int() -> Ty {
+    Ty::Int(32)
+}
+fn loc(x: &str) -> Place {
+    Place::Loc(x.to_string())
+}
+fn copy(x: &str) -> Operand {
+    Operand::Copy(loc(x))
+}
+fn mv(x: &str) -> Operand {
+    Operand::Move(loc(x))
+}
+fn var(x: &str, t: Ty) -> Stmt {
+    Stmt::Var(x.to_string(), t)
+}
+fn set(x: &str, r: RVal) -> Stmt {
+    Stmt::Assign(loc(x), r)
+}
+fn end(x: &str) -> Stmt {
+    Stmt::End(x.to_string())
+}
+fn call(f: &str, args: Vec<Arg>, largs: Vec<LArg>, binds: &[&str]) -> RVal {
+    RVal::Call(
+        f.to_string(),
+        args,
+        largs,
+        binds.iter().map(|b| b.to_string()).collect(),
+    )
+}
+fn eq(a: Term, b: Term) -> Term {
+    Term::App(
+        Box::new(Term::App(
+            Box::new(Term::Const("eq".to_string())),
+            Box::new(a),
+        )),
+        Box::new(b),
+    )
+}
+
+/// One unit of kind `kind`, with every name it declares ending in `n`.
+fn unit(kind: usize, n: usize, scoped: bool, out: &mut Vec<Stmt>) {
+    let x = |s: &str| format!("{s}{n}");
+    let c = (n % 50) as u64 + 1;
+    let mut ends: Vec<String> = Vec::new();
+    match kind {
+        // allocate, write, read, prove what was read, take, free
+        0 => {
+            let (p, r, v, w, q) = (x("p"), x("r"), x("v"), x("w"), x("q"));
+            let (u, pt, u2) = (x("u"), x("pt"), x("uu"));
+            out.push(var(&p, Ty::Ptr(Box::new(int()))));
+            out.push(set(&p, call("alloc", vec![], vec![], &[&u])));
+            out.push(var(&r, Ty::Unit));
+            out.push(set(
+                &r,
+                call(
+                    "init",
+                    vec![Arg::Val(copy(&p)), Arg::Val(Operand::Nat(c))],
+                    vec![LArg::Own(u.clone())],
+                    &[&pt],
+                ),
+            ));
+            out.push(var(&v, int()));
+            out.push(set(
+                &v,
+                call(
+                    "read",
+                    vec![Arg::Val(copy(&p))],
+                    vec![LArg::Shr(pt.clone())],
+                    &[],
+                ),
+            ));
+            out.push(Stmt::Prove(eq(Term::Var(v.clone()), Term::Nat(c))));
+            out.push(var(&w, int()));
+            out.push(set(
+                &w,
+                call(
+                    "take",
+                    vec![Arg::Val(copy(&p))],
+                    vec![LArg::Own(pt)],
+                    &[&u2],
+                ),
+            ));
+            out.push(var(&q, Ty::Unit));
+            out.push(set(
+                &q,
+                call("free", vec![Arg::Val(copy(&p))], vec![LArg::Own(u2)], &[]),
+            ));
+            ends.extend([p, r, v, w, q]);
+        }
+        // a division that a test makes safe
+        1 => {
+            let (a, t, d) = (x("a"), x("t"), x("d"));
+            out.push(var(&a, int()));
+            out.push(set(
+                &a,
+                call("opaque", vec![Arg::Val(Operand::Nat(c))], vec![], &[]),
+            ));
+            out.push(var(&t, Ty::Bool));
+            out.push(set(
+                &t,
+                RVal::Prim("lt".to_string(), Operand::Nat(0), copy(&a)),
+            ));
+            out.push(Stmt::Ite(
+                copy(&t),
+                Box::new(Stmt::Block(vec![
+                    var(&d, int()),
+                    set(
+                        &d,
+                        RVal::Prim("div".to_string(), Operand::Nat(100), copy(&a)),
+                    ),
+                    end(&d),
+                ])),
+                Box::new(Stmt::Skip),
+            ));
+            ends.extend([a, t]);
+        }
+        // a counting loop
+        2 => {
+            let (i, cnd, j, l) = (x("i"), x("c"), x("j"), x("L"));
+            out.push(var(&i, int()));
+            out.push(set(&i, RVal::Use(Operand::Nat(0))));
+            out.push(Stmt::Loop(
+                l.clone(),
+                Box::new(Stmt::Block(vec![
+                    var(&cnd, Ty::Bool),
+                    set(
+                        &cnd,
+                        RVal::Prim("lt".to_string(), copy(&i), Operand::Nat(3)),
+                    ),
+                    Stmt::Ite(
+                        copy(&cnd),
+                        Box::new(end(&cnd)),
+                        Box::new(Stmt::Block(vec![end(&cnd), Stmt::Brk(l.clone())])),
+                    ),
+                    var(&j, int()),
+                    set(&j, RVal::Prim("add".to_string(), mv(&i), Operand::Nat(1))),
+                    set(&i, RVal::Use(mv(&j))),
+                    end(&j),
+                    Stmt::Cont(l),
+                ])),
+            ));
+            ends.push(i);
+        }
+        // a struct that owns its cell: made, then taken apart
+        3 => {
+            let (b, w) = (x("b"), x("w"));
+            out.push(var(&b, Ty::Named("Box".to_string())));
+            out.push(set(&b, call("make", vec![], vec![], &[])));
+            out.push(var(&w, int()));
+            out.push(set(
+                &w,
+                call("destroy", vec![Arg::Val(mv(&b))], vec![], &[]),
+            ));
+            ends.extend([w, b]);
+        }
+        // a lifetime: lend, read through the reference, end
+        4 => {
+            let (y, r, a, v) = (x("y"), x("r"), x("a"), x("v"));
+            out.push(var(&y, int()));
+            out.push(set(&y, RVal::Use(Operand::Nat(c))));
+            out.push(Stmt::Lend(r.clone(), y.clone(), a.clone(), false));
+            out.push(var(&v, int()));
+            out.push(set(
+                &v,
+                call(
+                    "get",
+                    vec![Arg::Val(copy(&r))],
+                    vec![LArg::Shr(a.clone())],
+                    &[],
+                ),
+            ));
+            out.push(Stmt::Unlend(y.clone(), a));
+            ends.extend([v, r, y]);
+        }
+        // a call that changes its argument, and a proof of what it did
+        5 => {
+            let (a, r) = (x("a"), x("r"));
+            out.push(var(&a, int()));
+            out.push(set(&a, RVal::Use(Operand::Nat(c))));
+            out.push(var(&r, Ty::Unit));
+            out.push(set(&r, call("bump", vec![Arg::Mut(loc(&a))], vec![], &[])));
+            out.push(Stmt::Prove(eq(Term::Var(a.clone()), Term::Nat(c + 1))));
+            ends.extend([r, a]);
+        }
+        // a case whose arm must deal with a linear payload
+        _ => {
+            let (t, e, t2, r) = (x("t"), x("e"), x("s"), x("r"));
+            out.push(var(&t, Ty::Named("Ticket".to_string())));
+            out.push(set(&t, call("mint", vec![], vec![], &[])));
+            out.push(var(&e, Ty::Named("Res".to_string())));
+            out.push(set(&e, call("fail", vec![Arg::Val(mv(&t))], vec![], &[])));
+            out.push(Stmt::CaseE(
+                mv(&e),
+                vec![
+                    Arm {
+                        variant: "Ok".to_string(),
+                        binds: vec![],
+                        body: Stmt::Skip,
+                    },
+                    Arm {
+                        variant: "Err".to_string(),
+                        binds: vec![t2.clone()],
+                        body: Stmt::Block(vec![
+                            var(&r, Ty::Unit),
+                            set(&r, call("redeem", vec![Arg::Val(mv(&t2))], vec![], &[])),
+                            end(&r),
+                            end(&t2),
+                        ]),
+                    },
+                ],
+            ));
+            ends.extend([e, t]);
+        }
+    }
+    if scoped {
+        out.extend(ends.iter().map(|x| end(x)));
+    }
+}
+
+const KINDS: usize = 7;
+
+fn generate(spec: &Spec) -> Program {
+    let mut prog: Program = serde_json::from_str(include_str!("bench_base.json"))
+        .expect("bench_base.json is a program");
+    for f in 0..spec.fns {
+        let mut body = Vec::new();
+        for u in 0..spec.units {
+            unit((f + u) % KINDS, u, spec.scoped, &mut body);
+        }
+        body.push(Stmt::Ret(mv("x"), vec![]));
+        prog.fns.push(FnDecl {
+            name: format!("f{f}"),
+            params: vec![Param {
+                name: "x".to_string(),
+                mode: Mode::Val,
+                ty: int(),
+            }],
+            lparams: vec![],
+            needs: vec![],
+            needs_p: vec![],
+            ret: int(),
+            gives: vec![],
+            gives_p: vec![],
+            body: Some(Stmt::Block(body)),
+        });
+    }
+    prog
+}
+
+/// Statements, not counting blocks and `skip`.
+fn count(s: &Stmt) -> usize {
+    match s {
+        Stmt::Skip => 0,
+        Stmt::Block(ss) => ss.iter().map(count).sum(),
+        Stmt::Ite(_, t, e) => 1 + count(t) + count(e),
+        Stmt::CaseE(_, arms) => 1 + arms.iter().map(|a| count(&a.body)).sum::<usize>(),
+        Stmt::Loop(_, b) => 1 + count(b),
+        _ => 1,
+    }
+}
+
+fn statements(p: &Program) -> usize {
+    p.fns
+        .iter()
+        .filter_map(|f| f.body.as_ref())
+        .map(count)
+        .sum()
+}
+
+/// The checkers that can be measured: a name, and the function.
+type Checker = fn(&Program, usize) -> Result<(), String>;
+
+fn checker(name: &str) -> Option<Checker> {
+    match name {
+        "reference" => Some(|p, _| proverb_core::reference::check_program(p)),
+        _ => None,
+    }
+}
+
+/// The configurations measured for each program: checker, threads (0 = all).
+const CONFIGS: &[(&str, usize)] = &[("reference", 1)];
+
+fn peak_rss_kb() -> u64 {
+    fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("VmHWM:"))
+                .and_then(|l| l.split_whitespace().nth(1).map(str::to_string))
+        })
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// One measurement, in this process: read and parse the file once, check it
+/// until a second has passed or five times, and print the best time.
+pub fn one(args: &[String]) -> bool {
+    let (Some(file), Some(which), Some(threads)) = (args.first(), args.get(1), args.get(2)) else {
+        eprintln!("usage: bench-one <file> <checker> <threads>");
+        return false;
+    };
+    let Some(run) = checker(which) else {
+        eprintln!("error: no checker named {which}");
+        return false;
+    };
+    let threads: usize = threads.parse().unwrap_or(1);
+    let text = fs::read_to_string(file).unwrap_or_default();
+    let t0 = Instant::now();
+    let prog: Program = match serde_json::from_str(&text) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {file}: {e}");
+            return false;
+        }
+    };
+    let parse = t0.elapsed().as_secs_f64();
+    let started = Instant::now();
+    let mut best = f64::MAX;
+    let mut verdict = Ok(());
+    for _ in 0..5 {
+        let t = Instant::now();
+        verdict = run(&prog, threads);
+        best = best.min(t.elapsed().as_secs_f64());
+        if started.elapsed().as_secs_f64() > 1.0 {
+            break;
+        }
+    }
+    let out = json!({
+        "parse_ms": parse * 1e3,
+        "check_ms": best * 1e3,
+        "rss_kb": peak_rss_kb(),
+        "accepted": verdict.is_ok(),
+        "error": verdict.err(),
+    });
+    println!("{out}");
+    true
+}
+
+fn sh(root: &Path, cmd: &str, args: &[&str]) -> String {
+    Command::new(cmd)
+        .args(args)
+        .current_dir(root)
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+fn machine() -> Value {
+    let cpu = fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("model name"))
+                .and_then(|l| l.split(':').nth(1).map(|v| v.trim().to_string()))
+        })
+        .unwrap_or_else(|| "unknown".to_string());
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    json!({ "cpu": cpu, "cores": cores })
+}
+
+/// Generate every program, measure every configuration, print a table, and
+/// with `record`, add a line to `perf/log.jsonl`.
+pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
+    if cfg!(debug_assertions) {
+        eprintln!("error: bench-run was built without optimization; use `cargo xtask bench`");
+        return false;
+    }
+    let dir = root.join("compiler/target/bench");
+    let _ = fs::create_dir_all(&dir);
+    let exe = std::env::current_exe().expect("this program has a path");
+    let mut results = Vec::new();
+    let mut ok = true;
+    println!(
+        "{:<8} {:>7} {:>9} {:<10} {:>7} {:>10} {:>10} {:>12} {:>9}",
+        "program",
+        "fns",
+        "stmts",
+        "checker",
+        "threads",
+        "parse ms",
+        "check ms",
+        "stmts/s",
+        "rss MB"
+    );
+    for spec in SPECS {
+        if only.is_some_and(|o| o != spec.name) {
+            continue;
+        }
+        let prog = generate(spec);
+        let stmts = statements(&prog);
+        let text = serde_json::to_string(&prog).expect("a program serializes");
+        let file: PathBuf = dir.join(format!("{}.json", spec.name));
+        fs::write(&file, &text).expect("target/bench is writable");
+        for (which, threads) in CONFIGS {
+            let out = Command::new(&exe)
+                .arg("bench-one")
+                .arg(&file)
+                .arg(which)
+                .arg(threads.to_string())
+                .output();
+            let parsed: Option<Value> = out
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| serde_json::from_slice(&o.stdout).ok());
+            let Some(m) = parsed else {
+                eprintln!("error: measuring {} with {which} failed", spec.name);
+                ok = false;
+                continue;
+            };
+            if m["accepted"] != json!(true) {
+                eprintln!(
+                    "error: {which} rejects the generated program {}: {}",
+                    spec.name, m["error"]
+                );
+                ok = false;
+            }
+            let check_ms = m["check_ms"].as_f64().unwrap_or(0.0);
+            let rate = if check_ms > 0.0 {
+                stmts as f64 / (check_ms / 1e3)
+            } else {
+                0.0
+            };
+            println!(
+                "{:<8} {:>7} {:>9} {:<10} {:>7} {:>10.1} {:>10.2} {:>12.0} {:>9.1}",
+                spec.name,
+                spec.fns,
+                stmts,
+                which,
+                threads,
+                m["parse_ms"].as_f64().unwrap_or(0.0),
+                check_ms,
+                rate,
+                m["rss_kb"].as_f64().unwrap_or(0.0) / 1024.0
+            );
+            results.push(json!({
+                "program": spec.name,
+                "fns": spec.fns,
+                "units": spec.units,
+                "scoped": spec.scoped,
+                "stmts": stmts,
+                "bytes": text.len(),
+                "checker": which,
+                "threads": threads,
+                "parse_ms": round(m["parse_ms"].as_f64().unwrap_or(0.0)),
+                "check_ms": round(check_ms),
+                "stmts_per_s": rate.round(),
+                "rss_kb": m["rss_kb"],
+            }));
+        }
+    }
+    if record && ok {
+        let dirty = !sh(root, "git", &["status", "--porcelain"]).is_empty();
+        let line = json!({
+            "date": sh(root, "date", &["-u", "+%Y-%m-%d"]),
+            "commit": format!(
+                "{}{}",
+                sh(root, "git", &["rev-parse", "--short", "HEAD"]),
+                if dirty { "+changes" } else { "" }
+            ),
+            "note": note,
+            "machine": machine(),
+            "results": results,
+        });
+        let path = root.join("perf/log.jsonl");
+        let _ = fs::create_dir_all(path.parent().unwrap());
+        let mut all = fs::read_to_string(&path).unwrap_or_default();
+        all.push_str(&line.to_string());
+        all.push('\n');
+        fs::write(&path, all).expect("perf/log.jsonl is writable");
+        println!("recorded in perf/log.jsonl");
+    }
+    ok
+}
+
+fn round(ms: f64) -> f64 {
+    (ms * 1000.0).round() / 1000.0
+}
+
+/// `cargo xtask bench`: build with optimization, then run `bench-run`.
+pub fn launch(root: &Path, args: &[String]) -> bool {
+    Command::new("cargo")
+        .args([
+            "run",
+            "--release",
+            "--quiet",
+            "--package",
+            "xtask",
+            "--",
+            "bench-run",
+        ])
+        .args(args)
+        .current_dir(root.join("compiler"))
+        .status()
+        .is_ok_and(|s| s.success())
+}
