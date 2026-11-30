@@ -1,0 +1,253 @@
+/-
+Litmus programs written directly in the core, each with the verdict the
+specification requires. An accepted program is also run: it must not reach
+a stuck state. A rejected program is run too, to show what the checker
+prevented.
+-/
+import Proverb.Check
+import Proverb.Dyn
+
+namespace Proverb.Litmus
+open Proverb
+
+def u32 : Ty := .int 32
+def ptrT : Ty := .ptr u32
+def mv (n : String) : Operand := .move (.loc n)
+def cp (n : String) : Operand := .copy (.loc n)
+def tv (n : String) : Term := .var n
+def PointsTo (t : Term) : Ty := .perm "PointsTo" t
+def Uninit (t : Term) : Ty := .perm "Uninit" t
+def Ticket : Ty := .named "Ticket"
+def Box : Ty := .named "Box"
+def Res : Ty := .named "Res"
+
+/-- `var x: t; x := r` -/
+def letv (x : String) (t : Ty) (r : RVal) : Stmt := .seq (.var x t) (.assign (.loc x) r)
+def call (f : String) (args : List Arg) (largs : List LArg := []) (binds : List String := []) : RVal :=
+  .call f args largs binds
+def retU : Stmt := .ret .unit []
+
+/-- The declarations every test shares: one-cell memory, a linear ticket. -/
+def base : Program := {
+  structs := [
+    { name := "Ticket", fields := [] },
+    { name := "Box", fields := [("p", ptrT), ("own", PointsTo (tv "p"))] } ],
+  enums := [ { name := "Res", variants := [("Ok", []), ("Err", [Ticket])] } ],
+  perms := [("PointsTo", true), ("Uninit", true)],
+  fns := [
+    { name := "alloc", ret := ptrT, gives := [("u", Uninit (tv "result"))] },
+    { name := "init", params := [⟨"p", .val, ptrT⟩, ⟨"x", .val, u32⟩],
+      needs := [⟨"u", .val, Uninit (tv "p")⟩], gives := [("pt", PointsTo (tv "p"))] },
+    { name := "read", params := [⟨"p", .val, ptrT⟩], needs := [⟨"pt", .shr, PointsTo (tv "p")⟩], ret := u32 },
+    { name := "take", params := [⟨"p", .val, ptrT⟩], needs := [⟨"pt", .val, PointsTo (tv "p")⟩],
+      ret := u32, gives := [("u", Uninit (tv "p"))] },
+    { name := "free", params := [⟨"p", .val, ptrT⟩], needs := [⟨"u", .val, Uninit (tv "p")⟩] },
+    { name := "mint", ret := Ticket },
+    { name := "redeem", params := [⟨"t", .val, Ticket⟩] } ] }
+
+def withFns (fs : List FnDecl) : Program := { base with fns := base.fns ++ fs }
+def mainFn (ret : Ty) (body : List Stmt) : FnDecl := { name := "main", ret := ret, body := some (blk body) }
+def prog (ret : Ty) (body : List Stmt) : Program := withFns [mainFn ret body]
+
+structure Test where
+  name : String
+  rule : String
+  accept : Bool
+  /-- what running `main` must give, when it matters -/
+  run : Option Outcome := none
+  prog : Program
+
+def allocInit (p u pt : String) (n : Nat) : List Stmt := [
+  letv p ptrT (call "alloc" [] [] [u]),
+  letv (p ++ "_r") .unit (call "init" [.val (cp p), .val (.nat n)] [.own u] [pt]) ]
+
+def makeBox : FnDecl := { name := "make", ret := Box, body := some (blk (
+  allocInit "p" "u" "pt" 5 ++ [
+  .var "b" Box,
+  .assign (.field "b" "p") (.use (mv "p")),
+  .put (.field "b" "own") "pt",
+  .pack "b",
+  .ret (mv "b") [] ])) }
+
+def destroyBox : FnDecl := { name := "destroy", params := [⟨"b", .val, Box⟩], ret := u32, body := some (blk [
+  .unpack "b",
+  .take "k" (.field "b" "own"),
+  letv "p" ptrT (.use (.move (.field "b" "p"))),
+  letv "w" u32 (call "take" [.val (cp "p")] [.own "k"] ["u"]),
+  letv "r" .unit (call "free" [.val (cp "p")] [.own "u"]),
+  .ret (mv "w") [] ]) }
+
+def bump : FnDecl := { name := "bump", params := [⟨"x", .mut, u32⟩], body := some (blk [
+  letv "t" u32 (.prim "add" (mv "x") (.nat 1)),
+  .assign (.loc "x") (.use (mv "t")),
+  retU ]) }
+
+def fail : FnDecl := { name := "fail", params := [⟨"t", .val, Ticket⟩], ret := Res, body := some (blk [
+  letv "r" Res (.enum "Res" "Err" [mv "t"]),
+  .ret (mv "r") [] ]) }
+
+def tests : List Test := [
+  { name := "plain values", rule := "core.check.copy", accept := true, run := some (.returned "3"),
+    prog := prog u32 [
+      letv "a" u32 (.use (.nat 1)),
+      letv "b" u32 (.prim "add" (cp "a") (.nat 2)),
+      .ret (mv "b") [] ] },
+  { name := "use after move", rule := "core.check.move", accept := false,
+    prog := prog .unit [
+      letv "t" Ticket (call "mint" []),
+      letv "u" Ticket (.use (mv "t")),
+      letv "w" Ticket (.use (mv "t")),
+      retU ] },
+  { name := "linear value dropped at return", rule := "core.check.return", accept := false,
+    prog := prog .unit [ letv "t" Ticket (call "mint" []), retU ] },
+  { name := "linear value consumed", rule := "core.check.return", accept := true, run := some (.returned "()"),
+    prog := prog .unit [
+      letv "t" Ticket (call "mint" []),
+      letv "r" .unit (call "redeem" [.val (mv "t")]),
+      retU ] },
+  { name := "allocate, write, read, free", rule := "core.check.call", accept := true, run := some (.returned "7"),
+    prog := prog u32 (allocInit "p" "u" "pt" 7 ++ [
+      letv "v" u32 (call "read" [.val (cp "p")] [.shr "pt"]),
+      letv "w" u32 (call "take" [.val (cp "p")] [.own "pt"] ["u2"]),
+      letv "r" .unit (call "free" [.val (cp "p")] [.own "u2"]),
+      .ret (mv "w") [] ]) },
+  { name := "double free", rule := "core.check.call", accept := false,
+    prog := prog .unit (allocInit "p" "u" "pt" 7 ++ [
+      letv "w" u32 (call "take" [.val (cp "p")] [.own "pt"] ["u2"]),
+      letv "r" .unit (call "free" [.val (cp "p")] [.own "u2"]),
+      letv "r2" .unit (call "free" [.val (cp "p")] [.own "u2"]),
+      retU ]) },
+  { name := "use after free", rule := "core.check.call", accept := false,
+    prog := prog u32 (allocInit "p" "u" "pt" 7 ++ [
+      letv "w" u32 (call "take" [.val (cp "p")] [.own "pt"] ["u2"]),
+      letv "r" .unit (call "free" [.val (cp "p")] [.own "u2"]),
+      letv "v" u32 (call "read" [.val (cp "p")] [.shr "pt"]),
+      .ret (mv "v") [] ]) },
+  { name := "permission for another pointer", rule := "core.check.call", accept := false,
+    prog := prog .unit [
+      letv "p" ptrT (call "alloc" [] [] ["u"]),
+      letv "q" ptrT (call "alloc" [] [] ["v"]),
+      letv "r" .unit (call "init" [.val (cp "q"), .val (.nat 7)] [.own "u"] ["pt"]),
+      retU ] },
+  { name := "leaked allocation", rule := "core.check.return", accept := false,
+    prog := prog .unit [ letv "p" ptrT (call "alloc" [] [] ["u"]), retU ] },
+  { name := "a struct that owns its cell", rule := "core.check.pack", accept := true, run := some (.returned "5"),
+    prog := withFns [makeBox, destroyBox, mainFn u32 [
+      letv "b" Box (call "make" []),
+      letv "r" u32 (call "destroy" [.val (mv "b")]),
+      .ret (mv "r") [] ]] },
+  { name := "pack with a stale permission", rule := "core.check.pack", accept := false,
+    prog := prog .unit (allocInit "p" "u" "pt" 5 ++ allocInit "q" "v" "pt2" 6 ++ [
+      .var "b" Box,
+      .assign (.field "b" "p") (.use (mv "p")),
+      .put (.field "b" "own") "pt2",
+      .pack "b",
+      retU ]) },
+  { name := "struct dropped while it owns a cell", rule := "core.check.end", accept := false,
+    prog := withFns [makeBox, mainFn .unit [ letv "b" Box (call "make" []), .end_ "b", retU ]] },
+  { name := "branches disagree on a linear value", rule := "core.check.join", accept := false,
+    prog := prog .unit [
+      letv "t" Ticket (call "mint" []),
+      .ite (.bool true) (blk [letv "r" .unit (call "redeem" [.val (mv "t")]), .end_ "r"]) .skip,
+      retU ] },
+  { name := "branches agree", rule := "core.check.join", accept := true, run := some (.returned "()"),
+    prog := prog .unit [
+      letv "t" Ticket (call "mint" []),
+      .ite (.bool true)
+        (blk [letv "r" .unit (call "redeem" [.val (mv "t")]), .end_ "r"])
+        (blk [letv "r" .unit (call "redeem" [.val (mv "t")]), .end_ "r"]),
+      retU ] },
+  { name := "counting loop", rule := "core.check.loop", accept := true, run := some (.returned "3"),
+    prog := prog u32 [
+      letv "i" u32 (.use (.nat 0)),
+      .loop "L" (blk [
+        letv "c" .bool (.prim "lt" (cp "i") (.nat 3)),
+        .ite (cp "c") (.end_ "c") (blk [.end_ "c", .brk "L"]),
+        letv "j" u32 (.prim "add" (mv "i") (.nat 1)),
+        .assign (.loc "i") (.use (mv "j")),
+        .end_ "j",
+        .cont "L" ]),
+      .ret (mv "i") [] ] },
+  { name := "loop consumes a linear value each time round", rule := "core.check.loop", accept := false,
+    prog := prog .unit [
+      letv "t" Ticket (call "mint" []),
+      .loop "L" (blk [
+        letv "r" .unit (call "redeem" [.val (mv "t")]),
+        .end_ "r",
+        .cont "L" ]),
+      retU ] },
+  { name := "write through &mut", rule := "core.check.call", accept := true, run := some (.returned "2"),
+    prog := withFns [bump, mainFn u32 [
+      letv "a" u32 (.use (.nat 1)),
+      letv "r" .unit (call "bump" [.mut (.loc "a")]),
+      .ret (mv "a") [] ]] },
+  { name := "&mut parameter left moved-out", rule := "core.check.return", accept := false,
+    prog := withFns [
+      { name := "steal", params := [⟨"x", .mut, Ticket⟩], body := some (blk [
+          letv "r" .unit (call "redeem" [.val (mv "x")]), retU ]) },
+      mainFn .unit [ retU ]] },
+  { name := "one place passed twice by &mut", rule := "core.check.call", accept := false,
+    prog := withFns [
+      { name := "two", params := [⟨"a", .mut, u32⟩, ⟨"b", .mut, u32⟩], body := some retU },
+      mainFn .unit [
+        letv "a" u32 (.use (.nat 1)),
+        letv "r" .unit (call "two" [.mut (.loc "a"), .mut (.loc "a")]),
+        retU ]] },
+  { name := "overflow aborts", rule := "core.check.prim", accept := true, run := some .aborted,
+    prog := prog u32 [
+      letv "a" u32 (.prim "add" (.nat 4294967295) (.nat 1)),
+      .ret (mv "a") [] ] },
+  { name := "linear payload handled in its arm", rule := "core.check.case", accept := true, run := some (.returned "()"),
+    prog := withFns [fail, mainFn .unit [
+      letv "t" Ticket (call "mint" []),
+      letv "e" Res (call "fail" [.val (mv "t")]),
+      .caseE (mv "e") (.cons "Ok" [] .skip (.cons "Err" ["t2"]
+        (blk [letv "r" .unit (call "redeem" [.val (mv "t2")]), .end_ "r", .end_ "t2"]) .nil)),
+      retU ]] },
+  { name := "linear payload ignored", rule := "core.check.end", accept := false,
+    prog := withFns [fail, mainFn .unit [
+      letv "t" Ticket (call "mint" []),
+      letv "e" Res (call "fail" [.val (mv "t")]),
+      .caseE (mv "e") (.cons "Ok" [] .skip (.cons "Err" ["t2"] (.end_ "t2") .nil)),
+      retU ]] },
+  { name := "field moved without unpack", rule := "core.check.move", accept := false,
+    prog := withFns [makeBox, mainFn .unit [
+      letv "b" Box (call "make" []),
+      letv "p" ptrT (.use (.move (.field "b" "p"))),
+      retU ]] } ]
+
+structure Report where
+  test : Test
+  verdict : Except String Unit
+  outcome : Outcome
+
+def _root_.Proverb.Outcome.show : Outcome → String
+  | .returned v => s!"returns {v}"
+  | .aborted => "aborts"
+  | .stuck why => s!"STUCK: {why}"
+  | .outOfFuel => "out of fuel"
+
+def _root_.Proverb.Outcome.isStuck : Outcome → Bool
+  | .stuck _ => true
+  | _ => false
+
+def runTest (t : Test) : Report :=
+  { test := t, verdict := checkProgram t.prog, outcome := runMain t.prog }
+
+/-- A test passes when the checker gives the required verdict and, if the
+program is accepted, running it is not stuck and gives the expected result. -/
+def Report.ok (r : Report) : Bool :=
+  let accepted := match r.verdict with | .ok _ => true | .error _ => false
+  accepted == r.test.accept
+  && (!accepted || (!r.outcome.isStuck && (match r.test.run with
+        | some o => o == r.outcome
+        | none => true)))
+
+def Report.line (r : Report) : String :=
+  let v := match r.verdict with
+    | .ok _ => "accept"
+    | .error e => s!"reject ({e})"
+  let mark := if r.ok then "ok  " else "FAIL"
+  s!"{mark} {r.test.name} [{r.test.rule}]\n       checker: {v}\n       run:     {r.outcome.show}"
+
+end Proverb.Litmus

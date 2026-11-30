@@ -1,0 +1,133 @@
+# Log of the Lean model
+
+What writing the specification as Lean definitions forced to be made
+sharper, what was found, and where the model departs from the text. Entries
+are in the order they came up. Nothing here has been applied to the
+specification.
+
+## Gaps and questions for the specification
+
+**1. No rule builds a struct that holds a permission.** A struct literal
+takes operands, and a permission place is never an operand
+(`core.check.put`). So `Box { p, own }` cannot be written in the core. The
+model treats a moved-out struct local as open with every field moved-out,
+which generalizes one sentence of `core.check.drop-def`. A value is then
+built by assigning its runtime fields, `put`ting its permissions, and
+`pack`. The specification should say this, or give the literal a
+permission part.
+
+**2. `put` into a field checks a type that is not yet fixed.**
+`core.check.put` requires the permission's type to equal the place's type.
+For a field, that type mentions sibling fields, which may be unset or may
+change before `pack`, and `pack` checks the equality again. The model
+checks a field only at `pack`, and a local of permission type at `put`.
+The rule should say which is meant.
+
+**3. The invariant on tokens needs a base case.** `perm.invariant` says the
+join of all tokens at a location is valid. With no tokens the join is
+`empty`, and `valid(empty)` is not one of the laws of `Resource`. The model
+states the invariant over locations that have at least one token. The
+alternative is a fifth law. (It follows from the other four whenever any
+valid value exists.)
+
+**4. Soundness says nothing about a linear type that holds no permission.**
+`core.sound.statement` speaks of stuck states and of the ledger. A
+`!Discard` struct with no permission in it (a ticket, a protocol state)
+appears in neither: duplicating or dropping one reaches no stuck state and
+changes no token. The checker does reject both. Of 3,196 randomly generated
+programs that the checker rejected, only 744 reach a stuck state when run
+anyway; the rest are leaks and reuses of such values. Either the theorem
+gains a clause for them (each linear value is consumed exactly once along
+every path that returns), or the text says their linearity is a checked
+discipline outside the theorem.
+
+**5. Whether a plain local may differ across a join.** `core.check.join`
+and `values.open.join` require the states of all places to agree. The model
+applies this to plain locals too: one branch leaving a `u32` moved-out and
+the other leaving it whole is rejected. The text does not say whether plain
+places are exempt. They could be, since a moved-out plain place can be
+ended either way.
+
+**6. `&mut` of a field of a whole struct.** `core.check.call` needs the
+place passed by `&mut` to be whole and afterwards gives it a fresh content.
+For `&mut v.len` with `v` whole, the content of `v` cannot be updated
+without opening it. The model requires `unpack` first for `&mut` of a
+field, and allows `&` of a field of a whole struct. The rule should say so.
+
+**7. Values written by `init` must not contain an empty cell.** The proof
+that `init` gives `PointsTo` needs it. It holds because an operand is read
+from a whole place, but the specification has no stated invariant that a
+whole place has no empty cell. It will be needed as a lemma.
+
+**8. Use after move is not undefined behaviour by itself.** By
+`core.dyn.steps`, `move` reads cells and changes nothing, so the
+interpreter happily reads a moved-out local. That is as specified; the
+harm comes later (a second free). It means the dynamic semantics cannot be
+used alone to test the move rules, which is why the random tests plant
+frees and reads through pointers.
+
+## Limits of the model
+
+These are restrictions of the first fragment, not findings.
+
+- Monomorphic: no type, const or logical parameters.
+- A place is a local or one field of a local. No arrays, no payload places,
+  no accessor calls in place position, no aliases.
+- Logical terms are uninterpreted and compared syntactically. There are no
+  propositions and no proofs, so `needs` and `gives` list permissions only
+  and the kernel judgement `L |- t : A` is absent.
+- `case` is by value only. There are no unions and no closures.
+- Control flow is structured (`if`, `case`, `loop`) with joins implied at
+  the merge, over all places. The core's explicit `join` and `jump` with
+  listed places and logical parameters are not modelled. A loop is checked
+  in two passes: the first finds the locals its body changes, the second
+  checks the body knowing nothing about them. A permission whose index
+  mentions such a local cannot be carried round the loop, which is what
+  logical loop parameters are for.
+- `pack` names the packed value afresh, so afterwards the fields of the
+  struct are not known to be what was packed. The specification's rule
+  keeps them.
+- There is no `drop`. Every struct or enum not declared plain behaves as
+  linear.
+- A local holds a structured value, not a block of flat cells. Layout,
+  pointers into the middle of a block and `end` freeing a block that
+  something still points into are therefore not represented.
+- Memory is one-cell blocks with five primitives: `alloc`, `init`, `read`,
+  `take`, `free`. No ranges, fractions or `Raw`.
+- Lifetimes, `using`, references, interfaces, models and text are not
+  modelled.
+
+## What is checked by Lean
+
+Everything below is accepted by Lean's kernel with no `sorry` and no
+`partial` definition except a printing function.
+
+| File | Content |
+|---|---|
+| `Syntax.lean` | Types, terms, places, operands, statements, declarations |
+| `Check.lean` | The checker as a total function: `move`, `copy`, assignment, `take`, `put`, `unpack`, `pack`, calls with `&` and `&mut` and permission arguments, steps, `if`, `case`, loops, `return`, `end` |
+| `Dyn.lean` | The interpreter as a total function with a step budget; stuck states reported with a reason |
+| `Ledger.lean` | For every `Resource`: Create, Split, Join and Update preserve the token invariant; Validate and Validate-two follow from it; so does any sequence of rules |
+| `AuthSet.lean` | The arena's authoritative-set resource satisfies every law of `Resource`, including associativity; the updates for inserting and removing a key are frame-preserving; a fragment beside the full set proves its key is live |
+| `Memory.lean` | Each memory primitive of the interpreter, called with the permission its contract needs, is not stuck, and leaves the heap in agreement with the permissions its contract gives |
+| `Litmus.lean` | 23 programs in the core with required verdicts; each accepted one is run |
+| `Fuzz.lean` | 20,000 random programs with planted mistakes: 16,804 accepted, none of which reaches a stuck state |
+
+## What is not proved
+
+- Soundness of the checker. `Fuzz.lean` tests the first clause; nothing
+  proves it.
+- That the checker in `Check.lean` implements the rules of chapter 13. The
+  chapter gives rules for selected forms in prose; the model is one reading
+  of them.
+- Anything about lifetimes: the eleven rules remain assumptions.
+- Erasure, and contracts holding on return.
+
+## How to run
+
+```
+cd lean
+lake build litmus && ./.lake/build/bin/litmus
+```
+
+Lean 4.36.0, with no dependencies.

@@ -1,0 +1,139 @@
+/-
+Random core programs, some correct and some with a planted mistake.
+
+The property tested is the first clause of soundness (core.sound.statement):
+a program the checker accepts never reaches a stuck state. This is testing,
+not proof.
+-/
+import Proverb.Litmus
+
+namespace Proverb.Fuzz
+open Proverb Proverb.Litmus
+
+inductive PState where
+  | uninit
+  | pointsTo
+  deriving BEq, Inhabited
+
+structure Gen where
+  seed : Nat
+  next : Nat := 0
+  tickets : List String := []
+  /-- pointer local, permission variable, state -/
+  ptrs : List (String × String × PState) := []
+  /-- names that were live once: a ticket, or a pointer with a permission -/
+  deadTickets : List String := []
+  deadPtrs : List (String × String × PState) := []
+  out : List Stmt := []
+  deriving Inhabited
+
+def Gen.rand (g : Gen) (n : Nat) : Nat × Gen :=
+  let s := (g.seed * 1103515245 + 12345) % 2147483648
+  ((s / 65536) % (max n 1), { g with seed := s })
+
+def Gen.name (g : Gen) (pre : String) : String × Gen :=
+  (s!"{pre}{g.next}", { g with next := g.next + 1 })
+
+def Gen.emit (g : Gen) (ss : List Stmt) : Gen := { g with out := g.out ++ ss }
+
+def pick {α : Type} [Inhabited α] (xs : List α) (i : Nat) : α := xs.getD (i % (max xs.length 1)) default
+
+/-- One action. With probability 1 in `slip` it is aimed at a name that is
+no longer live, which plants a use after move, a use after free or a double
+free. -/
+def Gen.act (g : Gen) (slip : Nat) : Gen :=
+  let (kind, g) := g.rand 7
+  let (bad, g) := g.rand slip
+  let (i, g) := g.rand 1000
+  let (r, g) := g.name "r"
+  match kind with
+  | 0 =>
+      let (t, g) := g.name "t"
+      { g.emit [letv t Ticket (call "mint" [])] with tickets := t :: g.tickets }
+  | 1 =>
+      let pool := if bad == 0 then g.deadTickets else g.tickets
+      if pool.isEmpty then g else
+      let t := pick pool i
+      { g.emit [letv r .unit (call "redeem" [.val (mv t)])] with
+        tickets := g.tickets.filter (· != t), deadTickets := t :: g.deadTickets }
+  | 2 =>
+      let (p, g) := g.name "p"
+      let (u, g) := g.name "u"
+      { g.emit [letv p ptrT (call "alloc" [] [] [u])] with ptrs := (p, u, .uninit) :: g.ptrs }
+  | 3 =>
+      let pool := (if bad == 0 then g.deadPtrs else g.ptrs).filter (·.2.2 == .uninit)
+      if pool.isEmpty then g else
+      let (p, u, _) := pick pool i
+      let (k, g) := g.name "k"
+      { g.emit [letv r .unit (call "init" [.val (cp p), .val (.nat i)] [.own u] [k])] with
+        ptrs := (p, k, .pointsTo) :: g.ptrs.filter (·.1 != p), deadPtrs := (p, u, .uninit) :: g.deadPtrs }
+  | 4 =>
+      let pool := (if bad == 0 then g.deadPtrs else g.ptrs).filter (·.2.2 == .pointsTo)
+      if pool.isEmpty then g else
+      let (p, k, _) := pick pool i
+      g.emit [letv r u32 (call "read" [.val (cp p)] [.shr k])]
+  | 5 =>
+      let pool := (if bad == 0 then g.deadPtrs else g.ptrs).filter (·.2.2 == .pointsTo)
+      if pool.isEmpty then g else
+      let (p, k, _) := pick pool i
+      let (u, g) := g.name "u"
+      { g.emit [letv r u32 (call "take" [.val (cp p)] [.own k] [u])] with
+        ptrs := (p, u, .uninit) :: g.ptrs.filter (·.1 != p), deadPtrs := (p, k, .pointsTo) :: g.deadPtrs }
+  | _ =>
+      let pool := (if bad == 0 then g.deadPtrs else g.ptrs).filter (·.2.2 == .uninit)
+      if pool.isEmpty then g else
+      let (p, u, _) := pick pool i
+      { g.emit [letv r .unit (call "free" [.val (cp p)] [.own u])] with
+        ptrs := g.ptrs.filter (·.1 != p), deadPtrs := (p, u, .uninit) :: g.deadPtrs }
+
+def Gen.acts (g : Gen) (slip : Nat) : Nat → Gen
+  | 0 => g
+  | n + 1 => (g.act slip).acts slip n
+
+/-- Release everything still live. With probability 1 in `slip` one thing is
+skipped, which plants a leak. -/
+def Gen.cleanup (g : Gen) (slip : Nat) : Gen :=
+  let (skip, g) := g.rand slip
+  let tickets := if skip == 0 then g.tickets.drop 1 else g.tickets
+  let g := tickets.foldl (fun g t =>
+    let (r, g) := g.name "r"
+    g.emit [letv r .unit (call "redeem" [.val (mv t)])]) g
+  g.ptrs.foldl (fun g (p, k, st) =>
+    let (r, g) := g.name "r"
+    let (u, g) := g.name "u"
+    match st with
+    | .uninit => g.emit [letv r .unit (call "free" [.val (cp p)] [.own k])]
+    | .pointsTo => g.emit [
+        letv r u32 (call "take" [.val (cp p)] [.own k] [u]),
+        letv (r ++ "f") .unit (call "free" [.val (cp p)] [.own u])]) g
+
+def genProgram (seed : Nat) : Program :=
+  let g : Gen := { seed := seed * 7919 + 17 }
+  let (n, g) := g.rand 14
+  let g := (g.acts 9 (n + 2)).cleanup 6
+  prog .unit (g.out ++ [retU])
+
+structure Tally where
+  accepted : Nat := 0
+  rejected : Nat := 0
+  /-- accepted and then stuck: a counterexample to soundness -/
+  unsound : List Nat := []
+  /-- rejected, and stuck when run anyway: undefined behaviour the checker prevented -/
+  caught : Nat := 0
+  deriving Inhabited
+
+def fuzz (count : Nat) : Tally := Id.run do
+  let mut t : Tally := {}
+  for seed in [0:count] do
+    let p := genProgram seed
+    let stuck := (runMain p).isStuck
+    match checkProgram p with
+    | .ok _ =>
+        t := { t with accepted := t.accepted + 1 }
+        if stuck then t := { t with unsound := seed :: t.unsound }
+    | .error _ =>
+        t := { t with rejected := t.rejected + 1 }
+        if stuck then t := { t with caught := t.caught + 1 }
+  return t
+
+end Proverb.Fuzz

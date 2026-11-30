@@ -1,0 +1,9 @@
+name = "proverb"
+defaultTargets = ["Proverb"]
+
+[[lean_lib]]
+name = "Proverb"
+
+[[lean_exe]]
+name = "litmus"
+root = "Main"

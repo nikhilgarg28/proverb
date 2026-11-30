@@ -23,6 +23,12 @@ values and function pointer types with contracts, invariants and shared
 mutation, concurrent I/O (O-9), layout and views (O-20, O-25). The
 deferred table of the specification says what each waits on.
 
+## Findings from the Lean model
+
+The executable model of the core in `lean/` raised eight questions about
+chapters 8 and 13. They are in [lean/LOG.md](lean/LOG.md) and have not been
+applied to the specification.
+
 ## Questions under discussion
 
 | # | Question | Where |
@@ -86,6 +92,10 @@ been confirmed.
 
 ## Not yet designed
 
+- The architecture of the compiler. Settled so far: its front end emits core
+  programs and proof terms, and the checker that examines them is the one
+  defined in Lean (`lean/`); the compiler itself is likely written in Rust,
+  and may later be written in Proverb.
 - The manifest; the contents of the prelude; the format of a package's
   signature file.
 - The `Try` interface behind `?`, and conventions for error types.
