@@ -207,6 +207,9 @@ is the authority on what a rule says; this file records that it was chosen.
 | Shapes by value and by `&` only; a borrowed shape is projections into the original place | A shape's layout differs from the type's, and a mutable shape could break a struct's dependent fields |
 | A module is a directory whose files share one namespace; a package is a tree of modules | Nothing declares the tree a second time |
 | Four visibilities: the file by default, then `pub(module)`, `pub(package)`, `pub` | Privacy guards invariants, so the default is the tightest; the directory alone is too coarse |
+| `import path;` binds the last segment and names are used qualified; a braces list brings names in; no wildcard; imports are per file | Where a name comes from is answerable at its use |
+| A type's own methods need no import; methods from implementations written elsewhere need the interface's module imported | An unrelated dependency cannot change or break a call; own methods just work |
+| A method clash is an error, never resolved by precedence | A new method cannot silently change what a call means |
 | No re-exports | Whether a name is visible is read off its declaration |
 | Modules of one package may use each other freely; packages are acyclic | Layering is forced only where code is distributed separately |
 | Wrapping, checked, overflowing and saturating arithmetic are methods; `+` stays checked and there are no wrapping operators | The default aborts on overflow; anything else is said by name |

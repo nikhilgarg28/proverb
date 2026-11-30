@@ -11,6 +11,8 @@ only the current rules; the history lives here.
   there are four visibilities with the file as the default. Before, "a
   module is one file" and fields were private to it, with no more said.
   (chapter 16)
+- Imports and the rule for which methods need one. (`mod.import`,
+  `mod.method.own`, `mod.method.outside`)
 
 ### Integers, bits and bytes
 

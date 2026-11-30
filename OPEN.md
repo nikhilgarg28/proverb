@@ -87,8 +87,7 @@ been confirmed.
 
 ## Not yet designed
 
-- Imports and how a name in another module or package is written; the
-  manifest; what a module's signature shows of contracts, models and
+- The manifest; the contents of the prelude; what a module's signature shows of contracts, models and
   transparent logic fns across packages.
 - The `Try` interface behind `?`, and conventions for error types.
 - Whether an unused `Result` is an error.
