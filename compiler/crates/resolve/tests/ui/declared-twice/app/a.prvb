@@ -1,0 +1,14 @@
+fn helper() {}
+struct Point { x: u32 }
+fn helper(x: u32) {}
+
+pub(mod) fn shared() {}
+
+fn own() {}
+
+fn f(x: u32, y: u32, x: bool) {}
+fn g<T, U, T>(a: T) {}
+fn h(p: (u32, u32)) -> u32 {
+    let (n, n) = p;
+    match p { (a, a) => a }
+}

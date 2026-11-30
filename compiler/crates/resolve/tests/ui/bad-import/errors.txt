@@ -1,0 +1,33 @@
+error[P0103]: there is no package `collections`
+ --> app/main.prvb:1:8
+  |
+1 | import collections::list;
+  |        ^^^^^^^^^^^ not a package
+  |
+  = a path in an import begins with the name of a package; the package a file belongs to is named like any other
+  = the packages here are `app`
+
+error[P0103]: the module `app` has no module `utils` inside it
+ --> app/main.prvb:2:13
+  |
+2 | import app::utils;
+  |             ^^^^^ not a directory of the package
+  |
+  = the modules inside `app` are: tools
+
+error[P0103]: the module `app::tools` has no module `hammer` inside it
+ --> app/main.prvb:3:20
+  |
+3 | import app::tools::hammer;
+  |                    ^^^^^^ not a directory of the package
+help: `hammer` is a declaration of `app::tools`; to bring it into the file write `import app::tools::{hammer};`
+
+error[P0108]: `tools` is a module
+ --> app/main.prvb:6:35
+  |
+6 | fn f() -> u32 { tools::hammer() + tools }
+  |                                   ^^^^^ a module, where a value or a type is needed
+  |
+  = it is the module `app::tools`
+help: name something the module declares: `tools::Name`
+

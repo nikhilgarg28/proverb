@@ -1,0 +1,8 @@
+[package]
+name = "proverb-resolve"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+proverb-syntax = { path = "../syntax" }

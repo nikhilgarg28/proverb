@@ -374,6 +374,9 @@ pub fn one(args: &[String]) -> bool {
     } else {
         5
     };
+    if which == "resolve" {
+        return one_resolve(Path::new(file), threads, runs);
+    }
     let text = fs::read_to_string(file).unwrap_or_default();
     if which == "parse" {
         return one_parse(&text, runs);
@@ -444,6 +447,123 @@ fn one_parse(text: &str, runs: usize) -> bool {
     });
     println!("{out}");
     true
+}
+
+/// Name resolution's measured call; see `measured`.
+#[inline(never)]
+fn measured_resolve(
+    sources: Vec<proverb_resolve::PackageSource>,
+    parsed: Vec<proverb_syntax::Parsed>,
+    threads: usize,
+) -> proverb_resolve::Resolved {
+    proverb_resolve::resolve_parsed(sources, parsed, threads)
+}
+
+/// One measurement of name resolution on the package in `dir`. Parsing is
+/// done before each run and is not measured.
+fn one_resolve(dir: &Path, threads: usize, runs: usize) -> bool {
+    let sources = match proverb_resolve::PackageSource::read(dir) {
+        Ok(s) => vec![s],
+        Err(e) => {
+            eprintln!("error: {}: {e}", dir.display());
+            return false;
+        }
+    };
+    let started = Instant::now();
+    let mut best = f64::MAX;
+    let mut errors = 0;
+    for _ in 0..runs {
+        let parsed = proverb_resolve::parse_all(&sources, threads);
+        let t = Instant::now();
+        let resolved = measured_resolve(sources.clone(), parsed, threads);
+        best = best.min(t.elapsed().as_secs_f64());
+        errors = resolved.errors();
+        if started.elapsed().as_secs_f64() > 1.0 {
+            break;
+        }
+    }
+    let out = json!({
+        "parse_ms": 0.0,
+        "check_ms": best * 1e3,
+        "rss_kb": peak_rss_kb(),
+        // the litmus programs use names no file declares: errors are expected
+        "accepted": true,
+        "errors": errors,
+    });
+    println!("{out}");
+    true
+}
+
+/// A package for name resolution: every litmus program in a module of its
+/// own, the whole repeated in `copies` directories.
+fn package(root: &Path, dir: &Path, copies: usize) -> (PathBuf, usize, usize) {
+    let out = dir.join("package");
+    let _ = fs::remove_dir_all(&out);
+    let litmus = root.join("litmus");
+    let (mut lines, mut files) = (0, 0);
+    for copy in 0..copies {
+        for path in crate::repo::files(&litmus, "prvb") {
+            let rel = path.strip_prefix(&litmus).unwrap_or(&path);
+            // a directory is a module, so its name is one a module can have
+            let module: Vec<String> = rel
+                .with_extension("")
+                .iter()
+                .map(|p| p.to_string_lossy().replace(['-', '.'], "_"))
+                .collect();
+            let at = out.join(format!("c{copy}")).join(module.join("/"));
+            let _ = fs::create_dir_all(&at);
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            lines += text.lines().count();
+            files += 1;
+            fs::write(at.join("main.prvb"), text).expect("target/bench is writable");
+        }
+    }
+    (out, lines, files)
+}
+
+/// Measure name resolution, print its lines of the table, and give the
+/// entries for the log.
+fn bench_resolve(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
+    let (package, lines, files) = package(root, dir, 200);
+    let mut entries = Vec::new();
+    for threads in [1, 0] {
+        let out = Command::new(exe)
+            .arg("bench-one")
+            .arg(&package)
+            .args(["resolve", &threads.to_string()])
+            .output()
+            .ok()?;
+        let m: Value = serde_json::from_slice(&out.stdout).ok()?;
+        let ms = m["check_ms"].as_f64()?;
+        let rate = lines as f64 / (ms / 1e3);
+        println!(
+            "{:<8} {:>7} {:>9} {:<10} {:>7} {:>10} {:>10.2} {:>12.0} {:>9.1}   (files, lines, lines/s)",
+            "package",
+            files,
+            lines,
+            "resolve",
+            threads,
+            "",
+            ms,
+            rate,
+            m["rss_kb"].as_f64().unwrap_or(0.0) / 1024.0,
+        );
+        entries.push(json!({
+            "stage": "resolve",
+            "program": "package",
+            "files": files,
+            "lines": lines,
+            "errors": m["errors"],
+            "threads": threads,
+            "check_ms": round(ms),
+            "lines_per_s": rate.round(),
+            "rss_kb": m["rss_kb"],
+            "instructions": (threads == 1)
+                .then(|| instructions(exe, dir, &package, "resolve"))
+                .flatten(),
+        }));
+    }
+    Some(entries)
 }
 
 /// Source text for the parser: every litmus program, one after another,
@@ -593,6 +713,12 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
     if only.is_none_or(|o| o == "source") {
         match bench_parse(root, &dir, &exe) {
             Some(entry) => results.push(entry),
+            None => ok = false,
+        }
+    }
+    if only.is_none_or(|o| o == "package") {
+        match bench_resolve(root, &dir, &exe) {
+            Some(entries) => results.extend(entries),
             None => ok = false,
         }
     }
@@ -755,6 +881,8 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
     let file = dir.join("source.prvb");
     fs::write(&file, source(root, 1 << 20)).expect("target/bench is writable");
     files.push(("source", file, "parse"));
+    let (package, _, _) = package(root, &dir, 20);
+    files.push(("package", package, "resolve"));
     let Some(here): Option<Vec<u64>> = files
         .iter()
         .map(|(_, f, which)| instructions(&exe, &dir, f, which))

@@ -1,0 +1,6 @@
+import app::left;
+import app::right as left;
+import app::left::{make};
+import app::right::{make, Thing};
+
+struct Thing {}

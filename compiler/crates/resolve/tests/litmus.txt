@@ -1,0 +1,22 @@
+fn-closure/closure-needs-kept.reject.prvb: Io
+fn-closure/for-filter-captures-ref.accept.prvb: User Id
+mem-cell/nested-ownership.accept.prvb: halves whole
+mod-method/method-clash.reject.prvb: P0103 P0103 geo
+mod-method/method-outside-not-imported.reject.prvb: geo P0103
+mod-vis/field-other-file.reject.prvb: P0102
+mod-vis/signature-leaks-private.reject.prvb: P0105
+ops-deref/deref-argument.reject.prvb: add_one
+ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
+ops-try/try-past-linear.reject.prvb: Error step redeem
+ops-union/union-known-variant.accept.prvb: Empty Full
+ops-union/union-unknown-variant.reject.prvb: Full
+ops-using/using-token-ended.reject.prvb: end
+types-class/use-handle-after-remove.reject.prvb: ArenaId Arena
+values-alias/alias-left-moved-out.reject.prvb: Holder
+values-alias/alias-per-iteration.accept.prvb: Cell
+values-alias/alias-twice.reject.prvb: Pair
+values-exclusive/alias-disjoint-fields.accept.prvb: Pair
+values-match/match-moves-per-arm.accept.prvb: Stack Node
+values-open/open-and-restore.accept.prvb: Node
+values-open/open-at-end-of-borrow.reject.prvb: Node
+values-open/states-differ-at-join.reject.prvb: consume

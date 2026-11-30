@@ -1,0 +1,12 @@
+error[P0010]: expected an expression, found `;`
+ --> app/main.prvb:2:26
+  |
+2 |     let y = undeclared + ;
+  |                          ^ expected an expression
+
+error[P0100]: nothing named `missing_here` is in scope
+ --> app/main.prvb:6:21
+  |
+6 | fn whole() -> u32 { missing_here() }
+  |                     ^^^^^^^^^^^^ not found
+

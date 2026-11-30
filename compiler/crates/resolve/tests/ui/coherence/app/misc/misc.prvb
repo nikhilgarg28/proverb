@@ -1,0 +1,18 @@
+import app::shapes::{Square, Area};
+import app::draw::{Draw};
+
+// neither is declared here
+impl Area for Square { fn area(&self) -> u32 { 1 } }
+
+// a standard interface for a standard type
+impl Copy for Vec<u32> {}
+
+// a standard interface for a type of another module
+impl Drop for Square { fn drop(&mut self) {} }
+
+// a type with its own methods, written beside it elsewhere: not an
+// implementation of an interface, so not held to this rule here
+impl Square { fn twice(&self) -> u32 { 2 } }
+
+struct Local {}
+impl Draw for Local { fn draw(&self) {} }

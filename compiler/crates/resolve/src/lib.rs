@@ -1,0 +1,184 @@
+//! Name resolution: what each name in a package's source refers to.
+//!
+//! The input is the source of one or more packages. The output says, for
+//! every name used, what it names: a declaration of a module, a variant, a
+//! module, a local, a standard name; or that it is a member of a type,
+//! which only type checking can find. Chapter 16 of the specification is
+//! what this implements: modules as directories, four visibilities,
+//! imports, and what a signature may mention.
+//!
+//! Files are parsed in parallel, the tables of declarations are built
+//! once, and files are then resolved in parallel against the tables.
+
+pub mod codes;
+pub mod names;
+pub mod package;
+mod resolve;
+
+pub use package::{
+    File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
+};
+pub use resolve::{Def, Local, LocalKind, Use};
+
+use proverb_syntax::{Diagnostic, Parsed, Source};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// What resolution found in one file.
+#[derive(Default)]
+pub struct FileNames {
+    /// each name used, in the order of the text
+    pub uses: Vec<Use>,
+    /// the file's errors, syntax errors included, in the order of the text
+    pub diags: Vec<Diagnostic>,
+}
+
+pub struct Resolved {
+    pub world: World,
+    /// one per file of `world.files`
+    pub files: Vec<FileNames>,
+}
+
+/// Run `work(i)` for each `i` below `n` on `threads` threads (0: as many
+/// as the machine has) and give the results in order.
+fn in_parallel<T: Send>(n: usize, threads: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let done: Vec<Mutex<Option<T>>> = (0..n).map(|_| Mutex::new(None)).collect();
+    let run = || {
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= n {
+                break;
+            }
+            *done[i].lock().unwrap_or_else(|p| p.into_inner()) = Some(work(i));
+        }
+    };
+    let threads = match threads {
+        0 => std::thread::available_parallelism().map_or(1, |t| t.get()),
+        t => t,
+    }
+    .min(n)
+    .max(1);
+    std::thread::scope(|scope| {
+        for _ in 1..threads {
+            scope.spawn(run);
+        }
+        run();
+    });
+    done.into_iter()
+        .map(|slot| {
+            slot.into_inner()
+                .unwrap_or_else(|p| p.into_inner())
+                .expect("every index was taken")
+        })
+        .collect()
+}
+
+/// Parse every file of the packages, in the order of the sources.
+pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
+    let texts: Vec<&str> = sources
+        .iter()
+        .flat_map(|p| p.files.iter().map(|(_, text)| text.as_str()))
+        .collect();
+    in_parallel(texts.len(), threads, |i| proverb_syntax::parse(texts[i]))
+}
+
+/// Resolve packages whose files `parse_all` has parsed.
+pub fn resolve_parsed(
+    sources: Vec<PackageSource>,
+    parsed: Vec<Parsed>,
+    threads: usize,
+) -> Resolved {
+    let world = World::new(sources, parsed);
+    let across = resolve::across_files(&world);
+    let mut files: Vec<FileNames> = in_parallel(world.files.len(), threads, |i| {
+        resolve::file(&world, FileId(i as u32))
+    });
+    for (file, d) in across {
+        files[file.0 as usize].diags.push(d);
+    }
+    for (names, file) in files.iter_mut().zip(&world.files) {
+        names.diags.extend(file.parsed.diags.iter().cloned());
+        names.diags.sort_by_key(|d| d.primary.span.start);
+    }
+    Resolved { world, files }
+}
+
+/// Parse and resolve packages on every thread the machine has.
+pub fn resolve(sources: Vec<PackageSource>) -> Resolved {
+    let parsed = parse_all(&sources, 0);
+    resolve_parsed(sources, parsed, 0)
+}
+
+impl Resolved {
+    /// Every error, as text, in the order of the files.
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        for (names, file) in self.files.iter().zip(&self.world.files) {
+            let source = Source::new(&file.path, &file.text);
+            for d in &names.diags {
+                out.push_str(&proverb_syntax::render_text(&source, d));
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    pub fn errors(&self) -> usize {
+        self.files.iter().map(|f| f.diags.len()).sum()
+    }
+
+    /// Every use and what it names, one to a line: for tests and for
+    /// `prvb resolve --names`.
+    pub fn dump(&self) -> String {
+        let mut out = String::new();
+        for (names, file) in self.files.iter().zip(&self.world.files) {
+            let source = Source::new(&file.path, &file.text);
+            out.push_str(&format!("{}:\n", file.path));
+            for u in &names.uses {
+                let tok = file.parsed.tree.node(u.at);
+                let (line, col) = source.line_col(tok.span().start);
+                out.push_str(&format!(
+                    "  {line}:{col} {} = {}\n",
+                    tok.text(&file.text),
+                    self.describe(file, u.def)
+                ));
+            }
+        }
+        out
+    }
+
+    fn describe(&self, file: &File, def: Def) -> String {
+        match def {
+            Def::Item(id) => {
+                let item = self.world.item(id);
+                format!(
+                    "{} {}::{}",
+                    item.kind.noun(),
+                    self.world.module(item.module).shown(),
+                    item.name
+                )
+            }
+            Def::Variant(id, i) => {
+                let item = self.world.item(id);
+                format!(
+                    "variant {}::{}::{}",
+                    self.world.module(item.module).shown(),
+                    item.name,
+                    item.variants[i as usize].0
+                )
+            }
+            Def::Module(m) => format!("module {}", self.world.module(m).shown()),
+            Def::Local(l) => {
+                let source = Source::new(&file.path, &file.text);
+                let (line, col) = source.line_col(file.parsed.tree.node(l.decl).span().start);
+                format!("{} at {line}:{col}", l.kind.noun())
+            }
+            Def::Builtin(i) => format!("built-in {}", names::BUILTIN[i as usize].0),
+            Def::SelfType => "the type `Self`".to_string(),
+            Def::Prelude(i) => format!("standard {}", names::PRELUDE[i as usize].0),
+            Def::Member => "a member, for type checking to find".to_string(),
+            Def::Unresolved => "?".to_string(),
+        }
+    }
+}

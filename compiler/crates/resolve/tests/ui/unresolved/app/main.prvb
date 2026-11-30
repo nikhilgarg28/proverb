@@ -1,0 +1,11 @@
+fn total(prices: &Vec<u32>) -> u32 {
+    let mut count = 0;
+    for p in prices { cuont += p; }
+    cuont
+}
+
+fn make() -> Widget { Widget {} }
+
+fn scale(x: u32) -> u32 { x * FACTOR + FACTOR - FACTOR / FACTOR }
+
+fn pick() -> u32 { tools::answer() + Self::answer() + self.len() }

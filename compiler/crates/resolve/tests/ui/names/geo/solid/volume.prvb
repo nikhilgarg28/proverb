@@ -1,0 +1,32 @@
+import geo;
+import geo::solid as s;
+import geo::{Rect, area};
+
+pub struct Box3 { base: Rect, depth: u32 }
+
+pub fn volume<T: Copy>(b: &Box3, scale: T) -> (v: u32)
+    needs(room: Budget(b.depth), @(b.depth > 0))
+    gives(left: Budget(v) if v > 0)
+{
+    let base = geo::Shape::Oblong(b.base);
+    let depth = b.depth;
+    let depth = depth + 1;          // a second `let` hides the first
+    let grow = |by: u32| depth + by;
+    for i in 0..depth { s::touch(i); }
+    fn local_helper(x: u32) -> u32 { x }
+    local_helper(area(&base)) * grow(1)
+}
+
+pub perm Budget(n: u32);
+
+pub fn touch(i: u32) {}
+
+interface Solid {
+    type Unit;
+    fn measure(&self) -> Option<Unit>;
+}
+
+impl Solid for Box3 {
+    type Unit = u32;
+    fn measure(&self) -> Option<Unit> { Some(self.depth) }
+}

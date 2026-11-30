@@ -1,0 +1,40 @@
+// each name is used once where it is in scope and once where it is not
+fn arms(o: Option<u32>) -> u32 {
+    let a = match o { Some(inner) => inner, None => 0 };
+    a + inner
+}
+
+fn blocks() -> u32 {
+    { let within = 1; within };
+    within
+}
+
+fn loops(v: Vec<u32>) -> u32 {
+    for each in v { each; }
+    each
+}
+
+fn closures() -> u32 {
+    let add = |left: u32, right: u32| left + right;
+    add(1, 2) + left
+}
+
+fn initializer() -> u32 {
+    let fresh = fresh + 1;
+    fresh
+}
+
+fn generic_one<Elem>(x: Elem) -> Elem { x }
+fn generic_two(x: Elem) {}
+
+struct Sized { len: usize, data: [u8; len] }
+fn fields() -> usize { len }
+
+fn results(x: u32) -> (out: u32)
+    gives(given: Budget(out))
+{
+    given;
+    x
+}
+
+perm Budget(n: u32);

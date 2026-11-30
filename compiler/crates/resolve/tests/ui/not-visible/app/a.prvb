@@ -1,0 +1,3 @@
+fn secret() -> u32 { 1 }
+pub(mod) fn for_the_module() -> u32 { 2 }
+pub(pkg) fn for_the_package() -> u32 { 3 }

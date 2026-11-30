@@ -325,45 +325,67 @@ fn check(root: &Path) -> bool {
                 "a page shows the error with a `proverb reject` example",
             );
         }
-        // Run the examples through the stages that exist. So far that is
-        // the parser, whose codes are those below P0100.
-        let parser_code = page[1..].parse::<u16>().is_ok_and(|n| n < 100);
+        // Run the examples through the stages that exist: the parser,
+        // whose codes are those below P0100, and name resolution, whose
+        // codes are P0100 to P0199.
+        let number = page[1..].parse::<u16>().unwrap_or(u16::MAX);
         for (kind, code) in page_examples(&text) {
-            let parsed = proverb_syntax::parse(code);
-            let mut found: Vec<String> = parsed.diags.iter().map(|d| d.code.to_string()).collect();
-            found.dedup();
+            let codes_of = |diags: &[proverb_syntax::Diagnostic]| {
+                let mut found: Vec<String> = diags.iter().map(|d| d.code.to_string()).collect();
+                found.sort();
+                found.dedup();
+                found
+            };
+            let syntax = codes_of(&proverb_syntax::parse(code).diags);
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(code));
+            let all: Vec<proverb_syntax::Diagnostic> = resolved
+                .files
+                .iter()
+                .flat_map(|f| f.diags.iter().cloned())
+                .collect();
+            let all = codes_of(&all);
             match kind.strip_prefix("reject ") {
                 Some(want) if want != page => r.error(
                     &at,
                     format!("a `reject {want}` example is on the page of another code"),
                 ),
-                Some(_) if parser_code && found != [page.as_str()] => r.error(
+                // an example of a syntax error is not held to resolve
+                Some(_) if number < 100 && syntax != [page.as_str()] => r.error(
                     &at,
-                    format!("its `reject` example is reported as {found:?}, not as {page} alone"),
+                    format!("its `reject` example is reported as {syntax:?}, not as {page} alone"),
+                ),
+                Some(_) if (100..200).contains(&number) && all != [page.as_str()] => r.error(
+                    &at,
+                    format!("its `reject` example is reported as {all:?}, not as {page} alone"),
                 ),
                 Some(_) => {}
-                None if !found.is_empty() => r.error(
-                    &at,
-                    format!("a `check` example is rejected by the parser with {found:?}"),
-                ),
+                None if !all.is_empty() => {
+                    r.error(&at, format!("a `check` example is rejected with {all:?}"))
+                }
                 None => {}
             }
         }
     }
-    for code in proverb_syntax::codes::ALL {
+    let reported: Vec<proverb_syntax::Code> = proverb_syntax::codes::ALL
+        .iter()
+        .chain(proverb_resolve::codes::ALL)
+        .copied()
+        .collect();
+    for code in &reported {
         if !pages.contains(&code.to_string()) {
             r.error(
                 "diagnostics/",
-                format!("the parser reports {code}, which has no page"),
+                format!("the compiler reports {code}, which has no page"),
             );
         }
     }
     for page in pages.iter().filter(|p| valid_code(p)) {
         let n: u16 = page[1..].parse().unwrap_or(u16::MAX);
-        let known = proverb_syntax::codes::ALL.iter().any(|c| c.0 == n);
+        let known = reported.iter().any(|c| c.0 == n);
         let text =
             fs::read_to_string(root.join(format!("diagnostics/{page}.md"))).unwrap_or_default();
-        if n < 100 && !known && !text.contains("- **Status:** retired") {
+        if n < 200 && !known && !text.contains("- **Status:** retired") {
             r.error(
                 &format!("diagnostics/{page}.md"),
                 "no stage reports this code, and the page is not marked retired",

@@ -59,6 +59,22 @@ pub struct Help {
     pub edits: Vec<Edit>,
 }
 
+/// A place in another file that bears on an error: where the thing the
+/// error is about was declared. It carries the line it points into, so that
+/// showing it needs nothing but itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Related {
+    pub file: String,
+    pub line: usize,
+    pub column: usize,
+    /// the source line
+    pub text: String,
+    /// the columns of the line that are marked
+    pub from: usize,
+    pub to: usize,
+    pub label: String,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Diagnostic {
     pub code: Code,
@@ -68,6 +84,8 @@ pub struct Diagnostic {
     pub primary: Label,
     /// the other places that made it so
     pub secondary: Vec<Label>,
+    /// places in other files
+    pub related: Vec<Related>,
     pub notes: Vec<String>,
     /// what to do
     pub help: Vec<Help>,
@@ -88,6 +106,7 @@ impl Diagnostic {
                 text: label.into(),
             },
             secondary: Vec::new(),
+            related: Vec::new(),
             notes: Vec::new(),
             help: Vec::new(),
         }
@@ -97,6 +116,28 @@ impl Diagnostic {
         self.secondary.push(Label {
             span,
             text: text.into(),
+        });
+        self
+    }
+
+    /// A place in another file, or far off in this one, shown with its own
+    /// line of source.
+    pub fn related(mut self, src: &Source, span: Span, label: impl Into<String>) -> Self {
+        let (line, column) = src.line_col(span.start);
+        let text = src.line(line);
+        let from = column - 1;
+        let width = src.text[span.start as usize..(span.end as usize).min(src.text.len())]
+            .lines()
+            .next()
+            .map_or(0, |l| l.chars().count());
+        self.related.push(Related {
+            file: src.name.to_string(),
+            line,
+            column,
+            text: text.to_string(),
+            from,
+            to: from + width.max(1),
+            label: label.into(),
         });
         self
     }
@@ -232,6 +273,7 @@ pub fn render_text(src: &Source, d: &Diagnostic) -> String {
         .iter()
         .map(|m| m.line)
         .chain(help_lines)
+        .chain(d.related.iter().map(|r| r.line))
         .max()
         .unwrap_or(1);
     let gutter = last.to_string().len();
@@ -266,6 +308,18 @@ pub fn render_text(src: &Source, d: &Diagnostic) -> String {
         previous = Some(line);
     }
     let _ = primary_line;
+    for rel in &d.related {
+        let _ = writeln!(out, "{pad}::: {}:{}:{}", rel.file, rel.line, rel.column);
+        let _ = writeln!(out, "{pad} |");
+        let _ = writeln!(out, "{:>gutter$} | {}", rel.line, shown(&rel.text));
+        let _ = writeln!(
+            out,
+            "{pad} | {}{} {}",
+            " ".repeat(rel.from),
+            "-".repeat(rel.to - rel.from),
+            rel.label
+        );
+    }
     if !d.notes.is_empty() {
         let _ = writeln!(out, "{pad} |");
     }
@@ -302,7 +356,15 @@ pub fn render_text(src: &Source, d: &Diagnostic) -> String {
                     text.replace_range(from..to, &e.replacement);
                 }
             }
-            let _ = writeln!(out, "{line:>gutter$} | {}", shown(&text));
+            // an edit may add lines
+            // (`split`, so that a line the edit empties is still shown)
+            for (i, piece) in text.trim_end_matches('\n').split('\n').enumerate() {
+                if i == 0 {
+                    let _ = writeln!(out, "{line:>gutter$} | {}", shown(piece));
+                } else {
+                    let _ = writeln!(out, "{pad} | {}", shown(piece));
+                }
+            }
         }
     }
     out
@@ -362,6 +424,21 @@ pub fn render_json(src: &Source, d: &Diagnostic) -> String {
             out.push(',');
         }
         json_label(&mut out, src, l);
+    }
+    out.push_str("],\"related\":[");
+    for (i, rel) in d.related.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"file\":");
+        json_str(&mut out, &rel.file);
+        let _ = write!(
+            out,
+            ",\"line\":{},\"column\":{},\"label\":",
+            rel.line, rel.column
+        );
+        json_str(&mut out, &rel.label);
+        out.push('}');
     }
     out.push_str("],\"notes\":[");
     for (i, n) in d.notes.iter().enumerate() {
