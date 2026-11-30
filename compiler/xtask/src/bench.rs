@@ -333,12 +333,13 @@ type Checker = fn(&Program, usize) -> Result<(), String>;
 fn checker(name: &str) -> Option<Checker> {
     match name {
         "reference" => Some(|p, _| proverb_core::reference::check_program(p)),
+        "interned" => Some(proverb_core::check_program_on),
         _ => None,
     }
 }
 
 /// The configurations measured for each program: checker, threads (0 = all).
-const CONFIGS: &[(&str, usize)] = &[("reference", 1)];
+const CONFIGS: &[(&str, usize)] = &[("reference", 1), ("interned", 1), ("interned", 0)];
 
 fn peak_rss_kb() -> u64 {
     fs::read_to_string("/proc/self/status")
@@ -352,11 +353,19 @@ fn peak_rss_kb() -> u64 {
         .unwrap_or(0)
 }
 
+/// The call that is measured. It has a name of its own so that an
+/// instruction count can be taken of it alone.
+#[inline(never)]
+fn measured(run: Checker, prog: &Program, threads: usize) -> Result<(), String> {
+    run(prog, threads)
+}
+
 /// One measurement, in this process: read and parse the file once, check it
-/// until a second has passed or five times, and print the best time.
+/// until a second has passed or five times, and print the best time. With
+/// `once`, check it once, for a count of instructions.
 pub fn one(args: &[String]) -> bool {
     let (Some(file), Some(which), Some(threads)) = (args.first(), args.get(1), args.get(2)) else {
-        eprintln!("usage: bench-one <file> <checker> <threads>");
+        eprintln!("usage: bench-one <file> <checker> <threads> [once]");
         return false;
     };
     let Some(run) = checker(which) else {
@@ -364,6 +373,11 @@ pub fn one(args: &[String]) -> bool {
         return false;
     };
     let threads: usize = threads.parse().unwrap_or(1);
+    let runs = if args.get(3).is_some_and(|a| a == "once") {
+        1
+    } else {
+        5
+    };
     let text = fs::read_to_string(file).unwrap_or_default();
     let t0 = Instant::now();
     let prog: Program = match serde_json::from_str(&text) {
@@ -377,9 +391,9 @@ pub fn one(args: &[String]) -> bool {
     let started = Instant::now();
     let mut best = f64::MAX;
     let mut verdict = Ok(());
-    for _ in 0..5 {
+    for _ in 0..runs {
         let t = Instant::now();
-        verdict = run(&prog, threads);
+        verdict = measured(run, &prog, threads);
         best = best.min(t.elapsed().as_secs_f64());
         if started.elapsed().as_secs_f64() > 1.0 {
             break;
@@ -394,6 +408,29 @@ pub fn one(args: &[String]) -> bool {
     });
     println!("{out}");
     true
+}
+
+/// Instructions executed by one check, counted by valgrind; `None` if
+/// valgrind is not installed. Unlike a time, the count is the same from one
+/// run to the next on one machine and one build.
+fn instructions(exe: &Path, dir: &Path, file: &Path, which: &str) -> Option<u64> {
+    let out = Command::new("valgrind")
+        .arg("--tool=callgrind")
+        .arg(format!(
+            "--callgrind-out-file={}",
+            dir.join("callgrind.out").display()
+        ))
+        .arg("--toggle-collect=*bench*measured*")
+        .arg(exe)
+        .arg("bench-one")
+        .arg(file)
+        .args([which, "1", "once"])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .find_map(|l| l.split("Collected :").nth(1))
+        .and_then(|n| n.trim().parse().ok())
 }
 
 fn sh(root: &Path, cmd: &str, args: &[&str]) -> String {
@@ -493,7 +530,12 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
                 rate,
                 m["rss_kb"].as_f64().unwrap_or(0.0) / 1024.0
             );
+            // counted for the compiler's checker on one thread
+            let instrs = (*which != "reference" && *threads == 1)
+                .then(|| instructions(&exe, &dir, &file, which))
+                .flatten();
             results.push(json!({
+                "instructions": instrs,
                 "program": spec.name,
                 "fns": spec.fns,
                 "units": spec.units,
@@ -553,4 +595,108 @@ pub fn launch(root: &Path, args: &[String]) -> bool {
         .current_dir(root.join("compiler"))
         .status()
         .is_ok_and(|s| s.success())
+}
+
+/// The programs the gate counts: one of short functions, one of long.
+const GATED: &[&str] = &["small", "long"];
+
+/// `cargo xtask bench-gate`: build with optimization, then run `gate`.
+pub fn launch_gate(root: &Path, args: &[String]) -> bool {
+    Command::new("cargo")
+        .args([
+            "run",
+            "--release",
+            "--quiet",
+            "--package",
+            "xtask",
+            "--",
+            "bench-gate-run",
+        ])
+        .args(args)
+        .current_dir(root.join("compiler"))
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Compare the instructions the checker executes here with what it executes
+/// at `base`, both built and counted on this machine. Fails if any program
+/// costs more than `limit` percent more.
+pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
+    let dir = root.join("compiler/target/bench");
+    let _ = fs::create_dir_all(&dir);
+    let exe = std::env::current_exe().expect("this program has a path");
+    let files: Vec<(&str, PathBuf)> = SPECS
+        .iter()
+        .filter(|s| GATED.contains(&s.name))
+        .map(|spec| {
+            let file = dir.join(format!("{}.json", spec.name));
+            let text = serde_json::to_string(&generate(spec)).expect("a program serializes");
+            fs::write(&file, text).expect("target/bench is writable");
+            (spec.name, file)
+        })
+        .collect();
+    let Some(here): Option<Vec<u64>> = files
+        .iter()
+        .map(|(_, f)| instructions(&exe, &dir, f, "interned"))
+        .collect()
+    else {
+        eprintln!("error: instructions could not be counted; is valgrind installed?");
+        return false;
+    };
+
+    // the base, checked out and built beside this tree
+    let tree = dir.join("base");
+    let tree_str = tree.to_string_lossy().to_string();
+    sh(root, "git", &["worktree", "remove", "--force", &tree_str]);
+    let added = Command::new("git")
+        .args(["worktree", "add", "--quiet", "--detach", &tree_str, base])
+        .current_dir(root)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !added {
+        eprintln!("error: could not check out {base}");
+        return false;
+    }
+    let target = dir.join("base-target");
+    let built = Command::new("cargo")
+        .args(["build", "--release", "--quiet", "--package", "xtask"])
+        .env("CARGO_TARGET_DIR", &target)
+        .current_dir(tree.join("compiler"))
+        .status()
+        .is_ok_and(|s| s.success());
+    let base_exe = target.join("release/xtask");
+    let there: Option<Vec<u64>> = built
+        .then(|| {
+            files
+                .iter()
+                .map(|(_, f)| instructions(&base_exe, &dir, f, "interned"))
+                .collect()
+        })
+        .flatten();
+    sh(root, "git", &["worktree", "remove", "--force", &tree_str]);
+    let Some(there) = there else {
+        // a base from before the bench existed, or one that reads another
+        // serialized form: there is nothing to compare with
+        println!("bench-gate: {base} cannot be measured on these programs; nothing compared");
+        return true;
+    };
+
+    let mut ok = true;
+    println!(
+        "{:<8} {:>14} {:>14} {:>8}",
+        "program", "base", "here", "change"
+    );
+    for (((name, _), b), h) in files.iter().zip(&there).zip(&here) {
+        let change = (*h as f64 / *b as f64 - 1.0) * 100.0;
+        println!("{name:<8} {b:>14} {h:>14} {change:>+7.2}%");
+        if change > limit {
+            ok = false;
+        }
+    }
+    if !ok {
+        eprintln!(
+            "error: the core checker executes over {limit}% more instructions than at {base}"
+        );
+    }
+    ok
 }
