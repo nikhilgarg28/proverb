@@ -1436,9 +1436,11 @@ impl<'a, 'p> Cx<'a, 'p> {
                 outs.push(b.clone());
             }
         }
-        // a `continue` of an enclosing loop made inside this one is dropped
-        // here, as the model drops it
-        self.conts = outer_conts;
+        // a `continue` of an enclosing loop met in this body goes on to
+        // that loop
+        let mut conts = outer_conts;
+        conts.extend(self.conts.drain(..).filter(|(n, _)| *n != l));
+        self.conts = conts;
         self.heads.pop();
         let what = format!("loop {}", self.n(l));
         self.join_all(&what, outs, s)

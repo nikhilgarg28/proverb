@@ -1,7 +1,8 @@
 # A `continue` to an outer loop from inside an inner loop is not checked
 
 - **Kind:** soundness
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the pull request that changed the loop rule in `lean/Proverb/Check.lean` and both core checkers
 - **Rules:** `core.check.loop`
 
 ## What is wrong
@@ -37,3 +38,7 @@ Reading the loop rule while rewriting the compiler's core checker. Confirmed by 
 ### 2026-11-30, the core checker rewrite
 
 Found and recorded. Not corrected in that pull request: the rewrite's test is that it decides what the model decides, and a change to what the model decides is a change of its own.
+
+### 2026-11-30, corrected
+
+With the owner's go-ahead. When a loop is done, the states that reached a `continue` of another label are kept, in the model, in `reference::check` and in `check`. Two litmus programs were added to the model: the program above, rejected, and a counting loop that continues to the outer loop from the inner one, accepted, which returns 3 when run. 52 of 52 litmus programs behave as specified; 20,000 random programs, no disagreement between the three checkers. With the correction taken back out of the compiler's checker, the rejected program is the one disagreement.

@@ -651,7 +651,8 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
         if !((varying entry b).all vs.contains) then
           err s!"loop {l}: the state does not settle (limit of this model)"
       let outs := (a2.breaks.filter (·.1 == l)).map (·.2)
-      let a3 : Aux := { a2 with breaks := a2.breaks.filter (·.1 != l) ++ a.breaks.filter (·.1 == l), conts := a.conts }
+      -- a `continue` of an enclosing loop met in this body goes on to that loop
+      let a3 : Aux := { a2 with breaks := a2.breaks.filter (·.1 != l) ++ a.breaks.filter (·.1 == l), conts := a2.conts.filter (·.1 != l) ++ a.conts }
       joinAll s!"loop {l}" outs a3
   | .brk l, s, a =>
       if (heads.lookup l).isNone then err s!"break {l}: no such loop"

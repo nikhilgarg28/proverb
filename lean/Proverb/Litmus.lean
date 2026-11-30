@@ -216,6 +216,25 @@ def tests : List Test := [
         .ite (cp "c") (.end_ "c") (blk [.end_ "c", .brk "L"]),
         .cont "L" ]),
       .ret (mv "i") [] ] },
+  { name := "continue to an outer loop from an inner one", rule := "core.check.loop", accept := true, run := some (.returned "3"),
+    prog := prog u32 [
+      letv "i" u32 (.use (.nat 0)),
+      .loop "A" (.loop "B" (blk [
+        letv "c" .bool (.prim "lt" (cp "i") (.nat 3)),
+        .ite (cp "c") (.end_ "c") (blk [.end_ "c", .brk "A"]),
+        letv "j" u32 (.prim "add" (mv "i") (.nat 1)),
+        .assign (.loc "i") (.use (mv "j")),
+        .end_ "j",
+        .cont "A" ])),
+      .ret (mv "i") [] ] },
+  { name := "continue to an outer loop after consuming a linear value", rule := "core.check.loop", accept := false,
+    prog := prog .unit [
+      letv "t" Ticket (call "mint" []),
+      .loop "A" (.loop "B" (blk [
+        letv "r" .unit (call "redeem" [.val (mv "t")]),
+        .end_ "r",
+        .cont "A" ])),
+      retU ] },
   { name := "write through &mut", rule := "core.check.call", accept := true, run := some (.returned "2"),
     prog := withFns [bump, mainFn u32 [
       letv "a" u32 (.use (.nat 1)),
