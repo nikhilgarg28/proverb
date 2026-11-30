@@ -131,8 +131,9 @@ There are no interface values: no dynamic dispatch through an interface.
 r[gen.compile]
 A generic function has one meaning under two strategies. A development
 build passes interface dictionaries; a release build specializes. The ABI is
-the same. A module is checked against the signatures of what it imports, so
-a change to a function's body does not recheck its callers.
+the same. Code is checked against the signatures of what it uses
+([mod.check](16-modules.md)), so a change to a function's body does not
+recheck its callers.
 
 ## Standard interfaces
 

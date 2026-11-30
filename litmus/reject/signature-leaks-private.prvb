@@ -1,0 +1,6 @@
+// rule: mod.vis.signature
+// expect: reject
+
+struct Hidden {}
+
+pub fn bad() -> Hidden { Hidden {} }        // a pub function cannot mention a file-private type

@@ -17,7 +17,8 @@ arithmetic or comparison.
 r[types.struct]
 A struct has named fields. Its layout is C's layout for a struct with the
 same runtime fields in the same order. Logical fields occupy no space.
-Fields are private to the defining module unless marked public.
+A field is visible only in the file that declares the struct unless it is
+marked wider ([mod.vis](16-modules.md)).
 
 r[types.struct.dependent]
 A field's type may mention fields declared before it in the same struct, as
@@ -93,8 +94,8 @@ r[types.logical.snapshot.closed]
 Snapshot types belong to the compiler. No implementation is written for a
 snapshot type and nothing replaces how a type is snapshotted. A snapshot
 keeps its source's field visibility: a client may hold and compare a whole
-snapshot without seeing private fields, and the owning module may expose
-logic fns that observe them.
+snapshot without seeing fields that are not visible to it, and code that
+sees them may expose logic fns that observe them.
 
 r[types.logical.snapshot.int]
 A bounded integer type has no arithmetic or ordering operators. It has
@@ -176,8 +177,9 @@ grants nothing, the other grants and describes nothing.
 
 r[types.logical.opaque]
 `Lifetime`, `Loc<R>` and `Addr` are opaque logical types: they have equality
-and no other operation visible outside their defining module. A logical
-struct with private fields is opaque outside its module in the same way.
+and no other operation visible outside the file that defines them. A
+logical struct is opaque in the same way wherever none of its fields is
+visible.
 
 ## Classes of types
 

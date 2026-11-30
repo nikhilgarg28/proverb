@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-11-29
 
+### Modules
+
+- A new chapter: a module is a directory, a package a tree of modules, and
+  there are four visibilities with the file as the default. Before, "a
+  module is one file" and fields were private to it, with no more said.
+  (chapter 16)
+
 ### Integers, bits and bytes
 
 - Arithmetic that does not abort, bit operators and methods, the

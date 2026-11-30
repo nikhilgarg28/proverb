@@ -117,9 +117,8 @@ r[compile.c]
 The compiler emits C.
 
 r[compile.modules]
-A module is one file. It is checked against the signatures of the modules
-it imports and never against their bodies, with one exception: a logic fn
-marked `transparent` exposes its body.
+Modules and packages are defined in [chapter 16](16-modules.md). A package
+is compiled as a unit against the signatures of the packages it uses.
 
 r[compile.proofs]
 Proof checking is separate from code generation. A found proof may be

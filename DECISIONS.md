@@ -205,6 +205,10 @@ is the authority on what a rule says; this file records that it was chosen.
 | Eleven trusted rules, stated over any permission | |
 | A closure without `move` cannot consume a capture | Its type does not say how often it is called |
 | Shapes by value and by `&` only; a borrowed shape is projections into the original place | A shape's layout differs from the type's, and a mutable shape could break a struct's dependent fields |
+| A module is a directory whose files share one namespace; a package is a tree of modules | Nothing declares the tree a second time |
+| Four visibilities: the file by default, then `pub(module)`, `pub(package)`, `pub` | Privacy guards invariants, so the default is the tightest; the directory alone is too coarse |
+| No re-exports | Whether a name is visible is read off its declaration |
+| Modules of one package may use each other freely; packages are acyclic | Layering is forced only where code is distributed separately |
 | Wrapping, checked, overflowing and saturating arithmetic are methods; `+` stays checked and there are no wrapping operators | The default aborts on overflow; anything else is said by name |
 | `as` is checked when narrowing; `truncate`, `try_from`, `cast_signed`, `cast_unsigned` are the other conversions | A conversion never loses bits silently |
 | Integers convert to and from byte arrays by value; floats to and from their bits | Parsing and serialization need no reinterpretation of memory |

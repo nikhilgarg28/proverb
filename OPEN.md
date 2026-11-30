@@ -50,6 +50,7 @@ been confirmed.
 | `text.lit.interface` | A string literal as a value of a type that implements `Literal` |
 | `text.fmt.holes` | The grammar of holes |
 | `fn.closure.forward` | Passing a received closure on |
+| `mod.vis` | The spellings `pub(module)` and `pub(package)` |
 | `static.mut` | The notation `impl static mut NAME: T` and the conditional `gives` used to state `acquire` and `release` |
 | `ops.for.facts` | A `for` over an iterator keeps no facts of its own |
 | `perm.tuple` | Tuples of permissions are needed shared only |
@@ -86,7 +87,9 @@ been confirmed.
 
 ## Not yet designed
 
-- Module and import syntax; visibility keywords.
+- Imports and how a name in another module or package is written; the
+  manifest; what a module's signature shows of contracts, models and
+  transparent logic fns across packages.
 - The `Try` interface behind `?`, and conventions for error types.
 - Whether an unused `Result` is an error.
 - The surface for importing and exporting C: header selection, name
