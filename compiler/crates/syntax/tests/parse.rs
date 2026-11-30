@@ -1,0 +1,280 @@
+//! The parser against the litmus programs, against damaged copies of them,
+//! and against the recorded text of its error messages.
+
+use proverb_syntax::kind::Kind;
+use proverb_syntax::{Parsed, Source, codes, lex, parse, render_json, render_text};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn repo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+fn files(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files(&path, ext, out);
+        } else if path.extension().is_some_and(|e| e == ext) {
+            out.push(path);
+        }
+    }
+    out.sort();
+}
+
+fn litmus() -> Vec<(PathBuf, String)> {
+    let mut paths = Vec::new();
+    files(&repo().join("litmus"), "prvb", &mut paths);
+    assert!(paths.len() >= 110, "found {} litmus programs", paths.len());
+    paths
+        .into_iter()
+        .map(|p| {
+            let text = fs::read_to_string(&p).unwrap();
+            (p, text)
+        })
+        .collect()
+}
+
+/// What holds of every parse, whatever the text.
+fn check(text: &str, parsed: &Parsed) {
+    let tree = &parsed.tree;
+    let all: Vec<_> = tree.all().collect();
+    assert_eq!(tree.root().kind(), Kind::File);
+
+    // every token the lexer made is in the tree, once, in order
+    let lexed = lex::lex(text);
+    let want: Vec<_> = lexed
+        .toks
+        .iter()
+        .filter(|t| t.kind != Kind::Eof)
+        .map(|t| (t.kind, t.start, t.end))
+        .collect();
+    let have: Vec<_> = tree.tokens().map(|e| (e.kind, e.start, e.end)).collect();
+    assert_eq!(
+        have, want,
+        "the tokens of the tree are not those of the text"
+    );
+
+    // what lies between tokens is white space and comments
+    let mut at = 0usize;
+    for (_, start, end) in &want {
+        let between = &text[at..*start as usize];
+        let blank = between
+            .lines()
+            .all(|l| l.trim().is_empty() || l.trim_start().starts_with("//") || l.contains("//"));
+        assert!(blank, "text outside every token: {between:?}");
+        at = *end as usize;
+    }
+
+    // nodes nest, and a node spans what is inside it
+    fn walk(node: proverb_syntax::Node<'_>, depth: usize) -> usize {
+        assert!(depth < 10_000);
+        let span = node.span();
+        assert!(span.start <= span.end);
+        let mut count = 1;
+        let mut last_end = span.start;
+        for child in node.children() {
+            let c = child.span();
+            assert!(
+                c.start >= last_end && c.end <= span.end.max(c.end),
+                "a child lies outside its parent or before its sibling"
+            );
+            if child.is_token() {
+                assert!(c.end <= span.end, "a token lies outside its node");
+            }
+            last_end = c.start;
+            count += walk(child, depth + 1);
+        }
+        count
+    }
+    assert_eq!(walk(tree.root(), 0), all.len(), "an element is in no node");
+
+    // diagnostics are in order, lie in the text, and can be shown
+    let source = Source::new("test.prvb", text);
+    let mut last = 0;
+    for d in &parsed.diags {
+        let s = d.primary.span;
+        assert!(s.start >= last, "diagnostics are out of order");
+        last = s.start;
+        for span in std::iter::once(s).chain(d.secondary.iter().map(|l| l.span)) {
+            assert!(span.start <= span.end && span.end as usize <= text.len());
+            assert!(text.is_char_boundary(span.start as usize));
+            assert!(text.is_char_boundary(span.end as usize));
+        }
+        assert!(!d.message.is_empty() && !d.message.ends_with('.'));
+        assert!(codes::ALL.contains(&d.code), "{} is not listed", d.code);
+        let shown = render_text(&source, d);
+        assert!(shown.starts_with(&format!("error[{}]: ", d.code)));
+        let json = render_json(&source, d);
+        assert!(!json.contains('\n') && json.starts_with('{') && json.ends_with('}'));
+    }
+    // an error node is never without a diagnostic
+    if tree.root().has_error() {
+        assert!(
+            !parsed.diags.is_empty(),
+            "an error node, and nothing reported"
+        );
+    }
+}
+
+#[test]
+fn every_litmus_program_is_proverb() {
+    let mut wrong = Vec::new();
+    for (path, text) in litmus() {
+        let parsed = parse(&text);
+        check(&text, &parsed);
+        if let Some(d) = parsed.diags.first() {
+            let name = path.display().to_string();
+            wrong.push(render_text(&Source::new(&name, &text), d));
+        }
+        assert!(!parsed.tree.root().has_error() || !parsed.diags.is_empty());
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A small deterministic generator.
+struct Rng(u64);
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((self.0 >> 33) as usize) % n.max(1)
+    }
+}
+
+const SCRAPS: &[&str] = &[
+    "{", "}", "(", ")", "[", "]", "<", ">", ",", ";", ":", "::", "=", "=>", "->", "|", "&", "@",
+    "#", ".", "..", "fn", "let", "if", "else", "match", "impl", "struct", "pub", "using", "for",
+    "in", "prove", "needs", "gives", "x", "T", "1", "\"", "'", "$", "\\", "//", "\n", " ", "é",
+    "0x", "1.5u8", "'a", "return", "loop", "break", "move", "forall", "where", "type", "const",
+];
+
+/// One of: a stretch of tokens removed, a scrap put in, two stretches
+/// swapped, the text cut short.
+fn damage(text: &str, rng: &mut Rng) -> String {
+    let toks = lex::lex(text).toks;
+    let cut = |rng: &mut Rng| toks[rng.below(toks.len())].start as usize;
+    match rng.below(4) {
+        0 => {
+            let (a, b) = (cut(rng), cut(rng));
+            let (a, b) = (a.min(b), a.max(b).min(a.min(b) + 40));
+            let b = (b..=text.len())
+                .find(|i| text.is_char_boundary(*i))
+                .unwrap();
+            format!("{}{}", &text[..a], &text[b..])
+        }
+        1 => {
+            let a = cut(rng);
+            let scrap = SCRAPS[rng.below(SCRAPS.len())];
+            format!("{}{scrap}{}", &text[..a], &text[a..])
+        }
+        2 => {
+            let mut at = [cut(rng), cut(rng), cut(rng), cut(rng)];
+            at.sort();
+            format!(
+                "{}{}{}{}{}",
+                &text[..at[0]],
+                &text[at[2]..at[3]],
+                &text[at[1]..at[2]],
+                &text[at[0]..at[1]],
+                &text[at[3]..]
+            )
+        }
+        _ => text[..cut(rng)].to_string(),
+    }
+}
+
+#[test]
+fn damaged_programs_are_parsed_to_the_end_and_reported() {
+    let mut rng = Rng(11);
+    let (mut parses, mut reported) = (0, 0);
+    for (_, text) in litmus() {
+        for _ in 0..40 {
+            let mut bad = damage(&text, &mut rng);
+            // some are damaged twice
+            if rng.below(3) == 0 {
+                bad = damage(&bad, &mut rng);
+            }
+            let parsed = parse(&bad);
+            check(&bad, &parsed);
+            parses += 1;
+            reported += usize::from(!parsed.diags.is_empty());
+        }
+    }
+    // most damage makes a program that is not Proverb; if little of it is
+    // reported, the damage is not doing its work
+    assert!(reported * 2 > parses, "{reported} of {parses} reported");
+}
+
+#[test]
+fn scraps_in_any_order_are_parsed_to_the_end() {
+    let mut rng = Rng(5);
+    for _ in 0..3000 {
+        let mut text = String::new();
+        for _ in 0..rng.below(60) {
+            text.push_str(SCRAPS[rng.below(SCRAPS.len())]);
+            if rng.below(2) == 0 {
+                text.push(' ');
+            }
+        }
+        check(&text, &parse(&text));
+    }
+}
+
+/// Each `tests/ui/<name>.prvb` with the messages it must produce beside it
+/// in `<name>.stderr`. Run with `BLESS=1` to write what is produced now;
+/// read the difference before committing it.
+#[test]
+fn the_messages_are_as_recorded() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/ui");
+    let mut cases = Vec::new();
+    files(&dir, "prvb", &mut cases);
+    assert!(!cases.is_empty());
+    let bless = std::env::var_os("BLESS").is_some();
+    let mut wrong = Vec::new();
+    let mut seen = Vec::new();
+    for case in cases {
+        let text = fs::read_to_string(&case).unwrap();
+        let name = case.file_name().unwrap().to_string_lossy().to_string();
+        let parsed = parse(&text);
+        check(&text, &parsed);
+        assert!(!parsed.diags.is_empty(), "{name} is accepted");
+        let source = Source::new(&name, &text);
+        let mut out = String::new();
+        for d in &parsed.diags {
+            seen.push(d.code);
+            out.push_str(&render_text(&source, d));
+            out.push('\n');
+        }
+        let recorded = case.with_extension("stderr");
+        if bless {
+            fs::write(&recorded, &out).unwrap();
+        } else if fs::read_to_string(&recorded).unwrap_or_default() != out {
+            wrong.push(format!(
+                "== {name}: recorded and produced differ; produced:\n{out}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    for code in codes::ALL {
+        assert!(seen.contains(code), "no case in tests/ui produces {code}");
+    }
+}
+
+#[test]
+fn a_message_as_json_says_what_the_text_says() {
+    let text = "fn f() {\n    foo::<u32>(1)\n}\n";
+    let parsed = parse(text);
+    assert_eq!(parsed.diags.len(), 1);
+    let json = render_json(&Source::new("a.prvb", text), &parsed.diags[0]);
+    assert_eq!(
+        json,
+        concat!(
+            r#"{"code":"P0015","message":"type arguments follow the name directly, with no `::`","file":"a.prvb","#,
+            r#""primary":{"start":16,"end":18,"line":2,"column":8,"end_line":2,"end_column":10,"label":"not needed"},"#,
+            r#""secondary":[],"notes":[],"help":[{"text":"remove the `::`","edits":[{"start":16,"end":18,"line":2,"column":8,"end_line":2,"end_column":10,"replacement":""}]}]}"#
+        )
+    );
+}

@@ -1,0 +1,18 @@
+error[P0010]: expected `=>` and the arm's value, found `->`
+ --> match-arms.prvb:3:17
+  |
+3 |         Some(n) -> n,
+  |                 ^^ expected `=>`
+help: write `=>`
+  |
+3 |         Some(n) => n,
+
+error[P0010]: expected `,` after the arm, found `_`
+ --> match-arms.prvb:4:18
+  |
+4 |         None => 0
+  |                  ^ `,` belongs here
+help: add `,`
+  |
+4 |         None => 0,
+

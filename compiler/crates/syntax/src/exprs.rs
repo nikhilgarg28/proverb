@@ -1,0 +1,828 @@
+//! Statements and expressions.
+
+use crate::codes;
+use crate::diag::{Diagnostic, Span};
+use crate::items::ITEM_START;
+use crate::kind::Kind::{self, *};
+use crate::parser::{Closed, P};
+
+/// How tightly an operator holds what is to its left and to its right.
+/// Higher holds tighter. An operator whose left number is lower than its
+/// right groups to the left: `a - b - c` is `(a - b) - c`.
+#[derive(Clone, Copy)]
+struct Infix {
+    left: u8,
+    right: u8,
+    /// how many tokens the operator is: `>>=` is three
+    tokens: usize,
+    class: Class,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Class {
+    Assign,
+    Range,
+    Compare,
+    Cast,
+    Other,
+}
+
+const PREFIX: u8 = 29;
+
+impl P<'_> {
+    /// The operator at the current token, if one is there.
+    fn infix(&self) -> Option<Infix> {
+        let op = |left, right, tokens, class| {
+            Some(Infix {
+                left,
+                right,
+                tokens,
+                class,
+            })
+        };
+        // two of `<`, `>`, `&`, `|` that touch are one operator
+        let joined = |n: usize, k: Kind| (0..n).all(|i| self.joint(i)) && self.nth(n) == k;
+        match self.nth(0) {
+            Eq | PlusEq | MinusEq | StarEq | SlashEq | PercentEq | CaretEq => {
+                op(2, 1, 1, Class::Assign)
+            }
+            DotDot | DotDotEq => op(4, 5, 1, Class::Range),
+            Implies => op(9, 8, 1, Class::Other),
+            EqEq | Ne | EqEqEq | NeEq => op(14, 15, 1, Class::Compare),
+            Lt if joined(1, Lt) && joined(2, Eq) => op(2, 1, 3, Class::Assign),
+            Lt if joined(1, Lt) => op(22, 23, 2, Class::Other),
+            Lt if joined(1, Implies) => op(6, 7, 2, Class::Other),
+            Lt if joined(1, Eq) => op(14, 15, 2, Class::Compare),
+            Lt => op(14, 15, 1, Class::Compare),
+            Gt if joined(1, Gt) && joined(2, Eq) => op(2, 1, 3, Class::Assign),
+            Gt if joined(1, Gt) => op(22, 23, 2, Class::Other),
+            Gt if joined(1, Eq) => op(14, 15, 2, Class::Compare),
+            Gt => op(14, 15, 1, Class::Compare),
+            Pipe if joined(1, Pipe) => op(10, 11, 2, Class::Other),
+            Pipe if joined(1, Eq) => op(2, 1, 2, Class::Assign),
+            Pipe => op(16, 17, 1, Class::Other),
+            Amp if joined(1, Amp) => op(12, 13, 2, Class::Other),
+            Amp if joined(1, Eq) => op(2, 1, 2, Class::Assign),
+            Amp => op(20, 21, 1, Class::Other),
+            Caret => op(18, 19, 1, Class::Other),
+            Plus | Minus => op(24, 25, 1, Class::Other),
+            Star | Slash | Percent => op(26, 27, 1, Class::Other),
+            As => op(28, 28, 1, Class::Cast),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn at_expr_start(&self) -> bool {
+        self.at_any(&[
+            Ident, Int, Float, Str, Char, Underscore, LParen, LBrace, LBracket, Minus, Bang, Star,
+            Amp, Pipe, DotDot, True, False, If, Match, While, Loop, For, Return, Break, Continue,
+            Move, Forall, Exists, Prove, Using, SelfLower, SelfUpper,
+        ])
+    }
+
+    /// An expression that is complete at its closing brace when it starts a
+    /// statement: `if c { a } else { b }` needs no `;` after it.
+    fn at_block_like(&self) -> bool {
+        self.at_any(&[If, Match, While, Loop, For, LBrace, Using])
+    }
+
+    pub(crate) fn expr(&mut self) {
+        self.expr_bp(0);
+    }
+
+    /// An expression in the head of `if`, `while`, `for`, `match` or
+    /// `using`, where a `{` opens the body.
+    fn head_expr(&mut self) {
+        let before = std::mem::replace(&mut self.no_struct, true);
+        self.expr();
+        self.no_struct = before;
+    }
+
+    /// An expression inside brackets of its own, where `{` after a path is
+    /// a struct literal again.
+    pub(crate) fn expr_in_brackets(&mut self) {
+        let before = std::mem::replace(&mut self.no_struct, false);
+        self.expr();
+        self.no_struct = before;
+    }
+
+    fn expr_bp(&mut self, min: u8) -> Option<Closed> {
+        let mut lhs = self.prefix_expr()?;
+        let mut compared: Option<Span> = None;
+        while let Some(op) = self.infix() {
+            if op.left < min {
+                break;
+            }
+            let op_span = Span::new(self.tok(0).start, self.tok(op.tokens - 1).end);
+            let m = self.open_before(lhs);
+            match op.class {
+                Class::Cast => {
+                    self.bump();
+                    self.ty_no_arrow();
+                    lhs = self.close(m, CastExpr);
+                    continue;
+                }
+                Class::Range => {
+                    self.bump();
+                    // `a..` has no right side
+                    if self.at_expr_start() && !(self.no_struct && self.at(LBrace)) {
+                        self.expr_bp(op.right);
+                    }
+                    lhs = self.close(m, RangeExpr);
+                    continue;
+                }
+                _ => {}
+            }
+            if op.class == Class::Compare {
+                if let Some(first) = compared {
+                    self.report(|p| {
+                        let one = &p.text[first.start as usize..first.end as usize];
+                        let two = &p.text[op_span.start as usize..op_span.end as usize];
+                        Diagnostic::new(
+                            codes::CHAINED_COMPARISON,
+                            "a comparison cannot be compared again",
+                            op_span,
+                            "the second comparison",
+                        )
+                        .also(first, "the first comparison")
+                        .note(format!(
+                            "`a {one} b {two} c` would compare the `bool` that `a {one} b` gives with `c`"
+                        ))
+                        .help(format!(
+                            "to compare both pairs, join two comparisons: `a {one} b && b {two} c`"
+                        ))
+                    });
+                }
+                compared = Some(op_span);
+            } else {
+                compared = None;
+            }
+            self.bump_n(op.tokens);
+            if self.expr_bp(op.right).is_none() {
+                // the right side is missing; it has been reported
+            }
+            let kind = if op.class == Class::Assign {
+                AssignExpr
+            } else {
+                BinExpr
+            };
+            lhs = self.close(m, kind);
+            if op.class != Class::Compare {
+                compared = None;
+            }
+        }
+        Some(lhs)
+    }
+
+    fn prefix_expr(&mut self) -> Option<Closed> {
+        let m = self.open();
+        let kind = match self.nth(0) {
+            Minus | Bang | Star => {
+                self.bump();
+                self.expr_bp(PREFIX);
+                PrefixExpr
+            }
+            Amp => {
+                self.bump();
+                self.eat(Mut);
+                self.expr_bp(PREFIX);
+                RefExpr
+            }
+            DotDot | DotDotEq => {
+                // `..b`, and `..` alone
+                self.bump();
+                if self.at_expr_start() && !(self.no_struct && self.at(LBrace)) {
+                    self.expr_bp(5);
+                }
+                RangeExpr
+            }
+            Move | Pipe => {
+                self.closure();
+                ClosureExpr
+            }
+            Forall | Exists => {
+                self.bump();
+                if self.at(Pipe) {
+                    self.closure_params();
+                } else {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            format!("expected `|` and the names bound, found {}", p.found()),
+                            p.tok(0).span(),
+                            "expected `|`",
+                        )
+                        .help("the names a quantifier binds are written between bars: `forall |i: Nat| i < n ==> p(i)`")
+                    });
+                    // what follows cannot be read without knowing the names
+                    self.skip_until(|p| p.at(Semi));
+                    return Some(self.close(m, QuantExpr));
+                }
+                self.expr();
+                QuantExpr
+            }
+            Return => {
+                self.bump();
+                if self.at_expr_start() {
+                    self.expr();
+                }
+                ReturnExpr
+            }
+            Break => {
+                self.bump();
+                if self.at_expr_start() && !(self.no_struct && self.at(LBrace)) {
+                    self.expr();
+                }
+                BreakExpr
+            }
+            // `take K(..)`: the permission of that type, taken from the context
+            Ident if self.at_word(0, "take") && self.nth(1) == Ident => {
+                self.bump();
+                self.expr_bp(PREFIX);
+                TakeExpr
+            }
+            _ => {
+                // not a prefix form: undo the node and parse a postfix chain
+                self.abandon(m);
+                return self.postfix_expr();
+            }
+        };
+        Some(self.close(m, kind))
+    }
+
+    fn postfix_expr(&mut self) -> Option<Closed> {
+        let mut lhs = self.atom()?;
+        loop {
+            let kind = match self.nth(0) {
+                LParen => {
+                    let m = self.open_before(lhs);
+                    self.args(Args);
+                    lhs = self.close(m, CallExpr);
+                    continue;
+                }
+                LBracket => {
+                    let m = self.open_before(lhs);
+                    let open = self.tok(0);
+                    self.bump();
+                    self.expr_in_brackets();
+                    if !self.eat(RBracket) {
+                        self.unclosed(open, "the index");
+                    }
+                    (m, IndexExpr)
+                }
+                Dot => {
+                    let m = self.open_before(lhs);
+                    self.bump();
+                    if self.at(Ident) {
+                        self.bump();
+                        if self.at(ColonColon) && self.nth(1) == Lt {
+                            self.bump();
+                            self.turbofish();
+                        }
+                        let generic = self.at(Lt) && self.try_generic_args(&[LParen]);
+                        if generic || self.at(LParen) {
+                            if self.at(LParen) {
+                                self.args(Args);
+                            }
+                            (m, MethodCall)
+                        } else {
+                            (m, FieldExpr)
+                        }
+                    } else if self.at(Int) {
+                        self.bump();
+                        (m, FieldExpr)
+                    } else {
+                        self.expected("the name of a field or method after `.`");
+                        (m, FieldExpr)
+                    }
+                }
+                Question => {
+                    let m = self.open_before(lhs);
+                    self.bump();
+                    (m, TryExpr)
+                }
+                // `e # (p, q)`: the proofs and permissions passed to `e`'s call
+                Hash if self.nth(1) == LParen => {
+                    let m = self.open_before(lhs);
+                    self.bump();
+                    self.args(Args);
+                    (m, WithPerms)
+                }
+                // `Ctor(..) @ proof`: a proof of a proposition from its parts
+                At => {
+                    let m = self.open_before(lhs);
+                    self.bump();
+                    match self.nth(0) {
+                        LParen => self.args(Args),
+                        Ident | Underscore => self.bump(),
+                        _ => self.expected("a proof after `@`"),
+                    }
+                    (m, WitnessExpr)
+                }
+                _ => break,
+            };
+            lhs = self.close(kind.0, kind.1);
+        }
+        Some(lhs)
+    }
+
+    /// `(a, b)` as arguments, with the current token the `(`.
+    pub(crate) fn args(&mut self, kind: Kind) {
+        self.list(RParen, kind, "the arguments", P::at_expr_start, P::expr);
+    }
+
+    /// `(e)`, with the current token the `(`.
+    pub(crate) fn paren_expr(&mut self) {
+        let m = self.open();
+        let open = self.tok(0);
+        self.bump();
+        self.expr_in_brackets();
+        if !self.eat(RParen) {
+            self.unclosed(open, "the parentheses");
+        }
+        self.close(m, ParenExpr);
+    }
+
+    pub(crate) fn literal(&mut self) {
+        let m = self.open();
+        self.eat(Minus);
+        self.bump();
+        self.close(m, Lit);
+    }
+
+    fn atom(&mut self) -> Option<Closed> {
+        let m = self.open();
+        let kind = match self.nth(0) {
+            Int | Float | Str | Char | True | False => {
+                self.bump();
+                Lit
+            }
+            Underscore => {
+                self.bump();
+                Hole
+            }
+            Ident | SelfLower | SelfUpper => return Some(self.path_expr(m)),
+            LParen => {
+                // `()`, `(e)` or `(a, b)`
+                let open = self.tok(0);
+                self.bump();
+                let no_struct = std::mem::replace(&mut self.no_struct, false);
+                let mut kind = TupleExpr;
+                if !self.at(RParen) {
+                    self.expr();
+                    kind = if self.at(Comma) { TupleExpr } else { ParenExpr };
+                    while self.eat(Comma) {
+                        if !self.at_expr_start() {
+                            break;
+                        }
+                        self.expr();
+                    }
+                }
+                if !self.eat(RParen) {
+                    if self.at_expr_start() {
+                        self.expect_after(Comma, "between the parts of a tuple");
+                    }
+                    self.unclosed(open, "the parentheses");
+                }
+                self.no_struct = no_struct;
+                kind
+            }
+            LBracket => {
+                // `[a, b]` or `[a; n]`
+                let open = self.tok(0);
+                self.bump();
+                let no_struct = std::mem::replace(&mut self.no_struct, false);
+                let mut kind = ArrayExpr;
+                if !self.at(RBracket) {
+                    self.expr();
+                    if self.eat(Semi) {
+                        self.expr();
+                        kind = RepeatExpr;
+                    } else {
+                        while self.eat(Comma) {
+                            if !self.at_expr_start() {
+                                break;
+                            }
+                            self.expr();
+                        }
+                    }
+                }
+                if !self.eat(RBracket) {
+                    self.unclosed(open, "the array");
+                }
+                self.no_struct = no_struct;
+                kind
+            }
+            LBrace => {
+                self.abandon(m);
+                return Some(self.block());
+            }
+            If => {
+                self.if_expr();
+                IfExpr
+            }
+            Match => {
+                self.bump();
+                self.head_expr();
+                if self.at(LBrace) {
+                    self.match_arms();
+                } else {
+                    self.expected("`{` and the arms of the match");
+                }
+                MatchExpr
+            }
+            While => {
+                self.bump();
+                self.head_expr();
+                self.body("the body of the loop");
+                WhileExpr
+            }
+            Loop => {
+                self.bump();
+                self.body("the body of the loop");
+                LoopExpr
+            }
+            For => {
+                self.bump();
+                self.pat();
+                self.expect(In, "`in` and what to go through");
+                self.head_expr();
+                self.body("the body of the loop");
+                ForExpr
+            }
+            Using => {
+                self.using_head();
+                self.body("the body of the scope");
+                UsingExpr
+            }
+            Continue => {
+                self.bump();
+                ContinueExpr
+            }
+            Prove => {
+                self.bump();
+                if self.at(LParen) {
+                    self.paren_expr();
+                } else {
+                    self.expected("`(` and the proposition to prove");
+                }
+                if self.at_word(0, "by") {
+                    self.bump();
+                    self.expr();
+                }
+                ProveExpr
+            }
+            _ => {
+                self.abandon(m);
+                self.expected("an expression");
+                return None;
+            }
+        };
+        Some(self.close(m, kind))
+    }
+
+    /// `using pattern = scope`, up to but not including `;` or the body.
+    fn using_head(&mut self) {
+        self.bump();
+        self.pat();
+        if self.expect(Eq, "`=` and the scope to enter") {
+            self.head_expr();
+        }
+    }
+
+    fn body(&mut self, what: &str) {
+        if self.at(LBrace) {
+            self.block();
+        } else {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    format!("expected `{{` and {what}, found {}", p.found()),
+                    p.tok(0).span(),
+                    "expected `{`",
+                )
+                .note("a body is always in braces, and a condition needs no parentheses: `if x > 0 { .. }`")
+            });
+        }
+    }
+
+    fn if_expr(&mut self) {
+        self.bump();
+        self.head_expr();
+        self.body("what to do when it holds");
+        if self.eat(Else) {
+            if self.at(If) {
+                let m = self.open();
+                self.if_expr();
+                self.close(m, IfExpr);
+            } else {
+                self.body("what to do otherwise");
+            }
+        }
+    }
+
+    fn match_arms(&mut self) {
+        let open = self.tok(0);
+        self.bump();
+        let no_struct = std::mem::replace(&mut self.no_struct, false);
+        loop {
+            if self.eat(RBrace) {
+                break;
+            }
+            if !self.at_pat_start() {
+                if self.at(Eof) || self.at_any(ITEM_START) {
+                    self.unclosed(open, "the match");
+                    break;
+                }
+                self.expected("an arm of the match, as `pattern => value`");
+                self.skip();
+                continue;
+            }
+            let m = self.open();
+            let trouble = self.trouble;
+            self.pat();
+            if self.eat(If) {
+                self.expr();
+            }
+            let mut block_like = false;
+            if self.at(Arrow) {
+                // `->` is for the result of a function; an arm has `=>`
+                let (trouble, span) = (self.trouble, self.tok(0).span());
+                self.report(|_| {
+                    Diagnostic::new(
+                        codes::EXPECTED,
+                        "expected `=>` and the arm's value, found `->`",
+                        span,
+                        "expected `=>`",
+                    )
+                    .fix("write `=>`", span, "=>")
+                });
+                self.bump();
+                block_like = self.at(LBrace);
+                self.expr();
+                // the arm is whole but for the arrow: nothing to pass over
+                if self.trouble == trouble + 1 {
+                    self.trouble = trouble;
+                }
+                self.close(m, MatchArm);
+                if !self.eat(Comma) && !self.at(RBrace) && !block_like && self.at_pat_start() {
+                    self.expect_after(Comma, "after the arm");
+                }
+                continue;
+            }
+            if self.expect(FatArrow, "`=>` and the arm's value") {
+                block_like = self.at(LBrace);
+                self.expr();
+            }
+            self.close(m, MatchArm);
+            if self.trouble > trouble {
+                // the rest of a broken arm says nothing new
+                self.skip_until(|p| p.at(Comma));
+            }
+            if !self.eat(Comma) && !self.at(RBrace) && !block_like && self.at_pat_start() {
+                self.expect_after(Comma, "after the arm");
+            }
+        }
+        self.no_struct = no_struct;
+    }
+
+    /// `move |x, y: T| -> R body`
+    fn closure(&mut self) {
+        self.eat(Move);
+        if self.at(Pipe) {
+            self.closure_params();
+        } else {
+            self.expected("`|` and the closure's parameters");
+        }
+        if self.eat(Arrow) {
+            self.ty_no_arrow();
+        }
+        self.expr();
+    }
+
+    /// `|x, y: T|`, with the current token the first `|`.
+    fn closure_params(&mut self) {
+        self.list(Pipe, Params, "the parameters", P::at_pat_start, |p| {
+            let m = p.open();
+            p.pat();
+            if p.eat(Colon) {
+                p.ty();
+            }
+            p.close(m, ClosureParam);
+        });
+    }
+
+    /// A path, then perhaps the fields of a struct literal.
+    fn path_expr(&mut self, m: crate::parser::Open) -> Closed {
+        loop {
+            let seg = self.open();
+            self.bump();
+            if self.at(Lt) {
+                self.try_generic_args(&[LParen, ColonColon]);
+            }
+            self.close(seg, PathSeg);
+            if !(self.at(ColonColon) && matches!(self.nth(1), Ident | SelfUpper | Lt)) {
+                break;
+            }
+            self.bump();
+            if self.at(Lt) {
+                self.turbofish();
+                self.generic_args();
+                if !self.eat(ColonColon) {
+                    break;
+                }
+            }
+            if !self.at_any(&[Ident, SelfUpper]) {
+                self.expected("a name");
+                break;
+            }
+        }
+        let path = self.close(m, PathExpr);
+        // `Name { field: value }` and `Name {}`; in the head of an `if` and
+        // the like the `{` opens the body instead
+        let fields = !self.no_struct
+            && self.at(LBrace)
+            && (self.nth(1) == RBrace
+                || (self.nth(1) == Ident && matches!(self.nth(2), Colon | Comma | RBrace)));
+        if !fields {
+            return path;
+        }
+        let m = self.open_before(path);
+        self.list_here(
+            RBrace,
+            "the fields",
+            |p| p.at(Ident),
+            |p| {
+                let m = p.open();
+                p.bump();
+                if p.eat(Colon) {
+                    p.expr();
+                }
+                p.close(m, FieldInit);
+            },
+        );
+        self.close(m, StructExpr)
+    }
+
+    /// At a `<` after a name in an expression: take it as type arguments if
+    /// it reads as type arguments and one of `after` follows the `>`, as in
+    /// `size_of<T>()`. Otherwise it is a comparison, and nothing is taken.
+    fn try_generic_args(&mut self, after: &[Kind]) -> bool {
+        let saved = self.save();
+        self.generic_args();
+        if self.errors_since(&saved) || !self.at_any(after) {
+            self.restore(saved);
+            return false;
+        }
+        true
+    }
+
+    /// `{ statements }`, with the current token the `{`.
+    pub(crate) fn block(&mut self) -> Closed {
+        let m = self.open();
+        let open = self.tok(0);
+        self.bump();
+        let no_struct = std::mem::replace(&mut self.no_struct, false);
+        loop {
+            if self.eat(RBrace) {
+                break;
+            }
+            if self.at(Eof) {
+                self.unclosed(open, "the block");
+                break;
+            }
+            let (before, trouble) = (self.pos, self.trouble);
+            self.stmt();
+            if self.trouble > trouble && self.pos > before {
+                // the rest of a broken statement says nothing new
+                let ended = matches!(self.tok_before().kind, Semi | RBrace);
+                if !ended {
+                    self.skip_until(|p| {
+                        p.at(Semi)
+                            || p.at_item_in_block()
+                            || p.at_any(&[Let, Return, If, While, For, Loop, Match, Using, Rewrite])
+                    });
+                    self.eat(Semi);
+                }
+                continue;
+            }
+            if self.pos == before {
+                // Nothing here starts a statement. Report it once and pass
+                // over what follows up to something that could.
+                if self.at_any(&[RParen, RBracket]) {
+                    self.stray_closer();
+                    continue;
+                }
+                self.expected("a statement or `}`");
+                let e = self.open();
+                while !self.at_any(&[RBrace, Semi, Eof])
+                    && (self.pos == before || !self.at_stmt_start())
+                {
+                    self.bump();
+                }
+                self.eat(Semi);
+                self.close(e, Error);
+            }
+        }
+        self.no_struct = no_struct;
+        self.close(m, Block)
+    }
+
+    fn at_stmt_start(&self) -> bool {
+        self.at_any(&[Let, Rewrite]) || self.at_item_in_block() || self.at_expr_start()
+    }
+
+    fn stmt(&mut self) {
+        if self.eat(Semi) {
+            return;
+        }
+        if self.at_item_in_block() || (self.at(Hash) && self.nth(1) == LBracket) {
+            self.item();
+            return;
+        }
+        let m = self.open();
+        match self.nth(0) {
+            Let => {
+                self.bump();
+                self.pat();
+                if self.eat(Hash) {
+                    // the names of the permissions and proofs a call gives
+                    let b = self.open();
+                    if self.at(LParen) {
+                        self.list_here(
+                            RParen,
+                            "the names",
+                            |p| p.at_any(&[Ident, Underscore]),
+                            P::bump,
+                        );
+                    } else if !self.eat(Ident) && !self.eat(Underscore) {
+                        self.expected("a name, or names in parentheses, after `#`");
+                    }
+                    self.close(b, PermBinds);
+                }
+                if self.eat(Colon) {
+                    self.ty();
+                }
+                if self.eat(Eq) {
+                    self.expr();
+                }
+                self.end_of_stmt("after a `let`");
+                self.close(m, LetStmt);
+            }
+            Using => {
+                self.using_head();
+                if self.at(LBrace) {
+                    // the block form: the scope lasts for the block
+                    self.block();
+                    self.close(m, UsingExpr);
+                    let _ = self.eat(Semi);
+                } else {
+                    self.end_of_stmt("after a `using`");
+                    self.close(m, UsingStmt);
+                }
+            }
+            Rewrite => {
+                self.bump();
+                self.expr();
+                self.expect(FatArrow, "`=>` and what to rewrite it to");
+                self.expr();
+                if self.eat(Using) {
+                    self.expr();
+                }
+                self.end_of_stmt("after a `rewrite`");
+                self.close(m, RewriteStmt);
+            }
+            _ if self.at_expr_start() => {
+                let block_like = self.at_block_like();
+                if block_like {
+                    self.atom();
+                } else {
+                    self.expr();
+                }
+                if !self.eat(Semi) && !self.at(RBrace) && !block_like {
+                    self.end_of_stmt("after a statement");
+                }
+                self.close(m, ExprStmt);
+            }
+            _ => self.abandon(m),
+        }
+    }
+
+    /// The `;` that ends a statement. The last expression of a block is its
+    /// value and has none.
+    fn end_of_stmt(&mut self, what: &str) {
+        if self.eat(Semi) {
+            return;
+        }
+        self.report(|p| {
+            let here = Span::at(p.prev_end());
+            Diagnostic::new(
+                codes::MISSING_SEMI,
+                format!("expected `;` {what}, found {}", p.found()),
+                here,
+                "`;` belongs here",
+            )
+            .fix("add `;`", here, ";")
+        });
+    }
+}

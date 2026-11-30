@@ -1,0 +1,20 @@
+error[P0014]: a comparison cannot be compared again
+ --> chained-comparison.prvb:2:11
+  |
+2 |     a < b < c
+  |       - the first comparison
+  |           ^ the second comparison
+  |
+  = `a < b < c` would compare the `bool` that `a < b` gives with `c`
+help: to compare both pairs, join two comparisons: `a < b && b < c`
+
+error[P0014]: a comparison cannot be compared again
+ --> chained-comparison.prvb:5:50
+  |
+5 | fn same(a: u32, b: u32, c: u32) -> bool { a == b == c }
+  |                                             -- the first comparison
+  |                                                  ^^ the second comparison
+  |
+  = `a == b == c` would compare the `bool` that `a == b` gives with `c`
+help: to compare both pairs, join two comparisons: `a == b && b == c`
+

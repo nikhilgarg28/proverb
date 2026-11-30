@@ -1,0 +1,134 @@
+//! The syntax tree.
+//!
+//! A tree is one array of elements in the order of the source: a node is
+//! followed by everything inside it, and a token is an element with nothing
+//! inside. Each element records where the next element after it and all its
+//! contents is, so the children of a node are found by hopping. Every token
+//! of the source is in the tree, in order, including those the parser could
+//! not place (inside `Error` nodes); only white space and comments are not.
+
+use crate::diag::Span;
+use crate::kind::Kind;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Elem {
+    pub kind: Kind,
+    pub start: u32,
+    pub end: u32,
+    /// the index of the first element that is not this one or inside it
+    pub(crate) next: u32,
+}
+
+pub struct Tree {
+    pub(crate) elems: Vec<Elem>,
+}
+
+/// A node or token of a tree.
+#[derive(Clone, Copy)]
+pub struct Node<'t> {
+    tree: &'t Tree,
+    index: u32,
+}
+
+impl Tree {
+    /// The node for the whole file.
+    pub fn root(&self) -> Node<'_> {
+        Node {
+            tree: self,
+            index: 0,
+        }
+    }
+
+    /// How many nodes and tokens the tree has.
+    pub fn len(&self) -> usize {
+        self.elems.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.elems.is_empty()
+    }
+
+    /// Every token, in order.
+    pub fn tokens(&self) -> impl Iterator<Item = &Elem> {
+        self.elems.iter().filter(|e| e.kind.is_token())
+    }
+
+    /// Every node and token, in order.
+    pub fn all(&self) -> impl Iterator<Item = Node<'_>> {
+        (0..self.elems.len() as u32).map(move |index| Node { tree: self, index })
+    }
+
+    /// The tree printed one element to a line, indented by depth, with the
+    /// text of each token.
+    pub fn dump(&self, text: &str) -> String {
+        let mut out = String::new();
+        // the ends of the nodes we are inside
+        let mut open: Vec<u32> = Vec::new();
+        for (i, e) in self.elems.iter().enumerate() {
+            while open.last().is_some_and(|end| *end <= i as u32) {
+                open.pop();
+            }
+            for _ in 0..open.len() {
+                out.push_str("  ");
+            }
+            out.push_str(e.kind.name());
+            if e.kind.is_token() {
+                out.push_str(&format!(" {:?}", &text[e.start as usize..e.end as usize]));
+            } else {
+                open.push(e.next);
+            }
+            out.push('\n');
+        }
+        out
+    }
+}
+
+impl<'t> Node<'t> {
+    fn elem(self) -> &'t Elem {
+        &self.tree.elems[self.index as usize]
+    }
+
+    pub fn kind(self) -> Kind {
+        self.elem().kind
+    }
+
+    pub fn span(self) -> Span {
+        Span::new(self.elem().start, self.elem().end)
+    }
+
+    pub fn is_token(self) -> bool {
+        self.kind().is_token()
+    }
+
+    pub fn text(self, source: &'t str) -> &'t str {
+        &source[self.elem().start as usize..self.elem().end as usize]
+    }
+
+    /// The nodes and tokens directly inside this node.
+    pub fn children(self) -> impl Iterator<Item = Node<'t>> {
+        let end = self.elem().next;
+        let mut at = self.index + 1;
+        std::iter::from_fn(move || {
+            if at >= end {
+                return None;
+            }
+            let child = Node {
+                tree: self.tree,
+                index: at,
+            };
+            at = child.elem().next;
+            Some(child)
+        })
+    }
+
+    /// The first child of a kind.
+    pub fn child(self, kind: Kind) -> Option<Node<'t>> {
+        self.children().find(|c| c.kind() == kind)
+    }
+
+    /// Whether an `Error` node is this node or inside it.
+    pub fn has_error(self) -> bool {
+        let range = self.index as usize..self.elem().next as usize;
+        self.tree.elems[range].iter().any(|e| e.kind == Kind::Error)
+    }
+}

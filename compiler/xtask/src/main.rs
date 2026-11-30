@@ -1,7 +1,7 @@
 //! Repository checks for Proverb. See `AGENTS.md` for when to run each.
 
 mod bench;
-mod repo;
+pub(crate) mod repo;
 
 use repo::{Example, Outcome};
 use std::collections::{BTreeMap, BTreeSet};
@@ -105,6 +105,23 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// The examples of a diagnostics page: what follows `proverb ` on the line
+/// that opens the fence (`reject Pnnnn` or `check`), and the program.
+fn page_examples(text: &str) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("```proverb ") {
+        let after = &rest[at + "```proverb ".len()..];
+        let Some((kind, body)) = after.split_once('\n') else {
+            break;
+        };
+        let Some(end) = body.find("```") else { break };
+        out.push((kind.trim(), &body[..end]));
+        rest = &body[end + 3..];
+    }
+    out
+}
+
 fn valid_code(code: &str) -> bool {
     code.len() == 5 && code.starts_with('P') && code[1..].chars().all(|c| c.is_ascii_digit())
 }
@@ -146,6 +163,15 @@ fn check(root: &Path) -> bool {
     let mut questions: BTreeMap<(String, String), String> = BTreeMap::new();
     for ex in &examples {
         let at = ex.path.as_str();
+        // An example is rejected, if it is, for what it means: all are Proverb.
+        let text = fs::read_to_string(root.join(at)).unwrap_or_default();
+        if let Some(d) = proverb_syntax::parse(&text).diags.first() {
+            let (line, _) = proverb_syntax::Source::new(at, &text).line_col(d.primary.span.start);
+            r.error(
+                at,
+                format!("line {line}: does not parse: {} ({})", d.message, d.code),
+            );
+        }
         for p in &ex.problems {
             r.error(at, p);
         }
@@ -297,6 +323,50 @@ fn check(root: &Path) -> bool {
             r.error(
                 &at,
                 "a page shows the error with a `proverb reject` example",
+            );
+        }
+        // Run the examples through the stages that exist. So far that is
+        // the parser, whose codes are those below P0100.
+        let parser_code = page[1..].parse::<u16>().is_ok_and(|n| n < 100);
+        for (kind, code) in page_examples(&text) {
+            let parsed = proverb_syntax::parse(code);
+            let mut found: Vec<String> = parsed.diags.iter().map(|d| d.code.to_string()).collect();
+            found.dedup();
+            match kind.strip_prefix("reject ") {
+                Some(want) if want != page => r.error(
+                    &at,
+                    format!("a `reject {want}` example is on the page of another code"),
+                ),
+                Some(_) if parser_code && found != [page.as_str()] => r.error(
+                    &at,
+                    format!("its `reject` example is reported as {found:?}, not as {page} alone"),
+                ),
+                Some(_) => {}
+                None if !found.is_empty() => r.error(
+                    &at,
+                    format!("a `check` example is rejected by the parser with {found:?}"),
+                ),
+                None => {}
+            }
+        }
+    }
+    for code in proverb_syntax::codes::ALL {
+        if !pages.contains(&code.to_string()) {
+            r.error(
+                "diagnostics/",
+                format!("the parser reports {code}, which has no page"),
+            );
+        }
+    }
+    for page in pages.iter().filter(|p| valid_code(p)) {
+        let n: u16 = page[1..].parse().unwrap_or(u16::MAX);
+        let known = proverb_syntax::codes::ALL.iter().any(|c| c.0 == n);
+        let text =
+            fs::read_to_string(root.join(format!("diagnostics/{page}.md"))).unwrap_or_default();
+        if n < 100 && !known && !text.contains("- **Status:** retired") {
+            r.error(
+                &format!("diagnostics/{page}.md"),
+                "no stage reports this code, and the page is not marked retired",
             );
         }
     }

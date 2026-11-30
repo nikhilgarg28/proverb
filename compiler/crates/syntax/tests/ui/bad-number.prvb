@@ -1,0 +1,6 @@
+fn f() -> u32 {
+    let a = 0x;
+    let b = 1.5u8;
+    let c = 12abc;
+    a
+}

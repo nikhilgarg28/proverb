@@ -1,0 +1,8 @@
+[package]
+name = "proverb-syntax"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "Source text to syntax tree, and the form every diagnostic takes"
+
+[dependencies]

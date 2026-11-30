@@ -1,0 +1,4 @@
+fn f() -> usize {
+    let v = Vec::<u32>::new();
+    size_of::<u64>() + v.iter().map::<u32>(id).len()
+}

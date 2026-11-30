@@ -1,0 +1,210 @@
+# The grammar the parser accepts
+
+This is a description of `proverb-syntax`, not a chapter of the
+specification: the specification does not yet define the surface syntax.
+It was written from the programs in `litmus/` and the examples in `spec/`,
+all of which it accepts. Where those left a choice open, the choice made is
+listed under [Choices](#choices), and each is the owner's to change
+([issues/surface-grammar.md](../../../issues/surface-grammar.md)).
+
+Notation: `a?` is optional, `a*` zero or more, `a+` one or more, `a | b`
+either; `list(x)` is zero or more `x` separated by `,` with an optional
+`,` after the last. Words in backquotes are written as they stand.
+
+## Words and marks
+
+- White space separates tokens and is otherwise ignored. A comment runs
+  from `//` to the end of its line.
+- A name starts with a letter or `_` and continues with letters, digits and
+  `_`. `_` alone is not a name.
+- Keywords: `as break const continue else enum exists extern false fn for
+  forall if impl import in interface let logic loop match move mut prop
+  prove pub return rewrite self Self static struct true trusted type union
+  using where while`.
+- Words that are names everywhere except in one position: `needs`, `gives`
+  (before `(` after a signature), `by` (after `prove(..)`), `take` (before
+  a name, at the start of an operand), `derive` (before `impl`), `perm`
+  (before a name, where a declaration starts), `mod`, `pkg` (inside
+  `pub(..)`).
+- Numbers: decimal, `0x`, `0o`, `0b`, with `_` between digits; a fraction
+  and an exponent make a float; a suffix names the type (`7u32`,
+  `2.5f64`).
+- Strings: `"..."` with escapes `\n \r \t \\ \" \' \0 \xNN \u{..}`;
+  `r"..."` with none; `b"..."` of bytes; `f"..{e}.."` formatted. A string
+  ends on the line it starts on. Characters: `'x'`, `b'x'`.
+- `<`, `>`, `&` and `|` are always tokens of one character. Two that touch
+  are read as one operator (`<<`, `>=`, `&&`, `||`, `<==>`) where an
+  operator can stand.
+
+## Declarations
+
+```
+file        = item*
+item        = attr* vis? ( import | function | struct | enum | union
+                         | interface | impl | type | const | static
+                         | prop | perm )
+attr        = `#` `[` tokens `]`
+vis         = `pub` ( `(` (`mod` | `pkg`) `)` )?
+
+import      = `import` name (`::` name)* (`::` `{` list(name) `}`)? (`as` name)? `;`
+            | `import` string `{` (item | `..`)* `}`           -- a C header
+
+function    = (`trusted` string)? (`logic` | `extern`)? `fn` name generics?
+              `(` list(param) `)` (`->` result)? (where | needs | gives)*
+              ( block | `;` )
+param       = `&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` type
+result      = type | `(` list(name `:` type) `)`
+needs       = `needs` `(` list(contract) `)`
+gives       = `gives` `(` list(contract) `)`
+contract    = `..` | (name `:`)? type (`if` expr)?
+
+generics    = `<` list( name (`:` bounds)? (`=` type)? | `const` name `:` type ) `>`
+bounds      = bound (`+` bound)*
+bound       = (`?` | `!`)? type
+where       = `where` type `:` bounds (`,` type `:` bounds)*
+
+struct      = `struct` name generics? (`(` list(param) `)`)? (`:` bounds)? where?
+              ( `{` list( `..` | attr* vis? name `:` type ) `}` | `;` )
+enum        = (`enum` | `union`) name generics? (`:` bounds)? where?
+              `{` list( name (`(` list(type) `)`)? ) `}`
+interface   = `interface` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
+impl        = `derive`? `impl` generics? type (`for` type)? where? `{` (item | `..`)* `}`
+type        = `type` name generics? (`:` bounds)? (`=` type)? `;`
+const       = `const` name `:` type `=` expr `;`
+static      = `static` `mut`? name `:` type `=` expr `;`
+prop        = `prop` name generics? (`(` list(param) `)`)?
+              ( `{` ( name (`(` list(param) `)`)? `=>` block `,`? )* `}` | `;` )
+perm        = `perm` name generics? (`(` list(param) `)`)? `;`
+```
+
+## Types
+
+```
+type        = type1 (`->` type)?                       -- of a logic function
+type1       = path-type
+            | `&` `mut`? type1
+            | `@` ( `(` expr `)` | path-type )         -- proofs of a proposition
+            | `[` type `]` | `[` type `;` expr `]`
+            | `(` list(type) `)`
+            | `extern`? `fn` `(` list(type) `)` (`->` type)?
+            | `|` list((name `:`)? type) `|` (`->` type)?   -- of a closure
+            | `<` type `as` type `>` (`::` name generic-args?)*
+path-type   = segment (`::` segment)* (`(` list(expr) `)`)?   -- with logical indices
+segment     = (name | `Self`) generic-args?
+generic-args = `<` list( type | literal | `-` number | block ) `>`
+```
+
+## Patterns
+
+```
+pattern     = pattern1 (`@` (name | `_`))?             -- also names the proof
+pattern1    = `_` | literal | `-` number | `mut`? name
+            | `&` `mut`? pattern
+            | `(` list(pattern) `)`
+            | path | path `(` list(pattern) `)`
+            | path `{` list( `..` | name (`:` pattern)? ) `}`
+```
+
+## Statements
+
+```
+block       = `{` statement* expr? `}`
+statement   = `;` | item
+            | `let` pattern (`#` (name | `_` | `(` list(name | `_`) `)`))? (`:` type)? (`=` expr)? `;`
+            | `using` pattern `=` expr `;`             -- to the end of the block
+            | `rewrite` expr `=>` expr (`using` expr)? `;`
+            | expr `;`
+```
+
+An expression that ends with its own block (`if`, `match`, `while`,
+`loop`, `for`, `using .. { }`, a block) needs no `;` as a statement.
+
+## Expressions
+
+From loosest to tightest. Operators on one line hold equally.
+
+| Operators | Groups |
+|---|---|
+| `=` `+=` `-=` `*=` `/=` `%=` `^=` `&=` `\|=` `<<=` `>>=` | to the right |
+| `..` `..=` | to the left; either side may be absent |
+| `<==>` | to the left |
+| `==>` | to the right |
+| `\|\|` | to the left |
+| `&&` | to the left |
+| `==` `!=` `===` `!==` `<` `<=` `>` `>=` | do not chain |
+| `\|` | to the left |
+| `^` | to the left |
+| `&` | to the left |
+| `<<` `>>` | to the left |
+| `+` `-` | to the left |
+| `*` `/` `%` | to the left |
+| `as` type | to the left |
+| prefix `-` `!` `*` `&` `&mut` `take` | |
+| postfix: call, index, `.name`, `.name(..)`, `?`, `#(..)`, `@ proof` | |
+
+```
+prefix      = (`-` | `!` | `*` | `&` `mut`? | `take`) prefix
+            | `..` expr? | `..=` expr
+            | `move`? `|` list(pattern (`:` type)?) `|` (`->` type)? expr     -- a closure
+            | (`forall` | `exists`) `|` list(pattern (`:` type)?) `|` expr
+            | `return` expr? | `break` expr?
+            | postfix
+postfix     = atom ( `(` list(expr) `)`
+                   | `[` expr `]`
+                   | `.` name generic-args? (`(` list(expr) `)`)?
+                   | `.` number
+                   | `?`
+                   | `#` `(` list(expr) `)`            -- permissions and proofs passed
+                   | `@` ( name | `_` | `(` list(expr) `)` )   -- the proof it is built from
+                   )*
+atom        = literal | `_` | path
+            | path `{` list( name (`:` expr)? ) `}`
+            | `(` `)` | `(` expr `)` | `(` expr `,` list(expr) `)`
+            | `[` list(expr) `]` | `[` expr `;` expr `]`
+            | block
+            | `if` expr block (`else` (if | block))?
+            | `match` expr `{` ( pattern (`if` expr)? `=>` expr `,`? )* `}`
+            | `while` expr block | `loop` block | `for` pattern `in` expr block
+            | `using` pattern `=` expr block
+            | `continue`
+            | `prove` `(` expr `)` (`by` expr)?
+path        = (name | `self` | `Self`) generic-args? (`::` (name | `Self`) generic-args?)*
+```
+
+## Choices
+
+Each of these was open in the examples, and the parser had to do
+something.
+
+1. **Type arguments in an expression.** `f<T>(x)` and `a < b` both start
+   with a name and `<`. After a name, the parser reads `<` as type
+   arguments if what follows reads as type arguments, closes with `>`, and
+   is followed by `(` or `::` (after `.name`, by `(`). Otherwise it is a
+   comparison. `f::<T>(x)` is reported with the fix.
+2. **A struct literal in a condition.** In the head of `if`, `while`,
+   `for`, `match` and `using`, `{` after a path opens the body. Inside any
+   brackets there, it is a struct literal again.
+3. **A struct literal elsewhere** is `Name {` followed by `}` or by a name
+   and one of `:` `,` `}`. `Name { x }` with a block meant as a statement
+   after a path does not arise, since a path is not followed by a block.
+4. **Comparisons do not chain**: `a < b < c` is an error with its own code.
+5. **Precedence** is the table above. It is C's and Rust's where they
+   agree, with `==>` below `||`, and `<==>` below `==>`.
+6. **Contextual words** (`needs`, `gives`, `by`, `take`, `derive`, `perm`,
+   `mod`, `pkg`) are not reserved.
+7. **`'a`** is not a token: a lifetime is an ordinary logical parameter.
+8. **A string does not span lines.**
+9. **Attributes** `#[..]` are kept as tokens and given no meaning.
+10. **`..` in a list of declarations, fields or contracts** stands for
+    "others that do not matter here". The examples use it; whether a
+    program to be compiled may contain it is undecided.
+11. **Bitwise `&` `|` `^` hold tighter than comparisons**, as in Rust and
+    unlike C.
+
+## What the parser guarantees
+
+- It reads any text to the end and returns a tree containing every token,
+  in order. What it could not place is inside `Error` nodes.
+- An `Error` node is never without a diagnostic.
+- One mistake is reported once: after an error, the rest of the statement,
+  list element or declaration it is in is passed over silently.

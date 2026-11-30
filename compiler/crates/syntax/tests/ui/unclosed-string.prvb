@@ -1,0 +1,4 @@
+fn greeting() -> str {
+    let s = "hello;
+    s
+}

@@ -1,0 +1,8 @@
+error[P0001]: `$` means nothing in Proverb
+ --> not-proverb-text.prvb:2:11
+  |
+2 |     n * 3 $ 2
+  |           ^ not part of the language
+  |
+  = no operator or name is written with this character
+
