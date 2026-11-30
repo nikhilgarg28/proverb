@@ -1,0 +1,10 @@
+[package]
+name = "proverb-core"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "The core calculus of Proverb: its serialized form and its checker"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

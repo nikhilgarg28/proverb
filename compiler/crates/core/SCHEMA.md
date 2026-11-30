@@ -1,0 +1,45 @@
+# The serialized core
+
+A core program is a JSON document. This describes format version 0, which
+covers the fragment the Lean model covers. The types are in `src/syntax.rs`
+and, on the Lean side, in `lean/Proverb/Syntax.lean` with the writer in
+`lean/Export.lean`.
+
+## Encoding
+
+| Kind of value | JSON |
+|---|---|
+| A constructor with no fields | Its name as a string: `"Skip"` |
+| A constructor with one field | An object with one key: `{"Var": "x"}` |
+| A constructor with several fields | An object whose value is an array: `{"App": [f, a]}` |
+| A record | An object with a key for each field |
+| A pair | An array of two |
+| A list | An array |
+| An absent optional value | `null` |
+| A number | An unsigned integer that fits in 64 bits |
+
+Constructor names are those of `src/syntax.rs`. A record's keys are its
+field names there.
+
+## Differences between the two sides
+
+- The Lean model has a binary `seq` and a `skip`. The writer flattens every
+  chain of `seq` into one `Block`. An empty block and `Skip` mean the same.
+- The Lean model's numbers are unbounded. A core file's numbers fit in 64
+  bits, and the compiler's evaluation of closed arithmetic leaves a term
+  unevaluated where the result would not.
+
+## Files
+
+- `litmus-core/<name>.<accept|reject>.json`: one litmus program, with what
+  the model said about it (`lean.verdict`, `lean.error`, `lean.outcome`) and
+  what its author required (`expect`, `run`).
+- The exporter's `fuzz` command writes one random program per line, with
+  the seed and the model's verdict.
+
+## Changing the format
+
+The two sides are written by hand against this page. `cargo xtask
+diff-core` reads everything the Lean side writes, so a mismatch fails
+there. A single schema from which both are generated is an
+[issue](../../../issues/core-schema-single-source.md).
