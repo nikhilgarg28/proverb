@@ -45,5 +45,5 @@ P0220, each with a page. Of the litmus programs, one accepted program is
 rejected, over [litmus-unmarked-borrow](litmus-unmarked-borrow.md); three
 rejected ones are rejected here for the reason they are meant to be, and a
 fourth over the same question. On
-one thread it checks about 2.6 million lines a second of the litmus
+one thread it checks about three million lines a second of the litmus
 programs, parsing and resolution not included.
