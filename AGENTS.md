@@ -77,7 +77,14 @@ ordinary pull requests. Any kind may add, extend and close issues.
    function, an assumption or an unchecked shortcut unless an accepted
    record names it in the trust model.
 6. **Do not merge, and do not push to `main`.** Open a pull request from a
-   branch; the owner merges.
+   branch; the owner merges. Work that builds on an unmerged pull request
+   is a branch on top of that one's, opened against `main`; say in its
+   description which pull requests must be merged before it. The owner
+   merges in that order, by any of GitHub's three methods, and the
+   [restack workflow](.github/workflows/restack.yml) then moves every
+   stacked branch onto `main`. So the branches are rewritten after each
+   merge: fetch, and reset a local branch to its remote before adding
+   commits to it.
 7. **Report what actually happened.** Say which commands ran and what they
    printed, what failed and what was skipped. Never describe unchecked code
    as checked, or a test that cannot fail as a test.

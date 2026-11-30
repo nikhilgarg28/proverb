@@ -3,6 +3,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # started by the restack workflow on a pull request's branch it has moved
+  workflow_dispatch:
 
 jobs:
   repository:
@@ -27,9 +29,9 @@ jobs:
         working-directory: compiler
         run: cargo xtask check
       - name: Pull request guards
-        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'expectation-change')
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'expectation-change'))
         working-directory: compiler
-        run: cargo xtask pr-check --base origin/${{ github.base_ref }}
+        run: cargo xtask pr-check --base origin/${{ github.base_ref || 'main' }}
 
   model:
     runs-on: ubuntu-latest
@@ -54,7 +56,7 @@ jobs:
         run: cargo xtask diff-core --fuzz 20000
 
   compile-time:
-    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'compile-time-change')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'compile-time-change'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -65,4 +67,4 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y valgrind
       - name: Instructions executed by the core checker, against the base
         working-directory: compiler
-        run: cargo xtask bench-gate --base origin/${{ github.base_ref }}
+        run: cargo xtask bench-gate --base origin/${{ github.base_ref || 'main' }}
