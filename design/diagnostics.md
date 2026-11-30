@@ -37,7 +37,7 @@ rule identifiers, since one rule can be broken in several ways that deserve
 different messages. Each code has a page in
 [diagnostics/](../diagnostics/README.md) with a program that shows the
 error, the same program repaired, and the rules the error enforces.
-`proverb explain <code>` prints it.
+`prvb explain <code>` prints it.
 
 **Plain vocabulary.** The words are the specification's: moved, lent,
 whole, open, cannot be discarded, permission, known, cannot prove. No term
@@ -46,7 +46,7 @@ from type theory appears in a message.
 **Show what was inserted.** Much of what the checker reasons about is
 written by the compiler: where a struct is opened and closed, which
 permission is passed, where a scope exits. A diagnostic that depends on
-something inserted says where it was inserted. `proverb show <location>`
+something inserted says where it was inserted. `prvb show <location>`
 prints the statement with everything the compiler added.
 
 **Two renderings from the start**: text for people, and a structured form
@@ -125,7 +125,7 @@ logical value is rejected when compiled, with that explanation.
 
 ### Trusted code
 
-When a fact comes from a trusted contract, `proverb explain` and the labels
+When a fact comes from a trusted contract, `prvb explain` and the labels
 say that it was assumed and where.
 
 ## Errors that are the compiler's fault
