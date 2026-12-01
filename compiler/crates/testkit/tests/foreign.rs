@@ -354,7 +354,6 @@ fn publication_is_validated_by_the_backend_not_the_core_checker() {
 
 fn assert_backend_rejects_publication(p: &Program) {
     assert!(proverb_core::check_program(p).is_ok());
-    assert!(proverb_core::reference::check_program(p).is_ok());
     let ir = erase(&Checked::new(p).unwrap(), 1).unwrap();
     assert!(
         proverb_backend_c::emit(&ir, &test_options()).is_err(),

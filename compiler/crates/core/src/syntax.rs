@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Mode {
     #[default]
     Val,
@@ -40,6 +40,16 @@ pub enum Ty {
     Perm(String, Term),
     /// `Ref<k, T>`, or with `true`, `RefMut<k, T>`.
     Ref(Term, bool, Box<Ty>),
+}
+
+impl Ty {
+    /// The declaration a named or indexed type refers to.
+    pub fn decl_name(&self) -> Option<&str> {
+        match self {
+            Self::Named(n) | Self::Indexed(n, _) => Some(n),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

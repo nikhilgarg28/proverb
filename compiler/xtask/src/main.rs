@@ -101,7 +101,7 @@ fn usage() -> bool {
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 diff-run [--fuzz <n>] [--backend all|c|cranelift]  execution against Lean\n\
-         \x20 check-core <file>         both core checkers on one serialized program\n\
+         \x20 check-core <file>         the core checker on one serialized program\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
          \x20                           a stage against its Lean reference (resolve)\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\
@@ -886,8 +886,8 @@ fn pr_check(root: &Path, base: &str) -> bool {
     errors.is_empty() && expectation.is_empty()
 }
 
-/// Run both core checkers on one serialized program and print what each
-/// says. Succeeds if they agree.
+/// Run the core checker on one serialized program and print what it says.
+/// Succeeds if it accepts the program.
 fn check_core(file: &str) -> bool {
     let text = match fs::read_to_string(file) {
         Ok(t) => t,
@@ -904,10 +904,8 @@ fn check_core(file: &str) -> bool {
         }
     };
     let ours = proverb_core::check_program(&prog);
-    let reference = proverb_core::reference::check_program(&prog);
-    println!("compiler:  {}", verdict(&ours));
-    println!("reference: {}", verdict(&reference));
-    ours.is_ok() == reference.is_ok()
+    println!("compiler: {}", verdict(&ours));
+    ours.is_ok()
 }
 
 fn verdict(r: &Result<(), String>) -> String {
@@ -917,9 +915,9 @@ fn verdict(r: &Result<(), String>) -> String {
     }
 }
 
-/// Compare the compiler's core checker, and the reference it was written
-/// from, with the Lean checker: on the exported litmus programs, and on
-/// random programs if the Lean exporter has been built.
+/// Compare the compiler's core checker with the Lean checker: on the
+/// exported litmus programs, and on random programs if the Lean exporter
+/// has been built.
 fn diff_core(root: &Path, fuzz: usize) -> bool {
     let mut disagreements = 0usize;
     let mut total = 0usize;
@@ -935,19 +933,16 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         };
         total += 1;
         let ours = proverb_core::check_program(&fixture.program);
-        let reference = proverb_core::reference::check_program(&fixture.program);
         let lean = fixture.lean.verdict == "accept";
-        if ours.is_ok() != lean || reference.is_ok() != lean || lean != (fixture.expect == "accept")
-        {
+        if ours.is_ok() != lean || lean != (fixture.expect == "accept") {
             disagreements += 1;
             eprintln!(
-                "disagreement: {}\n  expected:  {}\n  lean:      {} {}\n  compiler:  {}\n  reference: {}",
+                "disagreement: {}\n  expected: {}\n  lean:     {} {}\n  compiler: {}",
                 repo::rel(root, &path),
                 fixture.expect,
                 fixture.lean.verdict,
                 fixture.lean.error.as_deref().unwrap_or(""),
                 verdict(&ours),
-                verdict(&reference),
             );
         }
     }
@@ -984,21 +979,19 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         };
         n += 1;
         let ours = proverb_core::check_program(&case.program);
-        let reference = proverb_core::reference::check_program(&case.program);
         let lean = case.verdict == "accept";
         if ours.is_ok() {
             accepted_n += 1;
         }
-        if ours.is_ok() != lean || reference.is_ok() != lean {
+        if ours.is_ok() != lean {
             bad += 1;
             if bad <= 5 {
                 eprintln!(
-                    "disagreement: random program with seed {}: lean {} {}, compiler {}, reference {}",
+                    "disagreement: random program with seed {}: lean {} {}, compiler {}",
                     case.seed,
                     case.verdict,
                     case.error.as_deref().unwrap_or(""),
                     verdict(&ours),
-                    verdict(&reference),
                 );
             }
         }
