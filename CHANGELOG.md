@@ -24,6 +24,8 @@ only the current rules; the history lives here.
   `core.check.alias`, `core.check.release`, `core.check.hold.exit`,
   `core.check.accessor.pass`, `core.check.enter`, `core.check.enter.token`,
   `elab.hold`, `elab.accessor-extent`)
+- A hold is not released while a hold made from it is in force.
+  (`core.check.release`)
 - `assert` has a checked body in `std` and no form in the core.
   (`ops.assert`, `core.syntax.none`)
 - Function pointer types, the address of a function and a call through a

@@ -81,10 +81,27 @@ statements, and the core checks the rest.
 A is chosen. The core knows the interface `Scope` by name and nothing about
 what implements it, as chapter 6 says of the language.
 
-A hold is two statements, `hold` and `release`, not a block. No core
-statement falls through: every path ends in a return, a jump or an abort.
-So a hold is part of the state the checker follows along each path, as an
-open struct is, and the holds in force must agree where paths meet.
+A hold is two statements, `hold` and `release`, not a block. They fit the
+core's explicit control flow: no core statement falls through, every path
+ends in a return, a jump or an abort, and a hold is part of the state the
+checker follows along each path, as an open struct is. What a block would
+give by its shape, the checker enforces:
+
+- at a return no hold is in force, except the one an accessor passes to
+  its caller, and every scope's token has reached its `exit`
+  (`core.check.hold.exit`, `core.check.release`);
+- the holds in force agree where paths meet and round a loop
+  (`core.check.hold.exit`);
+- a hold is not released while another hold made from it is in force
+  (`core.check.release`).
+
+A block would still need rules for early exits and for passing an
+accessor's hold to its caller. Neither form costs anything at run time.
+
+Holds in the core may end in orders that nested blocks would not allow.
+The two forms are equivalent for what elaboration produces, not for every
+core program: elaboration releases holds in the reverse of the order they
+began, interleaved with drops as `ops.using.order` says (`elab.hold`).
 
 The hold is the same construct an alias (`let x = &mut p;`) and an
 accessor call need: the place stays held from the binding until the
