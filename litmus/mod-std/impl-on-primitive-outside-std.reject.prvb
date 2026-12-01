@@ -1,6 +1,6 @@
 //~ question: Is an impl block with no interface for a primitive type rejected outside std?
 //~ spec: mod.std.builtin
 
-impl u32 {                                  //~ error: only `std::prim` gives `u32` methods of its own
+impl u32 {                                  //~ error[P0109]: only `std::prim` gives `u32` methods of its own
     fn double(self) -> u32 { self * 2u32 }
 }
