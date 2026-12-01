@@ -31,9 +31,14 @@ impl<'a> Values<'a> {
             sigs,
             seen: FastMap::default(),
         };
-        // Each nominal layout is analyzed once, before parallel body checking.
+        // Analyze requested extern layouts and their dependencies once before
+        // parallel body checking. Ordinary types need no eager error allocation.
         // Sort to make the first reported cycle obstruction deterministic.
-        let mut ids: Vec<_> = sigs.adts.keys().copied().collect();
+        let mut ids: Vec<_> = sigs
+            .adts
+            .iter()
+            .filter_map(|(id, d)| d.foreign.then_some(*id))
+            .collect();
         ids.sort_by_key(|id| id.0);
         for id in ids {
             let _ = this.adt(id);
@@ -45,7 +50,12 @@ impl<'a> Values<'a> {
             .get(&id)
             .and_then(|r| r.as_ref())
             .cloned()
-            .unwrap_or_else(|| Err("unknown type".into()))
+            .unwrap_or_else(|| {
+                Err(match self.sigs.adts.get(&id) {
+                    Some(d) if !d.foreign => format!("type `{}` is not declared `extern`", d.name),
+                    _ => "unknown type".into(),
+                })
+            })
     }
     fn cached_value(&self, t: Ty) -> Result<(), String> {
         match self.sigs.interner.global_kind(t) {
