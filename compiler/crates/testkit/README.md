@@ -1,0 +1,16 @@
+# Runtime comparison support
+
+This crate is test tooling, not linked into generated programs or the
+compiler driver. It checks core, erases it, emits C with explicit test
+bindings for `mint` and `redeem`, adds a harness, compiles, and observes the
+result. The harness observes scalar and unit returns, which cover the
+current litmus and random entry functions; it never equates host pointer
+addresses with the model's block identifiers.
+
+Set `CC` to a C compiler executable. Tests require that compiler and fail
+when it is absent. C is compiled with strict C11 warnings, and with address
+and undefined-behavior sanitizers when requested. A timeout, sanitizer
+report, unexpected signal or compiler failure fails the comparison.
+Artifacts are removed on success and retained under `compiler/target/runs`
+on failure. Runtime expected aborts must actually terminate with SIGABRT,
+not merely print an abort-shaped line.

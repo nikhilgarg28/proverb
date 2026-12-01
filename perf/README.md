@@ -11,6 +11,8 @@ program and configuration.
 | field | meaning |
 |---|---|
 | `stage` | `core-check`, `parse`, `resolve`, `types` or `elab`; entries from before there were stages have none and are `core-check` |
+| `stage` (`erase`, `backend-c`) | erasure of checked/prepared functions, or C generation from erased IR; `check_ms` is the named stage's time. JSON serialization and the external C compiler are excluded |
+| `prepare_ms`, `output_bytes` | for the runtime stages: core checking plus immutable declaration preparation, reported separately; generated C bytes, or zero for the unencoded erased IR |
 | `program` | which generated program; `fns`, `units` and `scoped` say how it was generated. For `parse` it is `source`: every litmus program, one after another, repeated to four megabytes |
 | `lines`, `lines_per_s`, `mb_per_s`, `elements` | for `parse`: lines of source, the rates, and the nodes and tokens of the tree |
 | `files`, `errors` | for `resolve`, `types` and `elab`, whose program is `package`: every litmus program in a module of its own, the whole in 200 directories. `errors` counts what is reported, since some litmus programs use names nothing declares and some are meant to be rejected. What comes before the stage measured is done first and not measured |

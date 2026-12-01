@@ -24,6 +24,9 @@ usage: proverb <command>
 
   resolve, check and elab read the standard library they were built with;
   --std <dir> reads the one in <dir> instead, and with no <path> checks it alone
+  erase [--threads N] [--json] <file>  check core JSON and print erased runtime IR
+  emit-c [--threads N] [--json] <file> check core JSON and print internal C11 code
+                                     --json renders errors as JSON
 ";
 
 /// The pages of `diagnostics/`, by code.
@@ -37,9 +40,88 @@ fn main() -> ExitCode {
         Some("check") => check(&args[1..]),
         Some("elab") => elab(&args[1..]),
         Some("explain") => explain(args.get(1)),
+        Some("erase") => core_output(&args[1..], false),
+        Some("emit-c") => core_output(&args[1..], true),
         _ => {
             eprint!("{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// Developer commands over serialized core. The input remains on disk for
+/// reporting a compiler bug; fixture verdicts are never trusted.
+fn core_output(args: &[String], c: bool) -> ExitCode {
+    let mut threads = 0;
+    let mut json = false;
+    let mut file = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--threads" => {
+                let Some(n) = args.next().and_then(|s| s.parse().ok()) else {
+                    eprint!("{USAGE}");
+                    return ExitCode::from(2);
+                };
+                threads = n;
+            }
+            "--json" => json = true,
+            s if !s.starts_with('-') && file.is_none() => file = Some(arg),
+            _ => {
+                eprint!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let Some(file) = file else {
+        eprint!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let result = (|| -> Result<String, (&str, String)> {
+        let text = std::fs::read_to_string(file)
+            .map_err(|e| ("P0900", format!("cannot read core: {e}")))?;
+        let value: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| ("P0900", format!("invalid core JSON: {e}")))?;
+        let program: proverb_core::Program =
+            serde_json::from_value(value.get("program").unwrap_or(&value).clone())
+                .map_err(|e| ("P0900", format!("invalid core JSON: {e}")))?;
+        let checked = proverb_erase::Checked::new(&program).map_err(|e| {
+            let code = if e.kind == proverb_erase::ErrorKind::Rejected {
+                "P0900"
+            } else {
+                "P0901"
+            };
+            (code, e.to_string())
+        })?;
+        let ir = proverb_erase::erase(&checked, threads).map_err(|e| ("P0901", e.to_string()))?;
+        if c {
+            let mut options = proverb_backend_c::Options::model_memory();
+            options.threads = threads;
+            proverb_backend_c::emit(&ir, &options).map_err(|e| ("P0901", e))
+        } else {
+            serde_json::to_string_pretty(&ir).map_err(|e| ("P0901", e.to_string()))
+        }
+    })();
+    match result {
+        Ok(out) => {
+            println!("{out}");
+            ExitCode::SUCCESS
+        }
+        Err((code, message)) => {
+            let help = if code == "P0900" {
+                "If this core was produced from source, this is a compiler bug; include the input file in a report."
+            } else {
+                "Check the supported core fragment and trusted runtime bindings; use `proverb explain P0901`."
+            };
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "code": code, "file": file, "message": message, "help": help })
+                );
+            } else {
+                eprintln!("error[{code}]: {message}\n  --> {file}\nhelp: {help}");
+            }
+            ExitCode::FAILURE
         }
     }
 }

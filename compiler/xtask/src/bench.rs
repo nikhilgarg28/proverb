@@ -339,7 +339,15 @@ fn checker(name: &str) -> Option<Checker> {
 }
 
 /// The configurations measured for each program: checker, threads (0 = all).
-const CONFIGS: &[(&str, usize)] = &[("reference", 1), ("interned", 1), ("interned", 0)];
+const CONFIGS: &[(&str, usize)] = &[
+    ("reference", 1),
+    ("interned", 1),
+    ("interned", 0),
+    ("erase", 1),
+    ("erase", 0),
+    ("backend-c", 1),
+    ("backend-c", 0),
+];
 
 fn peak_rss_kb() -> u64 {
     fs::read_to_string("/proc/self/status")
@@ -387,6 +395,9 @@ pub fn one(args: &[String]) -> bool {
     if which == "parse" {
         return one_parse(&text, runs);
     }
+    if which == "erase" || which == "backend-c" {
+        return one_runtime(&text, which, threads, runs);
+    }
     let Some(run) = checker(which) else {
         eprintln!("error: no checker named {which}");
         return false;
@@ -419,6 +430,70 @@ pub fn one(args: &[String]) -> bool {
         "error": verdict.err(),
     });
     println!("{out}");
+    true
+}
+
+/// Core checking and declaration preparation happen once and are reported
+/// separately. Timings below cover only the named stage, including output
+/// allocation, but excluding JSON serialization and a C compiler invocation.
+fn one_runtime(text: &str, which: &str, threads: usize, runs: usize) -> bool {
+    let start = Instant::now();
+    let p: Program = serde_json::from_str(text).expect("generated core is JSON");
+    let parse_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    let checked = match proverb_erase::Checked::new(&p) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return false;
+        }
+    };
+    let prepare_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let ir = if which == "backend-c" {
+        match proverb_erase::erase(&checked, 1) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                eprintln!("error: {e}");
+                return false;
+            }
+        }
+    } else {
+        None
+    };
+    let mut options = proverb_testkit::test_options();
+    options.threads = threads;
+    let mut best = f64::MAX;
+    let mut bytes = 0;
+    for _ in 0..runs {
+        let start = Instant::now();
+        if let Some(ir) = &ir {
+            let out = match proverb_backend_c::emit(ir, &options) {
+                Ok(out) => out,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return false;
+                }
+            };
+            best = best.min(start.elapsed().as_secs_f64());
+            bytes = out.len();
+            std::hint::black_box(out);
+        } else {
+            let out = match proverb_erase::erase(&checked, threads) {
+                Ok(out) => out,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return false;
+                }
+            };
+            best = best.min(start.elapsed().as_secs_f64());
+            std::hint::black_box(out);
+        }
+    }
+    println!(
+        "{}",
+        json!({"parse_ms":parse_ms,"prepare_ms":prepare_ms,"check_ms":best*1000.0,
+        "output_bytes":bytes,"rss_kb":peak_rss_kb(),"accepted":true,"error":null})
+    );
     true
 }
 
@@ -878,11 +953,13 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
                 m["rss_kb"].as_f64().unwrap_or(0.0) / 1024.0
             );
             // counted for the compiler's checker on one thread
-            let instrs = (*which != "reference" && *threads == 1)
+            let instrs = (*which == "interned" && *threads == 1)
                 .then(|| instructions(&exe, &dir, &file, which))
                 .flatten();
             results.push(json!({
-                "stage": "core-check",
+                "stage": match *which { "erase" => "erase", "backend-c" => "backend-c", _ => "core-check" },
+                "prepare_ms": m["prepare_ms"],
+                "output_bytes": m["output_bytes"],
                 "instructions": instrs,
                 "program": spec.name,
                 "fns": spec.fns,
