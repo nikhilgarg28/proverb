@@ -33,3 +33,9 @@ three options produce.
 
 Raised with [design/core-contents.md](../design/core-contents.md), which
 moves the lifetime rules into `std` as trusted declarations.
+
+### 2026-12-01, `using` end to end
+
+[design/using-end-to-end.md](../design/using-end-to-end.md), proposed,
+needs `std::lifetime` written, which this question blocks. It recommends
+option A as its decision E4.

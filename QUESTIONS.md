@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (15)
+## Decisions (16)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -27,6 +27,12 @@ The first files of `std` are written: `Option`, `Result`, `Drop`, the comparison
 A function of `std` may be a trusted declaration: no body, and a contract that is assumed (`mod.std.trusted`). How is one written, so that it is told apart from a function whose body is still to be written (`{ .. }`, `mod.std.pending`) and from an ordinary function?
 
 **Blocks:** declaring the token rules, the memory primitives and the lifetime rules in `std` · **Raised:** 2026-12-01, core revision
+
+### [Choices for `using` from source to a running program](issues/using-end-to-end-choices.md)
+
+[design/using-end-to-end.md](../design/using-end-to-end.md) proposes how a program with `using` gets through the compiler.
+
+**Blocks:** [using-end-to-end](using-end-to-end.md), every step of it · **Raised:** 2026-12-01, design proposed
 
 ### [Cleanup on early exit](issues/cleanup-on-early-exit.md)
 
@@ -100,7 +106,7 @@ Type checking checks the runtime code of each body. Where the specification does
 
 **Raised:** 2026-11-30, type checking
 
-## Soundness problems (2)
+## Soundness problems (3)
 
 Programs accepted that should not be, or holes in the trust model. Each needs a decision on its fix.
 
@@ -115,6 +121,12 @@ Programs accepted that should not be, or holes in the trust model. Each needs a 
 `core.sound.statement` speaks of stuck states and of the ledger. A `!Discard` struct with no permission in it (a ticket, a protocol state) appears in neither: duplicating or dropping one reaches no stuck state and changes no token.
 
 **Raised:** 2026-11-30, restructure
+
+### [A core program's trusted declaration is not checked against its rule](issues/trusted-declaration-not-checked-against-its-rule.md)
+
+A core program may declare a function with no body and any contract. The model and the compiler's reference checker accept it without comparing it with a rule of the trust model (`check_fn` returns when there is no body).
+
+**Raised:** 2026-12-01, review of PR #35
 
 ## Design work with questions in it (4)
 
