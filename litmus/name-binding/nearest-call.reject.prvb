@@ -1,0 +1,6 @@
+//~ question: Does a failed local call avoid retrying an outer function?
+//~ spec: mod.names.lookup
+
+fn count() -> u32 { 9 }
+fn f() -> u32 { let count = 3u32; count() } //~ error: an integer is not callable
+

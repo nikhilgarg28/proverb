@@ -1,0 +1,5 @@
+//~ question: Does a block declaration remain unavailable outside its block?
+//~ spec: mod.names.block
+
+fn f() -> u32 { { fn helper() -> u32 { 4 } } helper() } //~ error[P0100]: nothing named
+

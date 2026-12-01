@@ -1,0 +1,5 @@
+//~ question: Can a helper be called before its block declaration?
+//~ spec: mod.names.block
+
+fn f() -> u32 { let value = helper(); fn helper() -> u32 { 4 } value }
+

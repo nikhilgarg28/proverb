@@ -1,0 +1,5 @@
+//~ question: Can one tuple pattern bind distinct names?
+//~ spec: mod.names.binders
+
+fn f(pair: (u32, u32)) -> u32 { let (x, y) = pair; x + y }
+

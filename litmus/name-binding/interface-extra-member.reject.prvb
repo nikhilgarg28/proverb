@@ -1,0 +1,10 @@
+//~ question: Are extra helpers rejected inside an interface implementation?
+//~ spec: gen.interface.members
+
+interface I { fn get(&self) -> u32; }
+struct S {}
+impl I for S {
+    fn get(&self) -> u32 { 1 }
+    fn helper(&self) -> u32 { 0 } //~ error: member is not declared by the interface
+}
+

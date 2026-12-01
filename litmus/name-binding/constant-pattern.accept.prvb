@@ -1,0 +1,6 @@
+//~ question: Does a visible constant pattern match its value?
+//~ spec: mod.names.pattern
+
+const END: u32 = 255;
+fn f(x: u32) -> bool { match x { END => true, other => false } }
+

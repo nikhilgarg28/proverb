@@ -1,0 +1,5 @@
+//~ question: Does a shadowing initializer refer to the earlier local?
+//~ spec: values.local.scope
+
+fn f() -> u32 { let x = 4u32; let x = x + 1; x }
+

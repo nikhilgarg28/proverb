@@ -1,0 +1,11 @@
+//~ question: Can direct imports rename individual declarations?
+//~ spec: mod.import.forms
+
+// file: dep/math/f.prvb
+pub fn add(x: u32) -> u32 { x }
+pub fn one() -> u32 { 1 }
+// file: app/main.prvb
+import dep::math::add as plus;
+import dep::math::{one};
+fn f() -> u32 { plus(one()) }
+

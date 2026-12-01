@@ -70,12 +70,6 @@ Each rule below was written to make the specification complete and was not decid
 
 **Raised:** 2026-11-30, restructure
 
-### [Choices name resolution made where the specification is silent](issues/resolution-choices.md)
-
-Name resolution implements chapter 16. Where the chapter does not say, it chose. [compiler/crates/resolve/RESOLUTION.md](../compiler/crates/resolve/RESOLUTION.md) lists twelve choices.
-
-**Raised:** 2026-11-30, name resolution
-
 ### [Stacked pull requests are moved onto main after each merge](issues/stacked-pull-requests.md)
 
 Work that builds on an unmerged pull request is opened as a branch on top of it. When a pull request is merged with "Rebase and merge" or "Squash and merge", its commits reach `main` as new commits, and the branches stacked on it then conflict with `main`.

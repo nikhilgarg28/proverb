@@ -1,0 +1,6 @@
+//~ question: Does a value fail when used as a type?
+//~ spec: mod.names.namespace
+
+fn count() -> u32 { 1 }
+fn bad(x: count) {} //~ error: a function is not a type
+

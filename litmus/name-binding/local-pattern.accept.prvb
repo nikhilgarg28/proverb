@@ -1,0 +1,6 @@
+//~ question: Does a nearest local pattern create a fresh binding?
+//~ spec: mod.names.pattern
+
+const END: u32 = 255;
+fn f(END: u32, x: u32) -> u32 { match x { END => END } }
+

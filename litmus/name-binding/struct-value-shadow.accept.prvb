@@ -1,0 +1,6 @@
+//~ question: Does a local value leave brace construction in the type namespace?
+//~ spec: mod.names.struct
+
+struct Point { x: u32 }
+fn f() -> Point { let Point = 7u32; Point { x: Point } }
+

@@ -1,0 +1,5 @@
+//~ question: Are mixed-kind generic names unique across the list?
+//~ spec: mod.names.binders
+
+struct Buffer<N, const N: usize> { data: [N; N] } //~ error[P0101]: declared twice
+

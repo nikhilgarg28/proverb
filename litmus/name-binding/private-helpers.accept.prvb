@@ -1,0 +1,10 @@
+//~ question: Can different files keep same-named private helpers?
+//~ spec: mod.names.collision, mod.module
+
+// file: app/a.prvb
+fn helper() -> u32 { 1 }
+fn first() -> u32 { helper() }
+// file: app/b.prvb
+fn helper() -> u32 { 2 }
+fn second() -> u32 { helper() }
+

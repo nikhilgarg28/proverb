@@ -1,0 +1,7 @@
+//~ question: Can a type and value share a module name?
+//~ spec: mod.names.namespace
+
+struct Size { value: u32 }
+fn Size() -> u32 { 7 }
+fn make() -> Size { Size { value: Size() } }
+

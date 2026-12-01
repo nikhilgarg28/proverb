@@ -1,0 +1,11 @@
+//~ question: Can an interface member be called outside its implementation file?
+//~ spec: mod.vis.interface
+
+// file: app/a.prvb
+pub(mod) interface I { fn get(&self) -> u32; }
+pub(mod) struct S {}
+// file: app/b.prvb
+impl I for S { fn get(&self) -> u32 { 1 } }
+// file: app/c.prvb
+fn f(s: &S) -> u32 { s.get() }
+
