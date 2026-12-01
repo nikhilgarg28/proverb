@@ -26,7 +26,10 @@ Moved here from the list of open questions.
 
 ### 2026-12-01, core revision
 
-The key is a logical result of `enter`, and every logical result of a call
-is a fresh variable about which only the callee's `gives` block is known
-(`core.check.call`, `core.check.enter`). An earlier pass through the same
-statement gives a different variable.
+The key is a logical result of `enter`. That it differs from every key made
+before, including on an earlier pass through the same statement, is the
+promise of the rule *New*, on which the lending scopes' `enter` rests, for
+each run of the call (`life.rules`). It is listed among the assumptions of
+`trusted.lifetimes` and stated as a proof obligation in
+`core.sound.trusted`. The core binding each call's results to new variables
+does not give it: two variables may stand for equal values.

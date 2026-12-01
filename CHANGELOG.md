@@ -15,7 +15,9 @@ only the current rules; the history lives here.
 - Aliases, accessor calls and `using` are holds: `hold x = M p` to
   `release x`, checked by the core along each path. `enter` calls a
   scope's `enter`, and the token it gives is pinned to the hold until it is
-  passed to `exit`. Before, an accessor call held its arguments to the end
+  passed to `exit`; a helper may borrow it and nothing else takes it by
+  value. That each entry makes a new lifetime is the promise of the
+  trusted rule *New*, not of the core's names. Before, an accessor call held its arguments to the end
   of the enclosing statement or alias block, the core left the overlap
   rules of an alias to elaboration, and there was no core rule for
   `using`. (`core.shape`, `core.check.hold`, `core.check.accessor`,
@@ -36,8 +38,10 @@ only the current rules; the history lives here.
 - `[T]`, `str` and `char` are core types. Element and range places carry
   the proof that they are in bounds, and an element is never moved out; an
   element is assigned by `replace`. `&mut` of a part of a whole place
-  updates the whole's content, and overlapping parts of one call need a
-  proof that they are apart. Before, the core had only `p[o]` on arrays, no
+  updates the whole's content, and opens the struct only where a sibling
+  field's type mentions the field the path goes through, at any level of
+  the path; overlapping parts of one call need a proof that they are
+  apart. Before, the core had only `p[o]` on arrays, no
   proof of bounds, and the rule that arguments do not overlap unless both
   are `&`. (`core.ctx.unsized`, `core.check.element`, `core.check.len`,
   `core.check.call.part`, `core.check.apart`, `values.element.move`,
