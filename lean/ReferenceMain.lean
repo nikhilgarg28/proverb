@@ -13,7 +13,7 @@ This is tooling. It is not part of what is proved, and its functions need
 not be total.
 -/
 import Reference.Resolve
-import Reference.Types
+import Reference.Check
 open Lean Reference
 
 def jstr (s : String) : Json := Json.str s
