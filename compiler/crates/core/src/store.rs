@@ -10,8 +10,10 @@
 //! outside its store; `G` marks an id of the declarations' store so that the
 //! two cannot be confused.
 
-use crate::intern::{ADD, DIV, EQ, FxMap, LT, MUL, NE, NOT, Name, SUB};
-use crate::syntax::{Term, Ty};
+use crate::intern::{
+    ADD, ARR, DIV, EQ, FxMap, INDEX, LE, LEN, LT, MUL, NE, NONE, NOT, Name, SLICE, SUB, UPDATE,
+};
+use crate::syntax::{Mode, Term, Ty};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TermId(pub(crate) u32);
@@ -32,17 +34,69 @@ pub enum Node {
     App(TermId, TermId),
 }
 
+/// A list of terms or of types, stored once like a term.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ListId(pub(crate) u32);
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum TyNode {
     Int(u32),
+    SInt(u32),
     Bool,
     Unit,
     Ptr(TyId),
     Named(Name),
+    /// A struct or enum applied to logical indices: a list of terms.
+    Indexed(Name, ListId),
     /// A permission type `K(index)`.
     Perm(Name, TermId),
     /// `Ref<k, T>`, or with `true`, `RefMut<k, T>`.
     Ref(TermId, bool, TyId),
+    /// `[T; n]`: the length is the term of a literal, `n`
+    Array(TyId, TermId),
+    Slice(TyId),
+    /// `fn(M T, ..) -> T`: a list of a mode and a type for each parameter.
+    FnPtr(ListId, TyId),
+    /// `extern fn(T, ..) -> T`: a list of types.
+    ExternFn(ListId, TyId),
+}
+
+/// What evaluation needs to know of names: which constants project a field
+/// out of a value, `.f`, and which replace one, `set.f`, and of which field.
+#[derive(Default)]
+pub struct Ops {
+    proj: Vec<u32>,
+    set: Vec<u32>,
+}
+
+impl Ops {
+    pub fn new(len: usize) -> Ops {
+        Ops {
+            proj: vec![NONE; len],
+            set: vec![NONE; len],
+        }
+    }
+    pub fn add(&mut self, field: Name, proj: Name, set: Name) {
+        for (table, n) in [(&mut self.proj, proj), (&mut self.set, set)] {
+            if let Some(slot) = table.get_mut(n.index()) {
+                *slot = field.0;
+            }
+        }
+    }
+    #[inline]
+    fn proj_field(&self, c: Name) -> Option<Name> {
+        self.proj
+            .get(c.index())
+            .filter(|&&f| f != NONE)
+            .map(|&f| Name(f))
+    }
+    #[inline]
+    fn set_field(&self, c: Name) -> Option<Name> {
+        self.set
+            .get(c.index())
+            .filter(|&&f| f != NONE)
+            .map(|&f| Name(f))
+    }
 }
 
 /// Bindings of names to terms. The entry added last is found first.
@@ -52,12 +106,60 @@ pub fn find(m: &[(Name, TermId)], x: Name) -> Option<TermId> {
     m.iter().rev().find(|(k, _)| *k == x).map(|(_, v)| *v)
 }
 
-#[derive(Default)]
+/// The types every body uses, at the same place in every store.
+pub const TY_U32: TyId = TyId(0);
+pub const TY_BOOL: TyId = TyId(1);
+pub const TY_UNIT: TyId = TyId(2);
+
+impl TyNode {
+    /// The type as one number, to be hashed and compared cheaply: a tag and
+    /// up to three words.
+    #[inline]
+    fn key(self) -> u128 {
+        let (tag, a, b, c): (u128, u32, u32, u32) = match self {
+            TyNode::Int(w) => (0, w, 0, 0),
+            TyNode::SInt(w) => (1, w, 0, 0),
+            TyNode::Bool => (2, 0, 0, 0),
+            TyNode::Unit => (3, 0, 0, 0),
+            TyNode::Ptr(u) => (4, u.0, 0, 0),
+            TyNode::Named(n) => (5, n.0, 0, 0),
+            TyNode::Indexed(n, l) => (6, n.0, l.0, 0),
+            TyNode::Perm(k, i) => (7, k.0, i.0, 0),
+            TyNode::Ref(k, e, u) => (8, k.0, u32::from(e), u.0),
+            TyNode::Array(u, n) => (9, u.0, n.0, 0),
+            TyNode::Slice(u) => (10, u.0, 0, 0),
+            TyNode::FnPtr(l, r) => (11, l.0, r.0, 0),
+            TyNode::ExternFn(l, r) => (12, l.0, r.0, 0),
+        };
+        tag << 96 | u128::from(a) << 64 | u128::from(b) << 32 | u128::from(c)
+    }
+}
+
 pub struct Store {
     nodes: Vec<Node>,
     ids: FxMap<Node, u32>,
     tys: Vec<TyNode>,
-    ty_ids: FxMap<TyNode, u32>,
+    ty_ids: FxMap<u128, u32>,
+    /// the words of every list, and where each list starts and ends
+    words: Vec<u32>,
+    lists: Vec<(u32, u32)>,
+    list_ids: FxMap<Box<[u32]>, u32>,
+}
+
+impl Default for Store {
+    fn default() -> Store {
+        let mut st = Store {
+            nodes: Vec::new(),
+            ids: FxMap::default(),
+            tys: Vec::new(),
+            ty_ids: FxMap::default(),
+            words: Vec::new(),
+            lists: Vec::new(),
+            list_ids: FxMap::default(),
+        };
+        st.clear();
+        st
+    }
 }
 
 impl Store {
@@ -67,6 +169,80 @@ impl Store {
         self.ids.clear();
         self.tys.clear();
         self.ty_ids.clear();
+        self.words.clear();
+        self.lists.clear();
+        self.list_ids.clear();
+        for (t, n) in [
+            (TY_U32, TyNode::Int(32)),
+            (TY_BOOL, TyNode::Bool),
+            (TY_UNIT, TyNode::Unit),
+        ] {
+            let id = self.ty(n);
+            debug_assert_eq!(id, t);
+        }
+    }
+
+    pub fn list(&mut self, words: &[u32]) -> ListId {
+        if let Some(&i) = self.list_ids.get(words) {
+            return ListId(i);
+        }
+        let i = self.lists.len() as u32;
+        let at = self.words.len() as u32;
+        self.words.extend_from_slice(words);
+        self.lists.push((at, words.len() as u32));
+        self.list_ids.insert(words.into(), i);
+        ListId(i)
+    }
+
+    #[inline]
+    pub fn words(&self, l: ListId) -> &[u32] {
+        let (at, len) = self.lists[l.0 as usize];
+        &self.words[at as usize..(at + len) as usize]
+    }
+
+    /// The terms of a list of terms.
+    pub fn terms(&self, l: ListId) -> impl Iterator<Item = TermId> + '_ {
+        self.words(l).iter().map(|&w| TermId(w))
+    }
+
+    /// The types of a list of types.
+    pub fn tys(&self, l: ListId) -> impl Iterator<Item = TyId> + '_ {
+        self.words(l).iter().map(|&w| TyId(w))
+    }
+
+    /// The parameters of a function pointer type.
+    pub fn modes_tys(&self, l: ListId) -> impl Iterator<Item = (Mode, TyId)> + '_ {
+        self.words(l).chunks(2).map(|w| {
+            let mode = match w[0] {
+                0 => Mode::Val,
+                1 => Mode::Shr,
+                _ => Mode::Mut,
+            };
+            (mode, TyId(w[1]))
+        })
+    }
+
+    pub fn term_list(&mut self, ts: &[TermId]) -> ListId {
+        let words: Vec<u32> = ts.iter().map(|t| t.0).collect();
+        self.list(&words)
+    }
+
+    pub fn ty_list(&mut self, ts: &[TyId]) -> ListId {
+        let words: Vec<u32> = ts.iter().map(|t| t.0).collect();
+        self.list(&words)
+    }
+
+    pub fn mode_ty_list(&mut self, ps: &[(Mode, TyId)]) -> ListId {
+        let mut words = Vec::with_capacity(ps.len() * 2);
+        for (m, t) in ps {
+            words.push(match m {
+                Mode::Val => 0,
+                Mode::Shr => 1,
+                Mode::Mut => 2,
+            });
+            words.push(t.0);
+        }
+        self.list(&words)
     }
 
     pub fn term(&mut self, n: Node) -> TermId {
@@ -85,12 +261,13 @@ impl Store {
     }
 
     pub fn ty(&mut self, n: TyNode) -> TyId {
-        if let Some(&i) = self.ty_ids.get(&n) {
+        let key = n.key();
+        if let Some(&i) = self.ty_ids.get(&key) {
             return TyId(i);
         }
         let i = self.tys.len() as u32;
         self.tys.push(n);
-        self.ty_ids.insert(n, i);
+        self.ty_ids.insert(key, i);
         TyId(i)
     }
 
@@ -101,6 +278,19 @@ impl Store {
 
     pub fn is_perm(&self, t: TyId) -> bool {
         matches!(self.ty_node(t), TyNode::Perm(..))
+    }
+
+    /// `[T]`: a type whose values are only behind a borrow.
+    pub fn is_unsized(&self, t: TyId) -> bool {
+        matches!(self.ty_node(t), TyNode::Slice(_))
+    }
+
+    /// The declaration a named or indexed type refers to.
+    pub fn decl_name(&self, t: TyId) -> Option<Name> {
+        match self.ty_node(t) {
+            TyNode::Named(n) | TyNode::Indexed(n, _) => Some(n),
+            _ => None,
+        }
     }
 
     pub fn var(&mut self, x: Name) -> TermId {
@@ -180,10 +370,16 @@ impl Store {
     pub fn lower_ty<'p>(&mut self, t: &'p Ty, name: &mut impl FnMut(&'p str) -> Name) -> TyId {
         let node = match t {
             Ty::Int(w) => TyNode::Int(*w),
+            Ty::SInt(w) => TyNode::SInt(*w),
             Ty::Bool => TyNode::Bool,
             Ty::Unit => TyNode::Unit,
             Ty::Ptr(u) => TyNode::Ptr(self.lower_ty(u, name)),
             Ty::Named(n) => TyNode::Named(name(n)),
+            Ty::Indexed(n, is) => {
+                let n = name(n);
+                let is: Vec<TermId> = is.iter().map(|i| self.lower_term(i, name)).collect();
+                TyNode::Indexed(n, self.term_list(&is))
+            }
             Ty::Perm(k, i) => {
                 let k = name(k);
                 TyNode::Perm(k, self.lower_term(i, name))
@@ -192,7 +388,24 @@ impl Store {
                 let k = self.lower_term(k, name);
                 TyNode::Ref(k, *exclusive, self.lower_ty(u, name))
             }
-            _ => unreachable!("extended type is dispatched before interned lowering"),
+            Ty::Array(u, n) => {
+                let u = self.lower_ty(u, name);
+                TyNode::Array(u, self.nat(*n))
+            }
+            Ty::Slice(u) => TyNode::Slice(self.lower_ty(u, name)),
+            Ty::FnPtr(ps, r) => {
+                let ps: Vec<(Mode, TyId)> = ps
+                    .iter()
+                    .map(|(m, t)| (*m, self.lower_ty(t, name)))
+                    .collect();
+                let ps = self.mode_ty_list(&ps);
+                TyNode::FnPtr(ps, self.lower_ty(r, name))
+            }
+            Ty::ExternFn(ps, r) => {
+                let ps: Vec<TyId> = ps.iter().map(|t| self.lower_ty(t, name)).collect();
+                let ps = self.ty_list(&ps);
+                TyNode::ExternFn(ps, self.lower_ty(r, name))
+            }
         };
         self.ty(node)
     }
@@ -238,20 +451,67 @@ impl Store {
 
     /// Bring a type of the declarations into this store as it stands.
     pub fn import_ty(&mut self, from: &Store, t: G<TyId>) -> TyId {
+        self.import_ty_with(from, t, &mut |_| None)
+    }
+
+    /// Bring a type in, substituting for variables in its terms. What is
+    /// substituted is left to the callers: see `import_ty_idx`.
+    fn import_ty_with(
+        &mut self,
+        from: &Store,
+        t: G<TyId>,
+        f: &mut impl FnMut(Name) -> Option<TermId>,
+    ) -> TyId {
         let none = &mut |_| None;
         let node = match from.ty_node(t.0) {
             TyNode::Ptr(u) => TyNode::Ptr(self.import_ty(from, G(u))),
-            TyNode::Perm(k, i) => TyNode::Perm(k, self.import(from, G(i), none)),
+            TyNode::Perm(k, i) => TyNode::Perm(k, self.import(from, G(i), f)),
+            TyNode::Indexed(n, is) => {
+                let is: Vec<TermId> = from
+                    .terms(is)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|i| self.import(from, G(i), f))
+                    .collect();
+                TyNode::Indexed(n, self.term_list(&is))
+            }
             TyNode::Ref(k, e, u) => {
                 let k = self.import(from, G(k), none);
                 TyNode::Ref(k, e, self.import_ty(from, G(u)))
+            }
+            TyNode::Array(u, n) => {
+                let u = self.import_ty(from, G(u));
+                let n = self.import(from, G(n), none);
+                TyNode::Array(u, n)
+            }
+            TyNode::Slice(u) => TyNode::Slice(self.import_ty(from, G(u))),
+            TyNode::FnPtr(ps, r) => {
+                let ps: Vec<(Mode, TyId)> = from
+                    .modes_tys(ps)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|(m, t)| (m, self.import_ty(from, G(t))))
+                    .collect();
+                let ps = self.mode_ty_list(&ps);
+                TyNode::FnPtr(ps, self.import_ty(from, G(r)))
+            }
+            TyNode::ExternFn(ps, r) => {
+                let ps: Vec<TyId> = from
+                    .tys(ps)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|t| self.import_ty(from, G(t)))
+                    .collect();
+                let ps = self.ty_list(&ps);
+                TyNode::ExternFn(ps, self.import_ty(from, G(r)))
             }
             n => n,
         };
         self.ty(node)
     }
 
-    /// Bring a type in, substituting in the index of a permission type.
+    /// Bring a type in, substituting in the logical indices of a permission
+    /// type or an indexed type (`Ty.substIdx`).
     pub fn import_ty_idx(
         &mut self,
         from: &Store,
@@ -259,10 +519,7 @@ impl Store {
         f: &mut impl FnMut(Name) -> Option<TermId>,
     ) -> TyId {
         match from.ty_node(t.0) {
-            TyNode::Perm(k, i) => {
-                let i = self.import(from, G(i), f);
-                self.ty(TyNode::Perm(k, i))
-            }
+            TyNode::Perm(..) | TyNode::Indexed(..) => self.import_ty_with(from, t, f),
             _ => self.import_ty(from, t),
         }
     }
@@ -285,6 +542,57 @@ impl Store {
         }
     }
 
+    /// Substitute in the logical indices of a type of this store.
+    pub fn subst_idx(&mut self, t: TyId, f: &mut impl FnMut(Name) -> Option<TermId>) -> TyId {
+        match self.ty_node(t) {
+            TyNode::Perm(k, i) => {
+                let i = self.subst(i, f);
+                self.ty(TyNode::Perm(k, i))
+            }
+            TyNode::Indexed(n, is) => {
+                let is: Vec<TermId> = self.terms(is).collect();
+                let is: Vec<TermId> = is.into_iter().map(|i| self.subst(i, f)).collect();
+                let is = self.term_list(&is);
+                self.ty(TyNode::Indexed(n, is))
+            }
+            _ => t,
+        }
+    }
+
+    /// The variables of a term, each once, in the order they first occur.
+    pub fn vars(&self, t: TermId, out: &mut Vec<Name>) {
+        match self.node(t) {
+            Node::Var(x) => {
+                if !out.contains(&x) {
+                    out.push(x);
+                }
+            }
+            Node::App(f, a) => {
+                self.vars(f, out);
+                self.vars(a, out);
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a variable occurs in a term.
+    pub fn mentions(&self, t: TermId, x: Name) -> bool {
+        match self.node(t) {
+            Node::Var(y) => y == x,
+            Node::App(f, a) => self.mentions(f, x) || self.mentions(a, x),
+            _ => false,
+        }
+    }
+
+    /// Whether a variable occurs in the logical indices of a type.
+    pub fn ty_mentions(&self, t: TyId, x: Name) -> bool {
+        match self.ty_node(t) {
+            TyNode::Perm(_, i) => self.mentions(i, x),
+            TyNode::Indexed(_, is) => self.terms(is).any(|i| self.mentions(i, x)),
+            _ => false,
+        }
+    }
+
     /// Replace every occurrence of `a` by `b`.
     pub fn replace(&mut self, t: TermId, a: TermId, b: TermId) -> TermId {
         if t == a {
@@ -304,10 +612,12 @@ impl Store {
         }
     }
 
-    /// Evaluate what is closed: arithmetic and comparison of literals.
-    pub fn eval(&mut self, t: TermId) -> TermId {
+    /// Evaluate what is closed: arithmetic and comparison of literals, and
+    /// the element, field and length of a value built by an update or a
+    /// literal (`eval` of the model).
+    pub fn eval(&mut self, t: TermId, ops: &Ops) -> TermId {
         if let Some((op, x, y)) = self.as_binary(t) {
-            let (x, y) = (self.eval(x), self.eval(y));
+            let (x, y) = (self.eval(x, ops), self.eval(y, ops));
             let value = match (self.node(x), self.node(y)) {
                 (Node::Nat(m), Node::Nat(n)) => match op {
                     ADD => m.checked_add(n).map(Node::Nat),
@@ -315,6 +625,7 @@ impl Store {
                     SUB => (n <= m).then(|| Node::Nat(m - n)),
                     DIV => (n != 0).then(|| Node::Nat(m / n)),
                     LT => Some(Node::Bool(m < n)),
+                    LE => Some(Node::Bool(m <= n)),
                     NE => Some(Node::Bool(m != n)),
                     EQ => Some(Node::Bool(m == n)),
                     _ => None,
@@ -325,24 +636,129 @@ impl Store {
             };
             return match value {
                 Some(v) => self.term(v),
+                None if op == INDEX => self.index_of(x, y),
                 None => self.mk2(op, x, y),
             };
         }
         match self.node(t) {
             Node::App(f, x) => {
-                if self.node(f) == Node::Const(NOT) {
-                    let x = self.eval(x);
-                    return match self.node(x) {
-                        Node::Bool(b) => self.boolean(!b),
-                        _ => self.negated(x),
-                    };
+                if let Node::Const(c) = self.node(f) {
+                    if c == NOT {
+                        let x = self.eval(x, ops);
+                        return match self.node(x) {
+                            Node::Bool(b) => self.boolean(!b),
+                            _ => self.negated(x),
+                        };
+                    }
+                    if c == LEN {
+                        let x = self.eval(x, ops);
+                        return self.len_of(x);
+                    }
+                    if let Some(field) = ops.proj_field(c) {
+                        let x = self.eval(x, ops);
+                        return self.proj_of(c, field, x, ops);
+                    }
                 }
-                let f2 = self.eval(f);
-                let x2 = self.eval(x);
+                let f2 = self.eval(f, ops);
+                let x2 = self.eval(x, ops);
                 self.app(f2, x2)
             }
             _ => t,
         }
+    }
+
+    /// If `t` is `op a b c`, its parts.
+    fn as_ternary(&self, t: TermId, op: Name) -> Option<(TermId, TermId, TermId)> {
+        if let Node::App(f, c) = self.node(t)
+            && let Some((o, a, b)) = self.as_binary(f)
+            && o == op
+        {
+            return Some((a, b, c));
+        }
+        None
+    }
+
+    /// The elements of an array literal's term, `arr e0 e1 ..`.
+    fn arr_elems(&self, t: TermId, out: &mut Vec<TermId>) -> bool {
+        match self.node(t) {
+            Node::Const(c) => c == ARR,
+            Node::App(f, e) => {
+                let ok = self.arr_elems(f, out);
+                out.push(e);
+                ok
+            }
+            _ => false,
+        }
+    }
+
+    /// `index t i`, simplified where `t` is an update, a range or a literal.
+    fn index_of(&mut self, t: TermId, i: TermId) -> TermId {
+        if let Some((u, j, v)) = self.as_ternary(t, UPDATE) {
+            if j == i {
+                return v;
+            }
+            return match (self.node(j), self.node(i)) {
+                (Node::Nat(_), Node::Nat(_)) => self.index_of(u, i),
+                _ => self.mk2(INDEX, t, i),
+            };
+        }
+        if let Some((u, lo, _)) = self.as_ternary(t, SLICE) {
+            return match (self.node(lo), self.node(i)) {
+                (Node::Nat(l), Node::Nat(k)) => match l.checked_add(k) {
+                    Some(n) => {
+                        let n = self.nat(n);
+                        self.index_of(u, n)
+                    }
+                    None => self.mk2(INDEX, t, i),
+                },
+                (Node::Nat(0), _) => self.index_of(u, i),
+                _ => self.mk2(INDEX, t, i),
+            };
+        }
+        let mut es = Vec::new();
+        if self.arr_elems(t, &mut es)
+            && let Node::Nat(k) = self.node(i)
+            && let Some(&e) = usize::try_from(k).ok().and_then(|k| es.get(k))
+        {
+            return e;
+        }
+        self.mk2(INDEX, t, i)
+    }
+
+    /// The length of a sequence, simplified through updates, ranges and
+    /// literals.
+    fn len_of(&mut self, t: TermId) -> TermId {
+        if let Some((u, _, _)) = self.as_ternary(t, UPDATE) {
+            return self.len_of(u);
+        }
+        if let Some((_, lo, hi)) = self.as_ternary(t, SLICE) {
+            return match (self.node(lo), self.node(hi)) {
+                (Node::Nat(l), Node::Nat(h)) if l <= h => self.nat(h - l),
+                (Node::Nat(0), _) => hi,
+                _ => self.mk2(SUB, hi, lo),
+            };
+        }
+        let mut es = Vec::new();
+        if self.arr_elems(t, &mut es) {
+            return self.nat(es.len() as u64);
+        }
+        let len = self.konst(LEN);
+        self.app(len, t)
+    }
+
+    /// The snapshot of a field, simplified through field updates. `proj` is
+    /// the field's projection.
+    fn proj_of(&mut self, proj: Name, field: Name, t: TermId, ops: &Ops) -> TermId {
+        if let Some((op, u, v)) = self.as_binary(t)
+            && let Some(g) = ops.set_field(op)
+        {
+            return if g == field {
+                v
+            } else {
+                self.proj_of(proj, field, u, ops)
+            };
+        }
+        self.proj(t, proj)
     }
 
     /// One-way matching of the pattern `p` against `t`. `vars` are the
@@ -370,10 +786,30 @@ impl Store {
         }
     }
 
-    /// Match a parameter's type against an argument's. Only the key of a
-    /// reference may be a variable of the pattern.
+    /// Match a parameter's type against an argument's: the logical indices
+    /// of the parameter's type, and the key of a reference, may be
+    /// variables of the pattern.
+    #[inline]
     pub fn match_ty(&self, p: TyId, vars: &[Name], t: TyId, b: &mut Binds) -> bool {
+        match self.ty_node(p) {
+            TyNode::Indexed(..) | TyNode::Perm(..) | TyNode::Ref(..) => {
+                self.match_indexed(p, vars, t, b)
+            }
+            _ => p == t,
+        }
+    }
+
+    fn match_indexed(&self, p: TyId, vars: &[Name], t: TyId, b: &mut Binds) -> bool {
         match (self.ty_node(p), self.ty_node(t)) {
+            (TyNode::Indexed(n, is), TyNode::Indexed(m, js)) => {
+                n == m
+                    && self.words(is).len() == self.words(js).len()
+                    && self
+                        .terms(is)
+                        .zip(self.terms(js))
+                        .all(|(i, j)| self.match_term(i, vars, j, b))
+            }
+            (TyNode::Perm(k, i), TyNode::Perm(j, u)) => k == j && self.match_term(i, vars, u, b),
             (TyNode::Ref(k, e, u), TyNode::Ref(k2, e2, u2)) => {
                 e == e2 && u == u2 && self.match_term(k, vars, k2, b)
             }
@@ -405,23 +841,24 @@ mod tests {
         let (two, three) = (st.nat(2), st.nat(3));
         let sum = st.mk2(ADD, two, three);
         let five = st.nat(5);
-        assert_eq!(st.eval(sum), five);
+        let ops = Ops::default();
+        assert_eq!(st.eval(sum, &ops), five);
         // subtraction below zero and division by zero stay as they are
         let under = st.mk2(SUB, two, three);
-        assert_eq!(st.eval(under), under);
+        assert_eq!(st.eval(under, &ops), under);
         let zero = st.nat(0);
         let by_zero = st.mk2(DIV, two, zero);
-        assert_eq!(st.eval(by_zero), by_zero);
+        assert_eq!(st.eval(by_zero, &ops), by_zero);
         // a term equals itself even when nothing is known of it
         let mut names = Names::default();
         let x = st.var(names.intern("x"));
         let same = st.mk2(EQ, x, x);
         let yes = st.boolean(true);
-        assert_eq!(st.eval(same), yes);
+        assert_eq!(st.eval(same, &ops), yes);
         let lt = st.mk2(LT, two, three);
         let not = st.negated(lt);
         let no = st.boolean(false);
-        assert_eq!(st.eval(not), no);
+        assert_eq!(st.eval(not, &ops), no);
     }
 
     #[test]

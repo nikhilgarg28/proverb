@@ -351,7 +351,6 @@ type Checker = fn(&Program, usize) -> Result<(), String>;
 
 fn checker(name: &str) -> Option<Checker> {
     match name {
-        "reference" => Some(|p, _| proverb_core::reference::check_program(p)),
         "interned" => Some(proverb_core::check_program_on),
         _ => None,
     }
@@ -359,7 +358,6 @@ fn checker(name: &str) -> Option<Checker> {
 
 /// The configurations measured for each program: checker, threads (0 = all).
 const CONFIGS: &[(&str, usize)] = &[
-    ("reference", 1),
     ("interned", 1),
     ("interned", 0),
     ("erase", 1),

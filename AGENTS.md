@@ -152,9 +152,9 @@ cargo xtask coverage              # rules without examples, examples without err
 cargo xtask questions             # rewrite QUESTIONS.md from the open issues; check fails if it is stale
 cargo xtask std                   # rewrite std/prim's integer files from int.template; check fails if they are stale
 cargo xtask pr-check --base origin/main
-cargo xtask diff-core             # both core checkers against the Lean checker (needs `lake build export`)
+cargo xtask diff-core             # the core checker against the Lean checker (needs `lake build export`)
 cargo xtask diff-run --fuzz 200    # C (sanitized) and Cranelift against Lean (needs exporter and a C compiler)
-cargo xtask check-core <file>     # both core checkers on one serialized program
+cargo xtask check-core <file>     # the core checker on one serialized program
 cargo xtask lean-compare resolve  # name resolution against its Lean reference (needs `lake build reference`); --only <text>, --verbose
 cargo xtask lean-compare types    # type checking against its Lean reference, likewise
 cargo run -p proverb-driver -- parse <file>..   # `proverb parse`: syntax errors; --tree prints the tree, --json the errors

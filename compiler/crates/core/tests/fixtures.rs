@@ -1,7 +1,7 @@
-//! The core checkers against the litmus programs exported from the Lean model.
+//! The core checker against the litmus programs exported from the Lean model.
 
 use proverb_core::syntax::{FnDecl, Stmt};
-use proverb_core::{Fixture, check_program, check_program_on, reference};
+use proverb_core::{Fixture, check_program, check_program_on};
 use std::fs;
 use std::path::PathBuf;
 
@@ -37,13 +37,6 @@ fn every_fixture_gets_the_required_verdict() {
         let ours = check_program(&f.program);
         if ours.is_ok() != (f.expect == "accept") {
             wrong.push(format!("{file}: expected {}, got {ours:?}", f.expect));
-        }
-        let by_the_reference = reference::check_program(&f.program);
-        if by_the_reference.is_ok() != (f.expect == "accept") {
-            wrong.push(format!(
-                "{file}: expected {}, the reference says {by_the_reference:?}",
-                f.expect
-            ));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -129,7 +122,7 @@ fn the_error_is_that_of_the_first_rejected_function_on_any_number_of_threads() {
             f.body = Some(Stmt::Block(vec![Stmt::Skip; 8]));
         }
     }
-    let want = reference::check_program(&prog);
+    let want = check_program_on(&prog, 1);
     assert!(
         want.as_ref().is_err_and(|e| e.starts_with("f100: ")),
         "{want:?}"
