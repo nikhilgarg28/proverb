@@ -1,0 +1,7 @@
+//~ question: Is an identical own-module import rejected?
+//~ spec: mod.import.clash
+
+// file: app/main.prvb
+import app::{one}; //~ error[P0104]: clashes
+fn one() -> u32 { 1 }
+

@@ -1,0 +1,8 @@
+//~ question: Does type-namespace construction still check private fields?
+//~ spec: mod.names.struct, mod.vis.fields
+
+// file: app/a.prvb
+pub(mod) struct Point { x: u32 }
+// file: app/b.prvb
+fn f() -> Point { Point { x: 3 } } //~ error[P0204]: visible only
+

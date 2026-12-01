@@ -1,0 +1,7 @@
+//~ question: Can a private ordinary method be called in its defining file?
+//~ spec: mod.vis.method
+
+struct S {}
+impl S { fn get(&self) -> u32 { 1 } }
+fn f(s: &S) -> u32 { s.get() }
+

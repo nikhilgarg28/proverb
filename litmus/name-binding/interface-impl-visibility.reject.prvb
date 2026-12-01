@@ -1,0 +1,7 @@
+//~ question: Is an independent implementation-member visibility modifier rejected?
+//~ spec: mod.vis.interface
+
+interface I { fn get(&self) -> u32; }
+struct S {}
+impl I for S { pub fn get(&self) -> u32 { 1 } } //~ error: interface members inherit visibility
+

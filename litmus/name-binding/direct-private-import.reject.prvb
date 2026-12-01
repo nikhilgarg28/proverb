@@ -1,0 +1,8 @@
+//~ question: Does a direct declaration import preserve privacy?
+//~ spec: mod.import
+
+// file: dep/math/f.prvb
+fn add(x: u32) -> u32 { x }
+// file: app/main.prvb
+import dep::math::add; //~ error: declaration is private
+

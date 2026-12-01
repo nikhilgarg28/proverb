@@ -1,0 +1,6 @@
+//~ question: Does a generic parameter stay within its declaration?
+//~ spec: gen.param.scope
+
+fn first<T>(x: T) -> T { x }
+fn second(x: T) {} //~ error[P0100]: nothing named
+

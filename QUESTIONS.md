@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (15)
+## Decisions (14)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -69,12 +69,6 @@ May the program be changed as below, so that it is rejected for one reason?
 Each rule below was written to make the specification complete and was not decided. Confirm or change each.
 
 **Raised:** 2026-11-30, restructure
-
-### [Choices name resolution made where the specification is silent](issues/resolution-choices.md)
-
-Name resolution implements chapter 16. Where the chapter does not say, it chose. [compiler/crates/resolve/RESOLUTION.md](../compiler/crates/resolve/RESOLUTION.md) lists twelve choices.
-
-**Raised:** 2026-11-30, name resolution
 
 ### [Stacked pull requests are moved onto main after each merge](issues/stacked-pull-requests.md)
 

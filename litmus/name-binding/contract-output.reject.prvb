@@ -1,0 +1,8 @@
+//~ question: Is an output contract name unavailable as evidence in the body?
+//~ spec: fn.contract.scope
+
+fn f(n: u32) -> (r: u32)
+    needs(h: @(n > 0))
+    gives(g: @(r > 0))
+{ n # (g) } //~ error[P0100]: nothing named
+

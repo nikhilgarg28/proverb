@@ -1,0 +1,6 @@
+//~ question: Can a local shadow an outer function as a value?
+//~ spec: mod.names.lookup
+
+fn count() -> u32 { 9 }
+fn f() -> u32 { let count = 3u32; count }
+

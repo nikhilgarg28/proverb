@@ -1,0 +1,5 @@
+//~ question: Is a later local unavailable in an earlier initializer?
+//~ spec: values.local.scope
+
+fn f() -> u32 { let x = y; let y = 4u32; x } //~ error[P0100]: nothing named
+

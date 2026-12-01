@@ -1,0 +1,6 @@
+//~ question: Does a public contract reject a private logical dependency?
+//~ spec: mod.vis.signature
+
+logic fn permitted(n: u32) -> Prop { true }
+pub fn f(n: u32) -> (r: u32) gives(@(permitted(r))) { n } //~ error[P0105]: mentions
+

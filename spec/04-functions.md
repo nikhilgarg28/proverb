@@ -16,6 +16,11 @@ r[fn.result.named]
 A result may be named, as `-> (r: T)` or `-> (q: u32, rem: u32)`. The names
 are in scope in the `gives` block.
 
+r[fn.param.scope]
+An ordinary parameter's type may mention earlier parameters, but not
+later parameters or its own new binding. An existing outer name remains
+subject to ordinary lookup.
+
 r[fn.result.logical]
 A function may return a logical value beside runtime ones, as in
 `-> (a: Addr, lead: Lead<a, T>)`. Later results' types, and the `gives`
@@ -28,6 +33,15 @@ r[fn.contract]
 A `needs` block lists proofs and permissions the function takes from its
 caller. A `gives` block lists those it returns. Each entry has an optional
 name, an optional mode, and a type.
+
+r[fn.contract.scope]
+A named `needs` entry is in scope in subsequent entries of that clause,
+in `gives`, and in the body. A named `gives` entry is in scope only in
+subsequent entries of that clause. Neither binds its name in its own
+type. Result and `gives` names introduce no implicit body locals: the
+body must supply outgoing values, proofs and permissions independently
+of their contract names. Named results retain the later-result scope of
+`fn.result.logical` as well as their scope in `gives`.
 
 r[fn.contract.only]
 The blocks hold only proofs and permissions. They introduce no variables

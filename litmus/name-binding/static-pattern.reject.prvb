@@ -1,0 +1,6 @@
+//~ question: Is a static rejected as a named pattern?
+//~ spec: mod.names.pattern
+
+static END: u32 = 255;
+fn f(x: u32) -> bool { match x { END => true, _ => false } } //~ error: a static is not a pattern
+

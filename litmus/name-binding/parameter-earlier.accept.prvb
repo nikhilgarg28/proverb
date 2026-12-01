@@ -1,0 +1,5 @@
+//~ question: Can a proof parameter mention an earlier value parameter?
+//~ spec: fn.param.scope
+
+logic fn f(n: Nat, ok: @(n > 0)) -> Nat { n }
+

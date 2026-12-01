@@ -7,6 +7,20 @@ An interface declares members: runtime functions, logic functions, and
 associated types. A type parameter may be bounded by interfaces:
 `fn max<T: Ord>(..)`.
 
+r[gen.param.scope]
+Every generic parameter is in scope throughout its generic parameter
+list, including bounds before that parameter's declaration. Mutually
+referring bounds still have to satisfy type well-formedness checks.
+Ordinary value parameters and dependent fields retain their earlier-only
+scope; a generic name is resolved in the namespace required by its use.
+
+r[gen.interface.members]
+An interface implementation supplies only members declared by that
+interface. Helpers belong in ordinary implementations or declarations
+outside the interface member list. Required, default and logical members
+and associated types inherit the interface's visibility under
+`mod.vis.interface`.
+
 r[gen.interface.super]
 An interface may build on others: `interface Eq: PartialEq`. A type that
 implements it must implement those, and a bound by it gives their members.

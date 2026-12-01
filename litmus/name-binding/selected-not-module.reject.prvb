@@ -1,0 +1,9 @@
+//~ question: Does a selective import avoid introducing its containing module?
+//~ spec: mod.import.forms
+
+// file: dep/math/f.prvb
+pub fn one() -> u32 { 1 }
+// file: app/main.prvb
+import dep::math::{one};
+fn f() -> u32 { math::one() } //~ error[P0100]: nothing named
+

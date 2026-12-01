@@ -1,0 +1,7 @@
+//~ question: May an implementation supply exactly its interface members?
+//~ spec: gen.interface.members
+
+interface I { fn get(&self) -> u32; }
+struct S {}
+impl I for S { fn get(&self) -> u32 { 1 } }
+

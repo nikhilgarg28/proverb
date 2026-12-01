@@ -1,0 +1,6 @@
+//~ question: Can a public contract name an equally visible logical helper?
+//~ spec: mod.vis.signature
+
+pub logic fn permitted(n: u32) -> Prop { true }
+pub fn f(n: u32) -> (r: u32) gives(@(permitted(r))) { n }
+

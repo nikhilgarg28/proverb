@@ -1,0 +1,5 @@
+//~ question: Does a named result avoid creating an implicit body variable?
+//~ spec: fn.contract.scope
+
+fn f(n: u32) -> (r: u32) { r } //~ error[P0100]: nothing named
+

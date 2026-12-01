@@ -1,0 +1,7 @@
+//~ question: Can a named-field struct and factory share a name?
+//~ spec: mod.names.struct
+
+struct Point { x: u32 }
+fn Point(x: u32) -> Point { Point { x } }
+fn f() -> Point { Point(3) }
+

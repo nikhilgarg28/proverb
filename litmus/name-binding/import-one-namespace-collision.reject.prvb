@@ -1,0 +1,10 @@
+//~ question: Does a collision in either imported namespace reject the import?
+//~ spec: mod.import.namespaces
+
+// file: dep/geometry/p.prvb
+pub struct Point { x: u32 }
+pub fn Point(x: u32) -> Point { Point { x } }
+// file: app/main.prvb
+import dep::geometry::Point as P; //~ error: imported value name conflicts
+fn P(x: u32) -> u32 { x }
+

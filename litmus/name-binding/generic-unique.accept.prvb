@@ -1,0 +1,5 @@
+//~ question: Can a type and length parameter use distinct names?
+//~ spec: mod.names.binders
+
+struct Buffer<T, const N: usize> { data: [T; N] }
+
