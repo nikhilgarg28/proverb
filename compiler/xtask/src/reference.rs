@@ -64,6 +64,21 @@ struct Skipped {
 }
 
 impl FileAnswer {
+    /// An import token may name both a type and a value. Compare every
+    /// binding instead of silently overwriting one namespace's answer.
+    fn bind(&mut self, at: u32, def: String) {
+        match self.uses.get_mut(&at) {
+            None => {
+                self.uses.insert(at, def);
+            }
+            Some(old) => {
+                let mut choices: BTreeSet<String> = old.split(" | ").map(str::to_string).collect();
+                choices.insert(def);
+                *old = choices.into_iter().collect::<Vec<_>>().join(" | ");
+            }
+        }
+    }
+
     /// Leave out what lies in a part the reference skipped, but the
     /// element that starts it: a function's signature is compared even
     /// when its body is not.
@@ -309,7 +324,7 @@ fn answer_of(r: &Resolved, alone: bool) -> Answer {
                 Def::Member => "member".to_string(),
                 Def::Unresolved => "unresolved".to_string(),
             };
-            fa.uses.insert(u.at, def);
+            fa.bind(u.at, def);
         }
         for d in &names.diags {
             let (line, _) = source.line_col(d.primary.span.start);
@@ -494,7 +509,7 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
             let mut fa = FileAnswer::default();
             for u in f["uses"].as_array().into_iter().flatten() {
                 if let (Some(at), Some(def)) = (u[0].as_u64(), u[1].as_str()) {
-                    fa.uses.insert(at as u32, def.to_string());
+                    fa.bind(at as u32, def.to_string());
                 }
             }
             for e in f["errors"].as_array().into_iter().flatten() {

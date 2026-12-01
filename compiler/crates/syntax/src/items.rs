@@ -266,7 +266,12 @@ impl P<'_> {
                     ImportList,
                     "the names imported",
                     |p| p.at(Ident),
-                    |p| p.bump(),
+                    |p| {
+                        p.bump();
+                        if p.eat(As) {
+                            p.expect(Ident, "the name to import it as");
+                        }
+                    },
                 );
                 break;
             }

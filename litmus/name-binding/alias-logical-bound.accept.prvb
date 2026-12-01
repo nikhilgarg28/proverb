@@ -1,0 +1,5 @@
+//~ question: Does aliasing a logical type preserve the namespace of parameters bounded by it?
+//~ spec: mod.names.namespace, mod.import.namespaces
+
+import std::lifetime::{Lifetime as Key, Ref};
+fn f<k: Key, T>(x: Ref<k, T>) {}

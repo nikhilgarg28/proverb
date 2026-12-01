@@ -1,17 +1,14 @@
 # What name resolution does
 
-This is a description of `proverb-resolve`. The rules it implements are
-those of chapter 16 of the specification; where the specification is
-silent the crate had to choose, and each such choice is listed under
-[Choices](#choices) and put to the owner in
-[issues/resolution-choices.md](../../../issues/resolution-choices.md).
-
-## Input and output
-
-The input is the source of one or more packages. A package is a directory:
-each directory under it is a module (`mod.module`, `mod.package`). Until
-there is a manifest, a package is named after its directory. The standard
-library is always one of them (see [The standard library](#the-standard-library)).
+The resolver implements chapter 16 and the accepted N1-N16 record in
+[resolution-choices](../../../issues/resolution-choices.md). Its input is
+explicitly named `PackageSource` values; file paths within a package select
+modules. `PackageSource::read_named` reads a physical tree while preserving
+its supplied source name across relocation and rejects invalid names.
+The prototype CLI's `read` compatibility path still infers names for loose
+source. Normal manifest-backed package builds remain blocked on the exact
+manifest format tracked by package-management PR #36; `read` must not be
+mistaken for that implementation.
 
 The output says, for every name used, what it refers to:
 
@@ -27,6 +24,10 @@ The output says, for every name used, what it refers to:
 
 `proverb resolve --names <dir>` prints this for every name.
 
+Resolution also records block-local function declaration nodes while visiting
+their scopes. Type signature collection reuses this index, so it does not
+walk every function body again to discover local declarations.
+
 `cargo xtask lean-compare resolve` compares this with a second
 implementation, written in Lean from chapter 16 and the choices below
 (`lean/Reference/Resolve.lean`, `design/lean-references.md`), on the
@@ -35,6 +36,13 @@ diagnostic pages: what every name refers to, and the errors of the codes
 the reference covers. CI runs it.
 
 ## How a name is found
+
+Lookup uses the required type or value namespace. Named-field structs,
+modules and module aliases belong to the type namespace; functions,
+constants, statics, ordinary and logical values belong to the value
+namespace. Brace construction uses the type namespace. Generic argument
+positions follow the target declaration's parameter kinds, including
+logical indices and aliases. A wrong-kind nearest binding is not retried.
 
 The first name of a path is looked for, in order:
 
@@ -62,9 +70,11 @@ checking.
 | a field is no more visible than its struct (`mod.vis.fields`) | P0106 |
 | packages do not use each other (`mod.cycles`) | P0107 |
 | a module is not used as a value or a type | P0108 |
-| an implementation of an interface is written beside the interface or the type (`mod.coherence`); an `impl` block with no interface for a primitive type is written only in `std::prim` (`mod.std.builtin`) | P0109 |
+| interface implementations preserve module coherence; ordinary implementations stay in the defining package, following aliases; primitive inherent implementations stay in `std::prim` | P0109 |
 | no package but the standard library is named `std` (`mod.std`) | P0110 |
 | a body to come, `{ .. }`, is written only in `std` (`mod.std.pending`) | P0111 |
+| interface members inherit visibility, with no extra implementation members | P0112 |
+| competing proposition/type qualification is explicitly unsupported pending an owner decision | P0114 |
 
 Not checked here, because they need types: which method a call means
 (`mod.method.own`, `mod.method.outside`, `mod.method.clash`), whether a
@@ -113,44 +123,40 @@ if the source declares a name the compiler also knows with no declaration.
 [issues/compiler-reads-std.md](../../../issues/compiler-reads-std.md)
 tracks the names still to be written.
 
-## Choices
+## Accepted binding behavior
 
-1. **Order of lookup** as above: a local hides a declaration of the
-   module, and a declaration of the module hides a standard name.
-2. **Two declarations with one name in one module clash only if some file
-   can see both.** Two that are each for their own file alone, in two
-   files, do not.
-3. **A `let` may hide an earlier local of the same name.** The parameters
-   of one function, the generic parameters of one declaration, and the
-   names of one pattern may not repeat.
-4. **In a pattern, a bare name that is a constant, a static or a variant
-   with no payload named by the prelude (`None`) is matched against**; any
-   other bare name is bound. A variant of the program's own enum is
-   written with its enum: `Shape::Square(n)`. A local of the name hides
-   the constant as anywhere else (choice 1), so the name is bound.
-5. **A declaration inside a block is in scope throughout the block**,
-   before it as well as after.
-6. **Generic parameters are all in scope in each other's bounds.** A
-   parameter's type sees the parameters before it; a field's type sees
-   the fields before it (`types.struct.dependent`).
-7. **Names bound in `needs(..)` are in scope for the rest of the contract
-   and the body. Named results, and names bound in `gives(..)`, are in
-   scope only in `gives(..)`.**
-8. **`import a::b::{X, Y}` brings in `X` and `Y` and not `b`.** With
-   `as h` it brings in `b` as `h` too.
-9. **The signature rule covers declarations at the top of a file** and
-   what they mention that is a type, an interface, a proposition or a
-   permission. A function or constant named in a public contract is not
-   held to it, and nor is anything in a method's signature: the
-   specification says a signature mentions only *types*, and does not say
-   how visible a method of an interface or `impl` is when nothing is
-   written.
-10. **An `impl` block with no interface may be written in any module**,
-    except for a primitive type, which only `std::prim` gives methods of
-    its own (`mod.std.builtin`). The coherence rule speaks only of
-    implementations of interfaces.
-11. **A package is named after its directory.** There is no manifest yet.
-12. **An import clashes only with a declaration of the module that the
-    file can see** (`mod.import.clash` says "already declared in the
-    module"), and not with the declaration it imports. An import that
-    clashes is reported and does not bring its name in.
+- Declarations collide within a namespace only when some file sees both.
+  Imports use the same visibility boundary and reject repeated identical
+  bindings, including a visible declaration of the importing module.
+- Direct imports select modules or declarations. Braces select only their
+  entries, each with an optional alias. All visible namespaces of the
+  target are imported. An alias after a whole list is rejected.
+- Bare patterns match constants and payload-free variants. Statics and
+  payload constructors without payload patterns are rejected; other names
+  bind freshly. Each parameter list and pattern has unique names; generic
+  parameter spellings are unique across the entire list.
+- Named block declarations have whole-block scope; `let` begins after its
+  initializer. Generic parameters see the whole list. Ordinary parameters,
+  fields and named results see earlier entries. `needs` names reach later
+  entries and the body; `gives` names reach only later `gives` entries.
+- Exposed signatures check declaration dependencies and earlier fields.
+  Ordinary methods default to file visibility. Interface members inherit
+  interface visibility and implementations cannot add helper members.
+- Aliases preserve source declaration identity for visibility, coherence
+  and ordinary implementation ownership. File-private helpers receive
+  distinct internal core names when a module contains duplicate spellings.
+
+## Comparison and remaining boundaries
+
+The independent Lean resolver compares bindings and P0100-P0112 (the codes
+that exist) plus P0114. P0105, P0106, P0107 and P0109 are included rather than
+filtered out. Multi-namespace import tokens compare both bindings. The
+independent type reference also checks P0204 for fields and methods.
+These are executable comparisons, not a proof of source-to-core preservation.
+
+[proposition-namespace-qualification](../../../issues/proposition-namespace-qualification.md)
+records the remaining ambiguity for `P::Arm` when a proposition family and
+a type share `P`. Unambiguous propositions retain their expression and
+constructor uses. Missing manifest encoding and broader frontend/elaborator
+unsupported constructs are recorded in
+[name-binding-implementation](../../../issues/name-binding-implementation.md).

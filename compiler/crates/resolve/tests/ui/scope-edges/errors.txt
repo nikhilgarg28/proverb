@@ -1,3 +1,13 @@
+error[P0104]: the import of `own` clashes with the function `own` of this module
+  --> app/main.prvb:3:14
+   |
+ 3 | import app::{own};
+   |              ^^^ already a name of the module
+...
+26 | fn own() -> u32 {
+   |    --- declared here
+help: give the import another name with `as`, or use the name through its module
+
 error[P0101]: `p` is declared twice
   --> app/main.prvb:13:13
    |

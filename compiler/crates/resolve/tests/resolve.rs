@@ -186,3 +186,67 @@ fn the_standard_library_has_what_the_compiler_expects() {
         );
     }
 }
+
+/// The accepted name-binding corpus must resolve without name errors.
+/// Type-only rejections are asserted in the type checker suite.
+#[test]
+fn accepted_name_binding_litmus_has_no_resolution_errors() {
+    for path in litmus().into_iter().filter(|p| {
+        p.to_string_lossy().contains("name-binding/")
+            && p.to_string_lossy().ends_with(".accept.prvb")
+    }) {
+        let text = fs::read_to_string(&path).unwrap();
+        let resolved = resolve(PackageSource::from_example(&text));
+        assert!(
+            resolved.files.iter().all(|f| f.diags.is_empty()),
+            "{}: {}",
+            path.display(),
+            resolved.render()
+        );
+    }
+}
+
+#[test]
+fn explicit_package_name_survives_relocation_and_rejects_invalid_metadata() {
+    let root = std::env::temp_dir().join(format!("proverb-names-{}", std::process::id()));
+    let original = root.join("net");
+    let moved = root.join("renamed_checkout");
+    fs::create_dir_all(original.join("http")).unwrap();
+    fs::write(
+        original.join("main.prvb"),
+        "import net::http; fn f() -> u32 { http::get() }",
+    )
+    .unwrap();
+    fs::write(
+        original.join("http/get.prvb"),
+        "pub(pkg) fn get() -> u32 { 3 }",
+    )
+    .unwrap();
+    let before = PackageSource::read_named(&original, "net").unwrap();
+    fs::rename(&original, &moved).unwrap();
+    let after = PackageSource::read_named(&moved, "net").unwrap();
+    assert_eq!(before.name, after.name);
+    assert_eq!(before.files, after.files);
+    assert_eq!(resolve(vec![before]).errors(), 0);
+    assert_eq!(resolve(vec![after]).errors(), 0);
+    for bad in [
+        "",
+        "net-copy",
+        "net::http",
+        "net as alias",
+        "fn",
+        "net; import other",
+    ] {
+        assert_eq!(
+            PackageSource::read_named(&moved, bad).err().unwrap().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+    }
+    fs::rename(moved.join("http"), moved.join("transport")).unwrap();
+    let changed = resolve(vec![PackageSource::read_named(&moved, "net").unwrap()]);
+    assert!(
+        changed.errors() > 0,
+        "changing internal directories changes module paths"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

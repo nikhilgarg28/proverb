@@ -61,6 +61,36 @@ mod-prelude/prelude-names-need-no-import.accept.prvb: 1 left out
 mod-std/interface-for-primitive.accept.prvb: 3 left out
 mod-std/primitive-method-needs-no-import.accept.prvb: 1 left out
 mod-vis/field-pub-module.accept.prvb: core accepts
+name-binding/alias-logical-bound.accept.prvb: 1 left out
+name-binding/block-forward.accept.prvb: core accepts
+name-binding/class-alias-identity.accept.prvb: 1 left out
+name-binding/constant-pattern.accept.prvb: 2 left out
+name-binding/contract-input.accept.prvb: 1 left out
+name-binding/direct-alias.accept.prvb: core accepts
+name-binding/direct-import.accept.prvb: core accepts
+name-binding/entry-aliases.accept.prvb: core accepts
+name-binding/generic-later-bound.accept.prvb: 2 left out
+name-binding/generic-unique.accept.prvb: 1 left out
+name-binding/impl-same-package.accept.prvb: core accepts
+name-binding/import-both-namespaces.accept.prvb: core accepts
+name-binding/import-only-visible.accept.prvb: core accepts
+name-binding/interface-declared-members.accept.prvb: 2 left out
+name-binding/interface-inherited.accept.prvb: 2 left out
+name-binding/let-initializer-outer.accept.prvb: core accepts
+name-binding/local-pattern.accept.prvb: 2 left out
+name-binding/logical-index-namespace.accept.prvb: 1 left out
+name-binding/module-and-member.accept.prvb: core accepts
+name-binding/module-value-coexist.accept.prvb: core accepts
+name-binding/namespace-coexist.accept.prvb: core accepts
+name-binding/nearest-value.accept.prvb: core accepts
+name-binding/ordinary-method-private.accept.prvb: core accepts
+name-binding/parameter-earlier.accept.prvb: 1 left out
+name-binding/pattern-unique.accept.prvb: 1 left out
+name-binding/private-helpers.accept.prvb: core accepts
+name-binding/private-representation.accept.prvb: core accepts
+name-binding/signature-public-predicate.accept.prvb: 2 left out
+name-binding/struct-function.accept.prvb: core accepts
+name-binding/struct-value-shadow.accept.prvb: core accepts
 ops-assert/assert-gives-fact.accept.prvb: 1 left out
 ops-for/for-consume.accept.prvb: 1 left out
 ops-for/for-lend-holds.reject.prvb: 1 left out

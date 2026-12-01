@@ -23,6 +23,17 @@ fn bless() -> bool {
     std::env::var_os("BLESS").is_some()
 }
 
+#[test]
+fn unused_local_function_bodies_are_still_checked() {
+    let resolved = resolve(PackageSource::from_example(
+        "fn main() -> u32 { let x = { 0 }; fn unused() -> u32 { false } x }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check(&resolved, 1);
+    assert_eq!(checked.errors(), 1, "{}", checked.render(&resolved));
+    assert!(checked.render(&resolved).contains("P0200"));
+}
+
 /// Compare what was produced with what is recorded, or record it.
 fn recorded(path: &Path, produced: &str, wrong: &mut Vec<String>) {
     if bless() {
@@ -283,4 +294,30 @@ fn permissions_remain_non_copyable() {
     let diags: Vec<_> = checked.files.iter().flat_map(|f| &f.diags).collect();
     assert_eq!(diags.len(), 1, "{}", checked.render(&resolved));
     assert_eq!(diags[0].code, codes::COPY_FIELD);
+}
+
+/// Check the decided frontend verdicts, independently of diagnostic snapshots.
+#[test]
+fn name_binding_litmus_frontend_verdicts() {
+    for path in litmus()
+        .into_iter()
+        .filter(|p| p.to_string_lossy().contains("name-binding/"))
+    {
+        let text = fs::read_to_string(&path).unwrap();
+        let resolved = resolve(PackageSource::from_example(&text));
+        let checked = check(&resolved, 1);
+        let errors = resolved.errors() + checked.errors();
+        if path.to_string_lossy().ends_with(".accept.prvb") {
+            assert_eq!(
+                errors,
+                0,
+                "{}:\n{}{}",
+                path.display(),
+                resolved.render(),
+                checked.render(&resolved)
+            );
+        } else if path.to_string_lossy().ends_with(".reject.prvb") {
+            assert!(errors > 0, "{} was accepted", path.display());
+        }
+    }
 }

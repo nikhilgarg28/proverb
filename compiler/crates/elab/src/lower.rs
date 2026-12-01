@@ -1255,6 +1255,10 @@ impl<'a> Lw<'a> {
         let last = *names.last()?;
         let sigs = &self.checked.sigs;
         match self.def(last)? {
+            Def::Local(l) => sigs
+                .local_fns
+                .get(&(self.file, l.decl))
+                .map(|f| (*f, &sigs.fns[f.0 as usize])),
             Def::Item(id) => sigs
                 .fn_of_item
                 .get(&id)
@@ -1529,6 +1533,7 @@ impl<'a> Lw<'a> {
     /// A statement; whether control can reach the end of it.
     fn statement(&mut self, s: Node<'a>) -> R<bool> {
         match s.kind() {
+            K::FnItem => Ok(true),
             K::LetStmt => {
                 self.let_stmt(s)?;
                 Ok(true)

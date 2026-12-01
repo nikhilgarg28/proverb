@@ -13,6 +13,10 @@ conservative-extern/ordinary-type.reject.prvb: P0221
 core-semantics/incomplete-whole.reject.prvb: P0205
 core-semantics/integer-out-of-range.reject.prvb: P0207
 mod-vis/field-other-file.reject.prvb: P0204
+name-binding/constant-call.reject.prvb: P0209
+name-binding/nearest-call.reject.prvb: P0209
+name-binding/ordinary-method-other-file.reject.prvb: P0204
+name-binding/struct-field-hidden.reject.prvb: P0204
 ops-int/shift-by-usize.reject.prvb: P0200
 ops-int/shift-on-bool.reject.prvb: P0206
 types-class/linear-field-undeclared.reject.prvb: P0216

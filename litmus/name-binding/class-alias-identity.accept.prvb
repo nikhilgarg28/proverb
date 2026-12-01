@@ -1,0 +1,10 @@
+//~ question: Do aliases preserve class identity and logical generic namespaces?
+//~ spec: mod.import.namespaces, mod.names.namespace
+
+import std::class::{Copy as Duplicable, Logical as Erased};
+import std::lifetime::{Ref};
+struct Key: Erased {}
+struct key {}
+struct Number: Duplicable { x: u32 }
+fn duplicate(x: Number) -> Number { let y = x; x }
+fn indexed<key: Key, T>(x: Ref<key, T>) {}

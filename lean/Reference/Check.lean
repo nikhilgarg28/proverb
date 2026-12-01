@@ -62,6 +62,15 @@ def report (code : String) (n : Nat) : B Unit := do
   let f ← file
   modify fun s => { s with errors := s.errors.push (code, f.line n) }
 
+/-- Check the declaration's visibility region, including its package/module identity. -/
+def checkVisibility (vis : Nat) (declFile : Nat) (tok : Nat) : B Unit := do
+  let c ← read
+  let source := c.w.files[declFile]!
+  let here := c.w.files[c.fi]!
+  let allowed := vis == 3 || declFile == c.fi ||
+    (source.pkg == here.pkg && (vis == 2 || (vis == 1 && source.src.dirs == here.src.dirs)))
+  if !allowed then report "P0204" tok
+
 def unsupported (why : String) : B Unit :=
   modify fun s => if s.unsupported.isSome then s else { s with unsupported := some why }
 
@@ -770,6 +779,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     let toks := pathToks f callee
     let some last := toks.back? | return .error
     match ← nameOf last with
+    | .loc d "nested" =>
+      if let some i := w.localFns[keyOf w.files[(← read).fi]! d]? then return ← callSig n w.fns[i]! false exp
     | .item key =>
       if let some i := w.fnOf[key]? then return ← callSig n w.fns[i]! false exp
       if w.adts.contains key then
@@ -816,15 +827,23 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         if let some key := owner then
           let name := f.text last
           let found := ((w.methods[key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
-          if let some i := found then return ← callSig n w.fns[i]! true exp
+          if let some i := found then
+            checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
+            return ← callSig n w.fns[i]! true exp
       unknownArgs n
       return .unknown
     | _ => pure ()
   -- something this stage does not know how to call: a closure, a function
   -- pointer, a function of `std` still to be written
-  let _ ← expr callee none
-  unknownArgs n
-  return .unknown
+  let ty ← expr callee none
+  match ← shallow ty with
+  | .int _ | .float _ | .bool | .char | .str | .tuple _ | .array .. | .adt .. | .ptr _ =>
+    report "P0209" ((pathToks f callee).back?.getD callee)
+    unknownArgs n
+    return .error
+  | _ =>
+    unknownArgs n
+    return .unknown
 
 partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
@@ -839,6 +858,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     match own <|> viaIface with
     | some i =>
       let s := w.fns[i]!
+      checkVisibility s.vis s.visFile ((f.child n "Ident").getD n)
       let vs ← instantiate s.generics
       if let some o := s.owner then let _ ← unify (o.subst vs) rt
       if let some (.mut, _) := s.receiver then changeable recv recv
@@ -878,7 +898,9 @@ partial def fieldOf (n : Nat) : B Ty := do
     match (← read).w.adts[k]? with
     | some a =>
       match a.fields.find? (·.name == name) with
-      | some fl => return fl.ty.subst as.toArray
+      | some fl =>
+        checkVisibility fl.vis a.file tok
+        return fl.ty.subst as.toArray
       | none =>
         report "P0203" tok
         return .error
@@ -927,6 +949,7 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
   for fi in f.nodes n do
     if f.kind fi != "FieldInit" then continue
     let some tok := f.child fi "Ident" | continue
+    if let some fl := a.fields.find? (·.name == f.text tok) then checkVisibility fl.vis a.file tok
     let fty := ((a.fields.find? (·.name == f.text tok)).map (·.ty.subst vs)).getD .unknown
     match (f.nodes fi)[0]? with
     | some e => let _ ← expr e (some fty)
@@ -1041,6 +1064,9 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
           | some a =>
             let vs ← instantiate a.generics
             if !(← unify (.adt key vs.toList) t) then report "P0200" n
+            for fp in f.nodes n do
+              if let some tok := f.child fp "Ident" then
+                if let some fl := a.fields.find? (·.name == f.text tok) then checkVisibility fl.vis a.file tok
             pure (a.fields.map fun fl => (fl.name, fl.ty.subst vs))
           | none => pure #[]
         | _ => pure #[]
@@ -1106,7 +1132,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   | none => some (.ok st)
 
 def codes : List String :=
-  ["P0200", "P0201", "P0202", "P0203", "P0206", "P0209", "P0210", "P0211", "P0212", "P0213",
+  ["P0200", "P0201", "P0202", "P0203", "P0204", "P0206", "P0209", "P0210", "P0211", "P0212", "P0213",
    "P0220", "P0221", "P0222"]
 
 def checkAll (files : Array TFile) (alone : Bool) : Array FileResult × Array String := Id.run do

@@ -87,3 +87,10 @@ execution are excluded. `--threads N` selects workers, with 0 meaning all
 available cores. C compiler and linker processes use their default workers.
 For reproducible synthetic measurements with tool versions and repeated
 samples, use `cargo xtask bench-backends --record`.
+
+
+The directory/file commands above remain loose-source compatibility inputs.
+They do not implement N16's normal manifest-backed package build. That
+entry awaits the exact package-formats decision in package-management PR
+#36; the frontend's `PackageSource::read_named` API already accepts explicit
+names and rejects invalid naming metadata independently of physical paths.
