@@ -1,0 +1,8 @@
+//~ question: Is an element of a built-in array assigned, dropping the old value?
+//~ spec: values.element.move
+
+struct Name { id: u32 }
+
+fn rename(names: &mut [Name; 2], n: Name) {
+    names[1] = n;               // the old names[1] is dropped first
+}

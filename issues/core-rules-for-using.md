@@ -1,7 +1,8 @@
 # The core chapter has no rules for `using`
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the accepted record [design/core-contents.md](../design/core-contents.md)
 - **Rules:** `ops.using`
 
 ## Question
@@ -25,3 +26,12 @@ The Lean model of the core ([lean/LOG.md](../lean/LOG.md), entry 11).
 ### 2026-11-30, restructure
 
 Moved here from the list of open questions.
+
+### 2026-12-01, core revision
+
+Decided: the core gets no lending statement and no content state for a
+lifetime. A `using` is a hold of its place (`hold`, `release`) and an
+`enter` statement, and the token `enter` gives is pinned to the hold until
+it is passed to `exit` (`core.check.hold`, `core.check.enter`,
+`core.check.enter.token`). Lending is a trusted declaration of the
+lifetime library, checked from its signature.

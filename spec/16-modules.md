@@ -179,3 +179,10 @@ declared and its body is still to be written. A call of it is checked
 against its declaration as any call is (`mod.check`). A program from which
 such a function can be reached cannot be built. Outside `std`, a body
 written `{ .. }` is an error.
+
+r[mod.std.trusted]
+A function of `std` may be a trusted declaration: it has no body, and its
+contract is assumed. Every such declaration is one of the trusted rules of
+the trust model ([design/TRUST.md](../design/TRUST.md)): the token rules,
+the memory primitives and the lifetime rules. Outside `std`, only an
+imported C function is trusted ([trust.import.contract](11-trust-and-c.md)).

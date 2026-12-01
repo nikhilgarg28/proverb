@@ -3,8 +3,9 @@
 References in the language are second-class
 ([values.second-class](03-values-and-places.md)). A reference that can be
 stored, returned and kept in a collection is provided by the lifetime
-library. The library is ordinary Proverb code over a small set of trusted
-rules. The language knows nothing about it.
+library, `std::lifetime`. The library is ordinary Proverb code over a small
+set of trusted rules. The language knows nothing about it, and neither does
+the core ([core.syntax.none](13-core.md)).
 
 ## Types
 
@@ -41,8 +42,11 @@ impl<k: Lifetime, T> Ref<k, T> {
 ## Trusted rules
 
 r[life.rules]
-The library rests on eleven trusted rules. Each is a logic fn or a runtime
-primitive with an assumed contract.
+The library rests on eleven trusted rules. Each is a trusted declaration of
+`std::lifetime` ([mod.std.trusted](16-modules.md)): a logic fn or a runtime
+function with an assumed contract and no checked body. The core has no rule
+for any of them; a call of one is checked against its declaration as any
+call is.
 
 | Rule | Statement |
 |---|---|
@@ -132,7 +136,9 @@ let mut n = 5u32;
 ([gen.impl.no-blanket](07-generics.md)). `lend`, `lend_mut` and the two
 `enter` functions are trusted; they are the rule *Lend held*. Its condition
 holds because `using` holds the place for the block and consumes
-`Alive(k)` at every exit from it.
+`Alive(k)` at every exit from it: the core checks both, by
+[core.check.hold](13-core.md) and [core.check.enter.token](13-core.md),
+without knowing that the scope is a lifetime.
 
 r[life.lend.several]
 Several places are lent under one lifetime by lending a tuple of them. A

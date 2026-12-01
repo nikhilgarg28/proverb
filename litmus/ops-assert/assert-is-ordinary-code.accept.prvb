@@ -1,0 +1,11 @@
+//~ question: Can a function with assert's contract be written as ordinary checked code?
+//~ spec: ops.assert
+
+fn check(c: bool) gives(@c) {
+    if !c { abort(); }
+}
+
+fn get(xs: &[u8], i: usize) -> u8 {
+    check(i < xs.len());
+    xs[i]
+}

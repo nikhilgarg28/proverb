@@ -1,0 +1,15 @@
+//~ question: Does passing one field of a whole struct by &mut leave the other fields known?
+//~ spec: core.check.call.part
+
+struct Point { x: u32, y: u32 }
+
+fn bump(n: &mut u32) needs(@(n < 100)) gives(@(final(n) === n + 1)) {
+    n = n + 1;
+}
+
+fn right(p: &mut Point)
+    needs(@(p.x < 100))
+    gives(@(final(p).x === p.x + 1), @(final(p).y === p.y))
+{
+    bump(&mut p.x);
+}

@@ -90,6 +90,18 @@ when their indices are proved different. The obligation is discharged as a
 hole. For any other type, indexing is an accessor that borrows the whole
 receiver.
 
+r[values.element.move]
+An element of a built-in array or slice is never moved out. It is copied if
+its type is `Copy`, borrowed, named by an alias, or exchanged by a function
+that takes it by `&mut`, as `replace` and `swap` do. `v[i] = e;` drops the
+old value and puts `e` in its place; that is an error if the old value is
+linear, as for a field ([values.open.assign](#open-and-whole)).
+
+```
+let a = names[0];                        // reject: values.element.move (String is not Copy)
+let a = replace(&mut names[0], blank);   // accept
+```
+
 ## Open and whole
 
 r[values.open]

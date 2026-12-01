@@ -1,0 +1,10 @@
+//~ question: Is an element of a built-in array taken out by exchanging it?
+//~ spec: values.element.move
+
+import std::mem::{replace};
+
+struct Name { id: u32 }
+
+fn take_first(names: &mut [Name; 2], blank: Name) -> Name {
+    replace(&mut names[0], blank)
+}
