@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+proverb-codegen = { path = "../codegen" }
 proverb-erase = { path = "../erase" }
 
 [dev-dependencies]

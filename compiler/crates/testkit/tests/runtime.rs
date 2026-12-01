@@ -87,3 +87,23 @@ fn trusted_calls_need_explicit_bindings_with_matching_signatures() {
         "alloc: trusted binding does not match its erased signature"
     );
 }
+
+#[test]
+fn both_c_entry_points_reject_malformed_ir_before_indexing_it() {
+    let (_, fixture) = fixtures()
+        .into_iter()
+        .find(|(_, f)| f.expect == "accept")
+        .unwrap();
+    let mut ir = erase(&Checked::new(&fixture.program).unwrap(), 1).unwrap();
+    let function = ir.functions.iter_mut().find(|f| f.body.is_some()).unwrap();
+    function.body = Some(proverb_erase::StmtId(usize::MAX));
+    let expected = format!(
+        "invalid runtime IR: {}: unknown body statement",
+        function.name
+    );
+    assert_eq!(
+        proverb_backend_c::emit(&ir, &test_options()).unwrap_err(),
+        expected
+    );
+    assert_eq!(proverb_backend_c::header(&ir).unwrap_err(), expected);
+}

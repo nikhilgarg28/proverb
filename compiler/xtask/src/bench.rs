@@ -346,6 +346,8 @@ const CONFIGS: &[(&str, usize)] = &[
     ("interned", 0),
     ("erase", 1),
     ("erase", 0),
+    ("backend-prepare", 1),
+    ("backend-prepare", 0),
     ("backend-c", 1),
     ("backend-c", 0),
 ];
@@ -396,7 +398,7 @@ pub fn one(args: &[String]) -> bool {
     if which == "parse" {
         return one_parse(&text, runs);
     }
-    if which == "erase" || which == "backend-c" {
+    if matches!(which.as_str(), "erase" | "backend-c" | "backend-prepare") {
         return one_runtime(&text, which, threads, runs);
     }
     let Some(run) = checker(which) else {
@@ -450,7 +452,7 @@ fn one_runtime(text: &str, which: &str, threads: usize, runs: usize) -> bool {
         }
     };
     let prepare_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let ir = if which == "backend-c" {
+    let ir = if which != "erase" {
         match proverb_erase::erase(&checked, 1) {
             Ok(p) => Some(p),
             Err(e) => {
@@ -463,12 +465,23 @@ fn one_runtime(text: &str, which: &str, threads: usize, runs: usize) -> bool {
     };
     let mut options = proverb_testkit::test_options();
     options.threads = threads;
+    let prepared = if which == "backend-c" {
+        match proverb_codegen::Prepared::new(ir.as_ref().unwrap(), &options) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                eprintln!("error: {e}");
+                return false;
+            }
+        }
+    } else {
+        None
+    };
     let mut best = f64::MAX;
     let mut bytes = 0;
     for _ in 0..runs {
         let start = Instant::now();
-        if let Some(ir) = &ir {
-            let out = match proverb_backend_c::emit(ir, &options) {
+        if let Some(prepared) = &prepared {
+            let out = match proverb_backend_c::emit_prepared(prepared) {
                 Ok(out) => out,
                 Err(e) => {
                     eprintln!("error: {e}");
@@ -477,6 +490,16 @@ fn one_runtime(text: &str, which: &str, threads: usize, runs: usize) -> bool {
             };
             best = best.min(start.elapsed().as_secs_f64());
             bytes = out.len();
+            std::hint::black_box(out);
+        } else if let Some(ir) = &ir {
+            let out = match proverb_codegen::Prepared::new(ir, &options) {
+                Ok(out) => out,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return false;
+                }
+            };
+            best = best.min(start.elapsed().as_secs_f64());
             std::hint::black_box(out);
         } else {
             let out = match proverb_erase::erase(&checked, threads) {
@@ -958,7 +981,7 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
                 .then(|| instructions(&exe, &dir, &file, which))
                 .flatten();
             results.push(json!({
-                "stage": match *which { "erase" => "erase", "backend-c" => "backend-c", _ => "core-check" },
+                "stage": match *which { "erase" => "erase", "backend-c" => "backend-c", "backend-prepare" => "backend-prepare", _ => "core-check" },
                 "prepare_ms": m["prepare_ms"],
                 "output_bytes": m["output_bytes"],
                 "instructions": instrs,

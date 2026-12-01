@@ -1,0 +1,26 @@
+# Backend preparation
+
+`verify` checks the structural and runtime typing invariants of erased IR.
+`Prepared::new` additionally validates foreign publication and the signatures
+of called trusted bindings. Its immutable borrow lets a driver time preparation
+separately and reuse the result for backend emission. Header generation uses
+`verify_interface`, which needs no implementations of trusted declarations.
+Functions are verified independently in parallel, with deterministic errors.
+
+This is a compiler invariant check, not a replacement for core checking. Erased
+IR has lost the evidence needed to check ownership, initialization, permissions,
+proofs and valid pointers. Only `Checked` core may enter erasure. Verifier errors
+are compiler bugs; they identify the function and statement arena entry to help
+reproduce them. The verifier adds no assumptions to checked source programs.
+
+Types are uniquely interned. Pointees precede pointer types; nominal aggregate
+references may point forward. By-value aggregate cycles have no finite layout.
+Statement children precede parents in each function's arena. Empty blocks may
+be shared; other statements form a tree rooted at the body. Nonempty orphan
+statements, invalid IDs, duplicate or out-of-scope loop labels, mismatched call
+modes/types, bad projections and nonexhaustive cases are rejected. The check
+covers all definitions, even ones unused by the selected entry point.
+
+Foreign publication and the five model memory bindings are shared backend
+policy. C spelling and header rendering stay in `proverb-backend-c`. No wrapper
+synthesizes proofs or performs automatic runtime contract checks.
