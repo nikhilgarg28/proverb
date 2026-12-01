@@ -117,15 +117,17 @@ block never contains a `match` over permissions.
 ## Layout and ABI
 
 r[trust.layout]
-A struct's runtime fields are laid out as C lays out a struct with those
-fields in that order. A union is laid out as a C union of its payloads. An
-enum's layout is implementation-defined, except that `Option<Ptr<T>>` is a
-nullable pointer.
+An admitted `extern` type has the target C representation. An admitted
+extern struct has C's layout for its fields in declaration order,
+including padding and alignment. Ordinary user-defined types have
+implementation-defined layout and no promised C ABI. Imported types retain
+the explicit representations checked against their headers; primitive
+representations explicitly specified by the language are unchanged.
 
 r[trust.abi]
 A function declared `extern fn name(..) -> R { .. }` has the C ABI and
-exactly the C prototype its signature gives. Its signature uses only
-C-compatible types. Every defined `extern fn`, whatever its visibility,
+exactly the C prototype its signature gives. Every input and result type qualifies as an extern type under the
+rules below (unit is allowed only as a void result). Every defined `extern fn`, whatever its visibility,
 must satisfy the conservative entry rules below. Imported C declarations
 remain governed by `trust.import.all-trusted`.
 
@@ -140,13 +142,35 @@ cross this boundary.
 
 r[trust.abi.values]
 The conservative value types for defined extern signatures are C-compatible
-runtime integers, `bool`, floats, and nonempty runtime structs that are
-`Copy` and `Discard` and whose fields recursively have conservative value
-types. The result may also be unit, represented by C `void`. Empty structs,
+runtime integers, `bool`, floats, and explicitly `extern` nonempty runtime
+structs that are `Copy` and `Discard` and whose fields recursively have
+conservative extern value types. The result may also be unit, represented by C `void`. Empty structs,
 unit parameters or fields, enums, unions, arrays, pointers, function
 pointers, borrows, and types with logical parameters are not admitted by
 this first rule. An implementation of a smaller core fragment may support
 only the corresponding subset of these types.
+
+r[trust.abi.type]
+`extern` may annotate any type declaration, including a struct, enum,
+union or type alias. It requests a supported C representation and is
+checked even for a private or unused declaration. It is an error when
+that representation is unsupported or the type does not satisfy
+`trust.abi.values`; the annotation never silently erases logical
+components to make a type eligible. The admitted arithmetic scalars
+qualify intrinsically. A transparent alias inherits its target's
+qualification; declaring it `extern` validates that target and cannot
+qualify an ordinary target. Every nested user-defined field type must
+itself be explicitly qualified, directly or through such an alias.
+
+r[trust.abi.type.export]
+An unrestricted `pub extern` type declaration publishes its C declaration
+in the package header, even when no exported function mentions it.
+`extern`, `pub(mod) extern` and `pub(pkg) extern` type declarations opt
+into the representation without standalone publication. Complete layouts
+of private extern dependencies required by a published value type or
+function still appear in the header. An alias publishes a C typedef.
+Types themselves have no binary symbol. `pub` without `extern` controls
+only Proverb visibility.
 
 r[trust.abi.checks]
 Extern eligibility is checked from the declaration and the complete types
@@ -182,15 +206,18 @@ non-exported definitions private in the final foreign artifact, using the
 backend's linkage mechanisms.
 
 An implementation produces a C header for the named exports and the
-complete layouts of the value types in their signatures. `pub struct`
-controls Proverb visibility; it does not by itself publish a C declaration
-or a binary symbol. A by-value type in a C header exposes all its runtime
+complete layouts of the extern value types in their signatures and of
+standalone published extern types. A by-value type in a C header exposes all its runtime
 fields to C, irrespective of their Proverb visibility.
 
 r[trust.abi.foreign]
 Other languages use Proverb code through its exported C functions and
 C-layout types. Generic functions, interfaces and contracts do not cross
 the boundary.
+
+Ordinary functions have an implementation-defined calling convention.
+Only extern functions promise the C calling convention; a backend may
+use C internally without making its internal representation an ABI promise.
 
 ## Compilation
 

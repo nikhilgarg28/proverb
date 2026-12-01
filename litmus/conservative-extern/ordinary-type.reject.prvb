@@ -1,0 +1,5 @@
+//~ question: Does a runtime-only ordinary type still need explicit foreign qualification?
+//~ spec: trust.abi.type
+
+struct Pair: Copy { x: u32, y: bool }
+extern fn identity(p: Pair) -> Pair { p } //~ error: type Pair is not declared extern

@@ -18,8 +18,9 @@ beyond equality of snapshots and its bits
 arithmetic or comparison.
 
 r[types.struct]
-A struct has named fields. Its layout is C's layout for a struct with the
-same runtime fields in the same order. Logical fields occupy no space.
+A struct has named fields. An admitted `extern struct` has C layout; an
+ordinary struct has implementation-defined layout ([trust.layout](11-trust-and-c.md)).
+Logical fields occupy no space.
 A field is visible only in the file that declares the struct unless it is
 marked wider ([mod.vis](16-modules.md)).
 
@@ -60,7 +61,8 @@ Tuples are anonymous structs with positional fields.
 
 r[types.array]
 `[T; N]` is a fixed-size array. `N` is an integer const parameter or a
-literal. It is a value type with C layout, and is `Copy` when `T` is.
+literal. It is a value type, and is `Copy` when `T` is. Its layout is
+implementation-defined unless a supported extern representation is specified.
 
 r[types.slice]
 `[T]` is a slice: a run of `T` of a length known at run time. It exists only

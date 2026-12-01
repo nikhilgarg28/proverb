@@ -1,0 +1,5 @@
+//~ question: Do private qualified nested types supply the complete layout of a public type?
+//~ spec: trust.abi.type, trust.abi.type.export
+
+extern struct Inner: Copy { x: u32 }
+pub extern struct Outer: Copy { inner: Inner }

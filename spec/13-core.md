@@ -433,7 +433,10 @@ C-ABI function against the conservative entry rules before erasure,
 including functions never called by the program. A named foreign export
 has a checked body and a unique export name. Imported trusted declarations
 are separate. Erasure preserves this classification; code generation
-exposes only named foreign exports.
+exposes only named foreign exports. Core also retains type qualification
+and explicit type publication, including the resolved targets of published
+aliases. It validates these against the original complete types before
+logical fields disappear, even when no function uses the type.
 
 r[core.check.closure]
 A closure is checked as a function body in the context where it appears. It

@@ -31,6 +31,17 @@ only the current rules; the history lives here.
   boundary functions. Core checking retains and validates the entry
   classification before erasure. (`trust.abi.checks`, `core.check.foreign`)
 
+- `extern` can annotate any type declaration; unsupported representations
+  are rejected. Defined extern interfaces require recursively qualified
+  extern types. `pub extern` types publish standalone header declarations;
+  aliases publish typedefs. Before, there was no explicit type opt-in.
+  (`trust.abi.type`, `trust.abi.type.export`)
+- Ordinary user-defined types and functions no longer promise a C ABI.
+  Previously all structs, unions and arrays promised C layout and layout
+  queries were described entirely by C's rules. Extern representations
+  retain their C guarantee. (`types.struct`, `types.array`, `mem.layout`,
+  `trust.layout`)
+
 ### Literals, bits and locals, as Rust has them
 
 - A number without a suffix that nothing in its function fixes is an

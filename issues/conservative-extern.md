@@ -4,7 +4,7 @@
 - **Status:** closed
 - **Closed by:** the owner's instruction in the erasure conversation on 2026-11-30
 - **Blocks:** checked foreign entries and erasure
-- **Rules:** `trust.abi.definition`, `trust.abi.values`, `trust.abi.checks`, `trust.abi.callback`, `trust.abi.export`, `core.check.foreign`
+- **Rules:** `trust.abi.definition`, `trust.abi.values`, `trust.abi.type`, `trust.abi.type.export`, `trust.abi.checks`, `trust.abi.callback`, `trust.abi.export`, `core.check.foreign`
 
 ## Decision
 
@@ -25,3 +25,13 @@ no automatic runtime checks. The owner requested a separate specification
 PR followed by an update to build PR #17. The owner also asked about types:
 foreign headers expose required value layouts; source visibility is not
 a binary type symbol.
+
+### 2026-11-30, owner follow-up about exported types
+
+The owner approved explicit type opt-in and standalone publication, then
+broadened the annotation from structs to every type declaration, including
+enums. Unsupported representations are errors. Every type in a defined
+extern function's signature must qualify, recursively. Only extern types
+and functions promise the C ABI; ordinary user-defined layouts and calling
+conventions are implementation-defined. Arithmetic scalars qualify
+intrinsically, and aliases preserve their target's qualification.
