@@ -7,4 +7,3 @@ publish.workspace = true
 [dependencies]
 proverb-core = { path = "../core" }
 proverb-erase = { path = "../erase" }
-
