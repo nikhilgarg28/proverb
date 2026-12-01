@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (17)
+## Decisions (28)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -15,6 +15,12 @@ Questions only you can answer. Each issue has the options and what each costs.
 An implementation's member must satisfy the interface's contract (`gen.interface.contract`). An implementation may say more: `impl Ord for u32` may give facts that `Ord::cmp` does not promise, and a caller that knows the type is `u32` may use them.
 
 **Blocks:** implementations whose own contract is stronger than the interface's · **Raised:** 2026-12-01, core revision
+
+### [Choosing between permissions with agreeing snapshots](issues/permission-interchangeability.md)
+
+May implicit lookup choose among several permissions of one type when a checked law proves that coexisting values have equal snapshots?
+
+**Blocks:** Any relaxation of exact-type permission lookup ambiguity · **Raised:** 2026-12-01, threading review
 
 ### [What the standard library cannot be written without](issues/std-library-gaps.md)
 
@@ -28,11 +34,11 @@ A function of `std` may be a trusted declaration: no body, and a contract that i
 
 **Blocks:** declaring the token rules, the memory primitives and the lifetime rules in `std` · **Raised:** 2026-12-01, core revision
 
-### [Admit the concurrent ownership and invariant boundary](issues/threading-concurrent-admission.md)
+### [The atomic proof step and shared invariant interpretation](issues/threading-concurrent-admission.md)
 
-Which semantic interpretation and trust assumptions admit the proposed threading model? Its contracts must account for multiple threads, ownership in transit, real synchronization, shared invariants, and retirement.
+What exact language mechanism passes an erased, resource-owning proof step to a runtime atomic primitive, and what shared-invariant interpretation makes that operation sound?
 
-**Blocks:** trusted thread and atomic primitives, shared locks/counts, and fiber integration · **Raised:** 2026-12-01, threading proposal
+**Blocks:** generic invariant-backed atomic APIs and checked derivations of synchronization · **Raised:** 2026-12-01, threading proposal
 
 ### [An erased heterogeneous ledger of memory permissions](issues/threading-erased-ledger.md)
 
@@ -40,11 +46,71 @@ Can checked library code represent a recursive logical collection whose linear e
 
 **Blocks:** implementing Access(d) and non-atomic shared ownership without a new trusted pool rule · **Raised:** 2026-12-01, threading proposal
 
-### [A state-dependent precondition for Scope exit](issues/threading-scope-exit-condition.md)
+### [Enforcing a fiber's execution owner](issues/threading-fiber-affinity.md)
 
-Should Scope expose an associated logic predicate that every generated exit must establish for its token's current state?
+Should fiber resume dynamically check its execution owner, or require a statically confined execution witness?
+
+**Blocks:** Safe fiber resume after native threads are introduced · **Raised:** 2026-12-01, threading review
+
+### [Admitting existing C imports under concurrency](issues/threading-foreign-imports.md)
+
+What explicit concurrency contract must a foreign import provide before it is admitted to a threaded program?
+
+**Blocks:** Safe native-thread use of foreign bindings · **Raised:** 2026-12-01, threading review
+
+### [Exposing a job's result contract at join](issues/threading-job-contracts.md)
+
+How should join expose facts relating an owned job's entry to its result, including jobs supplied as move closures?
+
+**Blocks:** A precise public ThreadJob API and closure adapter · **Raised:** 2026-12-01, threading review
+
+### [Authority for unscoped cyclic ownership](issues/threading-leak-capability.md)
+
+Should entering leak-permitting shared ownership require explicit authority, and what authority permits abandoning a nonempty access ledger?
+
+**Blocks:** Construction and abandonment of leak-permitting Rc and Arc · **Raised:** 2026-12-01, threading review
+
+### [Linear payloads in leak-permitting shared ownership](issues/threading-leak-payloads.md)
+
+May a leak-permitting owner contain arbitrary T: ?Discard, or must its payload be Discard?
+
+**Blocks:** The payload bound and lifetime guarantee of leak-mode Rc and Arc · **Raised:** 2026-12-01, threading review
+
+### [Initial memory ordering for native threads](issues/threading-memory-order.md)
+
+Should the first concurrent language expose only sequentially consistent atomics or include weaker memory orders?
+
+**Blocks:** Atomic contracts and backend semantics · **Raised:** 2026-12-01, threading review
+
+### [Assume synchronization contracts first or derive them first](issues/threading-primitive-admission.md)
+
+May the first Mutex, RwLock, Arc, and keyed-cell operations be separately assumed contracts, or must they first be derived from generic invariants?
+
+**Blocks:** Whether initial locks and counted ownership depend on generic invariants · **Raised:** 2026-12-01, threading review
+
+### [Explicit allocator authority at shared-owner reclamation](issues/threading-reclamation.md)
+
+Should final release require an explicitly supplied allocator of the allocation's identity, store that authority in each owner, or return a retirement package for deferred cleanup?
+
+**Blocks:** Rc/Arc and join-storage cleanup APIs · **Raised:** 2026-12-01, threading review
+
+### [Root authority for a native-thread entry](issues/threading-root-authority.md)
+
+How may a child obtain Abort, Heap, Host, or Globals while its parent retains authority? The capability proposal grants roots at main and foreign entries; ordinary shared borrows cannot be captured by an unscoped job.
+
+**Blocks:** Sharing root capabilities between parent and child threads · **Raised:** 2026-12-01, threading review
+
+### [Scoped-thread retirement and the Scope exit contract](issues/threading-scope-exit-condition.md)
+
+Should scoped work use a closure-held borrow, key-branded linear shares, or an authoritative share count with a state-dependent Scope exit predicate?
 
 **Blocks:** using-based scoped thread sharing with outstanding-share accounting · **Raised:** 2026-12-01, threading proposal
+
+### [Operation contracts or structural thread-transfer classes](issues/threading-transfer-contracts.md)
+
+Should thread safety be enforced by operation contracts alone, or by structural transfer/sharing classes in addition?
+
+**Blocks:** The concurrent interpretation of ordinary values and shared borrows · **Raised:** 2026-12-01, threading review
 
 ### [Cleanup on early exit](issues/cleanup-on-early-exit.md)
 
@@ -128,7 +194,7 @@ Programs accepted that should not be, or holes in the trust model. Each needs a 
 
 **Raised:** 2026-11-30, restructure
 
-## Design work with questions in it (5)
+## Design work with questions in it (4)
 
 Pieces of design not yet done; the questions each must answer are listed in it.
 
@@ -155,9 +221,3 @@ Iteration, what is left: what `next` states about an item, iterators that own a 
 The specification has no chapter on syntax: no lexical rules, no grammar, no table of precedence. The programs in `litmus/` and the examples in `spec/` use a syntax consistently, and the parser was written to accept all of them.
 
 **Raised:** 2026-11-30, the parser
-
-### [Native threads](issues/threads.md)
-
-Native threads with explicit ownership handoff, synchronized sharing, and local-fiber integration. The proposed model separates allocator identity from erased access authority and uses runtime owner checks for fiber resume.
-
-**Raised:** 2026-11-30, restructure

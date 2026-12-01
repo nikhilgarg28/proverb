@@ -1,0 +1,56 @@
+//~ question: Can a logical list select by a hidden pointer, unpack its permission, and restore all entries?
+//~ issue: threading-erased-ledger
+
+import std::mem::{PointsTo};
+import std::logical::{False};
+
+struct Entry: Logical + !Discard {
+    pointer: Snap<Ptr<u8>>,
+    cell: PointsTo<u8>(pointer.addr, 1),
+}
+
+enum Entries: Logical + !Discard {
+    Nil,
+    Cons(Entry, Entries),
+}
+
+logic fn member(pointer: Snap<Ptr<u8>>, entries: Snap<Entries>) -> Prop {
+    match entries {
+        Entries::Nil => false,
+        Entries::Cons(head, tail) =>
+            head.pointer === pointer || member(pointer, tail),
+    }
+}
+
+logic fn take(entries: Entries, pointer: Snap<Ptr<u8>>,
+              here: @(member(pointer, snap(entries))))
+    -> (entry: Entry, rest: Entries)
+    gives(@(entry.pointer === pointer))
+{
+    match entries {
+        Entries::Nil => {
+            let impossible: @False = _;
+            match impossible {}
+        },
+        Entries::Cons(head, tail) => {
+            if head.pointer === pointer {
+                (head, tail)
+            } else {
+                let (entry, rest) = take(tail, pointer, _);
+                (entry, Entries::Cons(head, rest))
+            }
+        },
+    }
+}
+
+struct Ledger: Logical + !Discard { entries: Entries }
+
+logic fn restore_selected(ledger: &mut Ledger, pointer: Snap<Ptr<u8>>,
+                         here: @(member(pointer, snap(ledger.entries)))) {
+    let entries = ledger.entries;
+    let (entry, rest) = take(entries, pointer, here);
+    let Entry { pointer: selected, cell: owned } = entry;
+    let cell: PointsTo<u8>(pointer.addr, 1) = owned;
+    let restored = Entry { pointer: selected, cell };
+    ledger.entries = Entries::Cons(restored, rest);
+}

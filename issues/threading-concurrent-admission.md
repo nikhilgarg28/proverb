@@ -1,35 +1,27 @@
-# Admit the concurrent ownership and invariant boundary
+# The atomic proof step and shared invariant interpretation
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** trusted thread and atomic primitives, shared locks/counts, and fiber integration
-- **Rules:** `perm.rules`, `mem.cell.owns`, `mem.alloc.guarantees`, `static.mut.acquire`, `static.mut.release`, `mod.std.trusted`
+- **Blocks:** generic invariant-backed atomic APIs and checked derivations of synchronization
+- **Rules:** `perm.rules`, `mem.cell.owns`, `mod.std.trusted`, `logic.fn.kinds`, `logic.fn.opaque`
 
 ## Question
 
-Which semantic interpretation and trust assumptions admit the proposed
-threading model? Its contracts must account for multiple
-threads, ownership in transit, real synchronization, shared invariants,
-and retirement. Sequential token validity alone is insufficient.
+What exact language mechanism passes an erased, resource-owning proof step
+to a runtime atomic primitive, and what shared-invariant interpretation
+makes that operation sound?
 
 The full contract proposal is in [threading](../design/threading.md).
 
-## Proposed policy
+## Proof-step mechanism
 
-- Separate erased Access(d) from AllocId and runtime allocation. Use
-  operation authority rather than built-in Send/Sync classifications.
-- Start with SC interleaving and race freedom. Specify the backend
-  connection and native-thread synchronization; weaker orders are separate.
-- Open shared invariants only in erased proof arguments of admitted
-  runtime atomic operations. No logic-level operation opens one.
-- Keep fiber execution on its creating thread. Handles may travel;
-  off-thread resume aborts before switching, using non-reusable owner
-  identities. Resume exclusion remains an independent obligation.
-- Require an explicit leak capability for unscoped ownership that permits
-  abandoned cycles. Ordinary scoped roots and borrowed-storage safety may
-  not be erased by this exception.
-- Require allocator identity and a usable allocator capability for storage
-  reclamation. No implicit allocator is available to Drop or final release.
+Runtime closures and named logic functions do not specify a first-class
+logical callback. Compare a statically selected interface proof method
+with a dedicated erased-step parameter. Either must define actual-outcome
+binding, ownership inputs/outputs, termination, erasure, and prevention of
+recursive opening. No standalone logic operation may open an invariant.
+Pure duplicable knowledge is a proposition; liveness comes from an owned
+handle or scope share and is not implied by knowing the invariant's name.
 
 ## Invariant interpretation
 
@@ -47,18 +39,22 @@ cannot justify access to reclaimed storage.
 
 ## Admission and tests
 
+Before choosing the mechanism, provide one complete worked spinlock with
+declarations and signatures, not only prose: invariant body and knowledge,
+live storage ownership, CAS, success/failure proof steps, acquire, release,
+and retirement. Reject gaining success authority on a failed CAS, a nested
+open, a runtime callback, stale-current-value reasoning, and access after
+retirement. State the actual syntax/typing extension used by that example.
+
 Choose which primitive contracts are initially assumed and which are proved,
 with exact trust-inventory entries. Litmus/model tests support but do not
 replace those arguments. No trusted declaration is added by this proposal.
 
-The leak boundary must say which obligations can be deliberately abandoned
-and demonstrate that it cannot free still-accessible borrowed storage or
-hide a pinned scope root. A runtime registry or bulk allocator does not by
-itself discharge arbitrary linear payloads.
-
-Audit static mut and every foreign import for hidden concurrent state,
-reentrancy, result lifetime, and error capture. Prove each wait/wake adapter's
-memory/liveness contract, including any permission-free late wake behavior.
+Owned spawn/join does not depend on this decision. Separately assumed lock
+and count contracts are an option in [primitive admission](threading-primitive-admission.md).
+Root authority, transfer contracts, memory ordering, fiber affinity, leak
+capability/payloads, reclamation, and foreign admission have separate issues
+linked in the record's decisions table.
 
 ## Log
 
@@ -66,3 +62,9 @@ memory/liveness contract, including any permission-free late wake behavior.
 
 Recorded policy recommendations and semantic admission questions explicitly,
 without changing the trust inventory or accepting the full model.
+
+### 2026-12-01, threading review
+
+Narrowed this issue to invariant semantics and its proof-step mechanism.
+Separated independently answerable policy choices and recorded the missing
+spinlock derivation as a required deliverable, not an implemented facility.

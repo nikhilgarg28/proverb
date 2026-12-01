@@ -28,6 +28,16 @@ The ledger itself must allocate no runtime nodes or dispatch table.
    composability but does not require a universal type package.
 3. Admit a dedicated permission-container rule, with a separate model and
    trust entry, only if the existing mechanisms cannot express the result.
+4. Keep payload authority in typed keyed cells. Admit temporary access to
+   Cell<d, T> under the matching shared or exclusive Access(d) borrow, with
+   first-order accounting kept separately. This avoids the heterogeneous
+   payload collection but needs a Proverb-specific lifetime, fraction,
+   reclamation, and soundness contract. It is not already a library theorem.
+
+Compare options 1 and 4 before implementing general Rc. A package quantifying
+over arbitrary payload types may require universe stratification or a
+guarded interpretation; dependent value fields alone do not settle that.
+This is an expressiveness concern to model, not a proved impossibility.
 
 Do not infer an existential type field from an existential value index.
 A closed sum of u8/u32 entries is a useful probe, not an implementation of
@@ -44,12 +54,18 @@ are reproducible open design probes, not registered corpus expectations:
 - a closed sum of entries for different payload types;
 - moving an entry out of a mutable ledger and restoring it;
 - attempted duplication of a permission-bearing entry.
+- recursive extraction by a hidden address/index with a membership proof,
+  explicit unpacking to the indexed permission, and reinsertion.
 
 There is deliberately no invented `exists<T>` source syntax in the corpus.
 The general type package remains a question for this issue after the closed
 sum baseline. The declaration and the extraction/reconstruction operations
 must both be tested. Accounting-fragment membership and a complete
-clone/release protocol are subsequent obligations.
+clone/release protocol are subsequent obligations. The baseline field/list
+probes mostly measure frontend coverage of intended existing mechanisms;
+they do not decide arbitrary type hiding. Every Access identity must be
+fresh and exclusive; ordinary retirement consumes only an empty ledger.
+Entries are explicit collection data, not implicit type-lookup candidates.
 
 Distinguish parsing, frontend type checking, core elaboration, Lean-model
 coverage, and erasure. Unsupported compiler code is not a semantic
@@ -76,3 +92,12 @@ their appropriate expectations and snapshot changes in coordinated work.
 Recorded the precise representation question before treating Access(d) as
 a library construction. Added open design probes and the proposed full
 model, with the observed frontend/elaboration boundary above.
+
+### 2026-12-01, threading review
+
+Added typed keyed storage as an alternative, the universe/recursive-type
+question, and a recursive selection/unpack/restore probe. Separated compiler
+coverage from design evidence. Tracked the corpus-registration conflict in
+[design-litmus-registration](design-litmus-registration.md).
+At compiler/model revision 80e91fb, all six probes parse and typecheck; all
+full checks stop at P0300. The new selection probe is not a checked proof.
