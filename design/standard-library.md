@@ -1,6 +1,6 @@
 # The standard library
 
-- **Status:** proposed
+- **Status:** accepted
 
 The standard library is a package of Proverb source, `std`, kept with the
 compiler. It declares the primitive types, so that it alone gives them
@@ -75,16 +75,24 @@ uses `SYS` on one side, the rest on the other.
 
 ## The primitive types
 
-`std::prim` declares the primitive types of `types.primitive`. They are
-still named without an import, as now; what changes is that a module
-declares them. The rules then need no exception:
+`std::prim` declares the primitive types of `types.primitive`: by rule,
+since no source can declare a primitive type. They are still named
+without an import, as now; what changes is that a module declares them.
+The rules then apply to them as to any type:
 
-- `mod.coherence` lets an `impl` block for `u32` be written only in the
-  module that declares `u32`, so only `std::prim` writes `impl u32 { .. }`.
-  A program implements its own interfaces for `u32` beside the interface,
-  as for any type.
+- `mod.coherence` lets an implementation of an interface for `u32` be
+  written beside the interface or in `std::prim`. A program implements its
+  own interfaces for `u32` beside the interface, as for any type.
+- An `impl` block with no interface for a primitive type is written only
+  in `std::prim`, so only `std` gives `u32` methods of its own.
 - `mod.method.own` makes those methods the type's own, callable everywhere
   with no import: `n.wrapping_add(1)`.
+
+The same device declares what no source can: the classes `Copy`,
+`Discard` and `Logical` in `std::class`, and the types and functions the
+logic is built on, `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`,
+`model`, `snap` and `final`, in `std::logic`. The source of those modules
+adds methods, laws and lemmas to them.
 
 **The integer methods are generated.** `ops.int.variants`,
 `ops.int.bit-methods`, `ops.int.convert` and `ops.int.bytes` give each of
@@ -156,18 +164,16 @@ runs.
 | Decision | Recommendation |
 |---|---|
 | Where the library lives, and in how many packages | One package, `std`, in this repository at `std/`, versioned with the compiler; the name is reserved |
-| How the primitive types get methods | `std::prim` declares the primitive types, so the coherence and own-method rules apply unchanged and only `std` writes `impl u32 { .. }` |
+| How the primitive types get methods | `std::prim` declares the primitive types by rule, so the coherence and own-method rules apply unchanged, and only `std::prim` writes an `impl` block with no interface for one |
 | How the integer methods are written | Generated from one template by `cargo xtask std`, checked in, and checked to be current |
 | Which names need no import | The table above |
 | How a function is declared before its body can be checked | `{ .. }` as its body, in `std` only; a program that reaches one cannot be built |
 
 ## Rules
 
-Added or changed when the record is accepted:
-
 | Rule | What it says |
 |---|---|
 | `mod.prelude` | The table of names usable without an import, each with its module in `std` |
 | `mod.std` | The standard library is the package `std`; no other package has that name |
-| `mod.std.primitive` | `std::prim` declares the primitive types, for `mod.coherence` and `mod.method.own`; their names need no import |
+| `mod.std.builtin` | The primitive types, the classes and the logic's own types are declared by rule in `std::prim`, `std::class` and `std::logic`; only `std::prim` writes an `impl` block with no interface for a primitive type |
 | `mod.std.pending` | In `std`, a body may be written `{ .. }`; callers are checked against the declaration, and a program that reaches it cannot be built |

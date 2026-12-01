@@ -73,7 +73,28 @@ An import that introduces a name already declared in the module, or
 already introduced by another import of the file, is an error.
 
 r[mod.prelude]
-A fixed set of standard names is usable in every file without an import.
+A fixed set of standard names is usable in every file without an import:
+
+| Names | Declared in |
+|---|---|
+| `Option`, `Some`, `None` | `std::option` |
+| `Result`, `Ok`, `Err` | `std::result` |
+| `Vec` | `std::vec` |
+| `String` | `std::text` |
+| `Box` | `std::boxed` |
+| `Ptr`, `size_of`, `align_of` | `std::mem` |
+| `Copy`, `Discard`, `Drop`, `Logical` | `std::class` |
+| `PartialEq`, `Eq`, `PartialOrd`, `Ord` | `std::cmp` |
+| `Clone` | `std::clone` |
+| `Hash` | `std::hash` |
+| `Debug` | `std::fmt` |
+| `Iterator`, `Iterate`, `IterateMut`, `Consume` | `std::iter` |
+| `assert`, `unreachable` | `std::ops` |
+| `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `model`, `snap`, `final` | `std::logic` |
+| `Lifetime` | `std::lifetime` |
+
+A declaration of the module, or an import of the file, with one of these
+names hides it. Every other name of `std` is imported.
 
 r[mod.import.c]
 `import "header.h" { .. }` imports C declarations
@@ -134,3 +155,26 @@ r[mod.coherence]
 An implementation of an interface for a type is written in the module that
 declares the interface or the module that declares the type
 ([gen.impl.coherence](07-generics.md)).
+
+## The standard library
+
+r[mod.std]
+The standard library is the package `std`. Every package may use it, and
+no other package is named `std`.
+
+r[mod.std.builtin]
+Some names of `std` are declared by the specification and not by its
+source: the primitive types of [types.primitive](02-types.md), in
+`std::prim`; `Copy`, `Discard` and `Logical`, in `std::class`; and `Nat`,
+`Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final`,
+in `std::logic`. For `mod.coherence` and `mod.method.own` that module is
+the one that declares them, and an `impl` block with no interface for one
+of the primitive types is written nowhere else. The names of the primitive
+types are usable in every file without an import, as the prelude's are.
+
+r[mod.std.pending]
+In `std`, a function's body may be written `{ .. }`: the function is
+declared and its body is still to be written. A call of it is checked
+against its declaration as any call is (`mod.check`). A program from which
+such a function can be reached cannot be built. Outside `std`, a body
+written `{ .. }` is an error.

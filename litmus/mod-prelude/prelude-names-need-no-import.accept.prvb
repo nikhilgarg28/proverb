@@ -1,0 +1,6 @@
+//~ question: Are the prelude's names usable with no import?
+//~ spec: mod.prelude
+
+fn first(v: &Vec<u32>) -> Option<u32> {
+    if v.len() > 0usize { Some(v[0]) } else { None }
+}

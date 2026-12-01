@@ -1,0 +1,6 @@
+//~ question: Does a declaration of the module hide a name of the prelude?
+//~ spec: mod.prelude
+
+struct Box { width: u32, height: u32 }      // this module's Box, not the library's
+
+fn area(b: Box) -> u32 { b.width * b.height }
