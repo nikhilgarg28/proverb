@@ -36,7 +36,9 @@ Two rules shape the design:
 |---|---|
 | `spec/` | The specification, as rules with identifiers; chapters 13 and 14 define the core and the elaboration into it |
 | `design/` | Design records, the compiler plan, the diagnostics standard and the trust model |
+| `design/rfcs/` | Numbered proposals, decisions and their rule/example traceability |
 | `litmus/` | Small programs that must be accepted or rejected, one question each |
+| `litmus-packages/` | Declarative multi-package design cases; not yet an executable test suite |
 | `litmus-core/` | The same in the core, exported from the Lean model |
 | `issues/` | Open decisions, design work, tasks and soundness questions |
 | `diagnostics/` | One page per error code |

@@ -58,6 +58,7 @@ fn bump(v: &mut Vec<u32>) needs(@(v.len() > 0)) { v[0] += 1; }
 | `//~ question: <text>` | Header, required | The one question the example asks |
 | `//~ spec: <id>, <id>` | Header; required when decided | The rules the example tests |
 | `//~ issue: <name>` | Header; required when open | The issue that will decide it |
+| `//~ rfc: <NNNN>` | Header for an RFC's new examples | The RFC proposing the outcome; binding once accepted |
 | `//~ error[Pnnnn]: <text>` | After code on a line | An error with this code must be reported on this line |
 | `//~^ error[Pnnnn]: <text>` | Its own line | The same, for the line above; each `^` moves up one line |
 | `//~ error: <reason>` | As above | An error with no code yet |
@@ -101,6 +102,10 @@ exported from the Lean model (`lean/`) and are what the compiler's core
 checker is first tested against.
 
 ## Checks
+
+An example introduced by a draft/proposed RFC states that proposal's
+expected outcome. Existing decided examples remain protected. Multi-package
+and manifest cases use [litmus-packages/](../litmus-packages/README.md).
 
 `cargo xtask check` validates names, annotations and citations: each decided
 example cites a rule that exists, each open one an issue that exists, each

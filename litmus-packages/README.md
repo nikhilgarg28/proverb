@@ -1,0 +1,47 @@
+# Package litmus cases
+
+These cases describe programs whose meaning depends on several packages
+or their manifests. They supplement single-source [litmus](../litmus/README.md).
+They are paper examples: the repository checker validates the fixture and
+parses its source, but does not resolve packages, read manifests as language
+semantics, or execute the expected verdict. An eventual runner must report
+unsupported features separately from passes and failures.
+
+## Format
+
+A case is `litmus-packages/<topic>/<name>.<accept|reject|open>.json`.
+
+```json
+{
+  "question": "Does the public result expose the dependency?",
+  "spec": ["topic.rule"],
+  "rfc": "0001",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "manifest text specified by the RFC",
+    "app/main.prvb": "fn main() {}\n"
+  }
+}
+```
+
+- `question` asks one question; `spec` lists the rule IDs it tests.
+- `rfc` identifies the proposal that introduced the case. The RFC lists
+  the case in its Rules table. Its status determines whether this is a
+  proposed or decided outcome.
+- `entry` names the package directory the future runner checks.
+- `files` is a virtual tree. Paths are relative, with `/` separators and
+  no empty, `.` or `..` components. All contents are strings. Every source
+  ending in `.prvb` must parse. Files are not written or executed by `check`.
+- A rejected case adds `"error": {"path": "app/main.prvb", "contains":
+  "the diagnostic reason"}`. The path must be in `files`. It is rejected
+  for this reason alone; remove the tested rule and the case should pass.
+- An open case adds `"issue": "decision-name"`, naming a decision issue.
+  It has no expected error.
+
+The manifest filename and syntax in a case belong to its RFC, not to this
+fixture format. A case is self-contained; it downloads no dependencies.
+Do not add run results until a runner has observed them.
+
+`pr-check` reports deletion or changes to the files, entry or error of
+an existing accept/reject case as expectation changes. Question wording,
+citations and JSON formatting may change without changing its meaning.

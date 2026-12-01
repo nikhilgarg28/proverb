@@ -131,6 +131,7 @@ pub struct Example {
     pub question: Option<String>,
     pub spec: Vec<String>,
     pub issue: Option<String>,
+    pub rfc: Option<String>,
     pub errors: Vec<ErrorNote>,
     pub runs: Vec<String>,
     pub if_run: Vec<String>,
@@ -166,6 +167,7 @@ pub fn parse_example(path: &str, text: &str) -> Example {
         question: None,
         spec: Vec::new(),
         issue: None,
+        rfc: None,
         errors: Vec::new(),
         runs: Vec::new(),
         if_run: Vec::new(),
@@ -194,6 +196,8 @@ pub fn parse_example(path: &str, text: &str) -> Example {
             );
         } else if let Some(s) = note.strip_prefix("issue:") {
             ex.issue = Some(s.trim().to_string());
+        } else if let Some(s) = note.strip_prefix("rfc:") {
+            ex.rfc = Some(s.trim().to_string());
         } else if let Some(s) = note.strip_prefix("run:") {
             ex.runs.push(s.trim().to_string());
         } else if let Some(s) = note.strip_prefix("if-run:") {
