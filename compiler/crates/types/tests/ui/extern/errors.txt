@@ -166,3 +166,12 @@ error[P0222]: `Fact` cannot have an extern interface
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
+error[P0221]: `borrow` cannot have an extern interface
+  --> rejected/main.prvb:21:14
+   |
+21 | impl Plain { extern fn borrow(&self) -> u32 { self.value } }
+   |              ^^^^^^ extern receiver must be passed by value
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: use admitted extern input and result types, and establish required facts inside the boundary function
+
