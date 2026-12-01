@@ -38,4 +38,4 @@ resolver weakened in turn makes the comparison fail.
 
 ### 2026-11-30, design/lean-references.md
 
-Raised with the record. Third in the order.
+Raised with the record. First in the order.

@@ -115,10 +115,10 @@ does not settle is a defect in it, recorded as an issue.
 
 ## Order
 
-1. The elaboration reference, with exporters of the typed tree and the
-   core.
-2. The type-checking reference.
-3. The resolution reference.
+1. The resolution reference, with the comparison command and its job in
+   CI, and exporters of the parse trees and the resolved tree.
+2. The type-checking reference, with an exporter of the typed tree.
+3. The elaboration reference, with an exporter of the core.
 
 The parser's property tests and the first generated programs come with the
 first. From the time a reference catches up with its stage, a pull request
@@ -154,7 +154,7 @@ meant.
 | Parsing | Property tests in Rust; no reference |
 | How elaboration's output is compared | Contracts and propositions exactly; bodies by behaviour in the Lean interpreter until chapter 14 fixes elaboration's choices |
 | Who writes a reference | Someone other than the author of the Rust stage, from the specification |
-| Order | Elaboration, type checking, resolution |
+| Order | Resolution, type checking, elaboration |
 | Generated programs | Mutated litmus programs, then well-typed programs of the first slice, widened with elaboration |
 | Erasure and code generation | Later |
 
