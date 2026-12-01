@@ -380,6 +380,9 @@ pub fn one(args: &[String]) -> bool {
     if which == "types" {
         return one_types(Path::new(file), threads, runs);
     }
+    if which == "elab" {
+        return one_elab(Path::new(file), threads, runs);
+    }
     let text = fs::read_to_string(file).unwrap_or_default();
     if which == "parse" {
         return one_parse(&text, runs);
@@ -539,6 +542,53 @@ fn one_types(dir: &Path, threads: usize, runs: usize) -> bool {
     true
 }
 
+/// Elaboration's measured call; see `measured`.
+#[inline(never)]
+fn measured_elab(
+    resolved: &proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+    threads: usize,
+) -> proverb_elab::Elaborated {
+    proverb_elab::elaborate(resolved, checked, threads)
+}
+
+/// One measurement of elaboration on the package in `dir`. The stages
+/// before it are run once, before, and are not measured.
+fn one_elab(dir: &Path, threads: usize, runs: usize) -> bool {
+    let sources = match proverb_resolve::PackageSource::read(dir) {
+        Ok(s) => vec![s],
+        Err(e) => {
+            eprintln!("error: {}: {e}", dir.display());
+            return false;
+        }
+    };
+    let parsed = proverb_resolve::parse_all(&sources, threads);
+    let resolved = proverb_resolve::resolve_parsed(sources, parsed, threads);
+    let checked = proverb_types::check_with_locals(&resolved, threads);
+    let started = Instant::now();
+    let mut best = f64::MAX;
+    let mut left_out = 0;
+    for _ in 0..runs {
+        let t = Instant::now();
+        let elaborated = measured_elab(&resolved, &checked, threads);
+        best = best.min(t.elapsed().as_secs_f64());
+        left_out = elaborated.diags.len();
+        if started.elapsed().as_secs_f64() > 1.0 {
+            break;
+        }
+    }
+    let out = json!({
+        "parse_ms": 0.0,
+        "check_ms": best * 1e3,
+        "rss_kb": peak_rss_kb(),
+        // most litmus programs are outside what elaboration covers yet
+        "accepted": true,
+        "errors": left_out,
+    });
+    println!("{out}");
+    true
+}
+
 /// A package for name resolution: every litmus program in a module of its
 /// own, the whole repeated in `copies` directories.
 fn package(root: &Path, dir: &Path, copies: usize) -> (PathBuf, usize, usize) {
@@ -571,7 +621,14 @@ fn package(root: &Path, dir: &Path, copies: usize) -> (PathBuf, usize, usize) {
 fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
     let (package, lines, files) = package(root, dir, 200);
     let mut entries = Vec::new();
-    for (stage, threads) in [("resolve", 1), ("resolve", 0), ("types", 1), ("types", 0)] {
+    for (stage, threads) in [
+        ("resolve", 1),
+        ("resolve", 0),
+        ("types", 1),
+        ("types", 0),
+        ("elab", 1),
+        ("elab", 0),
+    ] {
         let out = Command::new(exe)
             .arg("bench-one")
             .arg(&package)
@@ -928,7 +985,8 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
     files.push(("source", file, "parse"));
     let (package, _, _) = package(root, &dir, 20);
     files.push(("package", package.clone(), "resolve"));
-    files.push(("types", package, "types"));
+    files.push(("types", package.clone(), "types"));
+    files.push(("elab", package, "elab"));
     let Some(here): Option<Vec<u64>> = files
         .iter()
         .map(|(_, f, which)| instructions(&exe, &dir, f, which))

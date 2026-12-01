@@ -1,0 +1,36 @@
+// Locals declared with no value: given one once, on every path.
+
+fn both(flag: bool) -> u32 {
+    let x;
+    if flag { x = 1u32; } else { x = 2u32; }
+    x
+}
+
+fn leaves(flag: bool) -> u32 {
+    let x;
+    if flag { x = 1u32; } else { return 0u32; }
+    x
+}
+
+fn twice(flag: bool) -> u32 {
+    let x;
+    if flag { x = 1u32; }
+    x = 2u32;
+    x
+}
+
+fn in_loop(n: u32) -> u32 {
+    let x;
+    let mut i = 0u32;
+    while i < n {
+        x = i;
+        i += 1;
+    }
+    0u32
+}
+
+fn unread(flag: bool) -> u32 {
+    let x;
+    if flag { x = 1u32; }
+    x
+}

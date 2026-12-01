@@ -333,8 +333,8 @@ fn check(root: &Path) -> bool {
         }
         // Run the examples through the stages that exist: the parser,
         // whose codes are those below P0100, name resolution, whose codes
-        // are P0100 to P0199, and type checking, whose codes are P0200 to
-        // P0299.
+        // are P0100 to P0199, type checking, whose codes are P0200 to
+        // P0299, and elaboration, whose codes are P0300 to P0399.
         let number = page[1..].parse::<u16>().unwrap_or(u16::MAX);
         for (kind, code) in page_examples(&text) {
             let codes_of = |diags: &[proverb_syntax::Diagnostic]| {
@@ -346,13 +346,24 @@ fn check(root: &Path) -> bool {
             let syntax = codes_of(&proverb_syntax::parse(code).diags);
             let resolved =
                 proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(code));
-            let checked = proverb_types::check(&resolved, 1);
-            let all: Vec<proverb_syntax::Diagnostic> = resolved
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let mut all: Vec<proverb_syntax::Diagnostic> = resolved
                 .files
                 .iter()
                 .flat_map(|f| f.diags.iter().cloned())
                 .chain(checked.files.iter().flat_map(|f| f.diags.iter().cloned()))
                 .collect();
+            // elaboration's codes are P0300 to P0399; its pages' examples
+            // go on to the core, if the stages before accept them
+            if (300..400).contains(&number) && all.is_empty() {
+                let elaborated = proverb_elab::elaborate(&resolved, &checked, 0);
+                all.extend(elaborated.diags.iter().map(|(_, d)| d.clone()));
+                if all.is_empty()
+                    && let Some((_, d)) = proverb_elab::check_core(&resolved, &elaborated)
+                {
+                    all.push(d);
+                }
+            }
             let all = codes_of(&all);
             match kind.strip_prefix("reject ") {
                 Some(want) if want != page => r.error(
@@ -364,7 +375,7 @@ fn check(root: &Path) -> bool {
                     &at,
                     format!("its `reject` example is reported as {syntax:?}, not as {page} alone"),
                 ),
-                Some(_) if (100..300).contains(&number) && all != [page.as_str()] => r.error(
+                Some(_) if (100..400).contains(&number) && all != [page.as_str()] => r.error(
                     &at,
                     format!("its `reject` example is reported as {all:?}, not as {page} alone"),
                 ),
@@ -380,6 +391,7 @@ fn check(root: &Path) -> bool {
         .iter()
         .chain(proverb_resolve::codes::ALL)
         .chain(proverb_types::codes::ALL)
+        .chain(proverb_elab::codes::ALL)
         .copied()
         .collect();
     for code in &reported {
@@ -395,7 +407,7 @@ fn check(root: &Path) -> bool {
         let known = reported.iter().any(|c| c.0 == n);
         let text =
             fs::read_to_string(root.join(format!("diagnostics/{page}.md"))).unwrap_or_default();
-        if n < 300 && !known && !text.contains("- **Status:** retired") {
+        if n < 400 && !known && !text.contains("- **Status:** retired") {
             r.error(
                 &format!("diagnostics/{page}.md"),
                 "no stage reports this code, and the page is not marked retired",

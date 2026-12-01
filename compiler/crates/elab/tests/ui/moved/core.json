@@ -1,0 +1,257 @@
+{
+  "structs": [],
+  "enums": [
+    {
+      "name": "Ticket",
+      "variants": [
+        [
+          "T",
+          [
+            {
+              "Int": 32
+            }
+          ]
+        ]
+      ],
+      "copy": false,
+      "plain": false
+    }
+  ],
+  "perms": [],
+  "fns": [
+    {
+      "name": "mint",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Named": "Ticket"
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Named": "Ticket"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Enum": [
+                  "Ticket",
+                  "T",
+                  [
+                    {
+                      "Nat": 1
+                    }
+                  ]
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "redeem",
+      "params": [
+        {
+          "name": "t",
+          "mode": "Val",
+          "ty": {
+            "Named": "Ticket"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "CaseE": [
+              {
+                "Move": {
+                  "Loc": "t"
+                }
+              },
+              [
+                {
+                  "variant": "T",
+                  "binds": [
+                    "n"
+                  ],
+                  "body": {
+                    "Block": [
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t0"
+                          },
+                          {
+                            "Use": {
+                              "Copy": {
+                                "Loc": "n"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "End": "n"
+                      }
+                    ]
+                  }
+                }
+              ]
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "main",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "t",
+              {
+                "Named": "Ticket"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "t"
+              },
+              {
+                "Call": [
+                  "mint",
+                  [],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "u",
+              {
+                "Named": "Ticket"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "u"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "t"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Call": [
+                  "redeem",
+                  [
+                    {
+                      "Val": {
+                        "Move": {
+                          "Loc": "t"
+                        }
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+enum Ticket: !Discard { T(u32) }
+
+fn mint() -> Ticket { Ticket::T(1) }
+
+fn redeem(t: Ticket) -> u32 {
+    match t { Ticket::T(n) => n }
+}
+
+fn main() -> u32 {
+    let t = mint();
+    let u = t;
+    redeem(t)
+}

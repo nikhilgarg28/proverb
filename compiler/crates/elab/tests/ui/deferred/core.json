@@ -1,0 +1,165 @@
+{
+  "structs": [],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "both",
+      "params": [
+        {
+          "name": "flag",
+          "mode": "Val",
+          "ty": "Bool"
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "x",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Ite": [
+              {
+                "Copy": {
+                  "Loc": "flag"
+                }
+              },
+              {
+                "Block": [
+                  {
+                    "Assign": [
+                      {
+                        "Loc": "x"
+                      },
+                      {
+                        "Use": {
+                          "Nat": 1
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "Block": [
+                  {
+                    "Assign": [
+                      {
+                        "Loc": "x"
+                      },
+                      {
+                        "Use": {
+                          "Nat": 2
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Loc": "x"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "leaves",
+      "params": [
+        {
+          "name": "flag",
+          "mode": "Val",
+          "ty": "Bool"
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "x",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Ite": [
+              {
+                "Copy": {
+                  "Loc": "flag"
+                }
+              },
+              {
+                "Block": [
+                  {
+                    "Assign": [
+                      {
+                        "Loc": "x"
+                      },
+                      {
+                        "Use": {
+                          "Nat": 1
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "Block": [
+                  {
+                    "Ret": [
+                      {
+                        "Nat": 0
+                      },
+                      []
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Loc": "x"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+// `loop`, `while`, `break` and `continue`, and the locals each leaves.
+
+fn first_over(limit: u32) -> u32 {
+    let mut n = 0u32;
+    loop {
+        n = n + 1;
+        if n > limit { break; }
+    }
+    n
+}
+
+fn odd_sum(limit: u32) -> u32 {
+    let mut i = 0u32;
+    let mut sum = 0u32;
+    while i < limit {
+        i += 1;
+        let half = i / 2;
+        if half * 2 == i { continue; }
+        sum = sum + i;
+    }
+    sum
+}
+
+fn main() -> u32 {
+    let a = first_over(3);
+    let b = odd_sum(5);
+    if a != 4 || b >= 10 && !(b == 9) { return 0; }
+    a + b
+}

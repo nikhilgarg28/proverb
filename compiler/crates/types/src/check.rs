@@ -10,7 +10,7 @@ use crate::codes;
 use crate::items::{
     AdtKind, AdtSig, FnId, FnSig, GenericKind, Lower, Mode, Reader, Sigs, segments,
 };
-use crate::ty::{FastMap, IntTy, Kind, List, Std, Store, Ty, Types};
+use crate::ty::{FastMap, IntTy, Interner, Kind, List, Std, Store, Ty, Types};
 use proverb_resolve::names::PRELUDE;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help};
@@ -170,12 +170,33 @@ pub struct FnResult {
     pub diags: Vec<(FileId, Diagnostic)>,
     /// each local the body binds, with the type found for it
     pub locals: Vec<(Span, String, String)>,
+    /// the types found, when asked to keep them
+    pub body: Option<Body>,
+}
+
+/// The types found in one body, for the stages after this one: of each
+/// expression, by its node in the file's tree, and of each local, by the
+/// token that declares it. A type made for the body alone is in `local`.
+#[derive(Default)]
+pub struct Body {
+    pub local: Interner,
+    pub exprs: FastMap<u32, Ty>,
+    pub locals: FastMap<u32, BodyLocal>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BodyLocal {
+    pub ty: Ty,
+    /// owned, or held by `&` or `&mut`
+    pub mode: Mode,
+    pub mutable: bool,
 }
 
 pub(crate) struct Cx<'r> {
     pub reader: Reader<'r>,
     pub sigs: &'r Sigs,
-    /// keep the type found for each local
+    /// keep the types found: of each local, to be shown, and of each
+    /// expression, for the stages after this one
     pub locals: bool,
 }
 
@@ -199,6 +220,8 @@ struct Fcx<'c, 'r> {
     /// value of its body, or of a `return`. An accessor may end in a borrow.
     result: bool,
     common: Common,
+    /// the type of each expression checked, when they are kept
+    exprs: Vec<(u32, Ty)>,
 }
 
 /// The types made most often, made once.
@@ -332,6 +355,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         literals: Vec::new(),
         negations: Vec::new(),
         result: false,
+        exprs: Vec::new(),
         common: Common {
             unit: Ty::default(),
             bool: Ty::default(),
@@ -843,9 +867,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         locals.sort_by_key(|(s, _, _)| s.start);
         self.diags.sort_by_key(|(_, d)| d.primary.span.start);
+        let body = self.cx.locals.then(|| {
+            let exprs: Vec<(u32, Ty)> = std::mem::take(&mut self.exprs);
+            let exprs = exprs.into_iter().map(|(n, t)| (n, self.zonk(t))).collect();
+            let all: Vec<(u32, Local)> = self.locals.iter().map(|(d, l)| (*d, l.clone())).collect();
+            let locals = all
+                .into_iter()
+                .map(|(d, l)| {
+                    let ty = self.zonk(l.ty);
+                    (
+                        d,
+                        BodyLocal {
+                            ty,
+                            mode: l.mode,
+                            mutable: l.mutable,
+                        },
+                    )
+                })
+                .collect();
+            (exprs, locals)
+        });
         FnResult {
             diags: self.diags,
             locals,
+            body: body.map(|(exprs, locals)| Body {
+                local: self.tys.into_local(),
+                exprs,
+                locals,
+            }),
         }
     }
 
@@ -854,6 +903,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// A block, against what it is expected to be. `body`: it is a
     /// function's body, so a missing value is reported as such.
     fn block(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, body: bool) -> Ty {
+        let t = self.block_inner(n, exp, body);
+        if self.cx.locals {
+            self.exprs.push((n.index(), t));
+        }
+        t
+    }
+
+    fn block_inner(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, body: bool) -> Ty {
         let result = std::mem::take(&mut self.result);
         let stmts: Vec<Node<'r>> = n.children().filter(|c| !c.is_token()).collect();
         // the value of a block is its last statement if that is an
@@ -1168,6 +1225,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// An expression against what it is expected to be.
     fn check(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let t = self.check_inner(n, exp);
+        if self.cx.locals {
+            self.exprs.push((n.index(), t));
+        }
+        t
+    }
+
+    fn check_inner(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let result = std::mem::take(&mut self.result);
         match n.kind() {
             K::Block => {

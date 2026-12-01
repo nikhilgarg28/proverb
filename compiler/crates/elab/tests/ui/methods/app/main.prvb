@@ -1,0 +1,19 @@
+// Methods by value, `&` and `&mut`, and associated functions.
+
+struct Counter { n: u32 }
+
+impl Counter {
+    fn new() -> Counter { Counter { n: 0 } }
+    fn get(&self) -> u32 { self.n }
+    fn bump(&mut self, by: u32) -> u32 { by + 1 }
+    fn done(self) -> u32 { self.n }
+}
+
+fn main() -> u32 {
+    let mut c = Counter::new();
+    let k = c.bump(2);
+    let g = c.get();
+    let later;
+    if g == 0 { later = k; } else { later = 0; }
+    later + c.done()
+}

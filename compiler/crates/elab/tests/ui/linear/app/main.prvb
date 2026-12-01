@@ -1,0 +1,19 @@
+// A linear value consumed by a `match` that takes it apart.
+
+enum Ticket: !Discard { Seat(u32), Standing }
+
+fn mint(row: u32) -> Ticket {
+    if row == 0 { Ticket::Standing } else { Ticket::Seat(row) }
+}
+
+fn redeem(t: Ticket) -> u32 {
+    match t {
+        Ticket::Seat(row) => row,
+        Ticket::Standing => 0,
+    }
+}
+
+fn main() -> u32 {
+    let t = mint(3);
+    redeem(t)
+}

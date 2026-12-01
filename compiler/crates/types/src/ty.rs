@@ -320,6 +320,11 @@ impl<'g> Types<'g> {
         }
     }
 
+    /// The body's own types, to be read later with `View`.
+    pub fn into_local(self) -> Interner {
+        self.local
+    }
+
     pub fn kind(&self, t: Ty) -> Kind {
         if t.0 & LOCAL != 0 {
             self.local.kind(t)
@@ -347,6 +352,31 @@ impl<'g> Types<'g> {
         match self.global.list_map.get(tys) {
             Some(&l) => l,
             None => self.local.add_list(tys, LOCAL),
+        }
+    }
+}
+
+/// The declarations' types and one body's, read after the body is checked.
+#[derive(Clone, Copy)]
+pub struct View<'a> {
+    pub global: &'a Interner,
+    pub local: &'a Interner,
+}
+
+impl View<'_> {
+    pub fn kind(&self, t: Ty) -> Kind {
+        if t.0 & LOCAL != 0 {
+            self.local.kind(t)
+        } else {
+            self.global.kind(t)
+        }
+    }
+
+    pub fn list(&self, l: List) -> &[Ty] {
+        if l.start & LOCAL != 0 {
+            self.local.list(l)
+        } else {
+            self.global.list(l)
         }
     }
 }
