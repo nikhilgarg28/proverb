@@ -1,0 +1,14 @@
+{
+  "question": "Public result?",
+  "spec": [
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0001",
+  "entry": "http",
+  "files": {
+    "http/proverb.toml": "[package]\nname = \"http\"\n\n[dependencies]\nurl = { path = \"../url\", public = true }\n",
+    "http/main.prvb": "import url;\npub fn echo(value: url::Url) -> url::Url { value }\n",
+    "url/proverb.toml": "[package]\nname = \"url\"\n",
+    "url/main.prvb": "pub struct Url { value: u32 }\npub fn make() -> Url { Url { value: 0u32 } }\npub fn count() -> u32 { 0u32 }\n"
+  }
+}

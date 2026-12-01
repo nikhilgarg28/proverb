@@ -1,0 +1,16 @@
+{
+  "question": "Transitive public?",
+  "spec": [
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0001",
+  "entry": "app",
+  "files": {
+    "http/proverb.toml": "[package]\nname = \"http\"\n\n[dependencies]\nurl = { path = \"../url\", public = true }\n",
+    "http/main.prvb": "import url;\npub fn echo(value: url::Url) -> url::Url { value }\n",
+    "url/proverb.toml": "[package]\nname = \"url\"\n",
+    "url/main.prvb": "pub struct Url { value: u32 }\npub fn make() -> Url { Url { value: 0u32 } }\npub fn count() -> u32 { 0u32 }\n",
+    "app/proverb.toml": "[package]\nname = \"app\"\n\n[dependencies]\nhttp = { path = \"../http\", public = true }\nurl = { path = \"../url\", public = false }\n",
+    "app/main.prvb": "import url;\npub fn echo(value: url::Url) -> url::Url { value }\n"
+  }
+}

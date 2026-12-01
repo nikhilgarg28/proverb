@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (13)
+## Decisions (14)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -15,6 +15,12 @@ Questions only you can answer. Each issue has the options and what each costs.
 An implementation's member must satisfy the interface's contract (`gen.interface.contract`). An implementation may say more: `impl Ord for u32` may give facts that `Ord::cmp` does not promise, and a caller that knows the type is `u32` may use them.
 
 **Blocks:** implementations whose own contract is stronger than the interface's · **Raised:** 2026-12-01, core revision
+
+### [Public and private package dependencies](issues/dependency-visibility.md)
+
+Should Proverb adopt [RFC 0001](../design/rfcs/0001-dependency-visibility.md) and its proposed rules and package examples?
+
+**Blocks:** package exposure checking; adoption of RFC 0001 · **Raised:** 2026-12-01, RFC 0001
 
 ### [What the standard library cannot be written without](issues/std-library-gaps.md)
 

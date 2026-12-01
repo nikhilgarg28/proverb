@@ -1,0 +1,14 @@
+{
+  "question": "Private proof?",
+  "spec": [
+    "mod.dependency.logical"
+  ],
+  "rfc": "0001",
+  "entry": "http",
+  "files": {
+    "http/proverb.toml": "[package]\nname = \"http\"\n\n[dependencies]\nfacts = { path = \"../facts\", public = false }\n",
+    "http/main.prvb": "import facts;\npub logic fn same(n: Nat) -> @(n === n) { facts::same(n) }\n",
+    "facts/proverb.toml": "[package]\nname = \"facts\"\n",
+    "facts/main.prvb": "pub logic fn ok(n: Nat) -> Prop { n > 0 }\npub logic fn same(n: Nat) -> @(n === n) { _ }\npub struct Key: Logical {}\npub logic fn zero() -> Key { Key {} }\n"
+  }
+}

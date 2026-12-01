@@ -33,6 +33,7 @@ predate numbered RFCs without changing their status.
 | [14-elaboration](14-elaboration.md) | The translation from the surface language to the core |
 | [15-text](15-text.md) | Strings, characters, literals, formatting |
 | [16-modules](16-modules.md) | Modules, packages, visibility |
+| [17-dependency-visibility](17-dependency-visibility.md) | Proposed RFC 0001: public and private package dependencies |
 
 ## Conventions
 

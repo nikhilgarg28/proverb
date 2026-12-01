@@ -1,0 +1,18 @@
+{
+  "question": "Private abi?",
+  "spec": [
+    "mod.dependency.representation"
+  ],
+  "rfc": "0001",
+  "entry": "http",
+  "files": {
+    "http/proverb.toml": "[package]\nname = \"http\"\n\n[dependencies]\nstorage = { path = \"../storage\", public = false }\n",
+    "http/main.prvb": "import storage;\npub extern struct Cache: Copy { entries: storage::Table }\n",
+    "storage/proverb.toml": "[package]\nname = \"storage\"\n",
+    "storage/main.prvb": "pub extern struct Table: Copy { value: u32 }\n"
+  },
+  "error": {
+    "path": "http/main.prvb",
+    "contains": "published C layout mentions private dependency storage"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "question": "Distinct identities?",
+  "spec": [
+    "mod.dependency.identity"
+  ],
+  "rfc": "0001",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n\n[dependencies]\nbridge = { path = \"../bridge\", public = false }\ntokens = { path = \"../tokens-v2\", public = false }\n",
+    "app/main.prvb": "import tokens;\nimport bridge;\nfn consume(value: tokens::Token) {}\nfn main() { consume(bridge::make()); }\n",
+    "bridge/proverb.toml": "[package]\nname = \"bridge\"\n\n[dependencies]\ntokens = { path = \"../tokens-v1\", public = true }\n",
+    "bridge/main.prvb": "import tokens;\npub fn make() -> tokens::Token { tokens::make() }\n",
+    "tokens-v1/proverb.toml": "[package]\nname = \"tokens\"\n",
+    "tokens-v1/main.prvb": "pub struct Token { value: u32 }\npub fn make() -> Token { Token { value: 0u32 } }\n",
+    "tokens-v2/proverb.toml": "[package]\nname = \"tokens\"\n",
+    "tokens-v2/main.prvb": "pub struct Token { value: u32 }\npub fn make() -> Token { Token { value: 0u32 } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Token belongs to a different resolved package instance"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "question": "Public interface?",
+  "spec": [
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0001",
+  "entry": "http",
+  "files": {
+    "http/proverb.toml": "[package]\nname = \"http\"\n\n[dependencies]\ninspect = { path = \"../inspect\", public = true }\n",
+    "http/main.prvb": "import inspect;\npub struct Item {}\nimpl inspect::Inspect for Item { fn inspect(&self) -> u32 { 0u32 } }\n",
+    "inspect/proverb.toml": "[package]\nname = \"inspect\"\n",
+    "inspect/main.prvb": "pub interface Inspect { fn inspect(&self) -> u32; }\n"
+  }
+}

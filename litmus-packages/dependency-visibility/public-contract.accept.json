@@ -1,0 +1,14 @@
+{
+  "question": "Public contract?",
+  "spec": [
+    "mod.dependency.logical"
+  ],
+  "rfc": "0001",
+  "entry": "http",
+  "files": {
+    "http/proverb.toml": "[package]\nname = \"http\"\n\n[dependencies]\nfacts = { path = \"../facts\", public = true }\n",
+    "http/main.prvb": "import facts;\npub fn keep(n: u32) -> (r: u32) needs(@(facts::ok(n))) gives(@(facts::ok(r))) { n }\n",
+    "facts/proverb.toml": "[package]\nname = \"facts\"\n",
+    "facts/main.prvb": "pub logic fn ok(n: Nat) -> Prop { n > 0 }\npub logic fn same(n: Nat) -> @(n === n) { _ }\npub struct Key: Logical {}\npub logic fn zero() -> Key { Key {} }\n"
+  }
+}

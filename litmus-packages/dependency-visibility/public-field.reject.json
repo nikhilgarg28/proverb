@@ -1,0 +1,18 @@
+{
+  "question": "Public field?",
+  "spec": [
+    "mod.dependency.representation"
+  ],
+  "rfc": "0001",
+  "entry": "http",
+  "files": {
+    "http/proverb.toml": "[package]\nname = \"http\"\n\n[dependencies]\nstorage = { path = \"../storage\", public = false }\n",
+    "http/main.prvb": "import storage;\npub struct Cache { pub entries: storage::Table }\n",
+    "storage/proverb.toml": "[package]\nname = \"storage\"\n",
+    "storage/main.prvb": "pub struct Table { value: u32 }\n"
+  },
+  "error": {
+    "path": "http/main.prvb",
+    "contains": "public field mentions private dependency storage"
+  }
+}

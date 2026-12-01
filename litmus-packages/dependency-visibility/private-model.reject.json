@@ -1,0 +1,18 @@
+{
+  "question": "Private model?",
+  "spec": [
+    "mod.dependency.logical"
+  ],
+  "rfc": "0001",
+  "entry": "http",
+  "files": {
+    "http/proverb.toml": "[package]\nname = \"http\"\n\n[dependencies]\nfacts = { path = \"../facts\", public = false }\n",
+    "http/main.prvb": "import facts;\npub struct Item { value: u32 }\nimpl Model for Item { type M = facts::Key; logic fn model(s: Snap<Self>) -> facts::Key { facts::zero() } }\n",
+    "facts/proverb.toml": "[package]\nname = \"facts\"\n",
+    "facts/main.prvb": "pub logic fn ok(n: Nat) -> Prop { n > 0 }\npub logic fn same(n: Nat) -> @(n === n) { _ }\npub struct Key: Logical {}\npub logic fn zero() -> Key { Key {} }\n"
+  },
+  "error": {
+    "path": "http/main.prvb",
+    "contains": "public model mentions private dependency facts"
+  }
+}
