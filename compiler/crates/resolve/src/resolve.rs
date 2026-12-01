@@ -1324,6 +1324,32 @@ impl<'w> R<'w> {
         self.error(d);
     }
 
+    /// `mod.std.builtin`: an `impl` block with no interface for a primitive
+    /// type is written only in `std::prim`, the module that declares it.
+    fn inherent(&mut self, ty: Node<'w>, def: Def) {
+        if !matches!(def, Def::Builtin(_)) {
+            return;
+        }
+        let module = self.w.module(self.f.module);
+        if module.path == ["std", "prim"] {
+            return;
+        }
+        let name = self.text(ty);
+        let d = Diagnostic::new(
+            codes::INCOHERENT_IMPL,
+            format!("only `std::prim` gives `{name}` methods of its own"),
+            ty.span(),
+            "an `impl` block with no interface",
+        )
+        .note(format!(
+            "`{name}` is declared by the standard library, in `std::prim`; its own methods are callable everywhere, so only that module adds them"
+        ))
+        .help(format!(
+            "declare an interface and implement it for `{name}` beside the interface, or wrap `{name}` in a struct of this module"
+        ));
+        self.error(d);
+    }
+
     /// An interface or an `impl` block.
     fn container(&mut self, n: Node<'w>) {
         self.in_container = true;
@@ -1341,6 +1367,11 @@ impl<'w> R<'w> {
                     if let [(iface, i), (ty, t)] = types[..] {
                         self.coherence(iface, i, ty, t);
                     }
+                }
+                Kind::PathType if n.kind() == Kind::ImplItem && types.is_empty() => {
+                    let def = self.path_type(c);
+                    types.push((c, def));
+                    self.inherent(c, def);
                 }
                 Kind::Generics => self.generics(c),
                 Kind::ItemList => {
