@@ -1,0 +1,6 @@
+//~ question: Is subtraction grouped to the right?
+//~ spec: ops.precedence
+
+fn groups() {
+    prove(10 - 4 - 3 == 9);         //~ error: 10 - 4 - 3 is (10 - 4) - 3, which is 3
+}

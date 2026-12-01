@@ -1,5 +1,44 @@
 # 6. Operations and control flow
 
+## Precedence
+
+r[ops.precedence]
+Operators bind as this table says, the tightest first. Within a row, a
+chain of operators groups as the second column says: `a - b - c` is
+`(a - b) - c`, and `p ==> q ==> r` is `p ==> (q ==> r)`.
+
+| Operators | Grouping |
+|---|---|
+| Method calls, field access, calls, indexing, `?` | Left |
+| Prefix `-`, `!`, `*`, `&`, `&mut` | Right |
+| `as` | Left |
+| `*` `/` `%` | Left |
+| `+` `-` | Left |
+| `<<` `>>` | Left |
+| `&` | Left |
+| `^` | Left |
+| `\|` | Left |
+| `==` `!=` `<` `>` `<=` `>=` `===` `!==` | None ([ops.precedence.chain](#precedence)) |
+| `&&` | Left |
+| `\|\|` | Left |
+| `==>` | Right |
+| `<==>` | Left |
+| `..` `..=` | None |
+| `=` and the compound assignments `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=` | Right |
+
+`return`, `break` and a closure's body take everything to their right.
+
+```
+2 + 3 * 4 == 14          // (2 + (3 * 4)) == 14
+-x as u64                // (-x) as u64
+a && b || c ==> d        // ((a && b) || c) ==> d
+```
+
+r[ops.precedence.chain]
+A comparison is not an operand of another comparison without parentheses:
+`a < b < c` is an error, and `a < b && b < c` says what it means. A range
+is not an operand of a range.
+
 ## Proved and checked operations
 
 r[ops.split]
