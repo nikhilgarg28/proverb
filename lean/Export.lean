@@ -52,12 +52,27 @@ partial def ty : Ty → String
   | .unit => jstr "Unit"
   | .ptr t => con "Ptr" [ty t]
   | .named n => con "Named" [jstr n]
+  | .indexed n is => con "Indexed" [jstr n, jarr (is.map term)]
   | .perm k i => con "Perm" [jstr k, term i]
-  | .ref k e t => con "Ref" [term k, jbool e, ty t]
+  | .array t n => con "Array" [ty t, toString n]
+  | .slice t => con "Slice" [ty t]
+  | .fnPtr ps r => con "FnPtr" [jarr (ps.map fun (m, t) => jarr [mode m, ty t]), ty r]
+  | .externFn ps r => con "ExternFn" [jarr (ps.map ty), ty r]
+
+def root : Root → String
+  | .loc x => con "Loc" [jstr x]
+  | .stat x => con "Stat" [jstr x]
+
+def ix : Ix → String
+  | .loc x => con "Loc" [jstr x]
+  | .lit n => con "Lit" [toString n]
 
 def place : Place → String
   | .loc x => con "Loc" [jstr x]
   | .field x f => con "Field" [jstr x, jstr f]
+  | .elem r i => con "Elem" [root r, ix i]
+  | .range r lo hi => con "Range" [root r, ix lo, ix hi]
+  | .stat x => con "Stat" [jstr x]
 
 def operand : Operand → String
   | .copy p => con "Copy" [place p]
@@ -65,6 +80,7 @@ def operand : Operand → String
   | .nat n => con "Nat" [toString n]
   | .bool b => con "Bool" [jbool b]
   | .unit => jstr "Unit"
+  | .fnAddr f => con "FnAddr" [jstr f]
 
 def arg : Arg → String
   | .val o => con "Val" [operand o]
@@ -84,7 +100,9 @@ def rval : RVal → String
   | .call f args largs binds => con "Call" [jstr f, jarr (args.map arg), jarr (largs.map larg), strs binds]
   | .struct n fields => con "Struct" [jstr n, jarr (fields.map fun (f, o) => jarr [jstr f, operand o])]
   | .enum n v args => con "Enum" [jstr n, jstr v, jarr (args.map operand)]
-  | .deref r a => con "Deref" [jstr r, jstr a]
+  | .array os => con "Array" [jarr (os.map operand)]
+  | .len p => con "Len" [place p]
+  | .callPtr o args => con "CallPtr" [operand o, jarr (args.map arg)]
 
 mutual
 partial def stmt : Stmt → String
@@ -97,7 +115,6 @@ partial def stmt : Stmt → String
   | .put p k => con "Put" [place p, jstr k]
   | .unpack x => con "Unpack" [jstr x]
   | .pack x => con "Pack" [jstr x]
-  | .ite o t e => con "Ite" [operand o, stmt t, stmt e]
   | .caseE o as => con "CaseE" [operand o, jarr (arms as)]
   | .loop l b => con "Loop" [jstr l, stmt b]
   | .brk l => con "Brk" [jstr l]
@@ -105,11 +122,11 @@ partial def stmt : Stmt → String
   | .ret o gives => con "Ret" [operand o, strs gives]
   | .abort => jstr "Abort"
   | .end_ x => con "End" [jstr x]
-  | .prove p => con "Prove" [term p]
-  | .assert o => con "Assert" [operand o]
-  | .lend r x a e => con "Lend" [jstr r, jstr x, jstr a, jbool e]
-  | .unlend x a => con "Unlend" [jstr x, jstr a]
-  | .store r o a => con "Store" [jstr r, operand o, jstr a]
+  | .let_ h p => con "Let" [jstr h, term p]
+  | .hold x m p => con "Hold" [jstr x, mode m, place p]
+  | .holdCall x f args largs binds => con "HoldCall" [jstr x, jstr f, jarr (args.map arg), jarr (largs.map larg), strs binds]
+  | .release x => con "Release" [jstr x]
+  | .enter v f x binds => con "Enter" [jstr v, jstr f, jstr x, strs binds]
 /-- A chain of `seq` as a list. -/
 partial def flat : Stmt → List String
   | .seq a b => flat a ++ flat b
@@ -138,6 +155,8 @@ def fnDecl (f : FnDecl) : String := jobj ([
   ("gives", jarr (f.gives.map fun (k, t) => jarr [jstr k, ty t])),
   ("gives_p", jarr (f.givesP.map term)),
   ("body", jopt (f.body.map stmt))] ++
+  (if f.lresults.isEmpty then [] else [("lresults", strs f.lresults)]) ++
+  (if f.retMode == .val then [] else [("ret_mode", mode f.retMode)]) ++
   (if f.linkage == .internal then [] else [("linkage", linkage f.linkage)]))
 
 def program (p : Program) : String := jobj ([
@@ -154,7 +173,12 @@ def program (p : Program) : String := jobj ([
   ("perms", jarr (p.perms.map fun (k, l) => jarr [jstr k, jbool l])),
   ("fns", jarr (p.fns.map fnDecl))] ++
   (if p.typeExports.isEmpty then [] else
-    [("type_exports", jarr (p.typeExports.map fun (n, t) => jarr [jstr n, ty t]))]))
+    [("type_exports", jarr (p.typeExports.map fun (n, t) => jarr [jstr n, ty t]))]) ++
+  (if p.scopes.isEmpty then [] else
+    [("scopes", jarr (p.scopes.map fun (e, x) => jarr [jstr e, jstr x]))]) ++
+  (if p.statics.isEmpty then [] else
+    [("statics", jarr (p.statics.map fun d => jobj [("name", jstr d.name), ("ty", ty d.ty),
+      ("init", term d.init), ("mut", jbool d.isMut)]))]))
 
 def outcome : Outcome → String
   | .returned v => s!"returns {v}"

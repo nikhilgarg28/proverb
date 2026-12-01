@@ -30,15 +30,94 @@ def letv (x : String) (t : Ty) (r : RVal) : Stmt := .seq (.var x t) (.assign (.l
 def call (f : String) (args : List Arg) (largs : List LArg := []) (binds : List String := []) : RVal :=
   .call f args largs binds
 def retU : Stmt := .ret .unit []
+/-- A branch on a bool: `case o of { true => t | false => e }`. -/
+def ite (o : Operand) (t e : Stmt) : Stmt := .caseE o (.cons "true" [] t (.cons "false" [] e .nil))
+/-- `let h := t` for a proposition the model's search proves. -/
+def prove (p : Term) : Stmt := .let_ "h" p
+/-- A call of `std`'s `assert`. -/
+def assertS (o : Operand) : Stmt := .seq (letv "_assert" .unit (call "assert" [.val o])) (.end_ "_assert")
+def el (x : String) (i : Ix) : Place := .elem (.loc x) i
+def proj (t : Term) (f : String) : Term := t.proj f
+def idx (t : Term) (i : Term) : Term := Term.mk2 "index" t i
 
-/-- The declarations every test shares: one-cell memory, a linear ticket. -/
+/-- `assert` of `std`, with its checked body (ops.assert). -/
+def assertFn : FnDecl := {
+  name := "assert", params := [⟨"c", .val, .bool⟩], givesP := [tv "c"],
+  body := some (ite (cp "c") retU .abort) }
+
+/-- The declarations of `std::lifetime` for a type `t` named `n`, in this
+monomorphic model: the lending views, the references, the scopes' `enter`
+and `exit`, and the accessors that read and write through a reference. All
+are trusted declarations. `outer` are the logical indices `t` itself has. -/
+def lifetimeDecls (n : String) (t : Ty) (outer : List String := []) : List StructDecl × List FnDecl :=
+  let o := outer.map tv
+  let lending := Ty.indexed s!"Lending_{n}" o
+  let lendingMut := Ty.indexed s!"LendingMut_{n}" o
+  let ref (k : Term) := Ty.indexed s!"Ref_{n}" (k :: o)
+  let refMut (k : Term) := Ty.indexed s!"RefMut_{n}" (k :: o)
+  let alive (k : Term) := Ty.perm "Alive" k
+  ( [ { name := s!"Lending_{n}", fields := [], plain := true },
+      { name := s!"LendingMut_{n}", fields := [], plain := true },
+      { name := s!"Ref_{n}", fields := [], copy := true, plain := true },
+      { name := s!"RefMut_{n}", fields := [], plain := true } ],
+    [ { name := s!"lend.{n}", params := [⟨"x", .shr, t⟩], lparams := outer, retMode := .shr, ret := lending },
+      { name := s!"lend_mut.{n}", params := [⟨"x", .mut, t⟩], lparams := outer, retMode := .mut, ret := lendingMut },
+      { name := s!"Lending.enter.{n}", params := [⟨"self", .shr, lending⟩], lparams := outer, lresults := ["k"],
+        ret := ref (tv "k"), gives := [("alive", alive (tv "k"))] },
+      { name := s!"Lending.exit.{n}", params := [⟨"self", .shr, lending⟩], lparams := "k" :: outer,
+        needs := [⟨"alive", .val, alive (tv "k")⟩] },
+      { name := s!"LendingMut.enter.{n}", params := [⟨"self", .shr, lendingMut⟩], lparams := outer, lresults := ["k"],
+        ret := refMut (tv "k"), gives := [("alive", alive (tv "k"))] },
+      { name := s!"LendingMut.exit.{n}", params := [⟨"self", .shr, lendingMut⟩], lparams := "k" :: outer,
+        needs := [⟨"alive", .val, alive (tv "k")⟩] },
+      { name := s!"Ref.deref.{n}", params := [⟨"r", .val, ref (tv "k")⟩], lparams := "k" :: outer,
+        needs := [⟨"a", .shr, alive (tv "k")⟩], retMode := .shr, ret := t },
+      { name := s!"RefMut.deref.{n}", params := [⟨"r", .val, refMut (tv "k")⟩], lparams := "k" :: outer,
+        needs := [⟨"a", .shr, alive (tv "k")⟩], retMode := .mut, ret := t } ] )
+
+def scopesFor (n : String) : List (String × String) :=
+  [(s!"Lending.enter.{n}", s!"Lending.exit.{n}"), (s!"LendingMut.enter.{n}", s!"LendingMut.exit.{n}")]
+
+def refT (n : String) (k : Term) : Ty := .indexed s!"Ref_{n}" [k]
+
+/-- `using r = x.lend()`: a hold of `x` by the accessor `lend`, and the
+scope entered on it (elab.hold). The hold is named `e`. -/
+def usingShr (n e r x alive : String) : List Stmt := [
+  .holdCall e s!"lend.{n}" [.shr (.loc x)] [] [],
+  .enter r s!"Lending.enter.{n}" e [alive] ]
+/-- The end of that scope: `exit` with the token, then the release. -/
+def endShr (n e alive : String) : List Stmt := [
+  letv (e ++ "_exit") .unit (call s!"Lending.exit.{n}" [.shr (.loc e)] [.own alive]),
+  .end_ (e ++ "_exit"), .release e ]
+/-- `using r = x.lend_mut()`: the accessor's hold of `x` is held again by
+`&` for the scope. -/
+def usingMut (n e r x alive : String) : List Stmt := [
+  .holdCall e s!"lend_mut.{n}" [.mut (.loc x)] [] [],
+  .hold (e ++ "_s") .shr (.loc e),
+  .enter r s!"LendingMut.enter.{n}" (e ++ "_s") [alive] ]
+def endMut (n e alive : String) : List Stmt := [
+  letv (e ++ "_exit") .unit (call s!"LendingMut.exit.{n}" [.shr (.loc (e ++ "_s"))] [.own alive]),
+  .end_ (e ++ "_exit"), .release (e ++ "_s"), .release e ]
+/-- A read through the reference `r` with the token `alive`, into `v`. -/
+def readRef (n v r alive : String) : List Stmt := [
+  .holdCall (v ++ "_at") s!"Ref.deref.{n}" [.val (cp r)] [.shr alive] [],
+  letv v u32 (.use (cp (v ++ "_at"))),
+  .release (v ++ "_at") ]
+
+def lifeU32 := lifetimeDecls "u32" u32
+def lifeTicket := lifetimeDecls "Ticket" Ticket
+
+/-- The declarations every test shares: one-cell memory, a linear ticket,
+`assert`, and the lifetime library for `u32` and `Ticket`. -/
 def base : Program := {
   structs := [
     { name := "Ticket", fields := [] },
-    { name := "Box", fields := [("p", ptrT), ("val", u32), ("own", PointsTo (tv "p") (tv "val"))] } ],
+    { name := "Box", fields := [("p", ptrT), ("val", u32), ("own", PointsTo (tv "p") (tv "val"))] } ]
+    ++ lifeU32.1 ++ lifeTicket.1,
   enums := [ { name := "Res", variants := [("Ok", []), ("Err", [Ticket])] } ],
-  perms := [("PointsTo", true), ("Uninit", true)],
-  fns := [
+  perms := [("PointsTo", true), ("Uninit", true), ("Alive", true)],
+  scopes := scopesFor "u32" ++ scopesFor "Ticket",
+  fns := lifeU32.2 ++ lifeTicket.2 ++ [assertFn,
     { name := "alloc", ret := ptrT, gives := [("u", Uninit (tv "result"))] },
     { name := "init", params := [⟨"p", .val, ptrT⟩, ⟨"x", .val, u32⟩],
       needs := [⟨"u", .val, Uninit (tv "p")⟩], gives := [("pt", PointsTo (tv "p") (tv "x"))] },
@@ -48,12 +127,12 @@ def base : Program := {
       needs := [⟨"pt", .val, PointsTo (tv "p") (tv "v")⟩],
       ret := u32, gives := [("u", Uninit (tv "p"))], givesP := [eq (tv "result") (tv "v")] },
     -- reads through a reference of any lifetime, given that lifetime's token
-    { name := "get", params := [⟨"r", .val, .ref (tv "k") false u32⟩], lparams := ["k"],
+    { name := "get", params := [⟨"r", .val, refT "u32" (tv "k")⟩], lparams := ["k"],
       needs := [⟨"a", .shr, .perm "Alive" (tv "k")⟩], ret := u32,
-      body := some (blk [letv "v" u32 (.deref "r" "a"), .ret (mv "v") []]) },
+      body := some (blk (readRef "u32" "v" "r" "a" ++ [.ret (mv "v") []])) },
     -- returns the reference it was given, at the same lifetime
-    { name := "same", params := [⟨"r", .val, .ref (tv "k") false u32⟩], lparams := ["k"],
-      ret := .ref (tv "k") false u32, body := some (.ret (.move (.loc "r")) []) },
+    { name := "same", params := [⟨"r", .val, refT "u32" (tv "k")⟩], lparams := ["k"],
+      ret := refT "u32" (tv "k"), body := some (.ret (.move (.loc "r")) []) },
     -- returns its argument; its contract says nothing, so the result is unknown to the checker
     { name := "opaque", params := [⟨"x", .val, u32⟩], ret := u32, body := some (.ret (.move (.loc "x")) []) },
     { name := "free", params := [⟨"p", .val, ptrT⟩], needs := [⟨"u", .val, Uninit (tv "p")⟩] },
@@ -63,6 +142,15 @@ def base : Program := {
 def withFns (fs : List FnDecl) : Program := { base with fns := base.fns ++ fs }
 def mainFn (ret : Ty) (body : List Stmt) : FnDecl := { name := "main", ret := ret, body := some (blk body) }
 def prog (ret : Ty) (body : List Stmt) : Program := withFns [mainFn ret body]
+
+/-- The lifetime library for `Ref<k0, u32>`, to lend a reference. -/
+def lifeRef := lifetimeDecls "Ref_u32" (refT "u32" (tv "k0")) ["k0"]
+
+def withLife (decls : List StructDecl × List FnDecl) (scopes : List (String × String)) (ret : Ty)
+    (body : List Stmt) : Program :=
+  { base with
+    structs := base.structs ++ decls.1, fns := base.fns ++ decls.2 ++ [mainFn ret body],
+    scopes := base.scopes ++ scopes }
 
 structure Test where
   name : String
@@ -150,20 +238,21 @@ def loweringTests : List Test := [
       .caseE (mv "r") (.cons "Ok" [] (.ret (.nat 7) [])
         (.cons "Err" ["ticket"] (blk [letv "u" .unit (call "redeem" [.val (mv "ticket")]), .ret (.nat 9) []]) .nil))] },
   { name := "nested references retain their runtime addresses", rule := "life.lend", accept := true,
-    run := some (.returned "5"), prog := prog u32 [
-      letv "x" u32 (.use (.nat 5)), .lend "r" "x" "a" false,
-      .lend "rr" "r" "b" false, .lend "rrr" "rr" "c" false,
-      letv "v" (.named "_") (.deref "rrr" "c"),
-      letv "w" (.named "_") (.deref "v" "b"),
-      letv "n" u32 (.deref "w" "a"),
-      .unlend "rr" "c", .unlend "r" "b", .unlend "x" "a", .ret (cp "n") []] },
+    run := some (.returned "5"), prog := withLife lifeRef (scopesFor "Ref_u32") u32 ([
+      letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
+      usingShr "Ref_u32" "ee" "rr" "r" "b" ++ [
+      .holdCall "w" "Ref.deref.Ref_u32" [.val (cp "rr")] [.shr "b"] [],
+      .holdCall "v" "Ref.deref.u32" [.val (cp "w")] [.shr "a"] [],
+      letv "n" u32 (.use (cp "v")),
+      .release "v", .release "w"] ++
+      endShr "Ref_u32" "ee" "b" ++ endShr "u32" "e" "a" ++ [.ret (cp "n") []]) },
   { name := "a local introduced by both branches", rule := "core.check.join", accept := true,
     run := some (.returned "7"), prog := prog u32 [
-      .ite (.bool true) (letv "x" u32 (.use (.nat 7))) (letv "x" u32 (.use (.nat 9))),
+      ite (.bool true) (letv "x" u32 (.use (.nat 7))) (letv "x" u32 (.use (.nat 9))),
       .ret (cp "x") []] },
   { name := "only the returning branch introduces a local", rule := "core.check.join", accept := true,
     run := some (.returned "7"), prog := prog u32 [
-      .ite (.bool true) (letv "x" u32 (.use (.nat 7))) (.ret (.nat 9) []),
+      ite (.bool true) (letv "x" u32 (.use (.nat 7))) (.ret (.nat 9) []),
       .ret (cp "x") []] },
   { name := "a local name reused with another type", rule := "core.check.end", accept := true,
     run := some (.returned "true"), prog := prog .bool [
@@ -174,7 +263,7 @@ def loweringTests : List Test := [
   { name := "unreachable statements have no runtime effect", rule := "core.dyn.steps", accept := true,
     run := some (.returned "7"), prog := prog u32 [.ret (.nat 7) [], .abort] },
   { name := "an assertion that succeeds", rule := "ops.assert", accept := true,
-    run := some (.returned "7"), prog := prog u32 [.assert (.bool true), .ret (.nat 7) []] },
+    run := some (.returned "7"), prog := prog u32 [assertS (.bool true), .ret (.nat 7) []] },
   { name := "explicit abort", rule := "core.dyn.steps", accept := true,
     run := some .aborted, prog := prog .unit [.abort] }
 ]
@@ -190,7 +279,7 @@ def guardedDivision (wrong : Bool := false) : FnDecl :=
   { name := "guarded", linkage := .exported "guarded", params := [⟨"x", .val, u32⟩], ret := u32,
     body := some (blk [
       letv "zero" .bool (.prim "eq" (cp "x") (.nat 0)),
-      .ite (cp "zero")
+      ite (cp "zero")
         (if wrong then blk [letv "r" u32 (.prim "div" (.nat 100) (cp "x")), .ret (mv "r") []] else .ret (.nat 0) [])
         (if wrong then .ret (.nat 0) [] else blk [letv "r" u32 (.prim "div" (.nat 100) (cp "x")), .ret (mv "r") []]) ]) }
 
@@ -268,7 +357,423 @@ def foreignTests : List Test := [
   { name := "duplicate foreign export names", rule := "trust.abi.export", accept := false,
     prog := withFns [externIdentity, { externIdentity with name := "other" }, mainFn .unit [retU]] } ]
 
-def tests : List Test := primitiveTests ++ loweringTests ++ foreignTests ++ [
+def pairT : Ty := .named "Pair"
+def pairDecl : StructDecl := { name := "Pair", fields := [("a", u32), ("b", u32)], copy := true, plain := true }
+
+/-- Returns its argument; its contract says nothing about the result. -/
+def opaqueBool : FnDecl := {
+  name := "opaque_bool", params := [⟨"x", .val, .bool⟩], ret := .bool,
+  body := some (.ret (.move (.loc "x")) []) }
+
+def doubleFn : FnDecl := { name := "double", params := [⟨"x", .val, u32⟩], ret := u32, body := some (blk [
+  letv "r" u32 (.prim "mul" (mv "x") (.nat 2)), .ret (mv "r") [] ]) }
+
+/-- `std::mem::replace`, with its checked body. -/
+def replaceFn : FnDecl := {
+  name := "replace", params := [⟨"p", .mut, u32⟩, ⟨"x", .val, u32⟩], ret := u32,
+  givesP := [eq (tv "result") (tv "p"), eq (tv "final p") (tv "x")], body := some (blk [
+    letv "old" u32 (.use (mv "p")),
+    .assign (.loc "p") (.use (mv "x")),
+    .ret (mv "old") [] ]) }
+
+def swapFn : FnDecl := { name := "swap", params := [⟨"a", .mut, u32⟩, ⟨"b", .mut, u32⟩], body := some (blk [
+  letv "t" u32 (.use (mv "a")),
+  .assign (.loc "a") (.use (mv "b")),
+  .assign (.loc "b") (.use (mv "t")),
+  retU ]) }
+
+def touchFn : FnDecl := { name := "touch", params := [⟨"x", .mut, u32⟩], body := some retU }
+
+def twoFn : FnDecl := { name := "two", params := [⟨"a", .mut, u32⟩, ⟨"b", .mut, u32⟩], body := some retU }
+
+/-- `fn right(p: &mut Pair)`: bumps `p.a`, and promises `p.b` is unchanged. -/
+def rightFn : FnDecl := {
+  name := "right", params := [⟨"p", .mut, pairT⟩],
+  givesP := [eq (proj (tv "final p") "b") (proj (tv "p") "b")], body := some (blk [
+    letv "u" .unit (call "bump" [.mut (.field "p" "a")]), .end_ "u", retU ]) }
+
+def firstFn : FnDecl := {
+  name := "first", params := [⟨"xs", .shr, .slice u32⟩],
+  needsP := [lt (.nat 0) (.app (.const "len") (tv "xs"))], ret := u32,
+  body := some (.ret (.copy (el "xs" (.lit 0))) []) }
+
+def sizeFn : FnDecl := {
+  name := "size", params := [⟨"xs", .shr, .slice u32⟩], ret := u32,
+  body := some (blk [letv "n" u32 (.len (.loc "xs")), .ret (mv "n") []]) }
+
+def coreFns : List FnDecl := [bump, doubleFn, replaceFn, swapFn, touchFn, twoFn, rightFn, firstFn, sizeFn, recip]
+
+def withCore (ret : Ty) (body : List Stmt) (statics : List StaticDecl := []) : Program :=
+  { base with
+    structs := base.structs ++ [pairDecl], fns := base.fns ++ coreFns ++ [mainFn ret body],
+    statics := statics }
+
+def arr3 : Stmt := letv "a" (.array u32 3) (.array [.nat 1, .nat 2, .nat 3])
+
+def squares : StaticDecl := {
+  name := "SQUARES", ty := .array u32 4,
+  init := [Term.nat 0, .nat 1, .nat 4, .nat 9].foldl Term.app (.const "arr") }
+def countMut : StaticDecl := { name := "COUNT", ty := u32, init := .nat 0, isMut := true }
+
+/-- The forms of the core revision (design/core-contents.md). -/
+def holdTests : List Test := [
+  { name := "a hold of &mut writes back at its release", rule := "core.check.release", accept := true,
+    run := some (.returned "7"), prog := withCore u32 [
+      letv "x" u32 (.use (.nat 1)),
+      .hold "h" .mut (.loc "x"),
+      letv "old" u32 (.use (mv "h")),
+      .assign (.loc "h") (.use (.nat 7)),
+      .release "h",
+      prove (eq (tv "x") (.nat 7)),
+      .end_ "old", .ret (mv "x") [] ] },
+  { name := "a place held by &mut used directly", rule := "core.check.hold", accept := false,
+    prog := withCore u32 [
+      letv "x" u32 (.use (.nat 1)),
+      .hold "h" .mut (.loc "x"),
+      letv "v" u32 (.use (cp "x")),
+      .release "h", .ret (mv "v") [] ] },
+  { name := "a place held by & is read", rule := "core.check.hold", accept := true,
+    run := some (.returned "1"), prog := withCore u32 [
+      letv "x" u32 (.use (.nat 1)),
+      .hold "h" .shr (.loc "x"),
+      letv "v" u32 (.use (cp "x")),
+      letv "w" u32 (.use (cp "h")),
+      .release "h", .end_ "w", .ret (mv "v") [] ] },
+  { name := "a place held by & is changed", rule := "core.check.hold", accept := false,
+    prog := withCore u32 [
+      letv "x" u32 (.use (.nat 1)),
+      .hold "h" .shr (.loc "x"),
+      letv "u" .unit (call "bump" [.mut (.loc "x")]),
+      .release "h", .ret (mv "x") [] ] },
+  { name := "a name held by & is not written through", rule := "core.check.hold", accept := false,
+    prog := withCore u32 [
+      letv "x" u32 (.use (.nat 1)),
+      .hold "h" .shr (.loc "x"),
+      letv "u" .unit (call "bump" [.mut (.loc "h")]),
+      .release "h", .ret (mv "x") [] ] },
+  { name := "a hold still in force at return", rule := "core.check.hold.exit", accept := false,
+    prog := withCore u32 [
+      letv "x" u32 (.use (.nat 1)),
+      .hold "h" .shr (.loc "x"),
+      .ret (cp "x") [] ] },
+  { name := "a hold released on one path only", rule := "core.check.hold.exit", accept := false,
+    prog := withCore u32 [
+      letv "x" u32 (.use (.nat 1)),
+      .hold "h" .shr (.loc "x"),
+      ite (.bool true) (.release "h") .skip,
+      .ret (mv "x") [] ] },
+  { name := "a hold that spans a loop", rule := "core.check.hold.exit", accept := true,
+    run := some (.returned "3"), prog := withCore u32 [
+      letv "x" u32 (.use (.nat 0)),
+      .hold "h" .mut (.loc "x"),
+      .loop "L" (blk [
+        letv "c" .bool (.prim "lt" (cp "h") (.nat 3)),
+        ite (cp "c") (.end_ "c") (blk [.end_ "c", .brk "L"]),
+        letv "u" .unit (call "bump" [.mut (.loc "h")]),
+        .end_ "u",
+        .cont "L" ]),
+      .release "h",
+      .ret (mv "x") [] ] },
+  { name := "a &mut hold is whole at its release", rule := "core.check.release", accept := false,
+    prog := withCore u32 [
+      letv "x" u32 (.use (.nat 1)),
+      .hold "h" .mut (.loc "x"),
+      letv "old" u32 (.use (mv "h")),
+      .release "h",
+      .end_ "old", .ret (mv "x") [] ] },
+  { name := "a held name does not go out of scope", rule := "core.check.end", accept := false,
+    prog := withCore u32 [
+      letv "x" u32 (.use (.nat 1)),
+      .hold "h" .shr (.loc "x"),
+      .end_ "h", .ret (mv "x") [] ] },
+  { name := "a local that is held does not go out of scope", rule := "core.check.end", accept := false,
+    prog := withCore u32 [
+      letv "x" u32 (.use (.nat 1)),
+      .hold "h" .shr (.loc "x"),
+      .end_ "x", .release "h", .ret (.nat 0) [] ] }
+]
+
+def partTests : List Test := [
+  { name := "the other fields are known after &mut of one", rule := "core.check.call.part", accept := true,
+    run := some (.returned "5"), prog := withCore u32 [
+      letv "pair" pairT (.struct "Pair" [("a", .nat 4), ("b", .nat 9)]),
+      letv "u" .unit (call "right" [.mut (.loc "pair")]),
+      .end_ "u", .ret (.copy (.field "pair" "a")) [] ] },
+  { name := "the caller learns a field's new value", rule := "core.check.call.part", accept := true,
+    run := some (.returned "5"), prog := withCore u32 [
+      letv "pair" pairT (.struct "Pair" [("a", .nat 4), ("b", .nat 9)]),
+      letv "u" u32 (call "replace" [.mut (.field "pair" "a"), .val (.nat 5)]),
+      prove (eq (proj (tv "pair") "a") (.nat 5)),
+      .end_ "u", .ret (.copy (.field "pair" "a")) [] ] },
+  { name := "&mut of a field another field's type mentions", rule := "core.check.call.part", accept := false,
+    prog := withFns [makeBox, destroyBox, bump, mainFn u32 [
+      letv "b" Box (call "make" []),
+      letv "u" .unit (call "bump" [.mut (.field "b" "val")]),
+      letv "r" u32 (call "destroy" [.val (mv "b")]),
+      .end_ "u", .ret (mv "r") [] ]] },
+  { name := "two fields of one struct passed by &mut", rule := "core.check.apart", accept := true,
+    run := some (.returned "()"), prog := withCore .unit [
+      letv "pair" pairT (.struct "Pair" [("a", .nat 4), ("b", .nat 9)]),
+      letv "u" .unit (call "two" [.mut (.field "pair" "a"), .mut (.field "pair" "b")]),
+      .end_ "u", retU ] },
+  { name := "one field passed twice by &mut", rule := "core.check.apart", accept := false,
+    prog := withCore .unit [
+      letv "pair" pairT (.struct "Pair" [("a", .nat 4), ("b", .nat 9)]),
+      letv "u" .unit (call "two" [.mut (.field "pair" "a"), .mut (.field "pair" "a")]),
+      .end_ "u", retU ] }
+]
+
+def elementTests : List Test := [
+  { name := "an element read in bounds", rule := "core.check.element", accept := true,
+    run := some (.returned "3"), prog := withCore u32 [arr3, .ret (.copy (el "a" (.lit 2))) []] },
+  { name := "an element read out of bounds", rule := "core.check.element", accept := false,
+    prog := withCore u32 [arr3, .ret (.copy (el "a" (.lit 3))) []] },
+  { name := "an index known in bounds from a test", rule := "core.check.element", accept := true,
+    run := some (.returned "2"), prog := withCore u32 [
+      arr3,
+      letv "i" u32 (call "opaque" [.val (.nat 1)]),
+      letv "c" .bool (.prim "lt" (cp "i") (.nat 3)),
+      ite (cp "c") (.ret (.copy (el "a" (.loc "i"))) []) (.ret (.nat 0) []) ] },
+  { name := "an index with no fact about it", rule := "core.check.element", accept := false,
+    prog := withCore u32 [
+      arr3,
+      letv "i" u32 (call "opaque" [.val (.nat 1)]),
+      .ret (.copy (el "a" (.loc "i"))) [] ] },
+  { name := "an element is never moved out", rule := "core.check.element", accept := false,
+    prog := withCore .unit [
+      letv "t1" Ticket (call "mint" []), letv "t2" Ticket (call "mint" []),
+      letv "ts" (.array Ticket 2) (.array [mv "t1", mv "t2"]),
+      letv "t" Ticket (.use (.move (el "ts" (.lit 0)))),
+      letv "r" .unit (call "redeem" [.val (mv "t")]),
+      retU ] },
+  { name := "an element is never assigned", rule := "core.check.element", accept := false,
+    prog := withCore u32 [arr3, .assign (el "a" (.lit 0)) (.use (.nat 7)), .ret (.copy (el "a" (.lit 0))) []] },
+  { name := "an element exchanged by replace", rule := "core.check.call.part", accept := true,
+    run := some (.returned "9"), prog := withCore u32 [
+      arr3,
+      letv "o" u32 (call "replace" [.mut (el "a" (.lit 1)), .val (.nat 9)]),
+      prove (eq (idx (tv "a") (.nat 1)) (.nat 9)),
+      prove (eq (tv "o") (.nat 2)),
+      .end_ "o", .ret (.copy (el "a" (.lit 1))) [] ] },
+  { name := "an exchange leaves the other elements known", rule := "core.check.call.part", accept := true,
+    run := some (.returned "3"), prog := withCore u32 [
+      arr3,
+      letv "o" u32 (call "replace" [.mut (el "a" (.lit 1)), .val (.nat 9)]),
+      prove (eq (idx (tv "a") (.nat 2)) (.nat 3)),
+      .end_ "o", .ret (.copy (el "a" (.lit 2))) [] ] },
+  { name := "two elements at different literal indices passed by &mut", rule := "core.check.apart", accept := true,
+    run := some (.returned "3"), prog := withCore u32 [
+      arr3,
+      letv "u" .unit (call "swap" [.mut (el "a" (.lit 0)), .mut (el "a" (.lit 2))]),
+      .end_ "u", .ret (.copy (el "a" (.lit 0))) [] ] },
+  { name := "two elements that may be the same passed by &mut", rule := "core.check.apart", accept := false,
+    prog := withCore .unit [
+      arr3,
+      letv "i" u32 (call "opaque" [.val (.nat 1)]),
+      letv "j" u32 (call "opaque" [.val (.nat 1)]),
+      letv "ci" .bool (.prim "lt" (cp "i") (.nat 3)), assertS (cp "ci"),
+      letv "cj" .bool (.prim "lt" (cp "j") (.nat 3)), assertS (cp "cj"),
+      letv "u" .unit (call "swap" [.mut (el "a" (.loc "i")), .mut (el "a" (.loc "j"))]),
+      retU ] },
+  { name := "two elements known to differ passed by &mut", rule := "core.check.apart", accept := true,
+    run := some (.returned "()"), prog := withCore .unit [
+      arr3,
+      letv "i" u32 (call "opaque" [.val (.nat 0)]),
+      letv "j" u32 (call "opaque" [.val (.nat 1)]),
+      letv "ci" .bool (.prim "lt" (cp "i") (.nat 3)), assertS (cp "ci"),
+      letv "cj" .bool (.prim "lt" (cp "j") (.nat 3)), assertS (cp "cj"),
+      letv "d" .bool (.prim "ne" (cp "i") (cp "j")), assertS (cp "d"),
+      letv "u" .unit (call "swap" [.mut (el "a" (.loc "i")), .mut (el "a" (.loc "j"))]),
+      retU ] },
+  { name := "a slice reads within its length", rule := "core.check.element", accept := true,
+    run := some (.returned "1"), prog := withCore u32 [
+      arr3,
+      letv "v" u32 (call "first" [.shr (.range (.loc "a") (.lit 0) (.lit 2))]),
+      .ret (mv "v") [] ] },
+  { name := "a slice read with nothing known of its length", rule := "core.check.element", accept := false,
+    prog := withFns [{ firstFn with needsP := [] }, mainFn u32 [.ret (.nat 0) []]] },
+  { name := "a call needs the slice's length", rule := "core.check.call", accept := false,
+    prog := withCore u32 [
+      arr3,
+      letv "v" u32 (call "first" [.shr (.range (.loc "a") (.lit 0) (.lit 0))]),
+      .ret (mv "v") [] ] },
+  { name := "the length of a range", rule := "core.check.len", accept := true,
+    run := some (.returned "2"), prog := withCore u32 [
+      arr3,
+      letv "n" u32 (call "size" [.shr (.range (.loc "a") (.lit 1) (.lit 3))]),
+      .ret (mv "n") [] ] },
+  { name := "a range out of bounds", rule := "core.check.element", accept := false,
+    prog := withCore u32 [
+      arr3,
+      letv "n" u32 (call "size" [.shr (.range (.loc "a") (.lit 1) (.lit 4))]),
+      .ret (mv "n") [] ] },
+  { name := "a local of an unsized type", rule := "core.ctx.unsized", accept := false,
+    prog := withCore .unit [.var "s" (.slice u32), retU] }
+]
+
+def pointerTests : List Test := [
+  { name := "a call through a function pointer", rule := "core.check.call-pointer", accept := true,
+    run := some (.returned "42"), prog := withCore u32 [
+      letv "f" (.fnPtr [(.val, u32)] u32) (.use (.fnAddr "double")),
+      letv "r" u32 (.callPtr (cp "f") [.val (.nat 21)]),
+      .ret (mv "r") [] ] },
+  { name := "a call through a pointer learns nothing of its result", rule := "core.check.call-pointer", accept := false,
+    prog := withCore u32 [
+      letv "f" (.fnPtr [(.val, u32)] u32) (.use (.fnAddr "double")),
+      letv "r" u32 (.callPtr (cp "f") [.val (.nat 21)]),
+      prove (eq (tv "r") (.nat 42)),
+      .ret (mv "r") [] ] },
+  { name := "the address of a function with a contract", rule := "core.check.fn-address", accept := false,
+    prog := withCore .unit [
+      letv "f" (.fnPtr [(.val, u32)] u32) (.use (.fnAddr "recip")),
+      retU ] },
+  { name := "a function pointer of the wrong type", rule := "core.check.fn-address", accept := false,
+    prog := withCore .unit [
+      letv "f" (.fnPtr [(.mut, u32)] .unit) (.use (.fnAddr "double")),
+      retU ] },
+  { name := "a call through a pointer with an argument by the wrong mode", rule := "core.check.call-pointer", accept := false,
+    prog := withCore .unit [
+      letv "x" u32 (.use (.nat 1)),
+      letv "f" (.fnPtr [(.mut, u32)] .unit) (.use (.fnAddr "touch")),
+      letv "u" .unit (.callPtr (cp "f") [.val (cp "x")]),
+      retU ] },
+  { name := "a value of an extern fn type is not called", rule := "core.check.call-pointer", accept := false,
+    prog := withFns [externIdentity, mainFn u32 [
+      letv "f" (.externFn [u32] u32) (.use (.fnAddr "foreign_identity")),
+      letv "r" u32 (.callPtr (cp "f") [.val (.nat 7)]),
+      .ret (mv "r") [] ]] }
+]
+
+def staticTests : List Test := [
+  { name := "a static is read", rule := "core.check.static", accept := true,
+    run := some (.returned "9"), prog := withCore u32 (statics := [squares]) [
+      letv "v" u32 (.use (.copy (.elem (.stat "SQUARES") (.lit 3)))),
+      prove (eq (tv "v") (.nat 9)),
+      .ret (mv "v") [] ] },
+  { name := "a static is never written", rule := "core.check.static", accept := false,
+    prog := withCore u32 (statics := [squares]) [
+      .assign (.elem (.stat "SQUARES") (.lit 0)) (.use (.nat 7)),
+      .ret (.nat 0) [] ] },
+  { name := "a static is never passed by &mut", rule := "core.check.static", accept := false,
+    prog := withCore u32 (statics := [squares]) [
+      letv "u" .unit (call "bump" [.mut (.elem (.stat "SQUARES") (.lit 0))]),
+      .ret (.nat 0) [] ] },
+  { name := "a static mut is not a place", rule := "core.check.static-mut", accept := false,
+    prog := withCore u32 (statics := [countMut]) [.ret (.copy (.stat "COUNT")) []] }
+]
+
+/-- Takes a lifetime's token by value; a trusted declaration. -/
+def consumeFn : FnDecl := { name := "consume", lparams := ["k"], needs := [⟨"t", .val, .perm "Alive" (tv "k")⟩] }
+
+def scopeTests : List Test := [
+  { name := "a scope entered on a place held by &mut", rule := "core.check.enter", accept := false,
+    prog := prog .unit ([letv "x" u32 (.use (.nat 5)),
+      .holdCall "e" "lend_mut.u32" [.mut (.loc "x")] [] [],
+      .enter "r" "LendingMut.enter.u32" "e" ["a"]] ++ [retU]) },
+  { name := "a scope entered twice", rule := "core.check.enter", accept := false,
+    prog := prog .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
+      [.enter "r2" "Lending.enter.u32" "e" ["b"]] ++ endShr "u32" "e" "a" ++ [retU]) },
+  { name := "a scope's enter called as a function", rule := "core.check.enter", accept := false,
+    prog := withFns [consumeFn, mainFn .unit [letv "x" u32 (.use (.nat 5)),
+      .holdCall "e" "lend.u32" [.shr (.loc "x")] [] [],
+      letv "r" (.named "_") (call "Lending.enter.u32" [.shr (.loc "e")] [] ["a"]),
+      .release "e",
+      letv "u" .unit (call "consume" [] [.own "a"]), retU]] },
+  { name := "the token passed by value to another function", rule := "core.check.enter.token", accept := false,
+    prog := withFns [
+      consumeFn,
+      mainFn .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
+        [letv "u" .unit (call "consume" [] [.own "a"])] ++ [.release "e", retU])] },
+  { name := "a release before the scope's exit", rule := "core.check.release", accept := false,
+    prog := withFns [
+      consumeFn,
+      mainFn .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
+        [.release "e", letv "u" .unit (call "consume" [] [.own "a"]), retU])] },
+  { name := "an exit with the token of another scope", rule := "core.check.enter.token", accept := false,
+    prog := prog .unit ([letv "x" u32 (.use (.nat 5)), letv "y" u32 (.use (.nat 6))] ++
+      usingShr "u32" "e" "r" "x" "a" ++ usingShr "u32" "f" "s" "y" "b" ++ [
+      letv "u" .unit (call "Lending.exit.u32" [.shr (.loc "f")] [.own "a"]),
+      letv "w" .unit (call "Lending.exit.u32" [.shr (.loc "e")] [.own "b"]),
+      .release "f", .release "e", retU]) },
+  { name := "a scope's exit on a place never entered", rule := "core.check.enter.token", accept := false,
+    prog := prog .unit [letv "x" u32 (.use (.nat 5)),
+      .holdCall "e" "lend.u32" [.shr (.loc "x")] [] [],
+      letv "u" .unit (call "Lending.exit.u32" [.shr (.loc "e")] []),
+      .release "e", retU] }
+]
+
+/-- A struct with a field that holds a lifetime's token. -/
+def stashDecl : StructDecl := { name := "Stash", fields := [("a", .perm "Alive" (tv "k"))] }
+
+def consumeStep : FnDecl := { name := "spend", lparams := ["k"], needs := [⟨"t", .val, .perm "Alive" (tv "k")⟩] }
+
+/-- `fn f(p: &mut Pair) needs(@(p.a === 1))`, with `body` after a bump of `p.a`. -/
+def staleFn (after : List Stmt) : FnDecl := {
+  name := "f", params := [⟨"p", .mut, pairT⟩],
+  needsP := [eq (proj (tv "p") "a") (.nat 1)], body := some (blk ([
+    letv "before" pairT (.use (cp "p")),
+    letv "u" .unit (call "bump" [.mut (.field "p" "a")]), .end_ "u"] ++ after ++ [.end_ "before", retU])) }
+
+/-- Hidden escapes of the token, cleanup missing on one path, nested holds,
+and facts about a version a write has replaced. -/
+def reviewTests : List Test := [
+  { name := "the token put in a field of a struct", rule := "core.check.enter.token", accept := false,
+    prog := { (prog .unit []) with structs := base.structs ++ [stashDecl], fns := base.fns ++ [
+      mainFn .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++ [
+        .var "s" (.named "Stash"), .put (.field "s" "a") "a", retU])] } },
+  { name := "the token passed to a resource step", rule := "core.check.enter.token", accept := false,
+    prog := withFns [consumeStep, mainFn .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
+      [.step "spend" [.own "a"] [], .release "e", retU])] },
+  { name := "the scope exited on one branch only", rule := "core.check.hold.exit", accept := false,
+    prog := prog .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++ [
+      letv "c" .bool (call "opaque_bool" [.val (.bool true)]),
+      ite (cp "c") (blk [letv "u" .unit (call "Lending.exit.u32" [.shr (.loc "e")] [.own "a"]), .end_ "u"]) .skip,
+      .release "e", retU]) |> fun p => { p with fns := p.fns ++ [opaqueBool] } },
+  { name := "the scope exited on both branches", rule := "core.check.hold.exit", accept := true,
+    run := some (.returned "()"),
+    prog := prog .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++ [
+      letv "c" .bool (call "opaque_bool" [.val (.bool true)]),
+      ite (cp "c") (blk [letv "u" .unit (call "Lending.exit.u32" [.shr (.loc "e")] [.own "a"]), .end_ "u"])
+        (blk [letv "u" .unit (call "Lending.exit.u32" [.shr (.loc "e")] [.own "a"]), .end_ "u"]),
+      .release "e", retU]) |> fun p => { p with fns := p.fns ++ [opaqueBool] } },
+  { name := "a write through a hold of a part of a hold", rule := "core.check.release", accept := true,
+    run := some (.returned "7"), prog := withCore u32 [
+      letv "pair" pairT (.struct "Pair" [("a", .nat 4), ("b", .nat 9)]),
+      .hold "o" .mut (.loc "pair"),
+      .hold "i" .mut (.field "o" "a"),
+      letv "old" u32 (.use (mv "i")),
+      .assign (.loc "i") (.use (.nat 7)),
+      .release "i",
+      letv "m" u32 (.use (.copy (.field "o" "b"))),
+      .release "o",
+      prove (eq (proj (tv "pair") "a") (.nat 7)),
+      .end_ "old", .end_ "m", .ret (.copy (.field "pair" "a")) [] ] },
+  { name := "an outer hold released while an inner one keeps it", rule := "core.check.release", accept := false,
+    prog := withCore u32 [
+      letv "pair" pairT (.struct "Pair" [("a", .nat 4), ("b", .nat 9)]),
+      .hold "o" .mut (.loc "pair"),
+      .hold "i" .mut (.field "o" "a"),
+      .release "o", .release "i",
+      .ret (.copy (.field "pair" "a")) [] ] },
+  { name := "the part an inner hold keeps used through the outer one", rule := "core.check.hold", accept := false,
+    prog := withCore u32 [
+      letv "pair" pairT (.struct "Pair" [("a", .nat 4), ("b", .nat 9)]),
+      .hold "o" .mut (.loc "pair"),
+      .hold "i" .mut (.field "o" "a"),
+      letv "m" u32 (.use (.copy (.field "o" "a"))),
+      .release "i", .release "o",
+      .ret (mv "m") [] ] },
+  { name := "a fact about a field's old value after it is changed", rule := "core.check.call.part", accept := false,
+    prog := withFns [bump, staleFn [prove (eq (proj (tv "p") "a") (.nat 1))], mainFn .unit [retU]] |>
+      fun p => { p with structs := p.structs ++ [pairDecl] } },
+  { name := "a fact about the version before a change", rule := "core.check.call.part", accept := true,
+    run := some (.returned "()"),
+    prog := withFns [bump, staleFn [prove (eq (proj (tv "before") "a") (.nat 1))], mainFn .unit [retU]] |>
+      fun p => { p with structs := p.structs ++ [pairDecl] } }
+]
+
+def tests : List Test := primitiveTests ++ loweringTests ++ foreignTests ++ holdTests ++ partTests ++
+    elementTests ++ pointerTests ++ staticTests ++ scopeTests ++ reviewTests ++ [
   { name := "plain values", rule := "core.check.copy", accept := true, run := some (.returned "3"),
     prog := prog u32 [
       letv "a" u32 (.use (.nat 1)),
@@ -338,12 +843,12 @@ def tests : List Test := primitiveTests ++ loweringTests ++ foreignTests ++ [
   { name := "branches disagree on a linear value", rule := "core.check.join", accept := false,
     prog := prog .unit [
       letv "t" Ticket (call "mint" []),
-      .ite (.bool true) (blk [letv "r" .unit (call "redeem" [.val (mv "t")]), .end_ "r"]) .skip,
+      ite (.bool true) (blk [letv "r" .unit (call "redeem" [.val (mv "t")]), .end_ "r"]) .skip,
       retU ] },
   { name := "branches agree", rule := "core.check.join", accept := true, run := some (.returned "()"),
     prog := prog .unit [
       letv "t" Ticket (call "mint" []),
-      .ite (.bool true)
+      ite (.bool true)
         (blk [letv "r" .unit (call "redeem" [.val (mv "t")]), .end_ "r"])
         (blk [letv "r" .unit (call "redeem" [.val (mv "t")]), .end_ "r"]),
       retU ] },
@@ -352,7 +857,7 @@ def tests : List Test := primitiveTests ++ loweringTests ++ foreignTests ++ [
       letv "i" u32 (.use (.nat 0)),
       .loop "L" (blk [
         letv "c" .bool (.prim "lt" (cp "i") (.nat 3)),
-        .ite (cp "c") (.end_ "c") (blk [.end_ "c", .brk "L"]),
+        ite (cp "c") (.end_ "c") (blk [.end_ "c", .brk "L"]),
         letv "j" u32 (.prim "add" (mv "i") (.nat 1)),
         .assign (.loc "i") (.use (mv "j")),
         .end_ "j",
@@ -370,12 +875,12 @@ def tests : List Test := primitiveTests ++ loweringTests ++ foreignTests ++ [
     prog := prog u32 [
       letv "i" u32 (.use (.nat 0)),
       .loop "L" (blk [
-        .prove (eq (tv "i") (.nat 0)),
+        prove (eq (tv "i") (.nat 0)),
         letv "j" u32 (.prim "add" (mv "i") (.nat 1)),
         .assign (.loc "i") (.use (mv "j")),
         .end_ "j",
         letv "c" .bool (.prim "lt" (cp "i") (.nat 3)),
-        .ite (cp "c") (.end_ "c") (blk [.end_ "c", .brk "L"]),
+        ite (cp "c") (.end_ "c") (blk [.end_ "c", .brk "L"]),
         .cont "L" ]),
       .ret (mv "i") [] ] },
   { name := "continue to an outer loop from an inner one", rule := "core.check.loop", accept := true, run := some (.returned "3"),
@@ -383,7 +888,7 @@ def tests : List Test := primitiveTests ++ loweringTests ++ foreignTests ++ [
       letv "i" u32 (.use (.nat 0)),
       .loop "A" (.loop "B" (blk [
         letv "c" .bool (.prim "lt" (cp "i") (.nat 3)),
-        .ite (cp "c") (.end_ "c") (blk [.end_ "c", .brk "A"]),
+        ite (cp "c") (.end_ "c") (blk [.end_ "c", .brk "A"]),
         letv "j" u32 (.prim "add" (mv "i") (.nat 1)),
         .assign (.loc "i") (.use (mv "j")),
         .end_ "j",
@@ -434,14 +939,14 @@ def tests : List Test := primitiveTests ++ loweringTests ++ foreignTests ++ [
   { name := "a read returns what was written", rule := "core.check.call", accept := true, run := some (.returned "7"),
     prog := prog u32 (allocInit "p" "u" "pt" 7 ++ [
       letv "v" u32 (call "read" [.val (cp "p")] [.shr "pt"]),
-      .prove (eq (tv "v") (.nat 7)),
+      prove (eq (tv "v") (.nat 7)),
       letv "w" u32 (call "take" [.val (cp "p")] [.own "pt"] ["u2"]),
       letv "r" .unit (call "free" [.val (cp "p")] [.own "u2"]),
       .ret (mv "v") [] ]) },
   { name := "a false claim about a cell", rule := "logic.prove", accept := false,
     prog := prog u32 (allocInit "p" "u" "pt" 7 ++ [
       letv "v" u32 (call "read" [.val (cp "p")] [.shr "pt"]),
-      .prove (eq (tv "v") (.nat 8)),
+      prove (eq (tv "v") (.nat 8)),
       letv "w" u32 (call "take" [.val (cp "p")] [.own "pt"] ["u2"]),
       letv "r" .unit (call "free" [.val (cp "p")] [.own "u2"]),
       .ret (mv "v") [] ]) },
@@ -449,7 +954,7 @@ def tests : List Test := primitiveTests ++ loweringTests ++ foreignTests ++ [
     prog := withFns [bump, mainFn u32 [
       letv "a" u32 (.use (.nat 1)),
       letv "r" .unit (call "bump" [.mut (.loc "a")]),
-      .prove (eq (tv "a") (.nat 2)),
+      prove (eq (tv "a") (.nat 2)),
       .ret (mv "a") [] ]] },
   { name := "a postcondition the body does not meet", rule := "core.check.return", accept := false,
     prog := withFns [
@@ -463,7 +968,7 @@ def tests : List Test := primitiveTests ++ loweringTests ++ foreignTests ++ [
     prog := prog .unit [
       letv "x" u32 (call "opaque" [.val (.nat 0)]),
       letv "c" .bool (.prim "lt" (.nat 0) (cp "x")),
-      .ite (cp "c") (blk [letv "d" u32 (.prim "div" (.nat 100) (cp "x")), .end_ "d"]) .skip,
+      ite (cp "c") (blk [letv "d" u32 (.prim "div" (.nat 100) (cp "x")), .end_ "d"]) .skip,
       retU ] },
   { name := "division by a value not known to be non-zero", rule := "ops.split", accept := false,
     prog := prog .unit [
@@ -474,14 +979,14 @@ def tests : List Test := primitiveTests ++ loweringTests ++ foreignTests ++ [
     prog := prog .unit [
       letv "x" u32 (call "opaque" [.val (.nat 0)]),
       letv "c" .bool (.prim "lt" (.nat 0) (cp "x")),
-      .ite (cp "c") .skip .skip,
+      ite (cp "c") .skip .skip,
       letv "d" u32 (.prim "div" (.nat 100) (cp "x")),
       retU ] },
   { name := "assert, then divide", rule := "ops.assert", accept := true, run := some .aborted,
     prog := prog .unit [
       letv "x" u32 (call "opaque" [.val (.nat 0)]),
       letv "c" .bool (.prim "lt" (.nat 0) (cp "x")),
-      .assert (cp "c"),
+      assertS (cp "c"),
       letv "d" u32 (.prim "div" (.nat 100) (cp "x")),
       retU ] },
   { name := "a precondition met by a literal", rule := "core.check.call", accept := true, run := some (.returned "20"),
@@ -493,118 +998,64 @@ def tests : List Test := primitiveTests ++ loweringTests ++ foreignTests ++ [
       letv "r" u32 (call "recip" [.val (.nat 0)]),
       .ret (mv "r") [] ]] },
   { name := "read through a reference inside its lifetime", rule := "life.lend", accept := true, run := some (.returned "5"),
-    prog := prog u32 [
-      letv "x" u32 (.use (.nat 5)),
-      .lend "r" "x" "a" false,
-      letv "v" u32 (.deref "r" "a"),
-      .unlend "x" "a",
-      .ret (mv "v") [] ] },
+    prog := prog u32 ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
+      readRef "u32" "v" "r" "a" ++ endShr "u32" "e" "a" ++ [.ret (mv "v") []]) },
   { name := "reference used after its lifetime", rule := "life.alive-explicit", accept := false,
-    prog := prog u32 [
-      letv "x" u32 (.use (.nat 5)),
-      .lend "r" "x" "a" false,
-      .unlend "x" "a",
-      letv "v" u32 (.deref "r" "a"),
-      .ret (mv "v") [] ] },
+    prog := prog u32 ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
+      endShr "u32" "e" "a" ++ readRef "u32" "v" "r" "a" ++ [.ret (mv "v") []]) },
   { name := "lent local goes out of scope", rule := "ops.using", accept := false,
-    prog := prog u32 [
-      letv "x" u32 (.use (.nat 5)),
-      .lend "r" "x" "a" false,
-      .end_ "x",
-      letv "v" u32 (.deref "r" "a"),
-      .unlend "x" "a",
-      .ret (mv "v") [] ] },
+    prog := prog u32 ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
+      [.end_ "x"] ++ readRef "u32" "v" "r" "a" ++ endShr "u32" "e" "a" ++ [.ret (mv "v") []]) },
   { name := "a lifetime that is never ended", rule := "ops.using.token", accept := false,
-    prog := prog .unit [
-      letv "x" u32 (.use (.nat 5)),
-      .lend "r" "x" "a" false,
-      retU ] },
+    prog := prog .unit ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++ [retU]) },
   { name := "lent local moved", rule := "ops.using", accept := false,
-    prog := prog .unit [
-      letv "t" Ticket (call "mint" []),
-      .lend "r" "t" "a" false,
-      letv "s" .unit (call "redeem" [.val (mv "t")]),
-      .unlend "t" "a",
-      retU ] },
+    prog := prog .unit ([letv "t" Ticket (call "mint" [])] ++ usingShr "Ticket" "e" "r" "t" "a" ++
+      [letv "s" .unit (call "redeem" [.val (mv "t")])] ++ endShr "Ticket" "e" "a" ++ [retU]) },
   { name := "write through an exclusive reference", rule := "life.lend.final", accept := true, run := some (.returned "9"),
-    prog := prog u32 [
-      letv "x" u32 (.use (.nat 5)),
-      .lend "r" "x" "a" true,
-      .store "r" (.nat 9) "a",
-      .unlend "x" "a",
-      .ret (mv "x") [] ] },
+    prog := prog u32 ([letv "x" u32 (.use (.nat 5))] ++ usingMut "u32" "e" "r" "x" "a" ++ [
+      .holdCall "w" "RefMut.deref.u32" [.val (mv "r")] [.shr "a"] [],
+      letv "old" u32 (.use (mv "w")),
+      .assign (.loc "w") (.use (.nat 9)),
+      .release "w", .end_ "old"] ++ endMut "u32" "e" "a" ++ [.ret (mv "x") []]) },
   { name := "exclusively lent local read", rule := "ops.using", accept := false,
-    prog := prog u32 [
-      letv "x" u32 (.use (.nat 5)),
-      .lend "r" "x" "a" true,
-      letv "v" u32 (.use (cp "x")),
-      .unlend "x" "a",
-      .ret (mv "v") [] ] },
+    prog := prog u32 ([letv "x" u32 (.use (.nat 5))] ++ usingMut "u32" "e" "r" "x" "a" ++
+      [letv "v" u32 (.use (cp "x"))] ++ endMut "u32" "e" "a" ++ [.ret (mv "v") []]) },
   { name := "the token of another lifetime", rule := "life.alive-explicit", accept := false,
-    prog := prog u32 [
-      letv "x" u32 (.use (.nat 5)),
-      letv "y" u32 (.use (.nat 6)),
-      .lend "r" "x" "a" false,
-      .lend "s" "y" "b" false,
-      .unlend "x" "a",
-      letv "v" u32 (.deref "r" "b"),
-      .unlend "y" "b",
-      .ret (mv "v") [] ] },
+    prog := prog u32 ([letv "x" u32 (.use (.nat 5)), letv "y" u32 (.use (.nat 6))] ++
+      usingShr "u32" "e" "r" "x" "a" ++ usingShr "u32" "f" "s" "y" "b" ++
+      endShr "u32" "e" "a" ++ readRef "u32" "v" "r" "b" ++ endShr "u32" "f" "b" ++ [.ret (mv "v") []]) },
   { name := "a lifetime opened in one branch only", rule := "core.check.join", accept := false,
     prog := prog .unit [
       letv "x" u32 (.use (.nat 5)),
-      .ite (.bool true) (.lend "r" "x" "a" false) .skip,
+      ite (.bool true) (blk (usingShr "u32" "e" "r" "x" "a")) .skip,
       retU ] },
   { name := "a lifetime inside a loop", rule := "ops.using", accept := true, run := some (.returned "5"),
     prog := prog u32 [
       letv "x" u32 (.use (.nat 5)),
-      .loop "L" (blk [
-        .lend "r" "x" "a" false,
-        letv "v" u32 (.deref "r" "a"),
-        .unlend "x" "a",
-        .end_ "v", .end_ "r",
-        .brk "L" ]),
+      .loop "L" (blk (usingShr "u32" "e" "r" "x" "a" ++ readRef "u32" "v" "r" "a" ++
+        endShr "u32" "e" "a" ++ [.end_ "v", .end_ "r", .brk "L"])),
       .ret (mv "x") [] ] },
   { name := "a reference passed to a function", rule := "life.alive-explicit", accept := true, run := some (.returned "5"),
-    prog := prog u32 [
-      letv "x" u32 (.use (.nat 5)),
-      .lend "r" "x" "a" false,
-      letv "v" u32 (call "get" [.val (cp "r")] [.shr "a"]),
-      .unlend "x" "a",
-      .ret (mv "v") [] ] },
+    prog := prog u32 ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
+      [letv "v" u32 (call "get" [.val (cp "r")] [.shr "a"])] ++ endShr "u32" "e" "a" ++ [.ret (mv "v") []]) },
   { name := "a reference returned at the lifetime it came in with", rule := "life.one-lifetime", accept := true, run := some (.returned "5"),
-    prog := prog u32 [
-      letv "x" u32 (.use (.nat 5)),
-      .lend "r" "x" "a" false,
-      letv "r2" (.named "_") (call "same" [.val (cp "r")]),
-      letv "v" u32 (.deref "r2" "a"),
-      .unlend "x" "a",
-      .ret (mv "v") [] ] },
+    prog := prog u32 ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
+      [letv "r2" (.named "_") (call "same" [.val (cp "r")])] ++ readRef "u32" "v" "r2" "a" ++
+      endShr "u32" "e" "a" ++ [.ret (mv "v") []]) },
   { name := "a function returns a reference to its own local", rule := "ops.using.key", accept := false,
     prog := withFns [
-      { name := "dangle", lparams := ["k"], ret := .ref (tv "k") false u32, body := some (blk [
-          letv "x" u32 (.use (.nat 5)),
-          .lend "r" "x" "a" false,
-          .unlend "x" "a",
-          .ret (cp "r") [] ]) },
+      { name := "dangle", lparams := ["k"], ret := refT "u32" (tv "k"), body := some (blk ([
+          letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++ endShr "u32" "e" "a" ++
+          [.ret (cp "r") []])) },
       mainFn .unit [ retU ]] },
   { name := "a reference passed after its lifetime", rule := "life.alive-explicit", accept := false,
-    prog := prog u32 [
-      letv "x" u32 (.use (.nat 5)),
-      .lend "r" "x" "a" false,
-      .unlend "x" "a",
-      letv "v" u32 (call "get" [.val (cp "r")] [.shr "a"]),
-      .ret (mv "v") [] ] },
+    prog := prog u32 ([letv "x" u32 (.use (.nat 5))] ++ usingShr "u32" "e" "r" "x" "a" ++
+      endShr "u32" "e" "a" ++ [letv "v" u32 (call "get" [.val (cp "r")] [.shr "a"]), .ret (mv "v") []]) },
   { name := "a reference passed with another lifetime's token", rule := "life.alive-explicit", accept := false,
-    prog := prog u32 [
-      letv "x" u32 (.use (.nat 5)),
-      letv "y" u32 (.use (.nat 6)),
-      .lend "r" "x" "a" false,
-      .lend "s" "y" "b" false,
-      letv "v" u32 (call "get" [.val (cp "r")] [.shr "b"]),
-      .unlend "x" "a",
-      .unlend "y" "b",
-      .ret (mv "v") [] ] },
+    prog := prog u32 ([letv "x" u32 (.use (.nat 5)), letv "y" u32 (.use (.nat 6))] ++
+      usingShr "u32" "e" "r" "x" "a" ++ usingShr "u32" "f" "s" "y" "b" ++
+      [letv "v" u32 (call "get" [.val (cp "r")] [.shr "b"])] ++
+      endShr "u32" "f" "b" ++ endShr "u32" "e" "a" ++ [.ret (mv "v") []]) },
   { name := "field moved without unpack", rule := "core.check.move", accept := false,
     prog := withFns [makeBox, mainFn .unit [
       letv "b" Box (call "make" []),
