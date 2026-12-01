@@ -203,7 +203,13 @@ structure World where
   /-- the functions of each `impl` block with no interface, by the key of
   the type's declaration: the type's own methods -/
   methods : Std.HashMap String (Array Nat)
+  /-- the functions of each `impl` block of an interface, by the key of the
+  type's declaration -/
+  ifaceMethods : Std.HashMap String (Array Nat)
   fnOf : Std.HashMap String Nat
+  /-- the interfaces each type of the program implements, by the last name
+  of each -/
+  ifaces : Std.HashMap String (Array String)
   /-- constants and statics -/
   values : Std.HashMap String Ty
   /-- declarations by key, for what is neither of these -/
@@ -374,6 +380,50 @@ where
       | .unresolved => .error
       | _ => .unknown
 
+/-- The names in a written type that are not types (`P0209`): their
+tokens. -/
+partial def notTypes (w : World) (fi : Nat) (n : Nat) : Array Nat := Id.run do
+  let tf := w.files[fi]!
+  let f := tf.src
+  let mut out := #[]
+  if f.kind n == "PathType" then
+    if let some last := (segments f n).1.back? then
+      match tf.names[last]? with
+      | some (.item key) =>
+        if !w.adts.contains key && w.kinds[key]? != some "TypeItem" &&
+           w.kinds[key]? != some "InterfaceItem" && w.kinds[key]? != some "PermItem" &&
+           w.kinds[key]? != some "PropItem" then out := out.push last
+      | some (.variant _ _) => out := out.push last
+      | _ => pure ()
+  for c in f.nodes n do
+    if f.kind c == "GenericArgs" || isType (f.kind c) || f.kind c == "PathSeg" then
+      out := out ++ notTypes w fi c
+  return out
+
+/-- The errors of a written type: a name that is not a type (`P0209`), and
+a type given the wrong number of arguments (`P0201`). -/
+partial def typeErrors (w : World) (fi : Nat) (n : Nat) : Array (String × Nat) := Id.run do
+  let tf := w.files[fi]!
+  let f := tf.src
+  let mut out := (notTypes w fi n).map ("P0209", ·)
+  let rec walk (n : Nat) : Array (String × Nat) := Id.run do
+    let mut acc := #[]
+    if f.kind n == "PathType" then
+      let (segs, gargs) := segments f n
+      if let some last := segs.back? then
+        if let some (.item key) := tf.names[last]? then
+          if let some a := w.adts[key]? then
+            let given := match gargs with
+              | some g => (f.nodes g).size
+              | none => 0
+            if given != a.generics.size then acc := acc.push ("P0201", n)
+    for c in f.nodes n do
+      if f.kind c == "GenericArgs" || isType (f.kind c) || f.kind c == "PathSeg" then
+        acc := acc ++ walk c
+    return acc
+  out := out ++ walk n
+  return out
+
 def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
   genericsIn w.files[fi]!.src n
 
@@ -478,8 +528,8 @@ def itemKinds : List String :=
    "ConstItem", "StaticItem", "PropItem", "PermItem", "ImplItem"]
 
 def build (files : Array TFile) : World := Id.run do
-  let mut w : World := { files, byPath := {}, adts := {}, fns := #[], methods := {}, fnOf := {},
-                         values := {}, kinds := {} }
+  let mut w : World := { files, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, fnOf := {},
+                         ifaces := {}, values := {}, kinds := {} }
   for fi in [0:files.size] do
     w := { w with byPath := w.byPath.insert s!"{files[fi]!.pkg}/{files[fi]!.path}" fi }
   -- the kinds of declarations first, for reading types
@@ -517,19 +567,26 @@ def build (files : Array TFile) : World := Id.run do
         let selfNode := if iface then tys[1]? else tys[0]?
         let sc : TyScope := { file := fi, generics := gens, selfTy := none }
         let selfTy := (selfNode.map (readTy w sc)).getD .error
+        if iface then
+          if let (.adt k _, some i) := (selfTy, tys[0]?) then
+            if let some last := (segments f i).1.back? then
+              w := { w with ifaces := w.ifaces.insert k ((w.ifaces[k]?.getD #[]).push (f.text last)) }
         let some l := f.child n "ItemList" | continue
         for m in f.nodes l do
           if f.kind m != "FnItem" then continue
           let id := w.fns.size
           w := { w with fns := w.fns.push (collectFn w fi m gens (some selfTy)) }
-          if !iface then
-            if let .adt k _ := selfTy then
+          if let .adt k _ := selfTy then
+            if iface then
+              w := { w with ifaceMethods := w.ifaceMethods.insert k ((w.ifaceMethods[k]?.getD #[]).push id) }
+            else
               w := { w with methods := w.methods.insert k ((w.methods[k]?.getD #[]).push id) }
       | "ForeignBlock" =>
         let some l := f.child n "ItemList" | continue
         for m in f.nodes l do
           if f.kind m == "FnItem" then
-            w := { w with fns := w.fns.push (collectFn w fi m #[] none) }
+            w := { w with fnOf := w.fnOf.insert (keyOf tf m) w.fns.size,
+                          fns := w.fns.push (collectFn w fi m #[] none) }
       | "ConstItem" | "StaticItem" =>
         let sc : TyScope := { file := fi, generics := #[], selfTy := none }
         if let some t := (f.nodes n).find? (fun c => isType (f.kind c)) then
@@ -558,22 +615,5 @@ def FnSig.text (s : FnSig) : String :=
     | none => []
   let ps := recv ++ (s.params.toList.map fun p => p.mode.text ++ p.ty.text)
   s!"fn{if s.logic then " logic" else ""} {s.name}<{s.generics.size}>({", ".intercalate ps}) -> {s.retMode.text}{s.ret.text}"
-
-def codes : List String := []
-
-def checkAll (files : Array TFile) (alone : Bool) : Array FileResult × Array String := Id.run do
-  let w := build files
-  let mut out : Array FileResult := files.map fun tf =>
-    { pkg := tf.pkg, path := tf.path, uses := #[], errors := #[], skipped := #[] }
-  for s in w.fns do
-    let f := w.files[s.file]!.src
-    out := out.modify s.file fun r => { r with uses := r.uses.push (s.node, s.text) }
-    if f.has s.node "Block" then
-      let stop := f.elems[s.node]!.next
-      out := out.modify s.file fun r =>
-        { r with skipped := r.skipped.push (s.node, stop, f.line s.node, f.line (stop - 1),
-                                            "bodies") }
-  let keep := (List.range files.size).filter fun i => alone || !files[i]!.standard
-  return (keep.toArray.map (out[·]!), #[])
 
 end Reference.Types

@@ -1391,7 +1391,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unit()
             }
             K::ForExpr => {
+                // over a range, the variable is an integer of the type of
+                // the range's ends (`ops.for`); over anything else, what it
+                // is is the iterator's, which this stage does not know
+                let mut elem = None;
                 for e in exprs(n).into_iter().filter(|e| e.kind() != K::Block) {
+                    if e.kind() == K::RangeExpr {
+                        let v = self.fresh(VarKind::Int);
+                        let exp = Exp {
+                            ty: v,
+                            why: self.why(
+                                e.span(),
+                                Reason::Said("the ends of a range are integers of one type"),
+                            ),
+                        };
+                        for end in exprs(e) {
+                            self.check(end, Some(&exp));
+                        }
+                        if self.cx.locals {
+                            let u = self.unknown();
+                            self.exprs.push((e.index(), u));
+                        }
+                        elem = Some(v);
+                        continue;
+                    }
                     let inner = if e.kind() == K::RefExpr {
                         first_expr(e)
                     } else {
@@ -1403,7 +1426,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                 }
                 for p in n.children().filter(|c| is_pattern(c.kind())) {
-                    let u = self.unknown();
+                    let u = elem.unwrap_or_else(|| self.unknown());
                     self.pattern(p, u, Mode::Val);
                 }
                 self.loop_body(n, LoopKind::For, None);
@@ -1638,7 +1661,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match self.cx.reader.def(self.file, last.index()) {
             Some(Def::Local(l)) => match self.locals.get(&l.decl) {
                 Some(loc) => loc.ty,
-                None => self.unknown(),
+                None => {
+                    // a type parameter is not a value; a constant one is a
+                    // value this stage does not follow
+                    let generic = self.f.generics.iter().find(|g| g.decl == l.decl);
+                    if generic.is_some_and(|g| g.kind == GenericKind::Type) {
+                        self.not_a_value(
+                            last,
+                            format!("`{name}` is a type parameter, where a value is needed"),
+                        );
+                        return self.error_ty();
+                    }
+                    self.unknown()
+                }
             },
             Some(Def::Item(id)) => {
                 let item = self.cx.reader.resolved.world.item(id);
