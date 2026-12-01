@@ -54,15 +54,16 @@ pub(crate) struct Names {
     fns: HashMap<FnId, String>,
 }
 
-fn item_name(resolved: &Resolved, id: ItemId) -> String {
+/// The core name of a declaration; `modules` holds each module's path,
+/// written once.
+fn item_name(resolved: &Resolved, modules: &[String], id: ItemId) -> String {
     let w = &resolved.world;
     let item = w.item(id);
-    let module = w.module(item.module);
     let first_root = w.packages.first().map(|p| p.root);
     if Some(item.module) == first_root {
         item.name.clone()
     } else {
-        format!("{}::{}", module.shown(), item.name)
+        format!("{}::{}", modules[item.module.0 as usize], item.name)
     }
 }
 
@@ -76,24 +77,27 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         items: HashMap::new(),
         fns: HashMap::new(),
     };
+    let modules: Vec<String> = resolved.world.modules.iter().map(|m| m.shown()).collect();
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
     for (id, _) in &adts {
-        names.items.insert(**id, item_name(resolved, **id));
+        names
+            .items
+            .insert(**id, item_name(resolved, &modules, **id));
     }
+    let item_of_fn: HashMap<FnId, ItemId> = sigs.fn_of_item.iter().map(|(i, f)| (*f, *i)).collect();
     for (i, f) in sigs.fns.iter().enumerate() {
         let name = match f.owner {
             Some(o) => match sigs.interner.global_kind(sigs.impls[o.0 as usize].self_ty) {
-                Kind::Adt(id, _) => format!("{}::{}", item_name(resolved, id), f.name),
+                Kind::Adt(id, _) => format!("{}::{}", item_name(resolved, &modules, id), f.name),
                 Kind::Int(t) => format!("{}::{}", t.name(), f.name),
                 Kind::Bool => format!("bool::{}", f.name),
                 _ => format!("?::{}", f.name),
             },
-            None => sigs
-                .fn_of_item
-                .iter()
-                .find(|(_, fid)| fid.0 == i as u32)
-                .map_or_else(|| f.name.clone(), |(item, _)| item_name(resolved, *item)),
+            None => item_of_fn.get(&FnId(i as u32)).map_or_else(
+                || f.name.clone(),
+                |item| item_name(resolved, &modules, *item),
+            ),
         };
         names.fns.insert(FnId(i as u32), name);
     }
