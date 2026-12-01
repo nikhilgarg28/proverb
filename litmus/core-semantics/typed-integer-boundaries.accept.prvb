@@ -1,0 +1,8 @@
+//~ question: Do typed constants include large unsigned values and signed minima?
+//~ spec: types.literal.range, core.check.literal
+fn wide() -> u64 { 5_000_000_000u64 }
+fn minimum() -> i8 { -128i8 }
+fn maximum() -> u8 { 255u8 }
+//~ run: wide() => 5000000000
+//~ run: minimum() => -128
+//~ run: maximum() => 255

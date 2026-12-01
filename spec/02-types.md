@@ -11,6 +11,12 @@ The primitive runtime types are the fixed-width integers `i8` to `i64`,
 function give it; where nothing in the function fixes it, an integer is an
 `i32` and a float an `f64`.
 
+r[types.literal.range]
+Once an integer literal's type is resolved, its mathematical value must
+fit that type. The source type checker reports a value outside the range;
+neither truncation nor wrapping is implicit. For a negated integer literal,
+the check uses the signed value, so the minimum signed value is admitted.
+
 r[types.float.opaque]
 Floats are opaque in the logic. No proposition can speak of a float's value
 beyond equality of snapshots and its bits
@@ -58,6 +64,14 @@ union Slot<T> { Empty, Full(T) }
 
 r[types.tuple]
 Tuples are anonymous structs with positional fields.
+
+r[types.zero-size]
+Unit and a runtime struct with no runtime payload have size zero and
+alignment one, including a struct whose fields all erase or themselves
+have size zero. Their fields and array elements require no payload bytes.
+Zero size does not remove linear obligations, permissions or the effects
+of construction, destruction and calls. The foreign-interface eligibility
+rules still apply.
 
 r[types.array]
 `[T; N]` is a fixed-size array. `N` is an integer const parameter or a
@@ -144,7 +158,7 @@ A type that does not implement `Model` has its *structural model*:
 |---|---|
 | A struct, tuple or enum | A logical struct, tuple or enum with the same field and variant names, each field its type's model. Proof fields are left out |
 | An array or slice | `Seq` of the element type's model |
-| A raw pointer | Its address |
+| A raw pointer | Its address and erased logical cell identity (`mem.cell.identity`) |
 | A permission, a function pointer | `Unit` |
 | A float, a union | Its snapshot |
 
@@ -181,7 +195,7 @@ the type could be, by taking it apart where its fields are visible. A
 grants nothing, the other grants and describes nothing.
 
 r[types.logical.opaque]
-`Lifetime`, `Loc<R>` and `Addr` are opaque logical types: they have equality
+`Lifetime`, `Loc<R>`, `CellId` and `Addr` are opaque logical types: they have equality
 and no other operation visible outside the file that defines them. A
 logical struct is opaque in the same way wherever none of its fields is
 visible.

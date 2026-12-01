@@ -26,6 +26,9 @@ r[elab.table]
 | A bare variable or place in value position | `copy p` if its type is `Copy`, otherwise `move p` |
 | `let x = e;` | `var x: T; x := r;` |
 | `let mut x = e;` | The same; mutability is a surface check |
+| An integer literal | A constant carrying its resolved integer type and checked value |
+| A struct literal containing permissions | An open destination, field initializations and `put`s, then `pack` |
+| Explicit by-value struct destructuring | `destruct`, then each field's binding and cleanup |
 | `p = e;` on an initialized place | The drop of `p`'s old value, then `p := r`; for an element of a built-in array or slice, [elab.element](#rules-that-need-more-than-a-table-row) |
 | A place going out of scope | Its drop, then `end x` |
 | A drop of a value of type `T` | Nothing if `T` is plain; a call of `T`'s `drop` and then the drops of its fields in order if `T` implements `Drop`; a call of the drop function passed for `T` if `T` is a type parameter not marked `?Discard`; otherwise the drops of its fields. An error if `T` is linear or is a parameter marked `?Discard` |
@@ -98,6 +101,10 @@ At a merge after an `if` or `match`, each place written in some branch is
 listed in the join point, and each kept binding assigned in some branch is
 a logical parameter. A fact known in only one branch is not available
 after the merge unless it is passed.
+
+A plain local that is available on only some paths is merged as
+unavailable under `values.open.join`; it is not given a whole content
+parameter. Later source uses are diagnosed before core checking.
 
 r[elab.join.value]
 For a place written in the branches of an `if c`, the join point also

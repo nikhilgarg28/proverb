@@ -1,0 +1,7 @@
+//~ question: Does changing a plain field leave the enclosing linear obligation?
+//~ spec: values.open.owned, core.check.end
+struct Ticket: !Discard { id: u32 }
+fn lose(t: Ticket) {
+    let mut t = t;
+    t.id = 7u32;
+} //~ error: t must be consumed

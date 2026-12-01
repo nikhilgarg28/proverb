@@ -1,0 +1,10 @@
+//~ question: Are unit and empty runtime fields represented by zero payload bytes?
+//~ spec: types.zero-size, mem.layout
+import std::mem::{size_of, align_of};
+struct Empty {}
+struct Outer { e: Empty }
+fn layout()
+    gives(@(size_of<()>() === 0), @(size_of<Empty>() === 0),
+          @(align_of<Empty>() === 1), @(size_of<Outer>() === 0),
+          @(size_of<[Empty; 8]>() === 0))
+{}

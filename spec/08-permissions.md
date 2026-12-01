@@ -46,8 +46,17 @@ interface Resource: Logical {
     logic fn assoc(a: Self, b: Self, c: Self) -> @(join(join(a, b), c) === join(a, join(b, c)));
     logic fn unit(a: Self) -> @(join(a, empty()) === a);
     logic fn valid_part(a: Self, b: Self, v: @(valid(join(a, b)))) -> @(valid(a));
+    logic fn valid_empty() -> @(valid(empty()));
 }
 ```
+
+r[perm.resource.empty]
+Every implementation of `Resource` proves `valid(empty())`.
+
+Here `empty` is the identity for combining resource contributions: it
+describes no ownership. It does not describe an object whose storage is
+uninitialized. A resource value may be prepared before a token is created;
+Create requires the validity of the value the token receives.
 
 r[perm.loc]
 `Loc<R>` is an opaque logical type: a location that holds a resource of type
@@ -59,7 +68,8 @@ it means: of the resource at `loc`, I hold the piece `v`.
 
 r[perm.invariant]
 The system maintains one invariant: for every location, the join of the
-values of all tokens that exist for it is valid.
+values of all tokens that exist for it is valid. With no tokens the join
+is `empty()`, whose validity is a law of `Resource` (`perm.resource.empty`).
 
 ## The token rules
 
@@ -108,11 +118,15 @@ logical field for the state and a token whose type depends on that field.
 The struct's type has only the stable indices.
 
 ```
-struct PointsTo<T: ?Discard>(a: Addr, frac: Frac): Logical {
+struct PointsTo<T: ?Discard>(id: CellId, a: Addr, frac: Frac): Logical {
     value: Snap<T>,
-    tok: Token<Heap>(cell_loc(a), cell(frac, value)),
+    tok: Token<Heap>(cell_loc(id), cell(a, frac, value)),
 }
 ```
+
+`id` is the erased logical cell identity of `mem.cell.identity`; the
+short address notation in chapter 9 leaves this stable index implicit.
+Two cells at equal byte addresses are not thereby interchangeable.
 
 `value` describes what is stored and grants nothing. The permissions the
 stored value holds are not in this struct; they are in the cell

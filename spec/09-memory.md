@@ -8,12 +8,33 @@ and a byte offset within it. A pointer never leaves its block by
 arithmetic. There are no casts between pointers and integers. `Addr::NULL`
 is an address that no pointer has.
 
+r[mem.cell.identity]
+A pointer's logical description also carries a cell identity: an opaque
+origin and a slot or path within that origin. A pointer copy preserves it.
+Distinct cells, including adjacent zero-sized cells, have distinct
+identities even when their byte addresses are equal. Cell identity,
+ownership and physical address are separate: neither address equality nor
+a newly chosen identity grants authority to access a cell. Origins and
+paths erase; they add no pointer word, payload byte or runtime counter.
+
+r[mem.cell.origin]
+A new logical storage region gets an opaque origin and its initial
+ownership together, from a library resource step built over Create. One
+origin identifies the region; slots and paths identify its cells. Each
+creation is fresh over the entire execution, including repeated entries
+and regions whose permissions have all been consumed. The step may create
+new zero-sized slots but cannot authorize an existing cell or duplicate
+authority over overlapping nonempty storage.
+
 r[mem.layout]
 `size_of<T>()` and `align_of<T>()` are constants fixed by the target
 representation of `T`. They follow C's layout rules for admitted extern
 types and otherwise follow the implementation's layout.
 Cell `i` of type `T` from base `a` occupies the `size_of<T>()` bytes
 starting at offset `i * size_of<T>()` from `a`.
+Unit and empty runtime structs have size zero and alignment one
+([types.zero-size](02-types.md)); an array of such values has no element
+payload bytes. Its logical cells still have distinct slot identities.
 
 r[mem.no-local-ptr]
 There is no address-of operator on a local. A local is lent as a pointer
@@ -26,6 +47,13 @@ r[mem.tokens]
 The memory module defines these permissions over one heap resource. The
 stored value is state ([perm.state](08-permissions.md)).
 
+Each cell and range permission also carries the logical origin and slot
+or path of its cells. The address notation below suppresses these erased
+indices; they are part of the full permission type, inferred from the
+pointer or region view, and are checked even when addresses coincide.
+Retyping returns a new view with its own explicit logical identity; its
+permissions do not apply to a pointer retaining a different view.
+
 | Permission | Meaning | State |
 |---|---|---|
 | `PointsTo<T>(a, frac)` | One initialized cell at `a` | `.value: Snap<T>` |
@@ -36,8 +64,9 @@ stored value is state ([perm.state](08-permissions.md)).
 
 r[mem.frac]
 A fraction of 1 allows writing. Any fraction allows reading. A token splits
-into fractions that sum to it, and fractions at one address rejoin. Two
-fractions at one address agree on the value. `halves` splits a token in two
+into fractions that sum to it, and fractions for the same logical cell
+rejoin. Two fractions for that cell agree on its value. Equal physical
+addresses alone never permit rejoining or exchanging fractions. `halves` splits a token in two
 and `whole` rejoins two halves; both are library steps over Split and
 Join.
 
@@ -80,23 +109,35 @@ value held is nothing, and may be discarded.
 
 r[mem.empty]
 A range of zero cells may be created from nothing at any address, and an
-empty range may be discarded. Such a range describes no memory.
+empty range may be discarded. Such a range describes no memory and no
+logical slots. A nonempty range of zero-sized cells is not an empty range:
+it retains its origin, distinct slots and ownership obligations.
 
 r[mem.retype]
-Memory that holds nothing may change the type it is viewed at. These two
-resource steps are trusted and have no run-time effect.
+Memory that holds nothing may change the type it is viewed at. `as_cells`
+consumes an uninitialized byte range of `n * size_of<T>()` bytes and an
+alignment proof and returns a typed region view plus authority for its
+`n` uninitialized logical cells. The returned view fixes the identity of
+the typed pointers used with those permissions. `as_bytes` consumes every
+cell's authority in that view and returns the corresponding byte view and
+byte range. These resource steps have no runtime effect; initialized
+memory cannot be retyped.
 
-```
-logic fn as_cells<T: ?Discard>(p: Ptr<u8>, n: Nat)
-    needs(UninitRange<u8>(p.addr, 0, n * size_of<T>()), @(aligned(p.addr, align_of<T>())))
-    gives(UninitRange<T>(p.addr, 0, n))
+For zero-sized `T`, `as_cells` creates a fresh logical region and its
+ownership through `mem.cell.origin`; empty byte ownership alone cannot
+select or authorize existing slots. `as_bytes` consumes that region's
+slot authority even though it returns zero bytes. Repeated conversions
+therefore never duplicate a live slot. For positive-sized `T`, the
+consumed byte authority is required for the entire storage extent.
 
-logic fn as_bytes<T: ?Discard>(p: Ptr<T>, n: Nat)
-    needs(UninitRange<T>(p.addr, 0, n))
-    gives(UninitRange<u8>(p.addr, 0, n * size_of<T>()))
-```
-
-Initialized memory cannot be retyped.
+r[mem.cell.operations]
+Offsetting a pointer advances its logical slot as well as its byte offset;
+zero stride still advances the slot. A cast preserves provenance and
+grants no new cell authority. Splitting and rejoining ranges preserve
+origin, slot coverage and fractions. Retyping transfers authority between
+views as `mem.retype` requires. Lending a place preserves its identity and
+returns its authority before the loan ends. None of these operations may
+turn equality of byte addresses into equality of distinct cell identities.
 
 r[mem.abandon]
 `abandon` gives up the value in a cell without reading it. It is a trusted
@@ -289,7 +330,7 @@ A corresponding `with_raw` lends a slice as a pointer and a range token.
 ## Inline storage
 
 r[mem.inline]
-Memory tokens are keyed by address and cannot describe storage that moves
+Memory tokens retain a cell's identity and address and cannot describe storage that moves
 with its struct. Storage that is sometimes uninitialized and lives inside a
 struct is a union ([types.union](02-types.md)): `union Slot<T> { Empty,
 Full(T) }`. Its fill state is the logical tag, which moves with the value.

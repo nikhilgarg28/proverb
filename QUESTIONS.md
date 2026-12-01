@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (26)
+## Decisions (15)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -15,24 +15,6 @@ Questions only you can answer. Each issue has the options and what each costs.
 An implementation's member must satisfy the interface's contract (`gen.interface.contract`). An implementation may say more: `impl Ord for u32` may give facts that `Ord::cmp` does not promise, and a caller that knows the type is `u32` may use them.
 
 **Blocks:** implementations whose own contract is stronger than the interface's · **Raised:** 2026-12-01, core revision
-
-### [The core gives every integer literal the type `int(32)`](issues/core-literal-width.md)
-
-A constant operand `c` of the core (`o ::= copy p | move p | c`) that is a number is given the type `int(32)`, in the Lean model (`lean/Proverb/Check.lean`, `| .nat n => pure (.nat n, .int 32, s)`) and in both of the compiler's checkers.
-
-**Blocks:** elaborating any integer type but `u32` · **Raised:** 2026-11-30, elaborating contracts
-
-### [Public layout of empty runtime types](issues/empty-runtime-layout.md)
-
-What are the size, alignment and embedding rules for unit and runtime structs with no runtime fields? Logical fields occupy no space, but standard C11 has no empty struct.
-
-**Blocks:** public layout queries and foreign ABI support for empty runtime types · **Raised:** 2026-11-30, M1 owner conversation
-
-### [Which kernel checks proof terms](issues/kernel-choice.md)
-
-Lean's own kernel called from the compiler; an independent kernel for the same theory, with every accepted term exported and checked again by Lean; or a kernel written for the part of the theory Proverb uses.
-
-**Blocks:** M5 · **Raised:** 2026-11-30, restructure
 
 ### [What the standard library cannot be written without](issues/std-library-gaps.md)
 
@@ -64,53 +46,11 @@ Functions callable in a constant, and whether one function can serve as both a r
 
 **Raised:** 2026-11-30, restructure
 
-### [An open struct with plain fields left in it](issues/core-open-struct-with-plain-fields.md)
-
-`core.check.end` and `core.check.return` need a local to be moved-out or of plain type, and `core.check.drop-def` adds that an open place with every field moved-out is moved-out.
-
-**Raised:** 2026-11-30, restructure
-
-### [Whether a plain local may differ across a join](issues/core-plain-locals-at-join.md)
-
-`core.check.join` and `values.open.join` require the states of all places to agree. The model applies this to plain locals too: one branch leaving a `u32` moved-out and the other leaving it whole is rejected.
-
-**Raised:** 2026-11-30, restructure
-
-### [`put` into a field checks a type that is not yet fixed](issues/core-put-into-field.md)
-
-`core.check.put` requires the permission's type to equal the place's type. For a field, that type mentions sibling fields, which may be unset or may change before `pack`, and `pack` checks the equality again.
-
-**Raised:** 2026-11-30, restructure
-
 ### [The core checker copies its state where control divides](issues/core-state-copied-where-control-divides.md)
 
 The compile-time record says of every stage: "State is not copied. The checker's symbolic state is changed in place, with a log to undo to a branch point."
 
 **Raised:** 2026-11-30, the core checker rewrite
-
-### [No rule builds a struct that holds a permission](issues/core-struct-holding-permission.md)
-
-A struct literal takes operands, and a permission place is never an operand (`core.check.put`). So `Box { p, own }` cannot be written in the core.
-
-**Raised:** 2026-11-30, restructure
-
-### [Use after move is not undefined behaviour by itself](issues/core-use-after-move-not-stuck.md)
-
-By `core.dyn.steps`, `move` reads cells and changes nothing, so the interpreter happily reads a moved-out local. That is as specified; the harm comes later (a second free).
-
-**Raised:** 2026-11-30, restructure
-
-### [Where the value in a cell is recorded](issues/core-where-cell-value-is-recorded.md)
-
-For a caller to learn what `read` returns, the permission has to say what the cell holds. The model writes it as a second index, `PointsTo(p, v)`, and `read` has a logical parameter `v` found by matching the permission passed.
-
-**Raised:** 2026-11-30, restructure
-
-### [Values written by `init` must not contain an empty cell](issues/core-whole-place-has-no-empty-cell.md)
-
-The proof that `init` gives `PointsTo` needs it. It holds because an operand is read from a whole place, but the specification has no stated invariant that a whole place has no empty cell.
-
-**Raised:** 2026-11-30, restructure
 
 ### [Conventions the front end was written to](issues/front-end-conventions.md)
 
@@ -148,12 +88,6 @@ The compiler now reads `std` with every program and takes the prelude from it. D
 
 **Raised:** 2026-11-30, the compiler reads the prelude from `std`
 
-### [The invariant on tokens needs a base case](issues/token-invariant-base-case.md)
-
-`perm.invariant` says the join of all tokens at a location is valid. With no tokens the join is `empty`, and `valid(empty)` is not one of the laws of `Resource`.
-
-**Raised:** 2026-11-30, restructure
-
 ### [The compiler has two core checkers](issues/two-core-checkers-in-the-compiler.md)
 
 The core checker written for M0 mirrors the Lean model function for function. The rewrite for speed did not replace it: it is kept as `proverb_core::reference`, and `cargo xtask diff-core` compares the model, the reference and the checker the compiler uses.
@@ -166,9 +100,15 @@ Type checking checks the runtime code of each body. Where the specification does
 
 **Raised:** 2026-11-30, type checking
 
-## Soundness problems (1)
+## Soundness problems (2)
 
 Programs accepted that should not be, or holes in the trust model. Each needs a decision on its fix.
+
+### [A lifetime's key must be new at every entry](issues/lifetime-key-fresh.md)
+
+`ops.using.key` says the key is local to the block. It must also differ from every key made before, including by an earlier pass through the same statement in a loop.
+
+**Raised:** 2026-11-30, restructure
 
 ### [Soundness says nothing about a linear type that holds no permission](issues/soundness-of-permission-free-linear-types.md)
 

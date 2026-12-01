@@ -1,0 +1,8 @@
+//~ question: Is a plain local unavailable after a conditional move?
+//~ spec: values.open.join, core.check.join
+struct Plain { value: u32 }
+fn consume(p: Plain) {}
+fn f(b: bool, p: Plain) -> u32 {
+    if b { consume(p); }
+    p.value //~ error: p is not available on every path
+}

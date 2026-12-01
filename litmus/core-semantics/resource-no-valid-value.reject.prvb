@@ -1,0 +1,14 @@
+//~ question: Does empty validity rule out a resource with no valid values?
+//~ spec: perm.resource.empty, perm.invariant
+import std::perm::{Resource};
+struct Impossible: Logical {}
+impl Resource for Impossible {
+    logic fn empty() -> Impossible { Impossible {} }
+    logic fn join(a: Impossible, b: Impossible) -> Impossible { Impossible {} }
+    logic fn valid(a: Impossible) -> Prop { False }
+    logic fn comm(a: Impossible, b: Impossible) -> @(join(a, b) === join(b, a)) { _ }
+    logic fn assoc(a: Impossible, b: Impossible, c: Impossible) -> @(join(join(a, b), c) === join(a, join(b, c))) { _ }
+    logic fn unit(a: Impossible) -> @(join(a, empty()) === a) { _ }
+    logic fn valid_part(a: Impossible, b: Impossible, v: @(valid(join(a, b)))) -> @(valid(a)) { v }
+    logic fn valid_empty() -> @(valid(empty())) { _ } //~ error: cannot prove False
+}
