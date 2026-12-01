@@ -1,0 +1,579 @@
+import Std.Data.HashMap
+import Reference.Cst
+
+/-!
+Type checking of runtime code, written from chapters 2 to 7 of the
+specification and the choices `compiler/crates/types/TYPES.md` lists where
+the specification is silent. It reads the parse trees and what the
+compiler's name resolution made of them, as each stage's reference reads
+the output of the compiler's stage before.
+
+It says, for each function, its signature; for each body it checks, the
+type of each expression and of each local; and it reports the errors of
+the rules it covers. A body that uses something it does not cover yet is
+not checked, and is reported as not covered.
+
+This is tooling. It is not part of what is proved, and its functions need
+not be total.
+-/
+
+namespace Reference.Types
+
+open Reference
+
+/-! ## Types -/
+
+/-- A runtime type. `unknown` is a type this stage does not know: it agrees
+with every type. `error` is a type that could not be found, once an error
+has been reported: it agrees with every type too. -/
+inductive Ty where
+  | int (name : String)
+  | float (bits : Nat)
+  | bool
+  | char
+  | str
+  | tuple (parts : List Ty)
+  | array (elem : Ty) (len : Option Nat)
+  | slice (elem : Ty)
+  /-- a struct, enum or union, by the key of its declaration -/
+  | adt (key : String) (args : List Ty)
+  | ptr (target : Ty)
+  /-- the generic parameter at this position among those in scope -/
+  | param (i : Nat)
+  | never
+  | var (i : Nat)
+  | unknown
+  | error
+  deriving BEq, Inhabited, Repr
+
+def unit : Ty := .tuple []
+
+def intNames : List String :=
+  ["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize"]
+
+def signed (n : String) : Bool := n.startsWith "i"
+
+/-- The width of an integer type; `isize` and `usize` are 64 bits wide
+(choice 8). -/
+def width (n : String) : Nat :=
+  match n with
+  | "i8" | "u8" => 8
+  | "i16" | "u16" => 16
+  | "i32" | "u32" => 32
+  | _ => 64
+
+partial def Ty.text : Ty → String
+  | .int n => n
+  | .float 32 => "f32"
+  | .float _ => "f64"
+  | .bool => "bool"
+  | .char => "char"
+  | .str => "str"
+  | .tuple [t] => s!"({t.text},)"
+  | .tuple ts => "(" ++ ", ".intercalate (ts.map Ty.text) ++ ")"
+  | .array t n => s!"[{t.text}; {match n with | some n => toString n | none => "_"}]"
+  | .slice t => s!"[{t.text}]"
+  | .adt k [] => k
+  | .adt k as => k ++ "<" ++ ", ".intercalate (as.map Ty.text) ++ ">"
+  | .ptr t => s!"Ptr<{t.text}>"
+  | .param i => s!"param {i}"
+  | .never => "!"
+  | .var _ => "_"
+  | .unknown => "unknown"
+  | .error => "error"
+
+/-- Replace each parameter by its argument. -/
+partial def Ty.subst (args : Array Ty) : Ty → Ty
+  | .param i => args[i]?.getD .error
+  | .tuple ts => .tuple (ts.map (Ty.subst args))
+  | .array t n => .array (t.subst args) n
+  | .slice t => .slice (t.subst args)
+  | .adt k as => .adt k (as.map (Ty.subst args))
+  | .ptr t => .ptr (t.subst args)
+  | t => t
+
+/-! ## What resolution made of each name -/
+
+/-- What a name refers to, as the compiler's resolver wrote it. -/
+inductive RDef where
+  | item (key : String)
+  | variant (key : String) (v : Nat)
+  | loc (decl : Nat) (kind : String)
+  | builtin (m n : String)
+  | planned (m n : String)
+  | selfType
+  | member
+  | module
+  | unresolved
+  deriving BEq, Inhabited
+
+def RDef.parse (s : String) : RDef :=
+  match s.splitOn " " with
+  | ["item", k] => .item k
+  | ["variant", k] =>
+    let parts := k.splitOn "#"
+    let v := parts.getLast!.toNat!
+    .variant ("#".intercalate (parts.take (parts.length - 1))) v
+  | ["local", d, k] => .loc d.toNat! k
+  | ["builtin", mn] => match mn.splitOn "::" with
+    | [m, n] => .builtin m n
+    | _ => .unresolved
+  | ["planned", mn] => match mn.splitOn "::" with
+    | [m, n] => .planned m n
+    | _ => .unresolved
+  | ["Self"] => .selfType
+  | ["member"] => .member
+  | "module" :: _ => .module
+  | _ => .unresolved
+
+/-! ## The world -/
+
+inductive Mode | val | shr | mut
+  deriving BEq, Inhabited
+
+def Mode.text : Mode → String
+  | .val => ""
+  | .shr => "&"
+  | .mut => "&mut "
+
+structure TFile where
+  pkg : String
+  /-- its path in its package, as the comparison writes it -/
+  path : String
+  standard : Bool
+  src : SFile
+  names : Std.HashMap Nat RDef
+  deriving Inhabited
+
+inductive GKind | type | const | logical
+  deriving BEq, Inhabited
+
+structure Generic where
+  decl : Nat
+  name : String
+  kind : GKind
+  deriving Inhabited
+
+structure Field where
+  name : String
+  ty : Ty
+  /-- a logical field: a proof, a permission or a logical value -/
+  logical : Bool
+  deriving Inhabited
+
+structure Adt where
+  key : String
+  name : String
+  kind : String
+  file : Nat
+  node : Nat
+  generics : Array Generic
+  fields : Array Field
+  variants : Array (String × List Ty)
+  copy : Bool
+  deriving Inhabited
+
+structure Param where
+  name : String
+  decl : Nat
+  mode : Mode
+  ty : Ty
+  mutable : Bool
+  deriving Inhabited
+
+structure FnSig where
+  name : String
+  file : Nat
+  node : Nat
+  generics : Array Generic
+  receiver : Option (Mode × Nat)
+  params : Array Param
+  ret : Ty
+  retMode : Mode
+  logic : Bool
+  /-- the type of the `impl` block it is in -/
+  owner : Option Ty
+  deriving Inhabited
+
+structure World where
+  files : Array TFile
+  byPath : Std.HashMap String Nat
+  adts : Std.HashMap String Adt
+  fns : Array FnSig
+  /-- the functions of each `impl` block with no interface, by the key of
+  the type's declaration: the type's own methods -/
+  methods : Std.HashMap String (Array Nat)
+  fnOf : Std.HashMap String Nat
+  /-- constants and statics -/
+  values : Std.HashMap String Ty
+  /-- declarations by key, for what is neither of these -/
+  kinds : Std.HashMap String String
+  deriving Inhabited
+
+/-- A declaration's file and node, from its key. -/
+def World.locate (w : World) (key : String) : Option (Nat × Nat) := do
+  let parts := key.splitOn "#"
+  let node ← parts.getLast!.toNat?
+  let fi ← w.byPath[("#".intercalate (parts.take (parts.length - 1)))]?
+  return (fi, node)
+
+def keyOf (f : TFile) (node : Nat) : String := s!"{f.pkg}/{f.path}#{node}"
+
+/-! ## Written types -/
+
+/-- What a written type is read against: the generic parameters in scope
+and the type `Self` means. -/
+structure TyScope where
+  file : Nat
+  generics : Array Generic
+  selfTy : Option Ty
+  deriving Inhabited
+
+def logicalStd : List String :=
+  ["Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Loc", "Bool"]
+
+/-- The names of a path written as `PathSeg` nodes, with the generic
+arguments of the last. -/
+def segments (f : SFile) (n : Nat) : Array Nat × Option Nat := Id.run do
+  let mut segs := #[]
+  let mut args := none
+  for c in f.children n do
+    if f.kind c == "PathSeg" then
+      for t in f.children c do
+        if ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t) then segs := segs.push t
+        if f.kind t == "GenericArgs" then args := some t
+  return (segs, args)
+
+def dropL (s : String) (n : Nat) : String := String.ofList (s.toList.drop n)
+def dropR (s : String) (n : Nat) : String := String.ofList (s.toList.take (s.length - n))
+
+/-- The value of an integer literal token, without `_` and a suffix. -/
+def intValue (text : String) : Option Nat :=
+  let t := text.replace "_" ""
+  let digits (base : Nat) (s : String) : Option Nat :=
+    s.foldl (fun acc c => acc.bind fun a =>
+      let d := if c.isDigit then some (c.toNat - '0'.toNat)
+        else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 'a'.toNat + 10)
+        else if 'A' ≤ c && c ≤ 'F' then some (c.toNat - 'A'.toNat + 10)
+        else none
+      d.bind fun d => if d < base then some (a * base + d) else none) (some 0)
+  let strip (s : String) : String :=
+    -- the suffix, if any: the first letter that is not a digit of the base
+    match intNames.find? (fun n => s.endsWith n) with
+    | some n => dropR s n.length
+    | none => s
+  if t.startsWith "0x" then digits 16 (strip (dropL t 2))
+  else if t.startsWith "0b" then digits 2 (strip (dropL t 2))
+  else if t.startsWith "0o" then digits 8 (strip (dropL t 2))
+  else digits 10 (strip t)
+
+/-- The suffix of a number, if it has one. -/
+def suffix (text : String) : Option String :=
+  let t := text.replace "_" ""
+  if t.startsWith "0x" then intNames.find? (fun n => t.endsWith n)
+  else (intNames ++ ["f32", "f64"]).find? (fun n => t.endsWith n)
+
+/-- The generic parameters a declaration writes. -/
+def genericsIn (f : SFile) (n : Nat) : Array Generic := Id.run do
+  let some g := f.child n "Generics" | return #[]
+  let mut out := #[]
+  for p in f.nodes g do
+    let some tok := f.child p "Ident" | continue
+    let kind := if f.kind p == "ConstParam" then GKind.const
+      else
+        let bounds := (f.child p "Bounds").map (fun b => (f.nodes b).toList) |>.getD []
+        let logical := bounds.any fun b =>
+          (f.nodes b).any fun t =>
+            f.kind t == "PathType" &&
+            match (segments f t).1.back? with
+            | some last => logicalStd.contains (f.text last)
+            | none => false
+        if logical then .logical else .type
+    out := out.push { decl := tok, name := f.text tok, kind }
+  return out
+
+def isType (k : String) : Bool :=
+  ["PathType", "RefType", "ProofType", "ArrayType", "SliceType", "TupleType", "FnType",
+   "ClosureType", "ArrowType", "QualifiedType"].contains k
+
+/-- A written type. `busy` are the type aliases being expanded: an alias
+met again inside its own expansion is an error (`P0218`). -/
+partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := []) : Ty :=
+  let tf := w.files[sc.file]!
+  let f := tf.src
+  match f.kind n with
+  | "PathType" => pathTy w sc n busy
+  | "TupleType" => .tuple ((f.nodes n).toList.map (readTy w sc · busy))
+  | "ArrayType" =>
+    let parts := f.nodes n
+    let elem := readTy w sc parts[0]! busy
+    let len := parts[1]? >>= fun e =>
+      if f.kind e == "Lit" then (f.children e)[0]? >>= fun t => intValue (f.text t) else none
+    .array elem len
+  | "SliceType" => .slice (readTy w sc (f.nodes n)[0]! busy)
+  -- a mode is not part of a type (`values.modes.syntax`)
+  | "RefType" => .error
+  | _ => .unknown
+where
+  pathTy (w : World) (sc : TyScope) (n : Nat) (busy : List String) : Ty :=
+    let tf := w.files[sc.file]!
+    let f := tf.src
+    let (segs, gargs) := segments f n
+    match segs.back? with
+    | none => .error
+    | some last =>
+      -- a type argument; a constant one is not a type this stage follows
+      let arg (a : Nat) : Ty :=
+        if isType (f.kind a) then
+          match f.kind a, (segments f a).1.back? with
+          | "PathType", some t => match tf.names[t]? with
+            | some (.loc d "generic") =>
+              if (sc.generics.find? (·.decl == d)).map (·.kind) == some .const then .unknown
+              else readTy w sc a busy
+            | _ => readTy w sc a busy
+          | _, _ => readTy w sc a busy
+        else .unknown
+      let args : List Ty := match gargs with
+        | some g => (f.nodes g).toList.map arg
+        | none => []
+      -- as many arguments as the declaration has parameters
+      let fit (k : Nat) : List Ty := (args.take k) ++ List.replicate (k - args.length) .unknown
+      match tf.names[last]?.getD .unresolved with
+      | .builtin "prim" name =>
+        if intNames.contains name then .int name
+        else match name with
+          | "bool" => .bool | "char" => .char | "str" => .str
+          | "f32" => .float 32 | "f64" => .float 64
+          | _ => .unknown
+      | .builtin "mem" "Ptr" => .ptr ((fit 1).head!)
+      | .builtin _ _ => .unknown
+      | .planned _ _ => .unknown
+      | .selfType => sc.selfTy.getD .error
+      | .loc d "generic" =>
+        match sc.generics.findIdx? (·.decl == d) with
+        | some i => if sc.generics[i]!.kind == .const then .unknown else .param i
+        | none => .unknown
+      | .item key =>
+        match w.adts[key]? with
+        | some a => .adt key (fit a.generics.size)
+        | none => match w.kinds[key]? with
+          | some "TypeItem" =>
+            if busy.contains key then .error
+            else match w.locate key with
+              | none => .error
+              | some (fi, node) =>
+                let af := w.files[fi]!.src
+                let gens := genericsIn af node
+                match (af.nodes node).find? (fun c => isType (af.kind c)) with
+                | none => .unknown
+                | some body =>
+                  let inner := readTy w { file := fi, generics := gens, selfTy := none } body
+                    (key :: busy)
+                  inner.subst (fit gens.size).toArray
+          | _ => .error
+      | .unresolved => .error
+      | _ => .unknown
+
+def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
+  genericsIn w.files[fi]!.src n
+
+/-- A parameter's mode and type. -/
+def modeTy (w : World) (sc : TyScope) (n : Nat) : Mode × Ty :=
+  let f := w.files[sc.file]!.src
+  if f.kind n == "RefType" then
+    let m := if f.has n "Mut" then Mode.mut else .shr
+    (m, readTy w sc (f.nodes n)[0]!)
+  else (.val, readTy w sc n)
+
+/-! ## Signatures -/
+
+def adtKinds : List String := ["StructItem", "EnumItem", "UnionItem"]
+
+/-- Whether a declaration's class list says `Copy`. -/
+def declaresCopy (f : SFile) (n : Nat) : Bool :=
+  match f.child n "Bounds" with
+  | some b => (f.nodes b).any fun bd =>
+      !(f.children bd).any (fun t => f.kind t == "Bang" || f.kind t == "Question") &&
+      (f.nodes bd).any fun t => f.text t == "Copy"
+  | none => false
+
+/-- Whether a field's type is logical: a proof, a permission, a logical
+type of `std`, or a type of the program declared `Logical`. -/
+partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
+  let tf := w.files[fi]!
+  let f := tf.src
+  match f.kind n with
+  | "ProofType" => true
+  | "PathType" =>
+    match (segments f n).1.back? with
+    | some last => match tf.names[last]?.getD .unresolved with
+      | .builtin "logical" _ => true
+      | .builtin "class" _ => true
+      | .item key => w.kinds[key]? == some "PermItem" || w.kinds[key]? == some "PropItem"
+      | _ => logicalStd.contains (f.text last)
+    | none => false
+  | _ => false
+
+def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
+  let tf := w.files[fi]!
+  let f := tf.src
+  let gens := genericsOf w fi n
+  let selfTy := Ty.adt (keyOf tf n) ((List.range gens.size).map Ty.param)
+  let sc : TyScope := { file := fi, generics := gens, selfTy := some selfTy }
+  let mut fields := #[]
+  if let some l := f.child n "FieldList" then
+    for fl in f.nodes l do
+      if f.kind fl != "Field" then continue
+      let some tok := f.child fl "Ident" | continue
+      let some t := (f.nodes fl).find? (fun c => isType (f.kind c)) | continue
+      fields := fields.push { name := f.text tok, ty := readTy w sc t, logical := logicalTy w fi t }
+  let mut variants := #[]
+  if let some l := f.child n "VariantList" then
+    for v in f.nodes l do
+      let some tok := f.child v "Ident" | continue
+      let payload := match f.child v "TupleType" with
+        | some tt => (f.nodes tt).toList.map (readTy w sc)
+        | none => []
+      variants := variants.push (f.text tok, payload)
+  let name := (f.child n "Ident").map f.text |>.getD ""
+  return { key := keyOf tf n, name, kind := f.kind n, file := fi, node := n, generics := gens,
+           fields, variants, copy := declaresCopy f n }
+
+def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) : FnSig :=
+  Id.run do
+  let f := w.files[fi]!.src
+  let gens := outer ++ genericsOf w fi n
+  let sc : TyScope := { file := fi, generics := gens, selfTy := owner }
+  let mut receiver := none
+  let mut params := #[]
+  if let some ps := f.child n "Params" then
+    for p in f.nodes ps do
+      if f.kind p == "SelfParam" then
+        let tok := (f.child p "SelfLower").getD p
+        let m := if f.has p "Amp" then (if f.has p "Mut" then Mode.mut else .shr) else .val
+        receiver := some (m, tok)
+      else
+        let some tok := f.child p "Ident" | continue
+        let some t := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
+        let (m, ty) := modeTy w sc t
+        params := params.push { name := f.text tok, decl := tok, mode := m, ty, mutable := f.has p "Mut" }
+  let (retMode, ret) := match f.child n "Ret" with
+    | none => (Mode.val, unit)
+    | some r => match f.child r "NamedRet" with
+      | some nr =>
+        let parts := (f.nodes nr).filterMap fun p =>
+          (f.nodes p).find? (fun c => isType (f.kind c))
+        match parts.toList with
+        | [t] => modeTy w sc t
+        | ts => (.val, .tuple (ts.map fun t => (modeTy w sc t).2))
+      | none => match (f.nodes r)[0]? with
+        | some t => modeTy w sc t
+        | none => (.val, unit)
+  let name := (f.child n "Ident").map f.text |>.getD ""
+  return { name, file := fi, node := n, generics := gens, receiver, params, ret, retMode,
+           logic := f.has n "Logic", owner }
+
+def itemKinds : List String :=
+  ["FnItem", "StructItem", "EnumItem", "UnionItem", "InterfaceItem", "TypeItem",
+   "ConstItem", "StaticItem", "PropItem", "PermItem", "ImplItem"]
+
+def build (files : Array TFile) : World := Id.run do
+  let mut w : World := { files, byPath := {}, adts := {}, fns := #[], methods := {}, fnOf := {},
+                         values := {}, kinds := {} }
+  for fi in [0:files.size] do
+    w := { w with byPath := w.byPath.insert s!"{files[fi]!.pkg}/{files[fi]!.path}" fi }
+  -- the kinds of declarations first, for reading types
+  for fi in [0:files.size] do
+    let tf := files[fi]!
+    for n in tf.src.nodes 0 do
+      if itemKinds.contains (tf.src.kind n) then
+        w := { w with kinds := w.kinds.insert (keyOf tf n) (tf.src.kind n) }
+  -- the structs, enums and unions, with placeholders so that types refer
+  -- to one another
+  for fi in [0:files.size] do
+    let tf := files[fi]!
+    for n in tf.src.nodes 0 do
+      if adtKinds.contains (tf.src.kind n) then
+        let a : Adt := { (default : Adt) with key := keyOf tf n, generics := genericsIn tf.src n }
+        w := { w with adts := w.adts.insert (keyOf tf n) a }
+  for fi in [0:files.size] do
+    let tf := files[fi]!
+    for n in tf.src.nodes 0 do
+      if adtKinds.contains (tf.src.kind n) then
+        w := { w with adts := w.adts.insert (keyOf tf n) (collectAdt w fi n) }
+  -- functions, and the methods of `impl` blocks
+  for fi in [0:files.size] do
+    let tf := files[fi]!
+    let f := tf.src
+    for n in f.nodes 0 do
+      match f.kind n with
+      | "FnItem" =>
+        w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size,
+                      fns := w.fns.push (collectFn w fi n #[] none) }
+      | "ImplItem" =>
+        let gens := genericsOf w fi n
+        let tys := (f.nodes n).filter (fun c => isType (f.kind c))
+        let iface := tys.size > 1
+        let selfNode := if iface then tys[1]? else tys[0]?
+        let sc : TyScope := { file := fi, generics := gens, selfTy := none }
+        let selfTy := (selfNode.map (readTy w sc)).getD .error
+        let some l := f.child n "ItemList" | continue
+        for m in f.nodes l do
+          if f.kind m != "FnItem" then continue
+          let id := w.fns.size
+          w := { w with fns := w.fns.push (collectFn w fi m gens (some selfTy)) }
+          if !iface then
+            if let .adt k _ := selfTy then
+              w := { w with methods := w.methods.insert k ((w.methods[k]?.getD #[]).push id) }
+      | "ForeignBlock" =>
+        let some l := f.child n "ItemList" | continue
+        for m in f.nodes l do
+          if f.kind m == "FnItem" then
+            w := { w with fns := w.fns.push (collectFn w fi m #[] none) }
+      | "ConstItem" | "StaticItem" =>
+        let sc : TyScope := { file := fi, generics := #[], selfTy := none }
+        if let some t := (f.nodes n).find? (fun c => isType (f.kind c)) then
+          w := { w with values := w.values.insert (keyOf tf n) (readTy w sc t) }
+      | _ => pure ()
+  return w
+
+end Reference.Types
+
+namespace Reference.Types
+
+/-! ## The answer -/
+
+structure FileResult where
+  pkg : String
+  path : String
+  uses : Array (Nat × String)
+  errors : Array (String × Nat)
+  /-- bodies not checked: from and to in the tree, the lines, and why -/
+  skipped : Array (Nat × Nat × Nat × Nat × String)
+  deriving Inhabited
+
+def FnSig.text (s : FnSig) : String :=
+  let recv := match s.receiver with
+    | some (m, _) => [m.text ++ "self"]
+    | none => []
+  let ps := recv ++ (s.params.toList.map fun p => p.mode.text ++ p.ty.text)
+  s!"fn{if s.logic then " logic" else ""} {s.name}<{s.generics.size}>({", ".intercalate ps}) -> {s.retMode.text}{s.ret.text}"
+
+def codes : List String := []
+
+def checkAll (files : Array TFile) (alone : Bool) : Array FileResult × Array String := Id.run do
+  let w := build files
+  let mut out : Array FileResult := files.map fun tf =>
+    { pkg := tf.pkg, path := tf.path, uses := #[], errors := #[], skipped := #[] }
+  for s in w.fns do
+    let f := w.files[s.file]!.src
+    out := out.modify s.file fun r => { r with uses := r.uses.push (s.node, s.text) }
+    if f.has s.node "Block" then
+      let stop := f.elems[s.node]!.next
+      out := out.modify s.file fun r =>
+        { r with skipped := r.skipped.push (s.node, stop, f.line s.node, f.line (stop - 1),
+                                            "bodies") }
+  let keep := (List.range files.size).filter fun i => alone || !files[i]!.standard
+  return (keep.toArray.map (out[·]!), #[])
+
+end Reference.Types

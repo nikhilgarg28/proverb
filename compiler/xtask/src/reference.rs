@@ -16,7 +16,9 @@
 
 use crate::repo;
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
-use proverb_resolve::{Def, LocalKind, PackageSource, Resolved};
+use proverb_resolve::{Def, FileId, ItemId, LocalKind, PackageSource, Resolved, World};
+use proverb_types::ty::Interner;
+use proverb_types::{Kind, Mode, Ty, View};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -43,6 +45,32 @@ struct Answer {
 struct FileAnswer {
     uses: BTreeMap<u32, String>,
     errors: BTreeSet<(String, u32)>,
+    /// parts of the file the reference did not check, and why: from and to
+    /// in the tree, and the first and last line
+    skipped: Vec<Skipped>,
+}
+
+#[derive(PartialEq, Debug)]
+struct Skipped {
+    from: u32,
+    to: u32,
+    lines: (u32, u32),
+    why: String,
+}
+
+impl FileAnswer {
+    /// Leave out what lies in a part the reference skipped, but the
+    /// element that starts it: a function's signature is compared even
+    /// when its body is not.
+    fn without(&mut self, skipped: &[Skipped]) {
+        self.uses
+            .retain(|at, _| !skipped.iter().any(|s| s.from < *at && *at < s.to));
+        self.errors.retain(|(_, line)| {
+            !skipped
+                .iter()
+                .any(|s| s.lines.0 <= *line && *line <= s.lines.1)
+        });
+    }
 }
 
 /// The programs compared: the litmus programs, the test cases of the
@@ -147,20 +175,53 @@ fn standing(s: Standing) -> &'static str {
     }
 }
 
+/// The stages that have a reference.
+#[derive(Clone, Copy, PartialEq)]
+enum Stage {
+    Resolve,
+    Types,
+}
+
+impl Stage {
+    fn name(self) -> &'static str {
+        match self {
+            Stage::Resolve => "resolve",
+            Stage::Types => "types",
+        }
+    }
+}
+
 /// What the reference reads: the standard library once, and each case's
-/// own packages.
-fn input(cases: &[Case]) -> Value {
+/// own packages. For type checking, each case also carries what the
+/// compiler's resolver made of every file of it, the standard library's
+/// included: each stage's reference reads the compiler's output of the
+/// stage before.
+fn input(cases: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
     let mut kinds: Vec<(&'static str, bool)> = Vec::new();
     let std = package_json(&proverb_resolve::standard(), &mut kinds);
     let cases: Vec<Value> = cases
         .iter()
-        .map(|c| {
+        .zip(resolved)
+        .map(|(c, r)| {
             let packages: Vec<Value> = c
                 .packages
                 .iter()
                 .map(|p| package_json(p, &mut kinds))
                 .collect();
-            json!({ "name": c.name, "packages": packages })
+            let mut case = json!({ "name": c.name, "packages": packages });
+            if stage == Stage::Types {
+                let names: Vec<Value> = answer_of(r, true)
+                    .files
+                    .into_iter()
+                    .map(|((pkg, path), fa)| {
+                        let uses: Vec<Value> =
+                            fa.uses.into_iter().map(|(at, d)| json!([at, d])).collect();
+                        json!({ "package": pkg, "path": path, "uses": uses })
+                    })
+                    .collect();
+                case["names"] = Value::Array(names);
+            }
+            case
         })
         .collect();
     let tokens: Vec<bool> = kinds.iter().map(|(_, t)| *t).collect();
@@ -194,33 +255,31 @@ fn local_kind(k: LocalKind) -> &'static str {
     }
 }
 
-/// The compiler's resolver on one case, in the written form.
-fn ours(case: &Case) -> Answer {
-    let alone = case.packages.is_empty();
-    let resolved = proverb_resolve::resolve(case.packages.clone());
-    answer_of(&resolved, alone)
+/// A file by its package and its path from the package's root.
+fn file_key(w: &World, f: FileId) -> (String, String) {
+    let file = w.file(f);
+    let m = w.module(file.module);
+    let pkg = &w.packages[m.package.0 as usize].name;
+    let base = file.path.rsplit('/').next().unwrap_or(&file.path);
+    let mut parts: Vec<&str> = m.path[1..].iter().map(|s| s.as_str()).collect();
+    parts.push(base);
+    (pkg.clone(), parts.join("/"))
 }
 
+/// A declaration by its file and the element of the file's tree that
+/// declares it.
+fn item_key(w: &World, id: ItemId) -> String {
+    let it = w.item(id);
+    let (pkg, path) = file_key(w, it.file);
+    format!("{pkg}/{path}#{}", it.node)
+}
+
+/// What the compiler's resolver made of a case, in the written form.
 fn answer_of(r: &Resolved, alone: bool) -> Answer {
     let w = &r.world;
-    // a file by its package and its path from the package's root
-    let file_key = |f: proverb_resolve::FileId| {
-        let file = w.file(f);
-        let m = w.module(file.module);
-        let pkg = &w.packages[m.package.0 as usize].name;
-        let base = file.path.rsplit('/').next().unwrap_or(&file.path);
-        let mut parts: Vec<&str> = m.path[1..].iter().map(|s| s.as_str()).collect();
-        parts.push(base);
-        (pkg.clone(), parts.join("/"))
-    };
-    let item = |id: proverb_resolve::ItemId| {
-        let it = w.item(id);
-        let (pkg, path) = file_key(it.file);
-        format!("{pkg}/{path}#{}", it.node)
-    };
     let mut out = Answer::default();
     for (i, names) in r.files.iter().enumerate() {
-        let f = proverb_resolve::FileId(i as u32);
+        let f = FileId(i as u32);
         if w.beside_std(f) && !alone {
             continue;
         }
@@ -229,8 +288,8 @@ fn answer_of(r: &Resolved, alone: bool) -> Answer {
         let mut fa = FileAnswer::default();
         for u in &names.uses {
             let def = match u.def {
-                Def::Item(id) => format!("item {}", item(id)),
-                Def::Variant(id, v) => format!("variant {}#{v}", item(id)),
+                Def::Item(id) => format!("item {}", item_key(w, id)),
+                Def::Variant(id, v) => format!("variant {}#{v}", item_key(w, id)),
                 Def::Module(m) => format!("module {}", w.module(m).path.join("::")),
                 Def::Local(l) => format!("local {} {}", l.decl, local_kind(l.kind)),
                 Def::Builtin(b) => {
@@ -251,7 +310,132 @@ fn answer_of(r: &Resolved, alone: bool) -> Answer {
             let (line, _) = source.line_col(d.primary.span.start);
             fa.errors.insert((d.code.to_string(), line as u32));
         }
-        out.files.insert(file_key(f), fa);
+        out.files.insert(file_key(w, f), fa);
+    }
+    out
+}
+
+/// A type in the written form both sides use.
+fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
+    let list = |l| -> Vec<String> { v.list(l).iter().map(|t| ty_text(v, w, *t)).collect() };
+    let args = |l| -> String {
+        let parts = list(l);
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", parts.join(", "))
+        }
+    };
+    match v.kind(t) {
+        Kind::Int(i) => i.name().to_string(),
+        Kind::Float(32) => "f32".to_string(),
+        Kind::Float(_) => "f64".to_string(),
+        Kind::Bool => "bool".to_string(),
+        Kind::Char => "char".to_string(),
+        Kind::Str => "str".to_string(),
+        Kind::Tuple(l) => {
+            let parts = list(l);
+            if parts.len() == 1 {
+                format!("({},)", parts[0])
+            } else {
+                format!("({})", parts.join(", "))
+            }
+        }
+        Kind::Array(e, n) => format!(
+            "[{}; {}]",
+            ty_text(v, w, e),
+            n.map_or("_".to_string(), |n| n.to_string())
+        ),
+        Kind::Slice(e) => format!("[{}]", ty_text(v, w, e)),
+        Kind::Adt(id, l) => format!("{}{}", item_key(w, id), args(l)),
+        Kind::Std(s, l) => format!("{}{}", s.name(), args(l)),
+        Kind::Param(p) => format!("param {p}"),
+        Kind::Never => "!".to_string(),
+        Kind::Var(_) => "_".to_string(),
+        Kind::Unknown => "unknown".to_string(),
+        Kind::Error => "error".to_string(),
+    }
+}
+
+fn mode_text(m: Mode) -> &'static str {
+    match m {
+        Mode::Val => "",
+        Mode::Shr => "&",
+        Mode::Mut => "&mut ",
+    }
+}
+
+/// What the compiler's type checker made of a case: for each function its
+/// signature, and for each body it checked the type of each expression and
+/// of each local; and the errors.
+fn types_of(r: &Resolved, alone: bool) -> Answer {
+    let w = &r.world;
+    let checked = proverb_types::check_with_locals(r, 1);
+    let sigs = &checked.sigs;
+    let none = Interner::default();
+    let mut out = Answer::default();
+    for (i, f) in sigs.fns.iter().enumerate() {
+        if w.beside_std(f.file) && !alone {
+            continue;
+        }
+        let fa = out.files.entry(file_key(w, f.file)).or_default();
+        let v = View {
+            global: &sigs.interner,
+            local: &none,
+        };
+        let mut params: Vec<String> = Vec::new();
+        if let Some((m, _)) = f.receiver {
+            params.push(format!("{}self", mode_text(m)));
+        }
+        for p in &f.params {
+            params.push(format!("{}{}", mode_text(p.mode), ty_text(v, w, p.ty)));
+        }
+        fa.uses.insert(
+            f.node,
+            format!(
+                "fn{} {}<{}>({}) -> {}{}",
+                if f.logic { " logic" } else { "" },
+                f.name,
+                f.generics.len(),
+                params.join(", "),
+                mode_text(f.ret_mode),
+                ty_text(v, w, f.ret)
+            ),
+        );
+        let Some(body) = &checked.bodies[i] else {
+            continue;
+        };
+        let v = View {
+            global: &sigs.interner,
+            local: &body.local,
+        };
+        for (n, t) in &body.exprs {
+            fa.uses.insert(*n, format!("expr {}", ty_text(v, w, *t)));
+        }
+        for (d, l) in &body.locals {
+            fa.uses.insert(
+                *d,
+                format!(
+                    "local {}{}{}",
+                    if l.mutable { "mut " } else { "" },
+                    mode_text(l.mode),
+                    ty_text(v, w, l.ty)
+                ),
+            );
+        }
+    }
+    for (i, ft) in checked.files.iter().enumerate() {
+        let f = FileId(i as u32);
+        if w.beside_std(f) && !alone {
+            continue;
+        }
+        let file = w.file(f);
+        let source = proverb_syntax::Source::new(&file.path, &file.text);
+        let fa = out.files.entry(file_key(w, f)).or_default();
+        for d in &ft.diags {
+            let (line, _) = source.line_col(d.primary.span.start);
+            fa.errors.insert((d.code.to_string(), line as u32));
+        }
     }
     out
 }
@@ -313,6 +497,15 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
                     fa.errors.insert((code.to_string(), line as u32));
                 }
             }
+            for k in f["skipped"].as_array().into_iter().flatten() {
+                let n = |i: usize| k[i].as_u64().unwrap_or(0) as u32;
+                fa.skipped.push(Skipped {
+                    from: n(0),
+                    to: n(1),
+                    lines: (n(2), n(3)),
+                    why: k[4].as_str().unwrap_or("").to_string(),
+                });
+            }
             a.files.insert(key, fa);
         }
         for u in c["unsupported"].as_array().into_iter().flatten() {
@@ -328,10 +521,14 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
 /// Compare the stage with its reference. `filter` keeps only the cases
 /// whose name contains it.
 pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) -> bool {
-    if stage != "resolve" {
-        eprintln!("error: only `resolve` has a reference yet");
-        return false;
-    }
+    let stage = match stage {
+        "resolve" => Stage::Resolve,
+        "types" => Stage::Types,
+        _ => {
+            eprintln!("error: the stages with a reference are `resolve` and `types`");
+            return false;
+        }
+    };
     let exe = root.join("lean/.lake/build/bin/reference");
     if !exe.is_file() {
         eprintln!("error: build the reference first: `cd lean && lake build reference`");
@@ -343,13 +540,21 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
     }
     let dir = root.join("compiler/target/lean-compare");
     let _ = fs::create_dir_all(&dir);
-    let (inp, outp) = (dir.join("resolve-in.json"), dir.join("resolve-out.json"));
-    if let Err(e) = fs::write(&inp, input(&cases).to_string()) {
+    let (inp, outp) = (
+        dir.join(format!("{}-in.json", stage.name())),
+        dir.join(format!("{}-out.json", stage.name())),
+    );
+    // each case resolved once, by the compiler
+    let resolved: Vec<Resolved> = cases
+        .iter()
+        .map(|c| proverb_resolve::resolve(c.packages.clone()))
+        .collect();
+    if let Err(e) = fs::write(&inp, input(&cases, &resolved, stage).to_string()) {
         eprintln!("error: cannot write {}: {e}", inp.display());
         return false;
     }
     let status = Command::new(&exe)
-        .arg("resolve")
+        .arg(stage.name())
         .arg(&inp)
         .arg(&outp)
         .status();
@@ -366,9 +571,14 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
     let codes = covered(&v);
     let (mut uses, mut errors, mut bad_cases, mut skipped) = (0usize, 0usize, 0usize, 0usize);
     let mut unsupported: BTreeMap<String, usize> = BTreeMap::new();
+    let mut not_checked: BTreeMap<String, usize> = BTreeMap::new();
     let mut shown = 0usize;
-    for case in &cases {
-        let mut ours = ours(case);
+    for (case, r) in cases.iter().zip(&resolved) {
+        let alone = case.packages.is_empty();
+        let mut ours = match stage {
+            Stage::Resolve => answer_of(r, alone),
+            Stage::Types => types_of(r, alone),
+        };
         for f in ours.files.values_mut() {
             f.errors.retain(|(code, _)| codes.contains(code));
         }
@@ -384,6 +594,15 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
                 *unsupported.entry(u.clone()).or_default() += 1;
             }
             continue;
+        }
+        // what the reference did not check is not compared, and is counted
+        for (key, f) in &t.files {
+            for k in &f.skipped {
+                *not_checked.entry(k.why.clone()).or_default() += 1;
+            }
+            if let Some(o) = ours.files.get_mut(key) {
+                o.without(&f.skipped);
+            }
         }
         let mut lines = Vec::new();
         let keys: BTreeSet<&(String, String)> = ours.files.keys().chain(t.files.keys()).collect();
@@ -431,10 +650,21 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
         }
     }
     println!(
-        "resolve: {} programs, {} compared ({uses} names, {errors} errors), {bad_cases} disagree",
+        "{}: {} programs, {} compared ({uses} {}, {errors} errors), {bad_cases} disagree",
+        stage.name(),
         cases.len(),
-        cases.len() - skipped
+        cases.len() - skipped,
+        match stage {
+            Stage::Resolve => "names",
+            Stage::Types => "types",
+        }
     );
+    if !not_checked.is_empty() {
+        println!("not covered by the reference yet, functions not compared:");
+        for (what, n) in &not_checked {
+            println!("  {what}: {n}");
+        }
+    }
     if !unsupported.is_empty() {
         println!("not covered by the reference yet, programs not compared:");
         for (what, n) in &unsupported {
