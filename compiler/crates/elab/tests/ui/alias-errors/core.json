@@ -1,0 +1,66 @@
+{
+  "structs": [
+    {
+      "name": "Pair",
+      "fields": [
+        [
+          "x",
+          {
+            "Int": 32
+          }
+        ],
+        [
+          "y",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": false,
+      "plain": true,
+      "linear": false,
+      "invariants": []
+    },
+    {
+      "name": "Ticket",
+      "fields": [
+        [
+          "id",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": false,
+      "plain": false,
+      "linear": true,
+      "invariants": []
+    },
+    {
+      "name": "Holder",
+      "fields": [
+        [
+          "t",
+          {
+            "Named": "Ticket"
+          }
+        ],
+        [
+          "n",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": false,
+      "plain": false,
+      "linear": true,
+      "invariants": []
+    }
+  ],
+  "enums": [],
+  "perms": [],
+  "fns": [],
+  "scopes": [],
+  "statics": []
+}

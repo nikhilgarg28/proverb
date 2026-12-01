@@ -103,7 +103,7 @@ fn usage() -> bool {
          \x20 diff-run [--fuzz <n>] [--backend all|c|cranelift]  execution against Lean\n\
          \x20 check-core <file>         the core checker on one serialized program\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
-         \x20                           a stage against its Lean reference (resolve)\n\
+         \x20                           a stage against its Lean reference (resolve, types)\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\
          \x20                           time the core checker; --record adds to perf/log.jsonl\n\
          \x20 bench-backends [--functions N] [--units N] [--threads N] [--runs N] [--record] [--note TEXT]\n\

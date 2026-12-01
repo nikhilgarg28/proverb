@@ -1,0 +1,15 @@
+//~ question: Is a place moved out through a `&mut` alias and given a value again before its block ends accepted?
+//~ spec: values.alias.whole
+
+struct Name { len: u32 }
+struct Holder { name: Name, id: u32 }
+
+fn swap_name(h: &mut Holder, new: Name) -> Name {
+    let old = {
+        let r = &mut h.name;
+        let taken = r;          // h.name is moved out through r
+        r = new;                // and holds a value again before r ends
+        taken
+    };
+    old
+}

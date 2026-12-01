@@ -1,0 +1,12 @@
+//~ question: Is a place used again once the block of its `&mut` alias ends accepted?
+//~ spec: values.alias.extent
+
+struct Pair { x: u32, y: u32 }
+
+fn f(p: &mut Pair) -> u32 {
+    {
+        let a = &mut p.x;
+        a = 3;
+    }
+    p.x + p.y                   // the alias ended with its block
+}
