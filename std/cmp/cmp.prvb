@@ -1,0 +1,25 @@
+// Comparison (`gen.std`). Each interface states its law against the model,
+// so that library code relies on it by proof (`gen.std.logical`). In a
+// contract, `a == b` is the model's equivalence (`logic.eq.equiv`).
+
+pub enum Ordering {
+    Less,
+    Equal,
+    Greater,
+}
+
+pub interface PartialEq: Model {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other));
+}
+
+pub interface Eq: PartialEq {}
+
+pub interface PartialOrd: PartialEq {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>);
+}
+
+pub interface Ord: Eq {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }));
+}

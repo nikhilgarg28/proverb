@@ -20,6 +20,7 @@ needs them.
 | [diagnostics/](diagnostics/README.md) | One page per error code | Describes the compiler |
 | [lean/](lean/LOG.md) | The Lean model of the core: checker, interpreter, proofs | The reference for the core's rules |
 | `compiler/` | The compiler, and `xtask` | Implements the specification |
+| [std/](std/README.md) | The standard library, in Proverb | Implements the specification; generated files come from templates |
 | [examples/](examples/README.md) | Larger programs from the design studies | Illustration; none has been run |
 | [spikes/](spikes/README.md) | Throwaway experiments | None |
 
@@ -149,6 +150,7 @@ cargo xtask check                 # every repository check; run before each pull
 cargo xtask context <rule-id>     # one rule with its examples and issues; a prefix lists every rule under it
 cargo xtask coverage              # rules without examples, examples without error lines
 cargo xtask questions             # rewrite QUESTIONS.md from the open issues; check fails if it is stale
+cargo xtask std                   # rewrite std/prim's integer files from int.template; check fails if they are stale
 cargo xtask pr-check --base origin/main
 cargo xtask diff-core             # both core checkers against the Lean checker (needs `lake build export`)
 cargo xtask check-core <file>     # both core checkers on one serialized program

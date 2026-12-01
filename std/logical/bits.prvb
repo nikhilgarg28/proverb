@@ -1,0 +1,14 @@
+// The logic functions on `Nat` that state the results of the bit
+// operators (`ops.int.bits`), and the powers of two the wrapping methods
+// are stated with (`ops.int.variants`).
+
+pub logic fn pow2(n: Nat) -> Nat { .. }
+pub logic fn bit_and(a: Nat, b: Nat) -> Nat { .. }
+pub logic fn bit_or(a: Nat, b: Nat) -> Nat { .. }
+pub logic fn bit_xor(a: Nat, b: Nat) -> Nat { .. }
+// the complement within `w` bits
+pub logic fn bit_not(a: Nat, w: Nat) -> Nat { .. }
+pub logic fn shl(a: Nat, n: Nat) -> Nat { .. }
+pub logic fn shr(a: Nat, n: Nat) -> Nat { .. }
+// bit `i` of `n`
+pub logic fn bit(n: Nat, i: Nat) -> bool { .. }

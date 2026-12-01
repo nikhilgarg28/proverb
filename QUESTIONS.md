@@ -16,6 +16,12 @@ Lean's own kernel called from the compiler; an independent kernel for the same t
 
 **Blocks:** M5 · **Raised:** 2026-11-30, restructure
 
+### [What the standard library cannot be written without](issues/std-library-gaps.md)
+
+The first files of `std` are written: `Option`, `Result`, `Drop`, the comparison interfaces, `Clone`, `Model`, `assert`, and the methods of the integer types.
+
+**Blocks:** `std::mem`, `std::alloc`, `std::vec`, `std::iter`, `std::lifetime`, and the contracts the integer methods leave out · **Raised:** 2026-11-30, the standard library's first files
+
 ### [Cleanup on early exit](issues/cleanup-on-early-exit.md)
 
 Cleanup on early exit: `?` is refused while a linear value is live, so fallible code over linear containers nests `match`.
@@ -109,12 +115,6 @@ The parser and name resolution were written to three conventions that no record 
 ### [A litmus program about field visibility is rejected for a second reason](issues/litmus-field-other-file.md)
 
 May the program be changed as below, so that it is rejected for one reason?
-
-**Raised:** 2026-11-30, name resolution
-
-### [The contents of the prelude](issues/prelude-contents.md)
-
-`mod.prelude` says a fixed set of standard names is usable in every file without an import, and nothing says which. Which names are they?
 
 **Raised:** 2026-11-30, name resolution
 

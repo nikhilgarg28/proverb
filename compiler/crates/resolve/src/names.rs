@@ -5,8 +5,10 @@
 //! a fixed set of standard names needs no import (`mod.prelude`) and does
 //! not yet say which, and there is no standard library to declare them.
 //! The names here are those the litmus programs use with no declaration
-//! and the specification declares or uses as standard. A name is added
-//! here only on those two grounds. See `issues/prelude-contents.md`.
+//! and the specification declares or uses as standard, and those the
+//! table of `mod.prelude` lists that the standard library's source uses.
+//! A name is added here only on those grounds, until the compiler reads
+//! the prelude from `std`. See `design/standard-library.md`.
 
 /// What kind of thing a name with no declaration is, as far as resolving
 /// names needs to know.
@@ -54,6 +56,8 @@ pub const PRELUDE: &[(&str, Standing)] = &[
     ("Int", Standing::Type),
     ("Prop", Standing::Type),
     ("Seq", Standing::Type),
+    ("Snap", Standing::Type),
+    ("Held", Standing::Type),
     ("Set", Standing::Type),
     ("Ref", Standing::Type),
     ("RefMut", Standing::Type),
