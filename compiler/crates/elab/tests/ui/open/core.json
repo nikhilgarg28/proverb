@@ -17,7 +17,9 @@
         ]
       ],
       "copy": false,
-      "plain": true
+      "plain": true,
+      "linear": false,
+      "invariants": []
     },
     {
       "name": "Ticket",
@@ -30,7 +32,9 @@
         ]
       ],
       "copy": false,
-      "plain": false
+      "plain": false,
+      "linear": true,
+      "invariants": []
     },
     {
       "name": "Pair",
@@ -49,7 +53,9 @@
         ]
       ],
       "copy": false,
-      "plain": false
+      "plain": false,
+      "linear": true,
+      "invariants": []
     }
   ],
   "enums": [],
@@ -77,7 +83,29 @@
       "body": {
         "Block": [
           {
-            "Unpack": "t"
+            "Var": [
+              "_t0",
+              {
+                "Named": "Ticket"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "t"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Destruct": "_t0"
           },
           {
             "Var": [
@@ -96,7 +124,7 @@
                 "Use": {
                   "Copy": {
                     "Field": [
-                      "t",
+                      "_t0",
                       "id"
                     ]
                   }
@@ -115,7 +143,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "bump",
@@ -299,7 +329,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "shift",
@@ -581,7 +613,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "moved",
@@ -683,7 +717,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "split",
@@ -708,14 +744,36 @@
         "Block": [
           {
             "Var": [
+              "_t0",
+              {
+                "Named": "Pair"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "p"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Destruct": "_t0"
+          },
+          {
+            "Var": [
               "a",
               {
                 "Named": "Ticket"
               }
             ]
-          },
-          {
-            "Unpack": "p"
           },
           {
             "Assign": [
@@ -726,7 +784,7 @@
                 "Use": {
                   "Move": {
                     "Field": [
-                      "p",
+                      "_t0",
                       "a"
                     ]
                   }
@@ -751,7 +809,7 @@
                 "Use": {
                   "Move": {
                     "Field": [
-                      "p",
+                      "_t0",
                       "b"
                     ]
                   }
@@ -761,40 +819,9 @@
           },
           {
             "Var": [
-              "_t0",
-              {
-                "Int": 32
-              }
-            ]
-          },
-          {
-            "Var": [
               "_t1",
               {
                 "Int": 32
-              }
-            ]
-          },
-          {
-            "Assign": [
-              {
-                "Loc": "_t1"
-              },
-              {
-                "Call": [
-                  "redeem",
-                  [
-                    {
-                      "Val": {
-                        "Move": {
-                          "Loc": "a"
-                        }
-                      }
-                    }
-                  ],
-                  [],
-                  []
-                ]
               }
             ]
           },
@@ -818,6 +845,37 @@
                     {
                       "Val": {
                         "Move": {
+                          "Loc": "a"
+                        }
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t3",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t3"
+              },
+              {
+                "Call": [
+                  "redeem",
+                  [
+                    {
+                      "Val": {
+                        "Move": {
                           "Loc": "b"
                         }
                       }
@@ -832,19 +890,19 @@
           {
             "Assign": [
               {
-                "Loc": "_t0"
+                "Loc": "_t1"
               },
               {
                 "Prim": [
                   "add",
                   {
                     "Move": {
-                      "Loc": "_t1"
+                      "Loc": "_t2"
                     }
                   },
                   {
                     "Move": {
-                      "Loc": "_t2"
+                      "Loc": "_t3"
                     }
                   }
                 ]
@@ -855,14 +913,16 @@
             "Ret": [
               {
                 "Move": {
-                  "Loc": "_t0"
+                  "Loc": "_t1"
                 }
               },
               []
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "main",
@@ -1015,7 +1075,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "pick",
@@ -1092,7 +1154,29 @@
                         ]
                       },
                       {
-                        "Unpack": "x"
+                        "Var": [
+                          "_t1",
+                          {
+                            "Named": "Ticket"
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t1"
+                          },
+                          {
+                            "Use": {
+                              "Move": {
+                                "Loc": "x"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "Destruct": "_t1"
                       },
                       {
                         "Var": [
@@ -1111,19 +1195,11 @@
                             "Use": {
                               "Copy": {
                                 "Field": [
-                                  "x",
+                                  "_t1",
                                   "id"
                                 ]
                               }
                             }
-                          }
-                        ]
-                      },
-                      {
-                        "Var": [
-                          "_t1",
-                          {
-                            "Int": 32
                           }
                         ]
                       },
@@ -1136,9 +1212,17 @@
                         ]
                       },
                       {
+                        "Var": [
+                          "_t3",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
                         "Assign": [
                           {
-                            "Loc": "_t2"
+                            "Loc": "_t3"
                           },
                           {
                             "Call": [
@@ -1161,14 +1245,14 @@
                       {
                         "Assign": [
                           {
-                            "Loc": "_t1"
+                            "Loc": "_t2"
                           },
                           {
                             "Prim": [
                               "add",
                               {
                                 "Move": {
-                                  "Loc": "_t2"
+                                  "Loc": "_t3"
                                 }
                               },
                               {
@@ -1188,20 +1272,23 @@
                           {
                             "Use": {
                               "Move": {
-                                "Loc": "_t1"
+                                "Loc": "_t2"
                               }
                             }
                           }
                         ]
                       },
                       {
+                        "End": "_t3"
+                      },
+                      {
                         "End": "_t2"
                       },
                       {
-                        "End": "_t1"
+                        "End": "id"
                       },
                       {
-                        "End": "id"
+                        "End": "_t1"
                       },
                       {
                         "End": "x"
@@ -1216,40 +1303,9 @@
                     "Block": [
                       {
                         "Var": [
-                          "_t3",
-                          {
-                            "Int": 32
-                          }
-                        ]
-                      },
-                      {
-                        "Var": [
                           "_t4",
                           {
                             "Int": 32
-                          }
-                        ]
-                      },
-                      {
-                        "Assign": [
-                          {
-                            "Loc": "_t4"
-                          },
-                          {
-                            "Call": [
-                              "redeem",
-                              [
-                                {
-                                  "Val": {
-                                    "Move": {
-                                      "Loc": "a"
-                                    }
-                                  }
-                                }
-                              ],
-                              [],
-                              []
-                            ]
                           }
                         ]
                       },
@@ -1273,6 +1329,37 @@
                                 {
                                   "Val": {
                                     "Move": {
+                                      "Loc": "a"
+                                    }
+                                  }
+                                }
+                              ],
+                              [],
+                              []
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "Var": [
+                          "_t6",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t6"
+                          },
+                          {
+                            "Call": [
+                              "redeem",
+                              [
+                                {
+                                  "Val": {
+                                    "Move": {
                                       "Loc": "b"
                                     }
                                   }
@@ -1287,19 +1374,19 @@
                       {
                         "Assign": [
                           {
-                            "Loc": "_t3"
+                            "Loc": "_t4"
                           },
                           {
                             "Prim": [
                               "add",
                               {
                                 "Move": {
-                                  "Loc": "_t4"
+                                  "Loc": "_t5"
                                 }
                               },
                               {
                                 "Move": {
-                                  "Loc": "_t5"
+                                  "Loc": "_t6"
                                 }
                               }
                             ]
@@ -1314,20 +1401,20 @@
                           {
                             "Use": {
                               "Move": {
-                                "Loc": "_t3"
+                                "Loc": "_t4"
                               }
                             }
                           }
                         ]
                       },
                       {
+                        "End": "_t6"
+                      },
+                      {
                         "End": "_t5"
                       },
                       {
                         "End": "_t4"
-                      },
-                      {
-                        "End": "_t3"
                       }
                     ]
                   }
@@ -1346,7 +1433,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "total",
@@ -1416,7 +1505,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "rebuilt",
@@ -1549,7 +1640,11 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     }
-  ]
+  ],
+  "scopes": [],
+  "statics": []
 }

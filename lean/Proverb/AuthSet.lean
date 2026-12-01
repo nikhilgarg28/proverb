@@ -129,6 +129,7 @@ noncomputable instance : Resource AuthSet where
   assoc := join_assoc
   unit := join_unit
   valid_part := valid_part
+  valid_empty := by simp [valid, empty]
 
 /-- Inserting a key that is not live: the holder of the full set and of the
 keys `f` may add `k` to both, whatever the other pieces are. -/

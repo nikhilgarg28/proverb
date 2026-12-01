@@ -4,6 +4,8 @@ use proverb_testkit::{run_c, run_c_with_objects, test_options};
 
 fn function(name: &str, params: Vec<Param>, ret: Ty, body: Option<Stmt>) -> FnDecl {
     FnDecl {
+        lresults: vec![],
+        ret_mode: Mode::Val,
         name: name.into(),
         linkage: Linkage::Export(name.into()),
         params,
@@ -28,6 +30,8 @@ fn param(name: &str, ty: Ty) -> Param {
 }
 fn abi_program() -> (Program, String) {
     let mut p = Program {
+        scopes: vec![],
+        statics: vec![],
         type_exports: vec![],
         structs: vec![],
         enums: vec![],
@@ -41,6 +45,8 @@ fn abi_program() -> (Program, String) {
         let name = format!("Record{fields}");
         let ty = Ty::Named(name.clone());
         p.structs.push(StructDecl {
+            linear: false,
+            invariants: vec![],
             name: name.clone(),
             linkage: Linkage::Export(name.clone()),
             copy: true,
@@ -125,6 +131,8 @@ fn abi_program() -> (Program, String) {
         }
     }
     p.structs.push(StructDecl {
+        linear: false,
+        invariants: vec![],
         name: "Flags".into(),
         linkage: Linkage::Export("Flags".into()),
         copy: true,
@@ -186,10 +194,14 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
         );
         imported.linkage = Linkage::Internal;
         let p = Program {
+            scopes: vec![],
+            statics: vec![],
             type_exports: vec![],
             perms: vec![],
             enums: vec![],
             structs: vec![StructDecl {
+                linear: false,
+                invariants: vec![],
                 name: "Record".into(),
                 linkage: Linkage::Export("Record".into()),
                 copy: true,

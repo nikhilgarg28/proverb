@@ -17,7 +17,9 @@
         ]
       ],
       "copy": true,
-      "plain": true
+      "plain": true,
+      "linear": false,
+      "invariants": []
     }
   ],
   "enums": [
@@ -122,7 +124,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "bump",
@@ -214,7 +218,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "size",
@@ -430,7 +436,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "main",
@@ -1045,7 +1053,11 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     }
-  ]
+  ],
+  "scopes": [],
+  "statics": []
 }

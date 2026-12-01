@@ -11,11 +11,93 @@ pub fn lookup<'a, T>(list: &'a [(String, T)], key: &str) -> Option<&'a T> {
     list.iter().find(|(k, _)| k == key).map(|(_, v)| v)
 }
 
-fn app(f: Term, a: Term) -> Term {
+pub(super) fn app(f: Term, a: Term) -> Term {
     Term::App(Box::new(f), Box::new(a))
 }
 
 impl Term {
+    pub fn mentions(&self, x: &str) -> bool {
+        match self {
+            Self::Var(y) => x == y,
+            Self::App(f, a) => f.mentions(x) || a.mentions(x),
+            _ => false,
+        }
+    }
+    pub fn has_final(&self) -> bool {
+        match self {
+            Self::Var(x) => x.starts_with("final "),
+            Self::App(f, a) => f.has_final() || a.has_final(),
+            _ => false,
+        }
+    }
+    fn arr_elems(&self) -> Option<Vec<Term>> {
+        match self {
+            Self::Const(x) if x == "arr" => Some(Vec::new()),
+            Self::App(f, a) => {
+                let mut xs = f.arr_elems()?;
+                xs.push((**a).clone());
+                Some(xs)
+            }
+            _ => None,
+        }
+    }
+    fn index_of(&self, i: &Term) -> Term {
+        if let Self::App(f, v) = self {
+            if let Some(("update", t, j)) = f.as_binary() {
+                if j == i {
+                    return (**v).clone();
+                }
+                if matches!((j, i), (Self::Nat(_), Self::Nat(_))) {
+                    return t.index_of(i);
+                }
+            }
+            if let Some(("slice", t, lo)) = f.as_binary() {
+                match (lo, i) {
+                    (Self::Nat(l), Self::Nat(k)) => {
+                        if let Some(n) = l.checked_add(*k) {
+                            return t.index_of(&Self::Nat(n));
+                        }
+                    }
+                    (Self::Nat(0), _) => return t.index_of(i),
+                    _ => (),
+                }
+            }
+        }
+        if let (Some(es), Self::Nat(k)) = (self.arr_elems(), i)
+            && let Some(t) = usize::try_from(*k).ok().and_then(|k| es.get(k))
+        {
+            return t.clone();
+        }
+        Self::mk2("index", self.clone(), i.clone())
+    }
+    fn len_of(&self) -> Term {
+        if let Self::App(f, hi) = self {
+            if let Some(("update", t, _)) = f.as_binary() {
+                return t.len_of();
+            }
+            if let Some(("slice", _, lo)) = f.as_binary() {
+                return match (lo, &**hi) {
+                    (Self::Nat(l), Self::Nat(h)) if l <= h => Self::Nat(h - l),
+                    (Self::Nat(0), _) => (**hi).clone(),
+                    _ => Self::mk2("sub", (**hi).clone(), lo.clone()),
+                };
+            }
+        }
+        self.arr_elems()
+            .map(|es| Self::Nat(es.len() as u64))
+            .unwrap_or_else(|| app(Self::Const("len".into()), self.clone()))
+    }
+    fn proj_of(&self, field: &str) -> Term {
+        if let Some((op, t, v)) = self.as_binary() {
+            if op == format!("set.{field}") {
+                return v.clone();
+            }
+            if op.starts_with("set.") {
+                return t.proj_of(field);
+            }
+        }
+        self.proj(field)
+    }
     pub fn var(x: impl Into<String>) -> Term {
         Term::Var(x.into())
     }
@@ -73,6 +155,8 @@ impl Term {
                 ("sub", Term::Nat(m), Term::Nat(n)) => (n <= m).then(|| Term::Nat(m - n)),
                 ("div", Term::Nat(m), Term::Nat(n)) => (*n != 0).then(|| Term::Nat(m / n)),
                 ("lt", Term::Nat(m), Term::Nat(n)) => Some(Term::Bool(m < n)),
+                ("le", Term::Nat(m), Term::Nat(n)) => Some(Term::Bool(m <= n)),
+                ("index", t, i) => Some(t.index_of(i)),
                 ("ne", Term::Nat(m), Term::Nat(n)) => Some(Term::Bool(m != n)),
                 ("eq", Term::Nat(m), Term::Nat(n)) => Some(Term::Bool(m == n)),
                 ("eq", Term::Bool(m), Term::Bool(n)) => Some(Term::Bool(m == n)),
@@ -83,6 +167,14 @@ impl Term {
         }
         match self {
             Term::App(f, x) => {
+                if let Term::Const(c) = &**f {
+                    if c == "len" {
+                        return x.eval().len_of();
+                    }
+                    if let Some(field) = c.strip_prefix('.') {
+                        return x.eval().proj_of(field);
+                    }
+                }
                 if matches!(&**f, Term::Const(c) if c == "not") {
                     return match x.eval() {
                         Term::Bool(b) => Term::Bool(!b),
@@ -153,18 +245,45 @@ pub fn provable(facts: &[Term], p: &Term) -> bool {
         return facts.iter().any(|f| {
             let n = f.norm(facts);
             n == unequal
+                || n == Term::mk2("eq", y.clone(), x.clone()).negated()
+                || n == Term::mk2("ne", y.clone(), x.clone())
                 || (*y == Term::Nat(0)
                     && matches!(n.as_binary(), Some(("lt", Term::Nat(_), u)) if u == x))
         });
+    }
+    if let Some(("le", x, y)) = q.as_binary() {
+        return x == y
+            || facts
+                .iter()
+                .any(|f| f.norm(facts) == Term::mk2("lt", x.clone(), y.clone()));
     }
     false
 }
 
 impl Ty {
+    pub fn decl_name(&self) -> Option<&str> {
+        match self {
+            Self::Named(n) | Self::Indexed(n, _) => Some(n),
+            _ => None,
+        }
+    }
+    pub fn is_unsized(&self) -> bool {
+        matches!(self, Self::Slice(_))
+    }
+    pub fn mentions(&self, x: &str) -> bool {
+        match self {
+            Self::Perm(_, i) => i.mentions(x),
+            Self::Indexed(_, is) => is.iter().any(|i| i.mentions(x)),
+            _ => false,
+        }
+    }
     /// Substitute in the index of a permission type.
     pub fn subst_idx(&self, m: &[(String, Term)]) -> Ty {
         match self {
             Ty::Perm(k, i) => Ty::Perm(k.clone(), i.subst_many(m)),
+            Ty::Indexed(n, is) => {
+                Ty::Indexed(n.clone(), is.iter().map(|i| i.subst_many(m)).collect())
+            }
             t => t.clone(),
         }
     }
@@ -174,7 +293,7 @@ impl Ty {
         match self {
             Ty::Perm(k, i) => Ty::Perm(k.clone(), i.subst_many(m)),
             Ty::Ref(k, e, t) => Ty::Ref(k.subst_many(m), *e, t.clone()),
-            t => t.clone(),
+            t => t.subst_idx(m),
         }
     }
 
@@ -186,6 +305,11 @@ impl Ty {
     /// reference may be a variable of the pattern.
     pub fn match_t(&self, vars: &[String], t: &Ty, b: Binds) -> Option<Binds> {
         match (self, t) {
+            (Ty::Perm(k, i), Ty::Perm(j, u)) if k == j => i.match_t(vars, u, b),
+            (Ty::Indexed(n, is), Ty::Indexed(m, js)) if n == m && is.len() == js.len() => is
+                .iter()
+                .zip(js)
+                .try_fold(b, |b, (i, j)| i.match_t(vars, j, b)),
             (Ty::Ref(k, e, u), Ty::Ref(k2, e2, u2)) => {
                 if e == e2 && u == u2 {
                     k.match_t(vars, k2, b)

@@ -7,3 +7,5 @@ import Proverb.AuthSet
 import Proverb.Memory
 import Proverb.Fuzz
 import Proverb.MemSound
+
+import Proverb.Identity

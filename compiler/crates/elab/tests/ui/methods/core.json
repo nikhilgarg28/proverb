@@ -11,7 +11,9 @@
         ]
       ],
       "copy": false,
-      "plain": true
+      "plain": true,
+      "linear": false,
+      "invariants": []
     }
   ],
   "enums": [],
@@ -69,7 +71,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "Counter::get",
@@ -106,7 +110,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "Counter::bump",
@@ -175,7 +181,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "Counter::done",
@@ -212,7 +220,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "main",
@@ -462,7 +472,11 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     }
-  ]
+  ],
+  "scopes": [],
+  "statics": []
 }

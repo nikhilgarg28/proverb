@@ -6,10 +6,14 @@ pub struct TypeId(pub usize);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Type {
     U32,
+    Integer { bits: u32, signed: bool },
     Bool,
     Unit,
     Pointer(TypeId),
     Struct(usize),
+    Array(TypeId, u64),
+    Slice(TypeId),
+    FnPtr(Vec<(Mode, TypeId)>, TypeId),
     Enum(usize),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -45,7 +49,7 @@ pub struct Local {
     pub name: String,
     pub ty: TypeId,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum Mode {
     Value,
     Shared,
@@ -68,6 +72,7 @@ pub struct Function {
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Program {
+    pub statics: Vec<Static>,
     pub type_exports: Vec<(String, Option<TypeId>)>,
     pub types: Vec<Type>,
     pub structs: Vec<Struct>,
@@ -76,13 +81,23 @@ pub struct Program {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Place {
+    Static(usize),
+    StaticElement(usize, Index),
     Local(LocalId),
     Field(LocalId, usize),
+    Deref(LocalId),
+    Element(LocalId, Index),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Operand {
+    Function(usize),
     Read(Place),
     U32(u32),
+    Integer {
+        bits: u32,
+        signed: bool,
+        value: i128,
+    },
     Bool(bool),
     Unit,
 }
@@ -111,6 +126,10 @@ pub enum Value {
     Enum(usize, usize, Vec<Operand>),
     Address(Place),
     Load(LocalId),
+    Array(Vec<Operand>),
+    Range(LocalId, Index, Index),
+    Len(LocalId),
+    CallPtr(Operand, Vec<Arg>),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Arm {
@@ -134,4 +153,40 @@ pub enum Stmt {
     End(LocalId),
     Assert(Operand),
     Store(LocalId, Operand),
+}
+
+impl Program {
+    /// Payload size is zero recursively; ownership and effects remain in core.
+    pub fn zero_sized(&self, ty: TypeId) -> bool {
+        fn visit(p: &Program, t: TypeId, path: &mut Vec<TypeId>) -> bool {
+            if path.contains(&t) {
+                return false;
+            }
+            match p.types[t.0] {
+                Type::Unit => true,
+                Type::Array(t, n) => n == 0 || visit(p, t, path),
+                Type::Struct(s) => {
+                    path.push(t);
+                    let z = p.structs[s].fields.iter().all(|f| visit(p, f.ty, path));
+                    path.pop();
+                    z
+                }
+                _ => false,
+            }
+        }
+        visit(self, ty, &mut Vec::new())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Index {
+    Local(LocalId),
+    Literal(u64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Static {
+    pub name: String,
+    pub ty: TypeId,
+    pub init: Vec<Operand>,
 }

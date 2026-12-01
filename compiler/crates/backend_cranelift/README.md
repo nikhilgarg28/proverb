@@ -7,16 +7,24 @@ Code generation does not invoke a C compiler. The object imports libc for
 allocation, freeing, abort messages and bulk memory copies. Unknown trusted
 calls still require explicit, signature-checked bindings.
 
-The input is the current core-v0 fragment, the same as the C backend. Lowering
-uses stack storage for mutable locals, scalar register values, and explicit
+The input is the represented core fragment, the same as the C backend: fixed-width
+integers, structs and enums, arrays and slices, function pointers and immutable
+scalar/array statics. Lowering uses stack storage for mutable locals, scalar register values, and explicit
 basic blocks for structured control flow. Aggregate values in private calls
 use addresses and a result destination; callee parameters are copied on entry.
+Zero-sized locals, fields, array elements, arguments and results have no storage
+or ABI payload. Their calls and other effects remain; no runtime ownership flags
+or logical cell identifiers are added. Slices retain a pointer and a u32 length.
+Function addresses use internal adapters, including for explicitly bound trusted
+functions, so indirect calls share the ordinary calling convention.
 Only approved extern adapters implement the public System V C ABI. Functions
 and private extern adapters use local ELF linkage. Standalone extern type
 validation and header rendering use the shared preparation and C header tools.
 
-The initial SysV classifier handles the integer-class layouts in core v0:
-scalars, pointers in explicit trusted bindings, structs and internal enums.
+The SysV classifier handles integer-class layouts: fixed-width scalars, pointers
+in explicit trusted bindings, structs, arrays, slices and internal enums. The
+public foreign-entry policy still admits only u32, bool, unit results and
+qualified extern structs; private runtime support does not expand that policy.
 Small aggregates use one or two INTEGER eightbytes. Larger aggregates or
 aggregates that cannot wholly fit the remaining argument registers use the
 stack; large results use the ABI's result pointer. Packing small fields uses

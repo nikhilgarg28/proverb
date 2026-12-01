@@ -4,6 +4,7 @@ use proverb_core as c;
 #[derive(Clone, Copy)]
 enum Binding {
     Local(LocalId),
+    Alias(Place),
     Infer,
     Ghost,
 }
@@ -31,6 +32,7 @@ struct Lower<'a, 'p> {
     extra_types: Vec<Type>,
     type_ids: FxMap<Type, TypeId>,
     statements: Vec<Stmt>,
+    pending: Vec<StmtId>,
 }
 
 impl<'a, 'p> Lower<'a, 'p> {
@@ -108,9 +110,48 @@ impl<'a, 'p> Lower<'a, 'p> {
             .ok_or_else(|| Error::new("type missing from runtime declarations"))
     }
     fn place(&self, p: &c::Place) -> Result<Place> {
+        if let Some(Binding::Alias(alias)) = self.env.get(p.root()) {
+            if matches!(p, c::Place::Loc(_)) {
+                return Ok(*alias);
+            }
+            if let Place::Local(id) = alias {
+                return match p {
+                    c::Place::Field(_, name) => {
+                        let Type::Struct(si) = self.node(self.locals[id.0].ty) else {
+                            return Err(Error::new("field of a non-struct hold"));
+                        };
+                        let fi = self.checked.program.structs[*si]
+                            .fields
+                            .iter()
+                            .position(|f| f.name == *name)
+                            .ok_or_else(|| Error::new("missing held field"))?;
+                        Ok(Place::Field(*id, fi))
+                    }
+                    c::Place::Elem(_, ix) => Ok(Place::Element(*id, self.index(ix)?)),
+                    _ => Err(Error::new("this projection of a hold is not implemented")),
+                };
+            }
+            return Err(Error::new("this projection of a hold is not implemented"));
+        }
+        if p.is_static() {
+            let i = self
+                .checked
+                .program
+                .statics
+                .iter()
+                .position(|s| s.name == p.root())
+                .ok_or_else(|| Error::new("unknown static"))?;
+            return match p {
+                c::Place::Stat(_) => Ok(Place::Static(i)),
+                c::Place::Elem(_, ix) => Ok(Place::StaticElement(i, self.index(ix)?)),
+                _ => Err(Error::new("unsupported static projection")),
+            };
+        }
         let id = self.local(p.root())?;
         match p {
             c::Place::Loc(_) => Ok(Place::Local(id)),
+            c::Place::Elem(_, ix) => Ok(Place::Element(id, self.index(ix)?)),
+            c::Place::Range(..) | c::Place::Stat(..) => Err(Error::new("this place needs a view")),
             c::Place::Field(_, name) => {
                 let Type::Struct(s) = self.node(self.locals[id.0].ty) else {
                     return Err(Error::new("field of a non-struct"));
@@ -124,9 +165,48 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
         }
     }
+    fn borrow_place(&mut self, p: &c::Place) -> Result<Place> {
+        if let c::Place::Range(root, lo, hi) = p {
+            let id = self.local(root.name())?;
+            let t = match self.node(self.locals[id.0].ty) {
+                Type::Array(t, _) | Type::Slice(t) => *t,
+                _ => return Err(Error::new("range needs an array or slice")),
+            };
+            let ty = self.type_id(Type::Slice(t))?;
+            let tmp = LocalId(self.locals.len());
+            self.locals.push(Local {
+                name: format!("_slice{}", tmp.0),
+                ty,
+            });
+            let s = StmtId(self.statements.len());
+            self.statements.push(Stmt::Assign(
+                Place::Local(tmp),
+                Value::Range(id, self.index(lo)?, self.index(hi)?),
+            ));
+            self.pending.push(s);
+            Ok(Place::Local(tmp))
+        } else {
+            self.place(p)
+        }
+    }
+    fn index(&self, ix: &c::Ix) -> Result<Index> {
+        Ok(match ix {
+            c::Ix::Lit(i) => Index::Literal(*i),
+            c::Ix::Loc(x) => Index::Local(self.local(x)?),
+        })
+    }
     fn place_ty(&self, p: Place) -> TypeId {
         match p {
+            Place::Static(i) => self.checked.program.statics[i].ty,
+            Place::StaticElement(i, _) => match self.node(self.checked.program.statics[i].ty) {
+                Type::Array(t, _) => *t,
+                _ => unreachable!(),
+            },
             Place::Local(id) => self.locals[id.0].ty,
+            Place::Deref(id) | Place::Element(id, _) => match self.node(self.locals[id.0].ty) {
+                Type::Pointer(t) | Type::Array(t, _) | Type::Slice(t) => *t,
+                _ => unreachable!(),
+            },
             Place::Field(id, f) => {
                 let Type::Struct(s) = self.node(self.locals[id.0].ty) else {
                     unreachable!()
@@ -137,24 +217,61 @@ impl<'a, 'p> Lower<'a, 'p> {
     }
     fn operand(&self, o: &c::Operand) -> Result<Operand> {
         Ok(match o {
+            c::Operand::Copy(c::Place::Stat(n)) => {
+                match self.checked.source.static_(n).map(|s| &s.init) {
+                    Some(c::Term::Nat(n)) => Operand::U32(
+                        (*n).try_into()
+                            .map_err(|_| Error::new("static literal outside u32"))?,
+                    ),
+                    Some(c::Term::Bool(b)) => Operand::Bool(*b),
+                    _ => return Err(Error::new("this static initializer is not implemented")),
+                }
+            }
             c::Operand::Copy(p) | c::Operand::Move(p) => Operand::Read(self.place(p)?),
             c::Operand::Nat(n) => Operand::U32(
                 (*n).try_into()
                     .map_err(|_| Error::new("runtime literal is outside u32"))?,
             ),
+            c::Operand::Integer(bits, signed, n) => {
+                if *bits == 32 && !signed {
+                    Operand::U32(n.parse().map_err(|_| Error::new("invalid u32 literal"))?)
+                } else {
+                    Operand::Integer {
+                        bits: *bits,
+                        signed: *signed,
+                        value: n
+                            .parse()
+                            .map_err(|_| Error::new("invalid integer literal"))?,
+                    }
+                }
+            }
+            c::Operand::FnAddr(n) => Operand::Function(self.checked.functions[n.as_str()]),
             c::Operand::Bool(b) => Operand::Bool(*b),
             c::Operand::Unit => Operand::Unit,
         })
     }
     fn operand_ty(&self, o: Operand) -> TypeId {
         match o {
+            Operand::Function(id) => {
+                let f = &self.checked.source.fns[id];
+                self.checked
+                    .ty(&c::Ty::FnPtr(
+                        f.params.iter().map(|p| (p.mode, p.ty.clone())).collect(),
+                        Box::new(f.ret.clone()),
+                    ))
+                    .unwrap()
+                    .unwrap()
+            }
             Operand::Read(p) => self.place_ty(p),
+            Operand::Integer { bits, signed, .. } => {
+                self.checked.types[&Type::Integer { bits, signed }]
+            }
             Operand::U32(_) => self.checked.types[&Type::U32],
             Operand::Bool(_) => self.checked.types[&Type::Bool],
             Operand::Unit => self.checked.types[&Type::Unit],
         }
     }
-    fn value(&self, r: &c::RVal) -> Result<(Value, TypeId)> {
+    fn value(&mut self, r: &c::RVal) -> Result<(Value, TypeId)> {
         Ok(match r {
             c::RVal::Use(o) => {
                 let o = self.operand(o)?;
@@ -188,6 +305,15 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .get(name.as_str())
                     .ok_or_else(|| Error::new("unknown function"))?;
                 let f = &self.checked.source.fns[id];
+                if f.body.is_none()
+                    && (name.starts_with("Lending.exit.") || name.starts_with("LendingMut.exit."))
+                    && self.checked.source.is_exit(name)
+                {
+                    if f.ret != c::Ty::Unit {
+                        return Err(Error::new("model scope exit must return unit"));
+                    }
+                    return Ok((Value::Use(Operand::Unit), self.type_id(Type::Unit)?));
+                }
                 if args.len() != f.params.len() {
                     return Err(Error::new("wrong runtime argument count"));
                 }
@@ -198,8 +324,8 @@ impl<'a, 'p> Lower<'a, 'p> {
                     }
                     lowered.push(match a {
                         c::Arg::Val(o) => Arg::Value(self.operand(o)?),
-                        c::Arg::Shr(p) => Arg::Shared(self.place(p)?),
-                        c::Arg::Mut(p) => Arg::Mutable(self.place(p)?),
+                        c::Arg::Shr(p) => Arg::Shared(self.borrow_place(p)?),
+                        c::Arg::Mut(p) => Arg::Mutable(self.borrow_place(p)?),
                     });
                 }
                 (
@@ -230,6 +356,52 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .collect::<Result<_>>()?;
                 (Value::Enum(id, v, fields), self.type_id(Type::Enum(id))?)
             }
+            c::RVal::Array(os) => {
+                let os = os
+                    .iter()
+                    .map(|o| self.operand(o))
+                    .collect::<Result<Vec<_>>>()?;
+                let t = os
+                    .first()
+                    .map(|o| self.operand_ty(*o))
+                    .ok_or_else(|| Error::new("empty array needs an explicit element type"))?;
+                (
+                    Value::Array(os.clone()),
+                    self.type_id(Type::Array(t, os.len() as u64))?,
+                )
+            }
+            c::RVal::Len(c::Place::Loc(n)) => {
+                let id = self.local(n)?;
+                (Value::Len(id), self.type_id(Type::U32)?)
+            }
+            c::RVal::Len(c::Place::Range(_, lo, hi)) => {
+                if let (c::Ix::Lit(lo), c::Ix::Lit(hi)) = (lo, hi) {
+                    (
+                        Value::Use(Operand::U32((hi - lo) as u32)),
+                        self.type_id(Type::U32)?,
+                    )
+                } else {
+                    return Err(Error::new("dynamic range length is not implemented"));
+                }
+            }
+            c::RVal::Len(_) => return Err(Error::new("length of this place is not implemented")),
+            c::RVal::CallPtr(o, args) => {
+                let o = self.operand(o)?;
+                let Type::FnPtr(_, ret) = self.node(self.operand_ty(o)).clone() else {
+                    return Err(Error::new("indirect call needs a function pointer"));
+                };
+                let args = args
+                    .iter()
+                    .map(|a| {
+                        Ok(match a {
+                            c::Arg::Val(o) => Arg::Value(self.operand(o)?),
+                            c::Arg::Shr(p) => Arg::Shared(self.borrow_place(p)?),
+                            c::Arg::Mut(p) => Arg::Mutable(self.borrow_place(p)?),
+                        })
+                    })
+                    .collect::<Result<_>>()?;
+                (Value::CallPtr(o, args), ret)
+            }
             c::RVal::Deref(name, _) => {
                 let id = self.local(name)?;
                 let Type::Pointer(ty) = self.node(self.locals[id.0].ty) else {
@@ -249,6 +421,8 @@ impl<'a, 'p> Lower<'a, 'p> {
             | c::Stmt::Step(..)
             | c::Stmt::Take(..)
             | c::Stmt::Put(..)
+            | c::Stmt::Destruct(..)
+            | c::Stmt::Let(..)
             | c::Stmt::Unpack(..)
             | c::Stmt::Pack(..)
             | c::Stmt::Prove(..)
@@ -315,6 +489,30 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::Stmt::CaseE(o, arms) => {
                 let o = self.operand(o)?;
+                if *self.node(self.operand_ty(o)) == Type::Bool {
+                    let yes = arms
+                        .iter()
+                        .find(|a| a.variant == "true")
+                        .ok_or_else(|| Error::new("missing true arm"))?;
+                    let no = arms
+                        .iter()
+                        .find(|a| a.variant == "false")
+                        .ok_or_else(|| Error::new("missing false arm"))?;
+                    let checkpoint = self.changes.len();
+                    let (a, af) = self.stmt(&yes.body)?;
+                    let ac = self.changes[checkpoint..].to_vec();
+                    self.rollback(checkpoint);
+                    let (b, bf) = self.stmt(&no.body)?;
+                    if !bf {
+                        self.rollback(checkpoint);
+                        if af {
+                            self.replay(&ac);
+                        }
+                    }
+                    let id = StmtId(self.statements.len());
+                    self.statements.push(Stmt::If(o, a, b));
+                    return Ok((id, af || bf));
+                }
                 let Type::Enum(id) = *self.node(self.operand_ty(o)) else {
                     return Err(Error::new("case on non-enum"));
                 };
@@ -405,6 +603,88 @@ impl<'a, 'p> Lower<'a, 'p> {
                     _ => empty(),
                 }
             }
+            c::Stmt::Hold(name, _, p) => {
+                let p = self.borrow_place(p)?;
+                self.bind(name, Some(Binding::Alias(p)));
+                empty()
+            }
+            c::Stmt::Release(name) => {
+                self.bind(name, None);
+                empty()
+            }
+            c::Stmt::HoldCall(name, callee, args, _, _) => {
+                let f = self
+                    .checked
+                    .source
+                    .fn_(callee)
+                    .ok_or_else(|| Error::new("unknown accessor"))?;
+                if f.body.is_some() {
+                    return Err(Error::new("defined accessors are not implemented"));
+                }
+                let p = if (callee.starts_with("lend.") || callee.starts_with("lend_mut."))
+                    && args.len() == 1
+                {
+                    let name = f
+                        .ret
+                        .decl_name()
+                        .ok_or_else(|| Error::new("invalid model lending result"))?;
+                    if self.checked.model_view(name).is_none() {
+                        return Err(Error::new("invalid model lending result"));
+                    }
+                    let place = match &args[0] {
+                        c::Arg::Shr(p) | c::Arg::Mut(p) => self.place(p)?,
+                        _ => return Err(Error::new("invalid model lending binding")),
+                    };
+                    if self.checked.ty(&f.ret)? != Some(self.place_ty(place)) {
+                        return Err(Error::new("model lending binding changes runtime type"));
+                    }
+                    place
+                } else if (callee.starts_with("Ref.deref.") || callee.starts_with("RefMut.deref."))
+                    && args.len() == 1
+                {
+                    let c::Arg::Val(o) = &args[0] else {
+                        return Err(Error::new("invalid model deref binding"));
+                    };
+                    let o = self.operand(o)?;
+                    let ty = self.operand_ty(o);
+                    let Type::Pointer(target) = self.node(ty) else {
+                        return Err(Error::new("invalid model reference layout"));
+                    };
+                    if self.checked.ty(&f.ret)? != Some(*target) {
+                        return Err(Error::new("model dereference result has the wrong type"));
+                    }
+                    let id = self.slot(name, ty);
+                    let s = StmtId(self.statements.len());
+                    self.statements
+                        .push(Stmt::Assign(Place::Local(id), Value::Use(o)));
+                    self.bind(name, Some(Binding::Alias(Place::Deref(id))));
+                    return Ok((s, true));
+                } else {
+                    return Err(Error::new("no runtime accessor binding was supplied"));
+                };
+                self.bind(name, Some(Binding::Alias(p)));
+                empty()
+            }
+            c::Stmt::Enter(name, callee, held, _) => {
+                let f = self
+                    .checked
+                    .source
+                    .fn_(callee)
+                    .ok_or_else(|| Error::new("unknown scope enter"))?;
+                if f.body.is_some()
+                    || !(callee.starts_with("Lending.enter.")
+                        || callee.starts_with("LendingMut.enter."))
+                {
+                    return Err(Error::new("no runtime scope binding was supplied"));
+                }
+                let p = self.place(&c::Place::Loc(held.clone()))?;
+                let ty = self.pointer_type(self.place_ty(p));
+                if self.checked.ty(&f.ret)? != Some(ty) {
+                    return Err(Error::new("model scope enter result has the wrong type"));
+                }
+                let id = self.slot(name, ty);
+                (Stmt::Assign(Place::Local(id), Value::Address(p)), true)
+            }
             c::Stmt::Lend(name, target, _, _) => {
                 let p = Place::Local(self.local(target)?);
                 let ty = self.pointer_type(self.place_ty(p));
@@ -413,12 +693,20 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::Stmt::Store(name, o, _) => (Stmt::Store(self.local(name)?, self.operand(o)?), true),
         };
-        if matches!(&stmt, Stmt::Block(ss) if ss.is_empty()) {
+        if matches!(&stmt, Stmt::Block(ss) if ss.is_empty()) && self.pending.is_empty() {
             return Ok((StmtId(0), flow));
         }
         let id = StmtId(self.statements.len());
         self.statements.push(stmt);
-        Ok((id, flow))
+        if self.pending.is_empty() {
+            Ok((id, flow))
+        } else {
+            let mut ss = std::mem::take(&mut self.pending);
+            ss.push(id);
+            let id = StmtId(self.statements.len());
+            self.statements.push(Stmt::Block(ss));
+            Ok((id, flow))
+        }
     }
 }
 
@@ -437,6 +725,7 @@ pub(super) fn function<'p>(
         extra_types: Vec::new(),
         type_ids: FxMap::default(),
         statements: vec![Stmt::Block(Vec::new())],
+        pending: Vec::new(),
     };
     let mut params = Vec::new();
     for p in &f.params {

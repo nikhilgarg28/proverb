@@ -2,8 +2,9 @@
 The ownership checker of chapter 13, sections "Contexts" and "Checking
 statements", for the fragment of Syntax.lean.
 
-The checker is a total function. It threads the symbolic store `G` and the
-permission variables of the logical context `L`.
+The checker is a total function. It threads the symbolic store `G`, the
+permission variables of the logical context `L`, the facts known, and the
+holds in force.
 -/
 import Proverb.Foreign
 
@@ -23,11 +24,10 @@ inductive Content where
   | opened (fs : List (String × FC))
   deriving Repr, BEq, Inhabited
 
-/-- An open place whose every field is moved-out is moved-out
-(core.check.drop-def). -/
-def Content.norm : Content → Content
-  | .opened fs => if fs.all (fun (_, c) => c == .moved) then .flat .moved else .opened fs
-  | c => c
+/-- Keep the opened shape even when every field is moved-out: consuming
+the fields alone does not consume an explicit enclosing !Discard obligation.
+`discardable` separately checks the remaining fields and parent obligation. -/
+def Content.norm (c : Content) : Content := c
 
 def FC.shapeEq : FC → FC → Bool
   | .whole _, .whole _ => true
@@ -42,23 +42,51 @@ def Content.shapeEq (a b : Content) : Bool :=
       xs.length == ys.length && (xs.zip ys).all fun ((f, x), (g, y)) => f == g && x.shapeEq y
   | _, _ => false
 
-/-- The symbolic state: the store `G` and the permission variables of `L`. -/
+/-- A hold in force (core.check.hold, core.check.accessor). -/
+structure Hold where
+  name : String
+  /-- the mode of the path held, or of the accessor's result -/
+  mode : Mode
+  /-- the places the hold keeps, each with the mode it keeps it by -/
+  keeps : List (Place × Mode)
+  permissions : List (String × Mode) := []
+  /-- for a hold of a path: the path, which a hold of mode `&mut` writes
+  back at its release -/
+  path : Option Place := none
+  /-- for a hold of an accessor call: its `final` facts, completed at the
+  release with `final result` -/
+  finals : List Term := []
+  entered : Bool := false
+  /-- the pinned token, and the `exit` function it is passed to
+  (core.check.enter.token) -/
+  token : Option (String × String) := none
+  deriving Repr, BEq, Inhabited
+
+/-- The symbolic state: the store `G`, the permission variables of `L`, the
+facts known, and the holds in force. -/
 structure Sym where
   G : List (String × Ty × Content) := []
   L : List (String × Ty) := []
+  /-- Versioned logical values, independent of permission type indices. -/
+  P : List (String × Term) := []
   /-- propositions known to hold; they are about terms, so a later write
   does not affect them (core.ctx.read) -/
   facts : List Term := []
-  /-- locals lent for a lifetime: the key, and whether exclusively -/
-  lent : List (String × Term × Bool) := []
+  holds : List Hold := []
+  /-- Open locals whose enclosing obligation was consumed, or not constructed yet. -/
+  consumed : List String := []
   deriving Repr, Inhabited
 
-/-- Agreement of two states at a join (core.check.join, values.open.join). -/
+/-- Agreement of two states at a join (core.check.join, values.open.join,
+core.check.hold.exit). -/
 def Sym.shapeEq (a b : Sym) : Bool :=
   a.G.length == b.G.length
-  && (a.G.zip b.G).all (fun ((x, t, c), (y, u, d)) => x == y && t == u && c.shapeEq d)
+  && a.G.all (fun (x,t,c) => match b.G.find? (fun (y,_,_) => x == y) with
+    | some (_,u,d) => t == u && c.shapeEq d
+    | none => false)
   && a.L.all (fun e => b.L.contains e) && b.L.all (fun e => a.L.contains e)
-  && a.lent == b.lent
+  && a.holds == b.holds
+  && a.consumed == b.consumed
 
 /-- State that is not part of the symbolic store. -/
 structure Aux where
@@ -81,29 +109,38 @@ def err {α : Type} (s : String) : Chk α := .error s
 
 def freshT (a : Aux) : Term × Aux := (.var s!"${a.fresh}", { a with fresh := a.fresh + 1 })
 
-def Env.paramMode (env : Env) (x : String) : Option Mode :=
-  (env.fn.params.find? (·.name == x)).map (·.mode)
+def Place.isStatic : Place → Bool
+  | .stat _ | .elem (.stat _) _ | .range (.stat _) _ _ => true
+  | _ => false
+
+def holdOf (s : Sym) (x : String) : Option Hold := s.holds.find? (·.name == x)
+
+/-- The mode a name is borrowed by: a parameter's, or a hold's. -/
+def Env.modeOf (env : Env) (s : Sym) (x : String) : Option Mode :=
+  match (env.fn.params.find? (·.name == x)).map (·.mode) with
+  | some m => some m
+  | none => (holdOf s x).map (·.mode)
 
 def isCopy (prog : Program) : Ty → Bool
-  | .int _ | .bool | .unit | .ptr _ => true
-  | .named n =>
+  | .int _ | .sint _ | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
+  | .named n | .indexed n _ =>
       match prog.struct? n, prog.enum? n with
       | some d, _ => d.copy
       | _, some d => d.copy
       | _, _ => false
-  | .perm _ _ => false
-  | .ref _ m _ => !m
+  | .array t _ => isCopy prog t
+  | .perm _ _ | .slice _ => false
 
 /-- core.ctx.own.cell: a type whose values may be discarded with no action. -/
 def isPlain (prog : Program) : Ty → Bool
-  | .int _ | .bool | .unit | .ptr _ => true
-  | .named n =>
+  | .int _ | .sint _ | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
+  | .named n | .indexed n _ =>
       match prog.struct? n, prog.enum? n with
       | some d, _ => d.plain
       | _, some d => d.plain
       | _, _ => false
-  | .perm _ _ => false
-  | .ref _ _ _ => true
+  | .array t _ => isPlain prog t
+  | .perm _ _ | .slice _ => false
 
 def permLinear (prog : Program) : Ty → Bool
   | .perm k _ => (prog.perms.lookup k).getD true
@@ -118,12 +155,26 @@ def setLocal (s : Sym) (x : String) (c : Content) : Sym :=
   { s with G := s.G.map fun (y, t, c') => if y == x then (y, t, c) else (y, t, c') }
 
 def fieldsOf (prog : Program) (ty : Ty) : Chk (List (String × Ty)) :=
-  match ty with
-  | .named n =>
+  match ty.declName? with
+  | some n =>
       match prog.struct? n with
       | some d => pure d.fields
       | none => err s!"{n} is not a struct"
-  | _ => err "not a struct type"
+  | none => err "not a struct type"
+
+def staticOf (prog : Program) (x : String) : Chk StaticDecl :=
+  match prog.static? x with
+  | none => err s!"unknown static {x}"
+  | some d => if d.isMut then err s!"static mut {x} is not a place: its storage is reached through acquire" else pure d
+
+/-- The type and content of the root of an element or range place. -/
+def rootOf (prog : Program) (s : Sym) : Root → Chk (Ty × Content)
+  | .loc x => getLocal s x
+  | .stat x => do let d ← staticOf prog x; pure (d.ty, .flat (.whole d.init))
+
+def elemTy : Ty → Chk Ty
+  | .array t _ | .slice t => pure t
+  | _ => err "an element of a value that is not an array or a slice"
 
 def placeTy (prog : Program) (s : Sym) : Place → Chk Ty
   | .loc x => do let (t, _) ← getLocal s x; pure t
@@ -133,10 +184,55 @@ def placeTy (prog : Program) (s : Sym) : Place → Chk Ty
       match fs.lookup f with
       | some ft => pure ft
       | none => err s!"no field {f} in {x}"
+  | .elem r _ => do let (t, _) ← rootOf prog s r; elemTy t
+  | .range r _ _ => do let (t, _) ← rootOf prog s r; let e ← elemTy t; pure (.slice e)
+  | .stat x => do let d ← staticOf prog x; pure d.ty
+
+/-- The term an index stands for: a whole integer local, or a literal. -/
+def ixTerm (s : Sym) : Ix → Chk Term
+  | .lit n => pure (.nat n)
+  | .loc y => do
+      let (ty, c) ← getLocal s y
+      if ty != .int 32 then err s!"the index {y} is not an integer" else
+      match c.norm with
+      | .flat (.whole t) => pure t
+      | _ => err s!"the index {y} is not whole"
+
+/-- The length of an array or slice whose content is `t`. -/
+def lenTerm : Ty → Term → Chk Term
+  | .array _ n, _ => pure (.nat n)
+  | .slice _, t => pure (Term.app (.const "len") t)
+  | _, _ => err "the length of a value that is not an array or a slice"
+
+def wholeRoot (prog : Program) (s : Sym) (r : Root) : Chk (Ty × Term) := do
+  let (ty, c) ← rootOf prog s r
+  match c.norm with
+  | .flat (.whole t) => pure (ty, t)
+  | _ => err s!"{r.name} is not whole"
+
+/-- core.check.element: the bound of an element or range place. Returns the
+content of the place and of its root. -/
+def partTerm (prog : Program) (s : Sym) : Place → Chk (Term × Term)
+  | .elem r i => do
+      let (ty, t) ← wholeRoot prog s r
+      let it ← ixTerm s i
+      let n ← lenTerm ty t
+      if !Term.provable s.facts (Term.mk2 "lt" it n) then
+        err s!"cannot prove the index {repr it} of {r.name} is in bounds: {repr it} < {repr n}" else
+      pure (Term.mk2 "index" t it, t)
+  | .range r lo hi => do
+      let (ty, t) ← wholeRoot prog s r
+      let l ← ixTerm s lo
+      let h ← ixTerm s hi
+      let n ← lenTerm ty t
+      if !(Term.provable s.facts (Term.mk2 "le" l h) && Term.provable s.facts (Term.mk2 "le" h n)) then
+        err s!"cannot prove the range {repr l}..{repr h} of {r.name} is in bounds" else
+      pure (Term.app (Term.app (Term.app (.const "slice") t) l) h, t)
+  | _ => err "not an element or range place"
 
 /-- The content of a place, for reading. A field of a whole struct reads as a
-projection of the struct's term. -/
-def readFC (s : Sym) : Place → Chk FC
+projection of the struct's term; an element of a whole array as its index. -/
+def readFC (prog : Program) (s : Sym) : Place → Chk FC
   | .loc x => do
       let (_, c) ← getLocal s x
       match c.norm with
@@ -152,16 +248,21 @@ def readFC (s : Sym) : Place → Chk FC
           match fs.lookup f with
           | some fc => pure fc
           | none => err s!"no field {f} in {x}"
+  | .stat x => do let d ← staticOf prog x; pure (.whole d.init)
+  | p => do let (t, _) ← partTerm prog s p; pure (.whole t)
 
 /-- The content of a place that is about to be changed: a field of a whole
-struct must be opened first (core.check.move). -/
-def ownFC (s : Sym) : Place → Chk FC
-  | .loc x => readFC s (.loc x)
+struct must be opened first (core.check.move), and an element, a range and
+a static are never moved (core.check.element, core.check.static). -/
+def ownFC (prog : Program) (s : Sym) : Place → Chk FC
+  | .loc x => readFC prog s (.loc x)
   | .field x f => do
       let (_, c) ← getLocal s x
       match c with
       | .flat (.whole _) => err s!"{x} is whole: unpack it before changing {x}.{f}"
-      | _ => readFC s (.field x f)
+      | _ => readFC prog s (.field x f)
+  | .stat x => err s!"static {x} is never moved or written"
+  | p => err s!"an element or range, {repr p}, is never moved, assigned, taken from or put into"
 
 /-- Replace the content of a place. A moved-out struct local is treated as
 open with every field moved-out. -/
@@ -178,59 +279,146 @@ def setFC (prog : Program) (s : Sym) (p : Place) (c : FC) : Chk Sym :=
         | _ => err s!"{x} is whole: unpack it before changing {x}.{f}"
       if (fs.lookup f).isNone then err s!"no field {f} in {x}" else
       pure (setLocal s x (.opened (fs.map fun (g, d) => if g == f then (g, c) else (g, d))))
+  | _ => err s!"{repr p} is never the target of an assignment"
+
+def Term.mentions (x : String) : Term → Bool
+  | .var y => x == y
+  | .app f a => Term.mentions x f || Term.mentions x a
+  | _ => false
+
+def Ty.mentions (x : String) : Ty → Bool
+  | .perm _ i => Term.mentions x i
+  | .indexed _ is => is.any (Term.mentions x)
+  | _ => false
+
+/-- core.check.call.part: after a part `p` of a place is passed by `&mut`
+(or released from a hold of mode `&mut`), its content is `v`. A field of a
+whole struct, an element and a range update the whole's term. -/
+def updatePart (prog : Program) (s : Sym) (p : Place) (v : Term) : Chk Sym :=
+  match p with
+  | .loc x => pure (setLocal s x (.flat (.whole v)))
+  | .field x f => do
+      let (ty, c) ← getLocal s x
+      match c with
+      | .flat (.whole t) => do
+          let decl ← fieldsOf prog ty
+          let inv := ((ty.declName?.bind prog.struct?).map (·.invariants)).getD []
+          if decl.any (fun (_, ft) => ft.mentions f) || inv.any (·.mentions f) then
+            err s!"{x}.{f} is mentioned by another field's type: unpack {x} first" else
+          pure (setLocal s x (.flat (.whole (Term.mk2 ("set." ++ f) t v))))
+      | _ => setFC prog s p (.whole v)
+  | .elem (.loc x) i => do
+      let (_, t) ← wholeRoot prog s (.loc x)
+      let it ← ixTerm s i
+      pure (setLocal s x (.flat (.whole (Term.app (Term.app (Term.app (.const "update") t) it) v))))
+  | .range (.loc x) lo hi => do
+      let (_, t) ← wholeRoot prog s (.loc x)
+      let l ← ixTerm s lo
+      let h ← ixTerm s hi
+      pure (setLocal s x (.flat (.whole
+        (Term.app (Term.app (Term.app (Term.app (.const "splice") t) l) h) v))))
+  | _ => err s!"{repr p} is never changed"
+
+/-- core.check.apart: whether two places may share storage, given what is
+known. -/
+def overlaps (s : Sym) (p q : Place) : Bool :=
+  if p.root != q.root then false else
+  let ix (i : Ix) : Option Term := (ixTerm s i).toOption
+  let prov (t : Term) := Term.provable s.facts t
+  let lt (a b : Option Term) := match a, b with | some x, some y => prov (Term.mk2 "lt" x y) | _, _ => false
+  let le (a b : Option Term) := match a, b with | some x, some y => prov (Term.mk2 "le" x y) | _, _ => false
+  match p, q with
+  | .field _ f, .field _ g => f == g
+  | .elem _ i, .elem _ j =>
+      !(match ix i, ix j with | some x, some y => prov (Term.mk2 "ne" x y) | _, _ => false)
+  | .elem _ i, .range _ lo hi | .range _ lo hi, .elem _ i => !(lt (ix i) (ix lo) || le (ix hi) (ix i))
+  | .range _ l1 h1, .range _ l2 h2 => !(le (ix h1) (ix l2) || le (ix h2) (ix l1))
+  | _, _ => true
+
+/-- core.check.hold: a use of `q` against a hold in force. A read is
+allowed against a hold of mode `&`. -/
+def holdCheck (s : Sym) (q : Place) (reading : Bool) : Chk Unit := do
+  for h in s.holds do
+    for (p, m) in h.keeps do
+      if overlaps s q p then
+        if m == .mut then
+          err s!"{repr q} is held by &mut while {h.name} lasts, and is used only through {h.name}"
+        else if !reading then
+          err s!"{repr q} is held by & while {h.name} lasts, and is only read"
+
+/-- The pinned token named `k`, with the hold it belongs to. -/
+def pinnedOf (s : Sym) (k : String) : Option Hold :=
+  s.holds.find? fun h => match h.token with
+    | some (t, _) => t == k
+    | none => false
+
+def Env.paramMode (env : Env) (x : String) : Option Mode :=
+  (env.fn.params.find? (·.name == x)).map (·.mode)
+
+/-- core.check.move and core.check.copy. Returns the value's term and type. -/
+def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
+  | .integer bits signed value =>
+      let widthOK := [8, 16, 32, 64].contains bits
+      let low : Int := if signed then -(2 ^ (bits - 1) : Int) else 0
+      let high : Int := if signed then 2 ^ (bits - 1) else 2 ^ bits
+      if !widthOK || value < low || value >= high then err "integer literal is outside its resolved type" else
+      let t := if value < 0 then Term.app (.const "neg") (.nat value.natAbs) else .nat value.toNat
+      pure (t, if signed then .sint bits else .int bits, s)
+  | .nat n => if n < 4294967296 then pure (.nat n, .int 32, s)
+      else err "runtime integer literal is outside u32"
+  | .bool b => pure (.bool b, .bool, s)
+  | .unit => pure (.const "()", .unit, s)
+  | .fnAddr f => do
+      -- core.check.fn-address
+      let some d := env.prog.fn? f | err s!"unknown function {f}"
+      if !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
+          && d.lparams.isEmpty && d.lresults.isEmpty && d.retMode == .val) then
+        err s!"the address of {f}: a function pointer is taken only of a function with no contract and no logical parameter" else
+      if env.prog.isEnter f || env.prog.isExit f then err s!"the address of {f}, a function of Scope" else
+      let ty := if d.linkage == .internal
+        then Ty.fnPtr (d.params.map fun p => (p.mode, p.ty)) d.ret
+        else Ty.externFn (d.params.map (·.ty)) d.ret
+      pure (.const ("fn." ++ f), ty, s)
+  | .copy p => do
+      let ty ← placeTy env.prog s p
+      if !isCopy env.prog ty then err s!"copy of a place whose type is not Copy" else
+      holdCheck s p true
+      match ← readFC env.prog s p with
+      | .whole t => pure (t, ty, s)
+      | _ => err s!"copy of a place that is not whole: {repr p}"
+  | .move p => do
+      let ty ← placeTy env.prog s p
+      if ty.isPerm then err "a permission place is not moved; use take" else
+      if ty.isUnsized then err "a place of an unsized type is not moved" else
+      if env.modeOf s p.root == some .shr then err s!"move out of a place held by &: {repr p}" else
+      holdCheck s p false
+      match ← ownFC env.prog s p with
+      | .whole t => do
+          let s' ← setFC env.prog s p .moved
+          pure (t, ty, s')
+      | _ => err s!"use of a place that is not whole: {repr p}"
+
+def permissionAccess (s : Sym) (k : String) (mode : Mode) : Chk Unit :=
+  if s.holds.any (fun h => h.permissions.any (fun (n,m) => n == k && (m != .shr || mode != .shr))) then
+    err s!"permission {k} is kept by an accessor hold" else pure ()
 
 def lookupPerm (s : Sym) (k : String) : Chk Ty :=
   match s.L.lookup k with
   | some t => pure t
   | none => err s!"no permission {k} in scope"
 
-def removePerm (s : Sym) (k : String) : Sym := { s with L := s.L.filter (·.1 != k) }
-
-def addPerm (s : Sym) (k : String) (t : Ty) : Chk Sym :=
-  if (s.L.lookup k).isSome then err s!"permission name {k} is already in use"
-  else pure { s with L := s.L ++ [(k, t)] }
-
-/-- A place that is lent may be read if lent shared, and nothing else. -/
-def lentCheck (s : Sym) (x : String) (reading : Bool) : Chk Unit :=
-  match s.lent.lookup x with
-  | none => pure ()
-  | some (_, m) =>
-      if reading && !m then pure ()
-      else err s!"{x} is lent for a lifetime and cannot be used this way until it ends"
-
-def Place.overlaps : Place → Place → Bool
-  | .loc x, q => x == q.root
-  | p, .loc y => p.root == y
-  | .field x f, .field y g => x == y && f == g
-
-/-- core.check.move and core.check.copy. Returns the value's term and type. -/
-def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
-  | .nat n => if n < 4294967296 then pure (.nat n, .int 32, s)
-      else err "runtime integer literal is outside u32"
-  | .bool b => pure (.bool b, .bool, s)
-  | .unit => pure (.const "()", .unit, s)
-  | .copy p => do
-      let ty ← placeTy env.prog s p
-      if !isCopy env.prog ty then err s!"copy of a place whose type is not Copy" else
-      lentCheck s p.root true
-      match ← readFC s p with
-      | .whole t => pure (t, ty, s)
-      | _ => err s!"copy of a place that is not whole: {repr p}"
-  | .move p => do
-      let ty ← placeTy env.prog s p
-      if ty.isPerm then err "a permission place is not moved; use take" else
-      if env.paramMode p.root == some .shr then err s!"move out of a place held by &: {repr p}" else
-      lentCheck s p.root false
-      match ← ownFC s p with
-      | .whole t => do
-          let s' ← setFC env.prog s p .moved
-          pure (t, ty, s')
-      | _ => err s!"use of a place that is not whole: {repr p}"
+def stateTerm (s : Sym) (k : String) : Term := (s.P.lookup k).getD (.var ("#" ++ k))
+def setStateTerm (s : Sym) (k : String) (v : Term) : Sym := { s with P := (k,v) :: s.P.filter (·.1 != k) }
+def permTerm (s : Sym) (k : String) : Term := stateTerm s ("token:" ++ k)
+def setPermTerm (s : Sym) (k : String) (v : Term) : Sym := setStateTerm s ("token:" ++ k) v
+def placeKey (p : Place) : String := "place:" ++ reprStr p
+def removePerm (s : Sym) (k : String) : Sym := { s with L := s.L.filter (·.1 != k), P := s.P.filter (·.1 != "token:" ++ k) }
 
 /-- Pass the permission arguments of a call or step (core.check.call,
 core.check.step). The callee's logical parameters are found by matching the
-needed types against the types held. Returns what they were bound to. -/
-def passPerms (env : Env) (lps : List String) (m : List (String × Term)) :
+needed types against the types held. A pinned token is passed by value only
+where `allow` names it (core.check.enter.token). -/
+def passPerms (env : Env) (lps : List String) (m : List (String × Term)) (allow : Option String) :
     List Param → List LArg → Sym → List (String × Term) → Chk (Sym × List (String × Term))
   | [], [], s, b => pure (s, b)
   | pp :: ps, la :: ls, s, b => do
@@ -240,18 +428,23 @@ def passPerms (env : Env) (lps : List String) (m : List (String × Term)) :
         | .shr k => (k, Mode.shr)
         | .mut k => (k, Mode.mut)
       if mode != pp.mode then err s!"permission {k} is passed in the wrong mode" else
+      if mode == .mut && env.fn.needs.any (fun p => p.name == k && p.mode == .shr) then err s!"permission {k} is borrowed by &" else
+      permissionAccess s k mode
       let have_ ← lookupPerm s k
-      let bound := match want, have_ with
-        | .perm kw iw, .perm kh ih => if kw == kh then Term.matchT lps iw ih b else none
-        | _, _ => none
-      match bound with
+      match want.matchT lps have_ b with
       | none => err s!"permission {k} has type {repr have_}, but {repr want} is needed"
       | some b' =>
           if mode == .val && env.borrowed.contains k then
             err s!"permission {k} is borrowed and cannot be given away" else
+          if mode == .val && (pinnedOf s k).isSome && allow != some k then
+            err s!"{k} is the token of the scope entered on {((pinnedOf s k).map (·.name)).getD ""}, and is passed by value only to its exit" else
           let s' := if mode == .val then removePerm s k else s
-          passPerms env lps m ps ls s' b'
+          passPerms env lps m allow ps ls s' ((pp.name, permTerm s k) :: b')
   | _, _, _, _ => err "wrong number of permission arguments"
+
+def addPerm (s : Sym) (k : String) (t : Ty) : Chk Sym :=
+  if (s.L.lookup k).isSome then err s!"permission name {k} is already in use"
+  else pure { s with L := s.L ++ [(k, t)] }
 
 def bindGives (m : List (String × Term)) : List (String × Ty) → List String → Sym → Chk Sym
   | [], [], s => pure s
@@ -271,52 +464,93 @@ def passArgs (env : Env) (lps : List String) : List Param → List Arg → Sym �
       | .val o =>
           if pm.mode != .val then err s!"argument for {pm.name} must be borrowed" else
           let (t, ty, s') ← evalOp env s o
-          -- a lifetime parameter of the callee is bound by the type of a reference passed
+          -- a logical parameter of the callee is bound by the type of a value passed
           match pm.ty.matchT lps ty m with
           | none => err s!"argument for {pm.name} has the wrong type"
           | some m' => passArgs env lps ps as s' a ((pm.name, t) :: m') muts all
       | .shr p =>
           if pm.mode != .shr then err s!"argument for {pm.name} is not taken by &" else
           let ty ← placeTy env.prog s p
-          if ty != pm.ty then err s!"argument for {pm.name} has the wrong type" else
-          lentCheck s p.root true
-          match ← readFC s p with
-          | .whole t => passArgs env lps ps as s a ((pm.name, t) :: m) muts (p :: all)
+          let some m' := pm.ty.matchT lps ty m | err s!"argument for {pm.name} has the wrong type"
+          holdCheck s p true
+          match ← readFC env.prog s p with
+          | .whole t => passArgs env lps ps as s a ((pm.name, t) :: m') muts (p :: all)
           | _ => err s!"&{repr p}: the place is not whole"
       | .mut p =>
           if pm.mode != .mut then err s!"argument for {pm.name} is not taken by &mut" else
-          if env.paramMode p.root == some .shr then err s!"&mut of a place held by &" else
+          if env.modeOf s p.root == some .shr then err s!"&mut of a place held by &" else
           let ty ← placeTy env.prog s p
-          if ty != pm.ty then err s!"argument for {pm.name} has the wrong type" else
-          lentCheck s p.root false
-          match ← ownFC s p with
-          | .whole t =>
+          let some m' := pm.ty.matchT lps ty m | err s!"argument for {pm.name} has the wrong type"
+          holdCheck s p false
+          match ← readFC env.prog s p with
+          | .whole t => do
               let (v, a') := freshT a
-              let s' ← setFC env.prog s p (.whole v)
-              passArgs env lps ps as s' a' (("final " ++ pm.name, v) :: (pm.name, t) :: m) (p :: muts) (p :: all)
+              let s' ← updatePart env.prog s p v
+              passArgs env lps ps as s' a' (("final " ++ pm.name, v) :: (pm.name, t) :: m') (p :: muts) (p :: all)
           | _ => err s!"&mut {repr p}: the place is not whole"
   | _, _, _, _, _, _, _ => err "wrong number of arguments"
 
-def noOverlap (muts all : List Place) : Bool :=
-  muts.all fun p => (all.filter fun q => p.overlaps q).length ≤ 1
+/-- No place passed by `&mut` overlaps another argument (core.check.apart). -/
+def noOverlap (s : Sym) (muts all : List Place) : Bool :=
+  muts.all fun p => (all.filter fun q => overlaps s p q).length ≤ 1
 
-/-- core.check.call. Returns the result's term and type. -/
+def Term.hasFinal : Term → Bool
+  | .var y => y.startsWith "final "
+  | .app f a => Term.hasFinal f || Term.hasFinal a
+  | _ => false
+
+/-- How a call is made: by a call statement, as the head of a hold, or by
+`enter`. -/
+inductive CallKind where
+  | plain | accessor | enter
+  deriving BEq
+
+/-- core.check.call. Returns the result's term and type, and for an
+accessor its `final` facts. -/
 def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
-    (largs : List LArg) (binds : List String) : Chk (Term × Ty × Sym × Aux) := do
+    (largs : List LArg) (binds : List String) (kind : CallKind := .plain) :
+    Chk (Term × Ty × Sym × Aux × List Term) := do
   let some d := env.prog.fn? f | err s!"unknown function {f}"
+  if env.prog.isEnter f && kind != .enter then err s!"{f} implements Scope::enter and is called only by enter" else
+  if kind == .accessor && d.retMode == .val then err s!"{f} is not an accessor; a hold is of a place or an accessor call" else
+  if kind != .accessor && d.retMode != .val then err s!"{f} is an accessor and is called only as the head of a hold" else
+  -- core.check.enter.token: `exit` takes the token pinned to the place it is called on
+  let allow ← if env.prog.isExit f then
+      match args with
+      | [.shr (.loc x)] =>
+          match (holdOf s x).bind (·.token) with
+          | some (k, ex) =>
+              if ex == f then pure (some k) else err s!"{f} is not the exit of the scope entered on {x}"
+          | none => err s!"{f} implements Scope::exit and is called only on a place whose scope was entered"
+      | _ => err s!"{f} implements Scope::exit and is called only on a held place"
+    else pure none
   let (m, muts, all, s1, a1) ← passArgs env d.lparams d.params args s a [] [] []
-  if !noOverlap muts all then err s!"call of {f}: a place passed by &mut overlaps another argument" else
-  let (s2, lb) ← passPerms env d.lparams m d.needs largs s1 []
+  if !noOverlap s1 muts all then err s!"call of {f}: a place passed by &mut overlaps another argument" else
+  let uses := largs.map fun la => match la with | .own k => (k,Mode.val) | .shr k => (k,Mode.shr) | .mut k => (k,Mode.mut)
+  if uses.any (fun (k,m) => m != .shr && (uses.filter (fun (n,_) => n == k)).length > 1) then
+    err "an exclusive permission argument aliases another argument" else
+  let (s2, lb) ← passPerms env d.lparams m allow d.needs largs s1 []
   if !(d.lparams.all fun x => ((lb ++ m).lookup x).isSome) then
-    err s!"call of {f}: a logical parameter is not determined by the permissions passed" else
-  let m2 := lb ++ m
+    err s!"call of {f}: a logical parameter is not determined by the arguments passed" else
+  -- each logical result is a fresh variable (core.check.call)
+  let (lr, a2) := d.lresults.foldl (fun (acc, a) x => let (v, a') := freshT a; (acc ++ [(x, v)], a'))
+    (([] : List (String × Term)), a1)
+  let m2 := lr ++ lb ++ m
   for p in d.needsP do
     if !Term.provable s2.facts (p.substMany m2) then
       err s!"call of {f}: cannot prove {repr (p.substMany m2)}"
-  let (r, a2) := freshT a1
+  let (r, a3) := freshT a2
   let m3 := ("result", r) :: m2
   let s3 ← bindGives m3 d.gives binds s2
-  pure (r, d.ret.substKeys m3, { s3 with facts := s3.facts ++ d.givesP.map (·.substMany m3) }, a2)
+  let (s3, pm, a3) := (d.needs.zip largs).foldl (fun (st, m, a) (pm, la) =>
+    match la with
+    | .mut k => let (v,a') := freshT a; (setPermTerm st k v, ("final " ++ pm.name,v)::m,a')
+    | _ => (st,m,a)) (s3, ([] : List (String × Term)), a3)
+  let (s3, gm, a3) := (d.gives.zip binds).foldl (fun (st, m, a) ((n,_),k) =>
+    let (v,a') := freshT a; (setPermTerm st k v, (n,v)::m,a')) (s3, ([] : List (String × Term)), a3)
+  let gp := d.givesP.map (·.substMany (gm ++ pm ++ m3))
+  let (now, later) := if kind == .accessor then (gp.filter (!·.hasFinal), gp.filter (·.hasFinal)) else (gp, [])
+  pure (r, d.ret.substIdx m3, { s3 with facts := s3.facts ++ now }, a3, later)
 
 def checkOperands (env : Env) : List Ty → List Operand → Sym → Chk Sym
   | [], [], s => pure s
@@ -324,6 +558,13 @@ def checkOperands (env : Env) : List Ty → List Operand → Sym → Chk Sym
       let (_, ty, s') ← evalOp env s o
       if ty != t then err "operand has the wrong type" else checkOperands env ts os s'
   | _, _, _ => err "wrong number of operands"
+
+def evalOps (env : Env) : List Operand → Sym → Chk (List Term × List Ty × Sym)
+  | [], s => pure ([], [], s)
+  | o :: os, s => do
+      let (t, ty, s1) ← evalOp env s o
+      let (ts, tys, s2) ← evalOps env os s1
+      pure (t :: ts, ty :: tys, s2)
 
 def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × Aux)
   | .use o => do let (t, ty, s') ← evalOp env s o; pure (t, ty, s', a)
@@ -339,10 +580,12 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       if op == "div" && !Term.provable s2.facts (Term.mk2 "ne" ty_ (.nat 0)) then
         err "division: the divisor is not known to be non-zero" else
       pure (.app (.app (.const op) tx) ty_, res, s2, a)
-  | .call f args largs binds => checkCall env s a f args largs binds
+  | .call f args largs binds => do
+      let (r, ty, s1, a1, _) ← checkCall env s a f args largs binds
+      pure (r, ty, s1, a1)
   | .struct n fields => do
       let some d := env.prog.struct? n | err s!"unknown struct {n}"
-      if d.fields.any (fun (_, t) => t.isPerm) then
+      if d.fields.any (fun (_, t) => t.isPerm) || !d.invariants.isEmpty then
         err s!"{n} holds a permission: initialize its fields one by one, then pack" else
       if d.fields.map (·.1) != fields.map (·.1) then err s!"{n}: fields do not match" else
       let s' ← checkOperands env (d.fields.map (·.2)) (fields.map (·.2)) s
@@ -354,16 +597,32 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       let s' ← checkOperands env tys args s
       let (t, a') := freshT a
       pure (t, .named n, s', a')
-  | .deref r alive => do
-      let (rty, c) ← getLocal s r
-      match rty, c with
-      | .ref k _ t, .flat (.whole _) =>
-          if !isCopy env.prog t then err s!"read through {r}: the referent's type is not Copy" else
-          if (← lookupPerm s alive) != .perm "Alive" k then
-            err s!"read through {r}: {alive} is not the token of its lifetime" else
-          let (v, a') := freshT a
-          pure (v, t, s, a')
-      | _, _ => err s!"{r} is not a whole reference"
+  | .array os => do
+      let (ts, tys, s1) ← evalOps env os s
+      match tys with
+      | [] => err "an array value with no elements has no type in this model"
+      | t :: rest =>
+          if rest.any (· != t) then err "the elements of an array value differ in type" else
+          pure (ts.foldl Term.app (.const "arr"), .array t ts.length, s1, a)
+  | .len p => do
+      -- core.check.len
+      let ty ← placeTy env.prog s p
+      holdCheck s p true
+      match ← readFC env.prog s p with
+      | .whole t => do let n ← lenTerm ty t; pure (n, .int 32, s, a)
+      | _ => err s!"len of {repr p}: the place is not whole"
+  | .callPtr o args => do
+      -- core.check.call-pointer
+      let (_, ty, s1) ← evalOp env s o
+      match ty with
+      | .fnPtr ps ret => do
+          let params := (ps.zip (List.range ps.length)).map fun ((m, t), i) => ({ name := s!"#{i}", mode := m, ty := t } : Param)
+          let (_, muts, all, s2, a1) ← passArgs env [] params args s1 a [] [] []
+          if !noOverlap s2 muts all then err "call through a pointer: a place passed by &mut overlaps another argument" else
+          let (r, a2) := freshT a1
+          pure (r, ret, s2, a2)
+      | .externFn _ _ => err "a value of an extern fn type is not called in the core (trust.abi.call)"
+      | _ => err "call through a value that is not a function pointer"
 
 /-- Keep what two states agree on; name the rest afresh. -/
 def mergeFC (x y : FC) (a : Aux) : FC × Aux :=
@@ -389,34 +648,58 @@ def mergeG : List (String × Ty × Content) → List (String × Ty × Content) �
       ((x, t, c') :: rest, a2)
   | xs, _, a => (xs, a)
 
-/-- Join two states that both continue (core.check.join). -/
-def joinSym (what : String) (x y : Sym) (a : Aux) : Chk (Sym × Aux) :=
-  if !x.shapeEq y then err s!"{what}: the branches leave places or permissions in different states" else
-  let (g, a') := mergeG x.G y.G a
-  pure ({ x with G := g, facts := x.facts.filter y.facts.contains }, a')
+/-- Whole/moved joins of owned, unborrowed plain locals lose availability. -/
+def unavailableAtJoin (env : Env) (left right : Sym) : List String :=
+  left.G.filterMap fun (x, ty, c) => do
+    let some (y,_,d) := right.G.find? (fun (y,_,_) => x == y) | none
+    let owned := env.modeOf left x == none || env.modeOf left x == some .val
+    let unheld := !(left.holds ++ right.holds).any fun h =>
+      h.name == x || h.keeps.any (fun (p, _) => p.root == x)
+    let mismatch := match c, d with
+      | .flat (.whole _), .flat .moved | .flat .moved, .flat (.whole _) => true
+      | _, _ => false
+    if x == y && owned && unheld && isPlain env.prog ty && mismatch then some x else none
 
-def joinOpt (what : String) (x y : Option Sym) (a : Aux) : Chk (Option Sym × Aux) :=
+def makeUnavailable (s : Sym) (xs : List String) : Sym :=
+  { s with G := s.G.map fun (x, t, c) => (x, t, if xs.contains x then .flat .moved else c) }
+
+/-- Join two states that both continue (core.check.join). -/
+def joinSym (env : Env) (what : String) (x y : Sym) (a : Aux) : Chk (Sym × Aux) :=
+  let unavailable := unavailableAtJoin env x y
+  let x := makeUnavailable x unavailable
+  let y := makeUnavailable y unavailable
+  if !x.shapeEq y then err s!"{what}: the branches leave places, permissions or holds in different states" else
+  let aligned := x.G.filterMap fun (n,_,_) => y.G.find? (fun (m,_,_) => n == m)
+  let (g, a') := mergeG x.G aligned a
+  let (ps,a') := x.P.foldl (fun (out,a) (k,v) =>
+    if y.P.lookup k == some v then (out ++ [(k,v)],a)
+    else let (w,a') := freshT a; (out ++ [(k,w)],a')) (([] : List (String × Term)),a')
+  pure ({ x with G := g, P := ps, facts := x.facts.filter y.facts.contains }, a')
+
+def joinOpt (env : Env) (what : String) (x y : Option Sym) (a : Aux) : Chk (Option Sym × Aux) :=
   match x, y with
-  | some sx, some sy => do let (s, a') ← joinSym what sx sy a; pure (some s, a')
+  | some sx, some sy => do let (s, a') ← joinSym env what sx sy a; pure (some s, a')
   | some sx, none => pure (some sx, a)
   | none, sy => pure (sy, a)
 
-def joinFold (what : String) : Sym → List Sym → Aux → Chk (Sym × Aux)
+def joinFold (env : Env) (what : String) : Sym → List Sym → Aux → Chk (Sym × Aux)
   | acc, [], a => pure (acc, a)
   | acc, s :: rest, a => do
-      let (st, a') ← joinSym what acc s a
-      joinFold what st rest a'
+      let (st, a') ← joinSym env what acc s a
+      joinFold env what st rest a'
 
-def joinAll (what : String) : List Sym → Aux → Chk (Option Sym × Aux)
+def joinAll (env : Env) (what : String) : List Sym → Aux → Chk (Option Sym × Aux)
   | [], a => pure (none, a)
   | s :: rest, a => do
-      let (st, a') ← joinFold what s rest a
+      let (st, a') ← joinFold env what s rest a
       pure (some st, a')
 
 /-- The locals whose content differs between a loop's entry and one of its
 back edges. -/
 def varying (entry back : Sym) : List String :=
-  (entry.G.zip back.G).filterMap fun ((x, _, c), (_, _, d)) => if c.norm == d.norm then none else some x
+  entry.G.filterMap fun (x,_,c) => match back.G.find? (fun (y,_,_) => x == y) with
+    | some (_,_,d) => if c.norm == d.norm then none else some x
+    | none => some x
 
 def freshenLocals (xs : List String) : List (String × Ty × Content) → Aux →
     List (String × Ty × Content) × Aux
@@ -433,32 +716,38 @@ def freshenLocals (xs : List String) : List (String × Ty × Content) → Aux �
 
 /-- A local that may go out of scope: moved-out, of plain type, or open with
 every field moved-out or of plain type. -/
-def discardable (prog : Program) (ty : Ty) (c : Content) : Bool :=
+def discardable (prog : Program) (ty : Ty) (c : Content) (consumed : Bool := false) : Bool :=
+  let enclosing := match ty.declName? with
+    | some n => ((prog.struct? n).map (·.linear)).getD false
+    | none => false
+  if enclosing && !consumed && (match c with | .opened _ => true | _ => false) then false else
   isPlain prog ty ||
   match c.norm with
   | .flat .moved => true
   | .opened fs =>
-      match prog, ty with
-      | prog, .named n =>
+      match ty.declName? with
+      | some n =>
           match prog.struct? n with
           | some d => fs.all fun (f, fc) =>
               fc == .moved || (match fc, d.fields.lookup f with
                 | .whole _, some ft => isPlain prog ft
                 | _, _ => false)
           | none => false
-      | _, _ => false
+      | none => false
   | _ => false
 
 /-- The content term of each whole local, for a proposition written with
 local names. -/
 def localTerms (s : Sym) : List (String × Term) :=
-  s.G.filterMap fun (x, _, c) =>
+  ((s.L.filter (fun (k,_) => !(s.holds.any (fun h => h.permissions.contains (k,.mut))))).map fun (k,_) => (k,permTerm s k)) ++ s.G.filterMap fun (x, _, c) =>
     match c.norm with
     | .flat (.whole t) => some (x, t)
     | _ => none
 
 /-- core.check.return. -/
 def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk Unit := do
+  if let some h := s.holds.head? then
+    err s!"at return, the hold {h.name} is still in force (core.check.hold.exit)" else
   let (t, ty, s1) ← evalOp env s o
   if ty != env.fn.ret then err "the returned value has the wrong type" else
   let m := ("result", t) :: env.paramTerms
@@ -472,13 +761,14 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
         give gs ks (removePerm s k)
     | _, _, _ => err "wrong number of returned permissions"
   let s2 ← give env.fn.gives gives s1
-  if !s2.lent.isEmpty then err "at return, a local is still lent" else
   let finals := s2.G.filterMap fun (x, _, c) =>
     match env.paramMode x, c.norm with
     | some .mut, .flat (.whole t) => some ("final " ++ x, t)
     | _, _ => none
+  let given := (env.fn.gives.zip gives).map fun ((n,_),k) => (n,permTerm s1 k)
+  let pf := (env.fn.needs.filter (·.mode == .mut)).map fun p => ("final " ++ p.name,permTerm s2 p.name)
   for p in env.fn.givesP do
-    if !Term.provable s2.facts (p.substMany (finals ++ m)) then
+    if !Term.provable s2.facts (p.substMany (given ++ pf ++ finals ++ m)) then
       err s!"at return, cannot prove {repr (p.substMany (finals ++ m))}"
   for (x, ty, c) in s2.G do
     match env.paramMode x with
@@ -487,7 +777,7 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
         | .flat (.whole _) => pure ()
         | _ => err s!"at return, the borrowed parameter {x} is not whole"
     | _ =>
-        if discardable env.prog ty c then pure ()
+        if discardable env.prog ty c (s2.consumed.contains x) then pure ()
         else err s!"at return, {x} still holds a value that cannot be discarded"
   for (k, ty) in s2.L do
     if env.borrowed.contains k then pure ()
@@ -495,6 +785,17 @@ def checkReturn (env : Env) (s : Sym) (o : Operand) (gives : List String) : Chk 
     else pure ()
   for k in env.borrowed do
     if (s2.L.lookup k).isNone then err s!"at return, the borrowed permission {k} is gone"
+
+/-- The arm names of a `case`; an arm that binds names is not an arm of a
+branch on a bool. -/
+def armNames : Arms → List String
+  | .nil => []
+  | .cons v [] _ rest => v :: armNames rest
+  | .cons _ _ _ rest => "" :: armNames rest
+
+def declareLocal (s : Sym) (x : String) (t : Ty) (c : Content) : Chk Sym :=
+  if (s.G.lookup x).isSome then err s!"{x} is already declared"
+  else pure { s with G := s.G ++ [(x, t, c)] }
 
 mutual
 
@@ -508,95 +809,87 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       match ← checkStmt env heads x s a with
       | (some s1, a1) => checkStmt env heads y s1 a1
       | (none, a1) => pure (none, a1)
-  | .var x t, s, a =>
-      if (s.G.lookup x).isSome then err s!"{x} is already declared"
-      else pure (some { s with G := s.G ++ [(x, t, .flat .moved)] }, a)
+  | .var x t, s, a => do
+      if t.isUnsized then err s!"{x}: a local of an unsized type is not declared (core.ctx.unsized)" else
+      let s1 ← declareLocal s x t (.flat .moved)
+      let linear := (t.declName?.bind env.prog.struct?).map (·.linear) |>.getD false
+      pure (some { s1 with consumed := if linear then s1.consumed ++ [x] else s1.consumed }, a)
   | .assign p r, s, a => do
       let ty ← placeTy env.prog s p
       if ty.isPerm then err "a permission place is not assigned; use put" else
-      if env.paramMode p.root == some .shr then err s!"assignment to a place held by &" else
-      lentCheck s p.root false
-      match ← readFC s p with
+      if env.modeOf s p.root == some .shr then err s!"assignment to a place held by &" else
+      holdCheck s p false
+      match ← ownFC env.prog s p with
       | .moved => do
           let (t, rty, s1, a1) ← evalR env s a r
           -- a local declared with type `_` takes the type of its first value;
-          -- this is how a reference, whose key has no name, gets a local
+          -- this is how a value whose type mentions a fresh key gets a local
           let infer := ty == .named "_" && p == .loc p.root
           let s1 := if infer then
             { s1 with G := s1.G.map fun (y, t0, c) => if y == p.root then (y, rty, c) else (y, t0, c) }
             else s1
           if !infer && rty != ty then err s!"assignment to {repr p}: wrong type" else
           -- the target is checked again: the right side may not have filled it
-          match ← readFC s1 p with
+          match ← readFC env.prog s1 p with
           | .moved => do
               let s2 ← setFC env.prog s1 p (.whole t)
+              let s2 := match p with
+                | .loc x => { s2 with consumed := s2.consumed.filter (· != x) }
+                | _ => s2
               pure (some s2, a1)
           | _ => err s!"assignment to {repr p}: the place is not moved-out"
       | _ => err s!"assignment to {repr p}: the place is not moved-out"
   | .step g largs binds, s, a => do
-      let (_, _, s1, a1) ← checkCall env s a g [] largs binds
+      let (_, _, s1, a1, _) ← checkCall env s a g [] largs binds
       pure (some s1, a1)
   | .take k p, s, a => do
-      lentCheck s p.root false
-      match ← ownFC s p with
+      holdCheck s p false
+      match ← ownFC env.prog s p with
       | .held ty => do
           let s1 ← setFC env.prog s p .moved
           let s2 ← addPerm s1 k ty
-          pure (some s2, a)
+          pure (some (setPermTerm s2 k (stateTerm s (placeKey p))), a)
       | _ => err s!"take from {repr p}: the place does not hold a permission"
   | .put p k, s, a => do
       let ty ← placeTy env.prog s p
       if !ty.isPerm then err s!"put into {repr p}: not a permission place" else
+      permissionAccess s k .val
       let kty ← lookupPerm s k
       if env.borrowed.contains k then err s!"permission {k} is borrowed and cannot be stored" else
-      match ← readFC s p with
+      if (pinnedOf s k).isSome then err s!"{k} is the token of a scope and is never put in a place" else
+      holdCheck s p false
+      match ← ownFC env.prog s p with
       | .moved => do
           -- a field's declared type mentions its siblings; it is checked at pack
           let ok := match p with
             | .loc _ => kty == ty
-            | .field _ _ => true
+            | _ => true
           if !ok then err s!"put into {repr p}: the permission has type {repr kty}" else
           let s1 ← setFC env.prog s p (.held kty)
-          pure (some (removePerm s1 k), a)
+          pure (some (setStateTerm (removePerm s1 k) (placeKey p) (permTerm s k)), a)
       | _ => err s!"put into {repr p}: the place is not moved-out"
-  | .lend r x alive m, s, a => do
-      let (ty, c) ← getLocal s x
-      if (s.lent.lookup x).isSome then err s!"{x} is already lent" else
-      if (env.paramMode x).isSome && env.paramMode x != some .val then
-        err s!"lending a borrowed parameter is outside this model" else
-      if (s.G.lookup r).isSome then err s!"{r} is already declared" else
-      match c with
-      | .flat (.whole _) => do
-          -- a fresh lifetime: no name in the program can denote it (ops.using.key)
-          let (k, a1) := freshT a
-          let (rv, a2) := freshT a1
-          let s1 ← addPerm s alive (.perm "Alive" k)
-          pure (some { s1 with
-            G := s1.G ++ [(r, .ref k m ty, .flat (.whole rv))],
-            lent := (x, k, m) :: s1.lent }, a2)
-      | _ => err s!"{x} is not whole, so it cannot be lent"
-  | .unlend x alive, s, a => do
-      let some (k, m) := s.lent.lookup x | err s!"{x} is not lent"
-      if (← lookupPerm s alive) != .perm "Alive" k then
-        err s!"{alive} is not the token of the lifetime {x} is lent for" else
-      let s1 := { removePerm s alive with lent := s.lent.filter (·.1 != x) }
-      if m then
-        -- life.lend.final: the place now holds whatever the reference last held
-        let (v, a1) := freshT a
-        pure (some (setLocal s1 x (.flat (.whole v))), a1)
-      else pure (some s1, a)
-  | .store r o alive, s, a => do
-      let (rty, c) ← getLocal s r
-      match rty, c with
-      | .ref k true t, .flat (.whole _) =>
-          if !isPlain env.prog t then err s!"write through {r}: the old value could not be discarded" else
-          if (← lookupPerm s alive) != .perm "Alive" k then
-            err s!"write through {r}: {alive} is not the token of its lifetime" else
-          let (_, ty, s1) ← evalOp env s o
-          if ty != t then err s!"write through {r}: wrong type" else pure (some s1, a)
-      | _, _ => err s!"{r} is not a whole exclusive reference"
   | .unpack x, s, a => do
-      lentCheck s x false
+      holdCheck s (.loc x) false
+      if env.modeOf s x == some .shr && (holdOf s x).isSome then err s!"unpack {x}: it is held by &" else
+      let (ty, c) ← getLocal s x
+      match c with
+      | .flat .moved => do
+          let decl ← fieldsOf env.prog ty
+          pure (some (setLocal s x (.opened (decl.map fun (f, _) => (f, .moved)))), a)
+      | .flat (.whole t) => do
+          let decl ← fieldsOf env.prog ty
+          let sibs := decl.map fun (f, _) => (f, t.proj f)
+          let fs := decl.map fun (f, ft) =>
+            if ft.isPerm then (f, FC.held (ft.substIdx sibs)) else (f, FC.whole (t.proj f))
+          let inv := ((ty.declName?.bind env.prog.struct?).map (·.invariants)).getD []
+          let s := { s with facts := s.facts ++ inv.map (·.substMany sibs) }
+          let s1 := decl.foldl (fun st (f,ft) => if ft.isPerm then setStateTerm st (placeKey (.field x f)) (t.proj f) else st) s
+          pure (some (setLocal s1 x (.opened fs)), a)
+      | _ => err s!"unpack {x}: the place is not whole"
+  | .destruct x, s, a => do
+      if env.modeOf s x != none && env.modeOf s x != some .val then
+        err s!"destruct {x}: a borrowed enclosing value cannot be consumed" else
+      holdCheck s (.loc x) false
       let (ty, c) ← getLocal s x
       match c with
       | .flat (.whole t) => do
@@ -604,8 +897,11 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
           let sibs := decl.map fun (f, _) => (f, t.proj f)
           let fs := decl.map fun (f, ft) =>
             if ft.isPerm then (f, FC.held (ft.substIdx sibs)) else (f, FC.whole (t.proj f))
-          pure (some (setLocal s x (.opened fs)), a)
-      | _ => err s!"unpack {x}: the place is not whole"
+          let inv := ((ty.declName?.bind env.prog.struct?).map (·.invariants)).getD []
+          let s := { s with facts := s.facts ++ inv.map (·.substMany sibs) }
+          let s1 := decl.foldl (fun st (f,ft) => if ft.isPerm then setStateTerm st (placeKey (.field x f)) (t.proj f) else st) s
+          pure (some { setLocal s1 x (.opened fs) with consumed := s.consumed ++ [x] }, a)
+      | _ => err s!"destruct {x}: the place is not whole"
   | .pack x, s, a => do
       let (ty, c) ← getLocal s x
       match c with
@@ -621,24 +917,32 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
                 if hty != ft.substIdx sibs then
                   err s!"pack {x}: field {f} holds {repr hty}, but {repr (ft.substIdx sibs)} is needed"
             | _ => err s!"pack {x}: field {f} is moved-out"
+          let inv := ((ty.declName?.bind env.prog.struct?).map (·.invariants)).getD []
+          let states := fs.filterMap fun (f,fc) => match fc with | .held _ => some (f,stateTerm s (placeKey (.field x f))) | _ => none
+          for q in inv do
+            if !Term.provable s.facts (q.substMany (sibs ++ states)) then err s!"pack {x}: a proof field is not restored"
           let (v, a1) := freshT a
-          let known := sibs.map fun (f, t) => Term.mk2 "eq" (v.proj f) t
-          pure (some { setLocal s x (.flat (.whole v)) with facts := s.facts ++ known }, a1)
+          let snapshots := fs.filterMap fun (f, fc) => match fc with | .held _ => some (f,stateTerm s (placeKey (.field x f))) | _ => none
+          let known := (sibs ++ snapshots).map fun (f, t) => Term.mk2 "eq" (v.proj f) t
+          pure (some { setLocal s x (.flat (.whole v)) with facts := s.facts ++ known, consumed := s.consumed.filter (· != x) }, a1)
       | _ => err s!"pack {x}: the place is not open"
-  | .ite o t e, s, a => do
-      let (c, ty, s0) ← evalOp env s o
-      if ty != .bool then err "the condition is not a bool" else
-      let (r1, a1) ← checkStmt env heads t { s0 with facts := s0.facts ++ [c] } a
-      let (r2, a2) ← checkStmt env heads e { s0 with facts := s0.facts ++ [c.not_] } a1
-      joinOpt "if" r1 r2 a2
   | .caseE o arms, s, a => do
-      let (_, ty, s0) ← evalOp env s o
+      let (c, ty, s0) ← evalOp env s o
       match ty with
-      | .named n =>
-          let some d := env.prog.enum? n | err s!"{n} is not an enum"
-          let (outs, a1) ← checkArms env heads d d.variants.length arms s0 a
-          joinAll "case" outs a1
-      | _ => err "case on a value that is not an enum"
+      | .bool =>
+          -- a branch on a bool: each arm knows c === true, or c === false
+          let names := armNames arms
+          if !(names.length == 2 && names.contains "true" && names.contains "false") then
+            err "case on a bool has exactly the arms true and false, with no names bound" else
+          let (outs, a1) ← checkBoolArms env heads c arms s0 a
+          joinAll env "case" outs a1
+      | _ =>
+          match ty.declName? with
+          | some n =>
+              let some d := env.prog.enum? n | err s!"{n} is not an enum"
+              let (outs, a1) ← checkArms env heads d d.variants.length arms s0 a
+              joinAll env "case" outs a1
+          | none => err "case on a value that is not an enum or a bool"
   | .loop l body, s, a => do
       -- First pass: find the locals the body changes.
       let (r1, a1) ← checkStmt env ((l, s) :: heads) body s { a with conts := [] }
@@ -646,18 +950,22 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let vs := (backs1.map (varying s)).flatten
       -- Second pass: check the body knowing nothing about those locals.
       let (g, a0) := freshenLocals vs s.G { a with conts := [] }
-      let entry : Sym := { s with G := g }
+      let (ps,a0) := s.P.foldl (fun (out,a) (k,v) =>
+        if backs1.any (fun b => b.P.lookup k != some v) then
+          let (w,a') := freshT a; (out ++ [(k,w)],a')
+        else (out ++ [(k,v)],a)) (([] : List (String × Term)),a0)
+      let entry : Sym := { s with G := g, P := ps }
       let (r2, a2) ← checkStmt env ((l, entry) :: heads) body entry a0
       let backs2 := (a2.conts.filter (·.1 == l)).map (·.2) ++ r2.toList
       for b in backs2 do
         if !entry.shapeEq b then
-          err s!"loop {l}: an iteration leaves places or permissions in a different state" else
+          err s!"loop {l}: an iteration leaves places, permissions or holds in a different state" else
         if !((varying entry b).all vs.contains) then
           err s!"loop {l}: the state does not settle (limit of this model)"
       let outs := (a2.breaks.filter (·.1 == l)).map (·.2)
       -- a `continue` of an enclosing loop met in this body goes on to that loop
       let a3 : Aux := { a2 with breaks := a2.breaks.filter (·.1 != l) ++ a.breaks.filter (·.1 == l), conts := a2.conts.filter (·.1 != l) ++ a.conts }
-      joinAll s!"loop {l}" outs a3
+      joinAll env s!"loop {l}" outs a3
   | .brk l, s, a =>
       if (heads.lookup l).isNone then err s!"break {l}: no such loop"
       else pure (none, { a with breaks := (l, s) :: a.breaks })
@@ -668,22 +976,72 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       checkReturn env s o gives
       pure (none, a)
   | .abort, _, a => pure (none, a)
-  | .prove p, s, a =>
+  | .let_ _ p, s, a =>
       let q := p.substMany (localTerms s)
       if Term.provable s.facts q then pure (some { s with facts := s.facts ++ [q] }, a)
       else err s!"cannot prove {repr q}"
-  | .assert o, s, a => do
-      let (c, ty, s0) ← evalOp env s o
-      if ty != .bool then err "assert of a value that is not a bool" else
-      pure (some { s0 with facts := s0.facts ++ [c] }, a)
   | .end_ x, s, a => do
       let (ty, c) ← getLocal s x
-      if (env.paramMode x).isSome && env.paramMode x != some .val then
-        err s!"end {x}: a borrowed parameter does not leave scope" else
-      lentCheck s x false
-      if discardable env.prog ty c then
-        pure (some { s with G := s.G.filter (·.1 != x) }, a)
+      if (env.modeOf s x).isSome && env.modeOf s x != some .val then
+        err s!"end {x}: a borrowed parameter or a held name does not leave scope" else
+      holdCheck s (.loc x) false
+      if discardable env.prog ty c (s.consumed.contains x) then
+        pure (some { s with G := s.G.filter (·.1 != x), consumed := s.consumed.filter (· != x) }, a)
       else err s!"end {x}: it still holds a value that cannot be discarded"
+  | .hold x m p, s, a => do
+      -- core.check.hold
+      if m == .val then err s!"hold {x}: a hold is by & or &mut" else
+      let ty ← placeTy env.prog s p
+      if m == .mut && env.modeOf s p.root == some .shr then err s!"hold {x}: &mut of a place held by &" else
+      if m == .mut && p.isStatic then err s!"hold {x}: a static is never held by &mut" else
+      holdCheck s p (m == .shr)
+      match ← readFC env.prog s p with
+      | .whole t => do
+          let s1 ← declareLocal s x ty (.flat (.whole t))
+          pure (some { s1 with holds := s1.holds ++ [{ name := x, mode := m, keeps := [(p, m)], path := some p }] }, a)
+      | _ => err s!"hold {x}: {repr p} is not whole"
+  | .holdCall x f args largs binds, s, a => do
+      -- core.check.accessor
+      let (r, ty, s1, a1, finals) ← checkCall env s a f args largs binds .accessor
+      let some d := env.prog.fn? f | err s!"unknown function {f}"
+      let keeps := args.filterMap fun arg => match arg with
+        | .shr p => some (p, Mode.shr)
+        | .mut p => some (p, Mode.mut)
+        | .val _ => none
+      let permissions := largs.filterMap fun a => match a with
+        | .shr k => some (k, Mode.shr) | .mut k => some (k, Mode.mut) | _ => none
+      let s2 ← declareLocal s1 x ty (.flat (.whole r))
+      pure (some { s2 with holds := s2.holds ++ [{ name := x, mode := d.retMode, keeps := keeps, permissions := permissions, finals := finals }] }, a1)
+  | .release x, s, a => do
+      -- core.check.release
+      let some h := holdOf s x | err s!"release {x}: no hold of that name is in force"
+      if s.holds.any (fun g => g.name != x && g.keeps.any (fun (q, _) => q.root == x)) then
+        err s!"release {x}: another hold still keeps it" else
+      if let some (k, _) := h.token then
+        if (s.L.lookup k).isSome then
+          err s!"release {x}: the scope entered on {x} has not been exited; its token {k} is still held" else pure ()
+      let (_, c) ← getLocal s x
+      let content ← match c.norm with
+        | .flat (.whole t) => pure (some t)
+        | _ => if h.mode == .mut then err s!"release {x}: the place is not whole" else pure none
+      let s1 := { s with G := s.G.filter (·.1 != x), holds := s.holds.filter (·.name != x) }
+      let some t := (if h.mode == .mut then content else none) | pure (some s1, a)
+      if let some p := h.path then
+        let s2 ← updatePart env.prog s1 p t
+        pure (some s2, a)
+      else
+        pure (some { s1 with facts := s1.facts ++ h.finals.map (·.substMany [("final result", t)]) }, a)
+  | .enter v f x binds, s, a => do
+      -- core.check.enter
+      let some h := holdOf s x | err s!"enter: {x} is not a held place"
+      if h.mode != .shr then err s!"enter: {x} is held by &mut; a scope is entered on a place held by &" else
+      if h.entered then err s!"enter: the scope of {x} has already been entered" else
+      let some (_, ex) := env.prog.scopes.find? (·.1 == f) | err s!"enter: {f} does not implement Scope::enter"
+      let some k := binds.getLast? | err "enter: the token is not named"
+      let (r, ty, s1, a1, _) ← checkCall env s a f [.shr (.loc x)] [] binds .enter
+      let s2 ← declareLocal s1 v ty (.flat (.whole r))
+      let hs := s2.holds.map fun g => if g.name == x then { g with entered := true, token := some (k, ex) } else g
+      pure (some { s2 with holds := hs }, a1)
 
 /-- The arms of a `case`. `left` counts the variants not yet seen. -/
 def checkArms (env : Env) (heads : List (String × Sym)) (d : EnumDecl) (left : Nat) :
@@ -702,27 +1060,47 @@ def checkArms (env : Env) (heads : List (String × Sym)) (d : EnumDecl) (left : 
       let (others, a3) ← checkArms env heads d (left - 1) rest s a2
       pure (r.toList ++ others, a3)
 
+/-- The arms of a branch on a bool whose value is `c`. -/
+def checkBoolArms (env : Env) (heads : List (String × Sym)) (c : Term) :
+    Arms → Sym → Aux → Chk (List Sym × Aux)
+  | .nil, _, a => pure ([], a)
+  | .cons v _ body rest, s, a => do
+      let fact := if v == "true" then c else c.not_
+      let (r, a1) ← checkStmt env heads body { s with facts := s.facts ++ [fact] } a
+      let (others, a2) ← checkBoolArms env heads c rest s a1
+      pure (r.toList ++ others, a2)
+
 end
 
 /-- A function definition (core.syntax.functions). -/
 def checkFn (prog : Program) (f : FnDecl) : Chk Unit := do
   checkForeign prog f
+  for p in f.params do
+    if p.ty.isUnsized && p.mode == .val then err s!"parameter {p.name}: a value of an unsized type is not passed by value"
+  if prog.isEnter f.name && prog.isExit f.name then err s!"{f.name} implements both enter and exit"
   match f.body with
   | none => pure ()
   | some body => do
+      if f.retMode != .val then err "an accessor with a body is outside this model" else
       if f.params.any (·.ty.isPerm) then err "a permission is not a runtime parameter" else
-      let pt := f.params.map fun p => (p.name, Term.var ("#" ++ p.name))
+      let pt := (f.params ++ f.needs).map fun p => (p.name, Term.var ("#" ++ p.name))
       let g := f.params.map fun p => (p.name, p.ty, Content.flat (.whole (.var ("#" ++ p.name))))
       let l := f.needs.map fun p => (p.name, p.ty.substIdx pt)
       let env : Env := {
         prog := prog, fn := f,
         borrowed := (f.needs.filter (·.mode != .val)).map (·.name),
         paramTerms := pt }
-      match ← checkStmt env [] body { G := g, L := l, facts := f.needsP.map (·.substMany pt) } {} with
+      match ← checkStmt env [] body { G := g, L := l, P := f.needs.map (fun p => ("token:" ++ p.name, Term.var ("#" ++ p.name))), facts := f.needsP.map (·.substMany pt) } {} with
       | (some _, _) => err "control reaches the end of the function without a return"
       | (none, _) => pure ()
 
+def checkStatics (prog : Program) : Chk Unit := do
+  for d in prog.statics do
+    -- static.class: a static holds no permission and no linear value
+    if !isPlain prog d.ty then err s!"static {d.name}: its type is not plain"
+
 def checkProgram (prog : Program) : Chk Unit := do
+  checkStatics prog
   for f in prog.fns do
     match checkFn prog f with
     | .ok _ => pure ()

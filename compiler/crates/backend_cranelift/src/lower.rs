@@ -31,6 +31,9 @@ impl Lower<'_, '_> {
         self.shared.type_ids[&t]
     }
     fn stack(&mut self, t: TypeId) -> Result<ir::Value> {
+        if self.shared.layouts[t.0].size == 0 {
+            return Ok(self.b.ins().iconst(types::I64, 0));
+        }
         let size = crate::layout::align(self.shared.layouts[t.0].size, 8)?;
         let slot = self.b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
@@ -47,6 +50,9 @@ impl Lower<'_, '_> {
         }
     }
     fn copy(&mut self, dest: ir::Value, src: ir::Value, size: u32) {
+        if size == 0 {
+            return;
+        }
         // Read before writing, including potentially overlapping addresses.
         self.b.emit_small_memory_copy(
             self.shared.target,
@@ -60,6 +66,9 @@ impl Lower<'_, '_> {
         );
     }
     fn zero(&mut self, ptr: ir::Value, bytes: u32) {
+        if bytes == 0 {
+            return;
+        }
         self.b.emit_small_memset(
             self.shared.target,
             ptr,
@@ -77,6 +86,9 @@ impl Lower<'_, '_> {
         Value { ty, value }
     }
     fn store(&mut self, ptr: ir::Value, value: Value) {
+        if self.shared.layouts[value.ty.0].size == 0 {
+            return;
+        }
         if self.scalar(value.ty).is_some() {
             self.b.ins().store(MemFlagsData::new(), value.value, ptr, 0);
         } else {
@@ -85,6 +97,19 @@ impl Lower<'_, '_> {
     }
     fn place(&mut self, place: Place) -> (ir::Value, TypeId) {
         match place {
+            Place::Static(id) => (self.static_address(id), self.shared.p.statics[id].ty),
+            Place::StaticElement(id, ix) => {
+                let base = self.static_address(id);
+                self.element(base, self.shared.p.statics[id].ty, ix)
+            }
+            Place::Deref(l) => {
+                let ty = self.f.locals[l.0].ty;
+                let Type::Pointer(t) = self.shared.p.types[ty.0] else {
+                    unreachable!()
+                };
+                (self.load(self.locals[l.0], ty).value, t)
+            }
+            Place::Element(l, ix) => self.element(self.locals[l.0], self.f.locals[l.0].ty, ix),
             Place::Local(l) => (self.locals[l.0], self.f.locals[l.0].ty),
             Place::Field(l, field) => {
                 let ty = self.f.locals[l.0].ty;
@@ -99,8 +124,100 @@ impl Lower<'_, '_> {
             }
         }
     }
+    fn static_address(&mut self, id: usize) -> ir::Value {
+        match self.shared.statics[id] {
+            Some(id) => self.data_address(id, true),
+            None => self.b.ins().iconst(types::I64, 0),
+        }
+    }
+    fn index(&mut self, ix: Index) -> ir::Value {
+        match ix {
+            Index::Literal(n) => self.b.ins().iconst(types::I64, n as i64),
+            Index::Local(l) => {
+                let v = self.load(self.locals[l.0], self.f.locals[l.0].ty).value;
+                self.b.ins().uextend(types::I64, v)
+            }
+        }
+    }
+    fn element(&mut self, base: ir::Value, ty: TypeId, ix: Index) -> (ir::Value, TypeId) {
+        let (base, t) = match self.shared.p.types[ty.0] {
+            Type::Array(t, _) => (base, t),
+            Type::Slice(t) => (
+                self.b.ins().load(types::I64, MemFlagsData::new(), base, 0),
+                t,
+            ),
+            _ => unreachable!(),
+        };
+        let stride = self.shared.layouts[t.0].size;
+        if stride == 0 {
+            return (self.b.ins().iconst(types::I64, 0), t);
+        }
+        let ix = self.index(ix);
+        let stride = self.b.ins().iconst(types::I64, i64::from(stride));
+        let offset = self.b.ins().imul(ix, stride);
+        (self.b.ins().iadd(base, offset), t)
+    }
+    fn place_type(&self, p: Place) -> TypeId {
+        match p {
+            Place::Static(i) => self.shared.p.statics[i].ty,
+            Place::Local(l) => self.f.locals[l.0].ty,
+            Place::Field(l, field) => {
+                let Type::Struct(s) = self.shared.p.types[self.f.locals[l.0].ty.0] else {
+                    unreachable!()
+                };
+                self.shared.p.structs[s].fields[field].ty
+            }
+            Place::Deref(l) => {
+                let Type::Pointer(t) = self.shared.p.types[self.f.locals[l.0].ty.0] else {
+                    unreachable!()
+                };
+                t
+            }
+            Place::Element(l, _) => match self.shared.p.types[self.f.locals[l.0].ty.0] {
+                Type::Array(t, _) | Type::Slice(t) => t,
+                _ => unreachable!(),
+            },
+            Place::StaticElement(i, _) => {
+                match self.shared.p.types[self.shared.p.statics[i].ty.0] {
+                    Type::Array(t, _) => t,
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
     fn operand(&mut self, o: Operand) -> Value {
         match o {
+            Operand::Integer {
+                bits,
+                signed,
+                value,
+            } => {
+                let ty = self.type_id(if bits == 32 && !signed {
+                    Type::U32
+                } else {
+                    Type::Integer { bits, signed }
+                });
+                let scalar = self.scalar(ty).unwrap();
+                Value {
+                    ty,
+                    value: self.b.ins().iconst(scalar, value as i64),
+                }
+            }
+            Operand::Function(id) => {
+                let f = &self.shared.p.functions[id];
+                let ty = self.type_id(Type::FnPtr(
+                    f.params
+                        .iter()
+                        .map(|a| (a.mode, f.locals[a.local.0].ty))
+                        .collect(),
+                    f.result,
+                ));
+                let r = self.reference(self.shared.functions[id].as_ref().unwrap());
+                Value {
+                    ty,
+                    value: self.b.ins().func_addr(types::I64, r),
+                }
+            }
             Operand::Read(p) => {
                 let (ptr, ty) = self.place(p);
                 self.load(ptr, ty)
@@ -115,7 +232,7 @@ impl Lower<'_, '_> {
             },
             Operand::Unit => Value {
                 ty: self.type_id(Type::Unit),
-                value: self.b.ins().iconst(types::I8, 0),
+                value: self.b.ins().iconst(types::I64, 0),
             },
         }
     }
@@ -219,7 +336,7 @@ impl Lower<'_, '_> {
                 Pass::Scalar(_) | Pass::Pointer => args.push(value.value),
                 Pass::Chunks(n) => args.extend(self.chunks(*value, *n)?),
                 Pass::Stack(_) => args.push(self.padded(*value)?),
-                Pass::Void => unreachable!(),
+                Pass::Void => (),
             }
         }
         let returned = self.raw_call(decl, &args);
@@ -229,7 +346,10 @@ impl Lower<'_, '_> {
                 ty: result,
                 value: returned[0],
             },
-            Pass::Void => self.operand(Operand::Unit),
+            Pass::Void => Value {
+                ty: result,
+                value: self.b.ins().iconst(types::I64, 0),
+            },
             Pass::Chunks(_) => {
                 let ptr = self.stack(result)?;
                 for (i, value) in returned.iter().enumerate() {
@@ -274,8 +394,100 @@ impl Lower<'_, '_> {
             })
             .collect()
     }
-    fn value(&mut self, value: &proverb_erase::Value) -> Result<Value> {
+    fn call_args(&mut self, args: &[Arg]) -> Vec<Value> {
+        args.iter()
+            .map(|a| match a {
+                Arg::Value(o) => self.operand(*o),
+                Arg::Shared(p) | Arg::Mutable(p) => {
+                    let (value, ty) = self.place(*p);
+                    Value { ty, value }
+                }
+            })
+            .collect()
+    }
+    fn value(&mut self, value: &proverb_erase::Value, expected: TypeId) -> Result<Value> {
         Ok(match value {
+            proverb_erase::Value::Array(os) => {
+                let Type::Array(t, _) = self.shared.p.types[expected.0] else {
+                    unreachable!()
+                };
+                let ptr = self.stack(expected)?;
+                let stride = self.shared.layouts[t.0].size;
+                for (i, o) in os.iter().enumerate() {
+                    let value = self.operand(*o);
+                    let dest = self.offset(ptr, (i as u32) * stride);
+                    self.store(dest, value);
+                }
+                Value {
+                    ty: expected,
+                    value: ptr,
+                }
+            }
+            proverb_erase::Value::Range(l, lo, hi) => {
+                let (base, _) = self.element(self.locals[l.0], self.f.locals[l.0].ty, *lo);
+                let a = self.index(*lo);
+                let b = self.index(*hi);
+                let len = self.b.ins().isub(b, a);
+                let len = self.b.ins().ireduce(types::I32, len);
+                let ptr = self.stack(expected)?;
+                self.b.ins().store(MemFlagsData::new(), base, ptr, 0);
+                self.b.ins().store(MemFlagsData::new(), len, ptr, 8);
+                Value {
+                    ty: expected,
+                    value: ptr,
+                }
+            }
+            proverb_erase::Value::Len(l) => {
+                let value = match self.shared.p.types[self.f.locals[l.0].ty.0] {
+                    Type::Array(_, n) => self.b.ins().iconst(types::I32, n as i64),
+                    Type::Slice(_) => {
+                        self.b
+                            .ins()
+                            .load(types::I32, MemFlagsData::new(), self.locals[l.0], 8)
+                    }
+                    _ => unreachable!(),
+                };
+                Value {
+                    ty: self.type_id(Type::U32),
+                    value,
+                }
+            }
+            proverb_erase::Value::CallPtr(o, args) => {
+                let pointer = self.operand(*o);
+                let Type::FnPtr(params, result) = &self.shared.p.types[pointer.ty.0] else {
+                    unreachable!()
+                };
+                let result = *result;
+                let abi = Abi::signature(self.shared.p, params.iter().copied(), result);
+                let values = self.call_args(args);
+                let out = if abi.sret {
+                    Some(self.stack(result)?)
+                } else {
+                    None
+                };
+                let mut operands: Vec<_> = out.into_iter().collect();
+                operands.extend(
+                    values
+                        .iter()
+                        .zip(&abi.args)
+                        .filter(|(_, p)| !matches!(p, Pass::Void))
+                        .map(|(v, _)| v.value),
+                );
+                let sig = self.b.func.import_signature(abi.sig);
+                let call = self.b.ins().call_indirect(sig, pointer.value, &operands);
+                match abi.result {
+                    Pass::Scalar(_) => Value {
+                        ty: result,
+                        value: self.b.inst_results(call)[0],
+                    },
+                    Pass::Pointer => self.load(out.unwrap(), result),
+                    Pass::Void => Value {
+                        ty: result,
+                        value: self.b.ins().iconst(types::I64, 0),
+                    },
+                    _ => unreachable!(),
+                }
+            }
             proverb_erase::Value::Use(o) => self.operand(*o),
             proverb_erase::Value::Prim(op, a, b) => {
                 let a = self.operand(*a).value;
@@ -380,7 +592,7 @@ impl Lower<'_, '_> {
                 }
             }
             Stmt::Assign(p, v) => {
-                let value = self.value(v)?;
+                let value = self.value(v, self.place_type(*p))?;
                 let (ptr, _) = self.place(*p);
                 self.store(ptr, value);
             }
@@ -562,6 +774,9 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
     }
     let mut next = usize::from(job.decl.abi.sret);
     for (a, pass) in f.params.iter().zip(&job.decl.abi.args) {
+        if matches!(pass, Pass::Void) {
+            continue;
+        }
         let ptr = lower.locals[a.local.0];
         let ty = f.locals[a.local.0].ty;
         if a.mode != Mode::Value {

@@ -130,6 +130,8 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     }
 
     let mut program = Program {
+        scopes: Vec::new(),
+        statics: Vec::new(),
         type_exports: Vec::new(),
         structs: Vec::new(),
         enums: Vec::new(),
@@ -171,6 +173,17 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             AdtKind::Struct => {
                 let mut fields = Vec::new();
                 let mut ok = true;
+                for f in adt.fields.iter().filter(|f| f.logical) {
+                    diags.push((
+                        adt.file,
+                        codes::not_yet(
+                            f.span,
+                            "this logical field",
+                            "proof or permission fields in a source struct",
+                        ),
+                    ));
+                    ok = false;
+                }
                 for f in adt.fields.iter().filter(|f| !f.logical) {
                     match lw.core_ty(f.ty) {
                         Some(t) => fields.push((f.name.clone(), t)),
@@ -192,6 +205,8 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                         && !drops
                         && adt.fields.iter().all(|f| f.logical || lw.plain(f.ty));
                     program.structs.push(StructDecl {
+                        linear: adt.not_discard,
+                        invariants: Vec::new(),
                         linkage,
                         name,
                         fields,

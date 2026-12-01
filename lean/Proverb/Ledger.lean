@@ -15,6 +15,7 @@ class Resource (R : Type) where
   assoc : ∀ a b c, join (join a b) c = join a (join b c)
   unit : ∀ a, join a empty = a
   valid_part : ∀ a b, valid (join a b) → valid a
+  valid_empty : valid empty
 
 namespace Resource
 variable {R : Type} [Resource R]
@@ -41,8 +42,8 @@ abbrev Ledger (R : Type) := Nat → List R
 def Ledger.set (led : Ledger R) (l : Nat) (ts : List R) : Ledger R :=
   fun l' => if l' = l then ts else led l'
 
-/-- perm.invariant, read over the locations that have a token. -/
-def Inv (led : Ledger R) : Prop := ∀ l, led l ≠ [] → valid (sum (led l))
+/-- perm.invariant includes locations whose token list is empty. -/
+def Inv (led : Ledger R) : Prop := ∀ l, valid (sum (led l))
 
 /-- The token rules that change the ledger (perm.rules). -/
 inductive Step : Ledger R → Ledger R → Prop
@@ -57,13 +58,13 @@ inductive Step : Ledger R → Ledger R → Prop
       Step led (led.set l (b :: rest))
 
 theorem inv_set {led : Ledger R} (h : Inv led) (l : Nat) (ts : List R)
-    (hts : ts ≠ [] → valid (sum ts)) : Inv (led.set l ts) := by
-  intro l' hne
+    (hts : valid (sum ts)) : Inv (led.set l ts) := by
+  intro l'
   by_cases e : l' = l
-  · simp only [Ledger.set, e, ite_true] at hne ⊢
-    exact hts hne
-  · simp only [Ledger.set, e, ite_false] at hne ⊢
-    exact h l' hne
+  · simp only [Ledger.set, e, ite_true]
+    exact hts
+  · simp only [Ledger.set, e, ite_false]
+    exact h l'
 
 omit [Resource R] in
 theorem perm_cons_ne_nil {l : List R} {a : R} {rest : List R} (h : l.Perm (a :: rest)) : l ≠ [] := by
@@ -77,41 +78,37 @@ theorem step_inv {led led' : Ledger R} (h : Inv led) (s : Step led led') : Inv l
   cases s with
   | create l v _ hv =>
       apply inv_set h
-      intro _
       show valid (join v empty)
       rw [unit]; exact hv
   | split l a b rest hp =>
       apply inv_set h
-      intro _
-      have hv := h l (perm_cons_ne_nil hp)
+      have hv := h l
       rw [sum_perm hp] at hv
       show valid (join a (join b (sum rest)))
       rw [← assoc]; exact hv
   | merge l a b rest hp =>
       apply inv_set h
-      intro _
-      have hv := h l (perm_cons_ne_nil hp)
+      have hv := h l
       rw [sum_perm hp] at hv
       show valid (join (join a b) (sum rest))
       rw [assoc]; exact hv
   | update l a b rest hp hf =>
       apply inv_set h
-      intro _
-      have hv := h l (perm_cons_ne_nil hp)
+      have hv := h l
       rw [sum_perm hp] at hv
       exact hf (sum rest) hv
 
 /-- Validate: a token's value is valid. -/
 theorem validate {led : Ledger R} (h : Inv led) {l : Nat} {a : R} {rest : List R}
     (hp : (led l).Perm (a :: rest)) : valid a := by
-  have hv := h l (perm_cons_ne_nil hp)
+  have hv := h l
   rw [sum_perm hp] at hv
   exact valid_part a (sum rest) hv
 
 /-- Validate-two: two different tokens for one location have a valid join. -/
 theorem validate_two {led : Ledger R} (h : Inv led) {l : Nat} {a b : R} {rest : List R}
     (hp : (led l).Perm (a :: b :: rest)) : valid (join a b) := by
-  have hv := h l (perm_cons_ne_nil hp)
+  have hv := h l
   rw [sum_perm hp] at hv
   have : valid (join (join a b) (sum rest)) := by rw [assoc]; exact hv
   exact valid_part _ _ this
@@ -127,7 +124,7 @@ theorem steps_inv {led led' : Ledger R} (h : Inv led) (s : Steps led led') : Inv
   | tail _ st ih => exact step_inv ih st
 
 /-- The ledger with no tokens satisfies the invariant. -/
-theorem inv_initial : Inv (fun _ => ([] : List R)) := fun _ hne => absurd rfl hne
+theorem inv_initial : Inv (fun _ => ([] : List R)) := fun _ => valid_empty
 
 end Resource
 end Proverb

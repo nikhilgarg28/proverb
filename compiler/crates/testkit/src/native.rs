@@ -6,16 +6,63 @@ use proverb_erase::Linkage;
 /// remains separately sanitized; both must agree with the Lean outcome.
 pub fn run_cranelift(p: &proverb_core::Program, optimized: bool) -> Result<String> {
     proverb_core::foreign::check_test_entry(p)?;
-    // Recheck the original contract with the standard extern-entry rules.
-    // Only this test copy gains an explicit export for its separate C observer.
+    // Keep the public ABI conservative: a test-only ordinary wrapper calls
+    // main and forwards its scalar result to an explicitly bound C observer.
+    // The original entry is checked before constructing either declaration.
+    use proverb_core as c;
     let mut p = p.clone();
-    p.fns.iter_mut().find(|f| f.name == "main").unwrap().linkage =
-        Linkage::Export("test_entry".into());
+    let main = p.fns.iter().find(|f| f.name == "main").unwrap().clone();
+    if p.fns
+        .iter()
+        .any(|f| matches!(f.name.as_str(), "@test.entry" | "@test.observe"))
+    {
+        return Err("test adapter name collision".into());
+    }
+    let mut entry = main.clone();
+    entry.name = "@test.entry".into();
+    entry.linkage = Linkage::Export("test_entry".into());
+    entry.ret = c::Ty::Unit;
+    entry.gives_p.clear();
+    entry.body = Some(c::Stmt::Block(vec![
+        c::Stmt::Var("result".into(), main.ret.clone()),
+        c::Stmt::Assign(
+            c::Place::Loc("result".into()),
+            c::RVal::Call("main".into(), vec![], vec![], vec![]),
+        ),
+        c::Stmt::Var("observed".into(), c::Ty::Unit),
+        c::Stmt::Assign(
+            c::Place::Loc("observed".into()),
+            c::RVal::Call(
+                "@test.observe".into(),
+                vec![c::Arg::Val(c::Operand::Move(c::Place::Loc(
+                    "result".into(),
+                )))],
+                vec![],
+                vec![],
+            ),
+        ),
+        c::Stmt::Ret(c::Operand::Unit, vec![]),
+    ]));
+    let mut observer = entry.clone();
+    observer.name = "@test.observe".into();
+    observer.linkage = Linkage::Internal;
+    observer.params = vec![c::Param {
+        name: "value".into(),
+        mode: c::Mode::Val,
+        ty: main.ret.clone(),
+    }];
+    observer.body = None;
+    p.fns.extend([observer, entry]);
     let checked = Checked::new(&p).map_err(|e| e.to_string())?;
     let ir = erase(&checked, 1).map_err(|e| e.to_string())?;
+    let mut options = test_options();
+    options.bindings.insert(
+        "@test.observe".into(),
+        proverb_backend_c::Binding::External("test_observe".into()),
+    );
     let output = emit(
         &ir,
-        &test_options(),
+        &options,
         &NativeOptions {
             optimize: optimized,
             retain_ir: false,
@@ -35,7 +82,7 @@ pub fn run_cranelift(p: &proverb_core::Program, optimized: bool) -> Result<Strin
                 if !ir.structs[s].fields.is_empty() || !f.params.is_empty() {
                     return Err("test mint signature changed".into());
                 }
-                harness.push_str("typedef struct { unsigned char empty; } test_ticket;\ntest_ticket test_mint(void) { return (test_ticket){0}; }\n");
+                harness.push_str("void test_mint(void) {}\n");
             }
             "redeem" => {
                 if f.params.len() != 1 || ir.types[f.result.0] != Type::Unit {
@@ -47,21 +94,18 @@ pub fn run_cranelift(p: &proverb_core::Program, optimized: bool) -> Result<Strin
                 if !ir.structs[s].fields.is_empty() {
                     return Err("test redeem signature changed".into());
                 }
-                harness.push_str("typedef struct { unsigned char empty; } test_token;\ntypedef struct { unsigned char empty; } test_unit;\ntest_unit test_redeem(test_token v) { (void)v; return (test_unit){0}; }\n");
+                harness.push_str("void test_redeem(void) {}\n");
             }
             _ => (),
         }
     }
-    let f = ir.functions.iter().find(|f| f.name == "main").unwrap();
-    harness.push_str("int main(void) {\n");
-    match ir.types[f.result.0] {
-        Type::U32 => harness.push_str("printf(\"returns %\" PRIu32 \"\\n\", test_entry());\n"),
-        Type::Bool => {
-            harness.push_str("printf(\"returns %s\\n\", test_entry() ? \"true\" : \"false\");\n")
-        }
-        Type::Unit => harness.push_str("test_entry(); puts(\"returns ()\");\n"),
+    match main.ret {
+        c::Ty::Int(bits) => harness.push_str(&format!("void test_observe(uint{bits}_t x) {{ printf(\"returns %\" PRIu64 \"\\n\", (uint64_t)x); }}\n")),
+        c::Ty::SInt(bits) => harness.push_str(&format!("void test_observe(int{bits}_t x) {{ printf(\"returns %\" PRId64 \"\\n\", (int64_t)x); }}\n")),
+        c::Ty::Bool => harness.push_str("void test_observe(bool x) { printf(\"returns %s\\n\", x ? \"true\" : \"false\"); }\n"),
+        c::Ty::Unit => harness.push_str("void test_observe(void) { puts(\"returns ()\"); }\n"),
         _ => unreachable!(),
     }
-    harness.push_str("return 0; }\n");
+    harness.push_str("int main(void) { test_entry(); return 0; }\n");
     run_c_with_objects(&harness, &[&output.object], optimized, false)
 }

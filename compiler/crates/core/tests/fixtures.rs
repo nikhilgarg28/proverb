@@ -92,6 +92,8 @@ fn many(n: usize) -> proverb_core::Program {
     let main = prog.fns.iter().find(|f| f.name == "main").unwrap().clone();
     for i in 0..n {
         prog.fns.push(FnDecl {
+            lresults: Vec::new(),
+            ret_mode: proverb_core::Mode::Val,
             name: format!("f{i}"),
             ..main.clone()
         });

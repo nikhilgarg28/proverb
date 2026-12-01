@@ -3,12 +3,14 @@
 //! Nothing here depends on the front end. A core program is read from a
 //! file (`syntax`), its declarations are prepared once (`decls`), and each
 //! function body is lowered (`ir`) and checked (`check`) on whichever thread
-//! takes it, with names as numbers (`intern`) and terms and types stored
-//! once (`store`). `reference` is the same checker written to be read
-//! beside the Lean model in `lean/`, which is what both are compared with.
+//! takes it. The original fragment uses names as numbers (`intern`) and
+//! terms and types stored once (`store`). Revised forms dispatch to the
+//! readable `reference` checker on the same function workers until the
+//! interned lowering is ported. Both paths are compared with Lean in `lean/`.
 
 pub mod check;
 pub mod decls;
+mod dispatch;
 pub mod foreign;
 pub mod intern;
 pub mod ir;

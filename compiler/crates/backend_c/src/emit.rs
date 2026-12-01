@@ -24,9 +24,19 @@ impl Emit<'_> {
             format!("pv_l{}", id.0)
         }
     }
+    fn index(&self, i: Index) -> String {
+        match i {
+            Index::Literal(n) => format!("UINT64_C({n})"),
+            Index::Local(id) => self.local(id),
+        }
+    }
     fn place(&self, p: Place) -> String {
         match p {
+            Place::Static(i) => format!("pv_static{i}"),
+            Place::StaticElement(i, ix) => format!("pv_static{i}.data[{}]", self.index(ix)),
             Place::Local(id) => self.local(id),
+            Place::Deref(id) => format!("(*({}))", self.local(id)),
+            Place::Element(id, ix) => format!("{}.data[{}]", self.local(id), self.index(ix)),
             Place::Field(id, f) => {
                 let Type::Struct(s) = self.p.types[self.f.locals[id.0].ty.0] else {
                     unreachable!()
@@ -38,14 +48,70 @@ impl Emit<'_> {
     fn operand(&self, o: Operand) -> String {
         match o {
             Operand::Read(p) => self.place(p),
+            Operand::Function(id) => c_function(id),
+            Operand::Integer {
+                bits,
+                signed,
+                value,
+            } => {
+                if signed && value < 0 {
+                    format!("(-INT{bits}_C({}) - INT{bits}_C(1))", -(value + 1))
+                } else {
+                    format!("{}INT{bits}_C({value})", if signed { "" } else { "U" })
+                }
+            }
             Operand::U32(n) => format!("UINT32_C({n})"),
             Operand::Bool(b) => b.to_string(),
-            Operand::Unit => "(pv_unit){0}".into(),
+            Operand::Unit => "(void)0".into(),
         }
     }
     fn value(&self, v: &Value) -> String {
         match v {
             Value::Use(o) => self.operand(*o),
+            Value::Array(os) => format!(
+                "{{ .data = {{{}}} }}",
+                os.iter()
+                    .map(|o| self.operand(*o))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Value::Range(id, lo, hi) => {
+                let t = match self.p.types[self.f.locals[id.0].ty.0] {
+                    Type::Array(t, _) | Type::Slice(t) => t,
+                    _ => unreachable!(),
+                };
+                let address = if self.p.zero_sized(t) {
+                    "((void *)0)".into()
+                } else {
+                    format!("&({}.data[{}])", self.local(*id), self.index(*lo))
+                };
+                format!(
+                    "{{ .data = {address}, .len = {} - {} }}",
+                    self.index(*hi),
+                    self.index(*lo)
+                )
+            }
+            Value::Len(id) => match self.p.types[self.f.locals[id.0].ty.0] {
+                Type::Array(_, n) => format!("UINT32_C({n})"),
+                Type::Slice(_) => format!("{}.len", self.local(*id)),
+                _ => unreachable!(),
+            },
+            Value::CallPtr(o, args) => {
+                let Type::FnPtr(params, _) = &self.p.types[self.operand_ty(*o).0] else {
+                    unreachable!()
+                };
+                let args = args
+                    .iter()
+                    .zip(params)
+                    .filter(|(_, (_, t))| !self.p.zero_sized(*t))
+                    .map(|(a, _)| match a {
+                        Arg::Value(o) => self.operand(*o),
+                        Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(*p)),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("({})({args})", self.operand(*o))
+            }
             Value::Prim(op, a, b) => {
                 let (a, b) = (self.operand(*a), self.operand(*b));
                 match op {
@@ -67,7 +133,13 @@ impl Emit<'_> {
             Value::Call(id, args) => {
                 let args = args
                     .iter()
-                    .map(|a| match a {
+                    .zip(&self.p.functions[*id].params)
+                    .filter(|(_, a)| {
+                        !self
+                            .p
+                            .zero_sized(self.p.functions[*id].locals[a.local.0].ty)
+                    })
+                    .map(|(a, _)| match a {
                         Arg::Value(o) => self.operand(*o),
                         Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(*p)),
                     })
@@ -79,6 +151,7 @@ impl Emit<'_> {
                 let fs = fields
                     .iter()
                     .enumerate()
+                    .filter(|(i, _)| !self.p.zero_sized(self.p.structs[*id].fields[*i].ty))
                     .map(|(i, o)| format!(".{} = {}", field_name(self.p, *id, i), self.operand(*o)))
                     .collect::<Vec<_>>();
                 format!(
@@ -91,24 +164,54 @@ impl Emit<'_> {
                 )
             }
             Value::Enum(id, v, fields) => {
-                if fields.is_empty() {
+                if self.p.enums[*id].variants[*v]
+                    .fields
+                    .iter()
+                    .all(|t| self.p.zero_sized(*t))
+                {
                     format!("(pv_e{id}){{.tag = UINT32_C({v})}}")
                 } else {
                     let fs = fields
                         .iter()
-                        .map(|o| self.operand(*o))
+                        .enumerate()
+                        .filter(|(i, _)| {
+                            !self.p.zero_sized(self.p.enums[*id].variants[*v].fields[*i])
+                        })
+                        .map(|(i, o)| format!(".f{i} = {}", self.operand(*o)))
                         .collect::<Vec<_>>()
                         .join(", ");
                     format!("(pv_e{id}){{.tag = UINT32_C({v}), .payload.v{v} = {{{fs}}}}}")
                 }
             }
-            Value::Address(p) => format!("&({})", self.place(*p)),
+            Value::Address(p) => {
+                if self.p.zero_sized(self.operand_ty(Operand::Read(*p))) {
+                    "((void *)0)".into()
+                } else {
+                    format!("&({})", self.place(*p))
+                }
+            }
             Value::Load(id) => format!("*({})", self.local(*id)),
         }
     }
     fn operand_ty(&self, o: Operand) -> TypeId {
         match o {
+            Operand::Read(Place::Static(i)) => self.p.statics[i].ty,
+            Operand::Read(Place::StaticElement(i, _)) => match self.p.types[self.p.statics[i].ty.0]
+            {
+                Type::Array(t, _) => t,
+                _ => unreachable!(),
+            },
             Operand::Read(Place::Local(id)) => self.f.locals[id.0].ty,
+            Operand::Read(Place::Deref(id) | Place::Element(id, _)) => {
+                match self.p.types[self.f.locals[id.0].ty.0] {
+                    Type::Pointer(t) | Type::Array(t, _) | Type::Slice(t) => t,
+                    _ => unreachable!(),
+                }
+            }
+            Operand::Function(id) => {
+                let f = &self.p.functions[id];
+                TypeId(self.p.types.iter().position(|t| matches!(t, Type::FnPtr(ps,r) if *r == f.result && ps == &f.params.iter().map(|p| (p.mode,f.locals[p.local.0].ty)).collect::<Vec<_>>())).unwrap())
+            }
             Operand::Read(Place::Field(id, field)) => {
                 let Type::Struct(s) = self.p.types[self.f.locals[id.0].ty.0] else {
                     unreachable!()
@@ -126,7 +229,24 @@ impl Emit<'_> {
                     self.stmt(*s);
                 }
             }
-            Stmt::Assign(p, v) => self.line(format!("{} = {};", self.place(*p), self.value(v))),
+            Stmt::Assign(p, v) => {
+                if self.p.zero_sized(self.operand_ty(Operand::Read(*p))) {
+                    if matches!(v, Value::Call(..) | Value::CallPtr(..)) {
+                        self.line(format!("{};", self.value(v)));
+                    }
+                } else {
+                    let value = if matches!(v, Value::Array(_) | Value::Range(..)) {
+                        format!(
+                            "({}){}",
+                            c_type(self.operand_ty(Operand::Read(*p))),
+                            self.value(v)
+                        )
+                    } else {
+                        self.value(v)
+                    };
+                    self.line(format!("{} = {value};", self.place(*p)));
+                }
+            }
             Stmt::If(o, a, b) => {
                 self.line(format!("if ({}) {{", self.operand(*o)));
                 self.depth += 1;
@@ -153,7 +273,12 @@ impl Emit<'_> {
                 for arm in arms {
                     self.line(format!("case {}:", arm.variant));
                     self.depth += 1;
-                    for (field, id) in arm.binds.iter().enumerate() {
+                    for (field, id) in arm
+                        .binds
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, id)| !self.p.zero_sized(self.f.locals[id.0].ty))
+                    {
                         self.line(format!(
                             "{} = pv_case{tmp}.payload.v{}.f{field};",
                             self.local(*id),
@@ -180,7 +305,13 @@ impl Emit<'_> {
             }
             Stmt::Break(id) => self.line(format!("goto pv_break{id};")),
             Stmt::Continue(id) => self.line(format!("goto pv_continue{id};")),
-            Stmt::Return(o) => self.line(format!("return {};", self.operand(*o))),
+            Stmt::Return(o) => {
+                if self.p.zero_sized(self.f.result) {
+                    self.line("return;")
+                } else {
+                    self.line(format!("return {};", self.operand(*o)))
+                }
+            }
             Stmt::Abort => self.line("pv_abort(\"explicit abort\");"),
             Stmt::End(_) => (),
             Stmt::Assert(o) => self.line(format!(
@@ -188,7 +319,10 @@ impl Emit<'_> {
                 self.operand(*o)
             )),
             Stmt::Store(id, o) => {
-                self.line(format!("*({}) = {};", self.local(*id), self.operand(*o)))
+                if !matches!(self.p.types[self.f.locals[id.0].ty.0], Type::Pointer(t) if self.p.zero_sized(t))
+                {
+                    self.line(format!("*({}) = {};", self.local(*id), self.operand(*o)))
+                }
             }
         }
     }
@@ -217,10 +351,13 @@ pub(super) fn function(p: &Program, id: usize) -> String {
     };
     e.line(format!(
         "static inline {} {{",
-        prototype(f, &c_function(id))
+        prototype(p, f, &c_function(id))
     ));
     e.depth = 1;
     for (id, local) in f.locals.iter().enumerate() {
+        if p.zero_sized(local.ty) {
+            continue;
+        }
         if !f.params.iter().any(|p| p.local.0 == id) {
             e.line(format!("{} pv_l{id};", c_type(local.ty)));
         }

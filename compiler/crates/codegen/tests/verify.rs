@@ -259,3 +259,223 @@ fn diagnostic_is_stable_and_parallel_verification_is_deterministic() {
     );
     assert_eq!(error, verify(&p, 8).unwrap_err());
 }
+
+fn revised_program() -> Program {
+    let mut p = program();
+    p.types.extend([
+        Type::Array(TypeId(0), 2),
+        Type::Slice(TypeId(0)),
+        Type::FnPtr(vec![], TypeId(0)),
+        Type::Integer {
+            bits: 8,
+            signed: true,
+        },
+    ]);
+    for (name, ty) in [("array", 6), ("slice", 7), ("function", 8), ("byte", 9)] {
+        p.functions[0].locals.push(Local {
+            name: name.into(),
+            ty: TypeId(ty),
+        });
+    }
+    p.statics.push(Static {
+        name: "values".into(),
+        ty: TypeId(6),
+        init: vec![Operand::U32(1), Operand::U32(2)],
+    });
+    p
+}
+fn revised_rejection(change: impl FnOnce(&mut Program), expected: &str) {
+    let mut p = revised_program();
+    verify(&p, 2).unwrap();
+    change(&mut p);
+    let error = verify(&p, 2).unwrap_err();
+    assert!(
+        error.contains(expected),
+        "expected {expected:?}, got {error:?}"
+    );
+}
+#[test]
+fn diagnoses_revised_runtime_representation_and_constants() {
+    revised_rejection(
+        |p| {
+            p.types[9] = Type::Integer {
+                bits: 7,
+                signed: true,
+            }
+        },
+        "integer type",
+    );
+    revised_rejection(
+        |p| {
+            p.types[9] = Type::Integer {
+                bits: 32,
+                signed: false,
+            }
+        },
+        "noncanonical",
+    );
+    revised_rejection(
+        |p| p.types[6] = Type::Array(TypeId(99), 2),
+        "element must precede",
+    );
+    revised_rejection(
+        |p| p.types[6] = Type::Array(TypeId(0), u64::from(u32::MAX) + 1),
+        "array length",
+    );
+    revised_rejection(
+        |p| p.types[8] = Type::FnPtr(vec![], TypeId(99)),
+        "signature types",
+    );
+    for value in [-129, 128] {
+        revised_rejection(
+            |p| {
+                p.functions[0].statements[0] = Stmt::Assign(
+                    Place::Local(LocalId(7)),
+                    Value::Use(Operand::Integer {
+                        bits: 8,
+                        signed: true,
+                        value,
+                    }),
+                )
+            },
+            "out of range",
+        );
+    }
+    revised_rejection(
+        |p| p.statics[0].init.pop().map(|_| ()).unwrap(),
+        "initializer length",
+    );
+    revised_rejection(
+        |p| p.statics[0].init[0] = Operand::Read(Place::Local(LocalId(0))),
+        "closed scalar constant",
+    );
+    revised_rejection(
+        |p| p.statics[0].init[0] = Operand::Bool(true),
+        "type mismatch",
+    );
+    revised_rejection(
+        |p| {
+            p.functions[0].statements[0] = Stmt::Assign(
+                Place::StaticElement(0, Index::Literal(0)),
+                Value::Use(Operand::U32(3)),
+            )
+        },
+        "read-only",
+    );
+    revised_rejection(
+        |p| p.functions[0].statements[0] = Stmt::Return(Operand::Read(Place::Static(99))),
+        "unknown static",
+    );
+}
+#[test]
+fn diagnoses_arrays_slices_and_indirect_call_shapes() {
+    for (s, message) in [
+        (
+            Stmt::Assign(
+                Place::Local(LocalId(4)),
+                Value::Array(vec![Operand::U32(1)]),
+            ),
+            "array literal length",
+        ),
+        (
+            Stmt::Assign(
+                Place::Local(LocalId(4)),
+                Value::Array(vec![Operand::U32(1), Operand::Bool(true)]),
+            ),
+            "type mismatch",
+        ),
+        (
+            Stmt::Return(Operand::Read(Place::Element(LocalId(4), Index::Literal(2)))),
+            "out of bounds",
+        ),
+        (
+            Stmt::Return(Operand::Read(Place::Element(
+                LocalId(4),
+                Index::Local(LocalId(99)),
+            ))),
+            "unknown local",
+        ),
+        (
+            Stmt::Assign(
+                Place::Local(LocalId(5)),
+                Value::Range(LocalId(4), Index::Literal(0), Index::Literal(3)),
+            ),
+            "out of bounds",
+        ),
+        (
+            Stmt::Assign(
+                Place::Local(LocalId(5)),
+                Value::Range(LocalId(4), Index::Literal(2), Index::Literal(1)),
+            ),
+            "reversed literal range",
+        ),
+        (
+            Stmt::Assign(Place::Local(LocalId(0)), Value::Len(LocalId(0))),
+            "length requires",
+        ),
+        (
+            Stmt::Assign(
+                Place::Local(LocalId(0)),
+                Value::CallPtr(Operand::U32(0), vec![]),
+            ),
+            "requires a function pointer",
+        ),
+        (
+            Stmt::Assign(
+                Place::Local(LocalId(0)),
+                Value::CallPtr(Operand::Function(99), vec![]),
+            ),
+            "unknown function",
+        ),
+        (
+            Stmt::Assign(
+                Place::Local(LocalId(0)),
+                Value::CallPtr(Operand::Function(0), vec![Arg::Value(Operand::U32(1))]),
+            ),
+            "argument count",
+        ),
+    ] {
+        revised_rejection(|p| p.functions[0].statements[0] = s, message);
+    }
+    let mut p = revised_program();
+    p.functions[0].statements[0] = Stmt::Assign(
+        Place::Local(LocalId(0)),
+        Value::CallPtr(Operand::Function(0), vec![]),
+    );
+    verify(&p, 2).unwrap();
+    p.functions[0].params.push(Param {
+        local: LocalId(0),
+        mode: Mode::Mutable,
+    });
+    p.types[8] = Type::FnPtr(vec![(Mode::Mutable, TypeId(0))], TypeId(0));
+    p.functions[0].statements[0] = Stmt::Assign(
+        Place::Local(LocalId(0)),
+        Value::CallPtr(
+            Operand::Function(0),
+            vec![Arg::Mutable(Place::StaticElement(0, Index::Literal(0)))],
+        ),
+    );
+    assert!(verify(&p, 1).unwrap_err().contains("read-only"));
+}
+#[test]
+fn taking_a_trusted_function_address_requires_its_binding() {
+    let mut p = revised_program();
+    let mut helper = p.functions[0].clone();
+    helper.name = "helper".into();
+    helper.body = None;
+    helper.statements.clear();
+    p.functions.push(helper);
+    p.functions[0].statements[0] =
+        Stmt::Assign(Place::Local(LocalId(6)), Value::Use(Operand::Function(1)));
+    let mut options = Options::default();
+    assert_eq!(
+        Prepared::new(&p, &options).err().unwrap(),
+        "helper: no trusted runtime binding was supplied"
+    );
+    options.bindings.insert(
+        "helper".into(),
+        proverb_codegen::Binding::External("helper".into()),
+    );
+    let prepared = Prepared::new(&p, &options).unwrap();
+    assert!(prepared.called().contains(&1));
+}

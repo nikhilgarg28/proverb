@@ -30,7 +30,7 @@ pub(crate) fn not_yet(at: Span, label: &str, what: &str) -> Diagnostic {
         at,
         label.to_string(),
     )
-    .note("elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic")
+    .note("elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic")
     .note("the function is left out of the core program; the rest is still checked")
 }
 

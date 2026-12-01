@@ -26,11 +26,19 @@ structure Gen where
   deadPtrs : List (String × String × PState) := []
   /-- locals holding a number the checker knows nothing about -/
   ints : List String := []
-  /-- a lent local, its reference and its token -/
-  lends : List (String × String × String) := []
-  deadLends : List (String × String × String) := []
+  /-- a lent local, its reference and its token, and the hold that lends it -/
+  lends : List (String × String × String × String) := []
+  deadLends : List (String × String × String × String) := []
+  /-- a local held by `&mut`, and the hold's name -/
+  holds : List (String × String) := []
+  /-- array locals of three elements -/
+  arrays : List String := []
   out : List Stmt := []
   deriving Inhabited
+
+/-- A number that is lent or held is not ended or held again. -/
+def Gen.busy (g : Gen) (x : String) : Bool :=
+  g.lends.any (·.1 == x) || g.holds.any (·.1 == x)
 
 def Gen.rand (g : Gen) (n : Nat) : Nat × Gen :=
   let s := (g.seed * 1103515245 + 12345) % 2147483648
@@ -130,33 +138,34 @@ def Gen.step (g : Gen) (slip : Nat) : Gen :=
       let test := letv c .bool (.prim "lt" (.nat 0) (cp tested))
       let divide := letv d u32 (.prim "div" (.nat 100) (cp x))
       if bad == 1 then g.emit [divide]
-      else if i % 2 == 0 then g.emit [test, .ite (cp c) (blk [divide, .end_ d]) .skip]
-      else g.emit [test, .assert (cp c), divide]
+      else if i % 2 == 0 then g.emit [test, ite (cp c) (blk [divide, .end_ d]) .skip]
+      else g.emit [test, assertS (cp c), divide]
   | 14 =>
-      let free := g.ints.filter fun x => !(g.lends.any (·.1 == x))
+      let free := g.ints.filter fun x => !(g.busy x)
       if free.isEmpty then g else
       let x := pick free i
       let (r, g) := g.name "ref"
       let (a, g) := g.name "alive"
-      { g.emit [.lend r x a false] with lends := (x, r, a) :: g.lends }
+      let (e, g) := g.name "lent"
+      { g.emit (usingShr "u32" e r x a) with lends := (x, r, a, e) :: g.lends }
   | 15 | 16 =>
       -- the slip: a reference whose lifetime has ended
       let pool := if bad == 0 then g.deadLends else g.lends
       if pool.isEmpty then g else
-      let (_, r, a) := pick pool i
+      let (_, r, a, _) := pick pool i
       let (v, g) := g.name "v"
       -- directly, or by a function that takes the reference and the token
-      if i % 2 == 0 then g.emit [letv v u32 (.deref r a)]
+      if i % 2 == 0 then g.emit (readRef "u32" v r a)
       else g.emit [letv v u32 (call "get" [.val (cp r)] [.shr a])]
   | 17 =>
       if g.lends.isEmpty then g else
-      let (x, r, a) := pick g.lends i
-      { g.emit [.unlend x a] with
-        lends := g.lends.filter (·.1 != x), deadLends := (x, r, a) :: g.deadLends }
+      let (x, r, a, e) := pick g.lends i
+      { g.emit (endShr "u32" e a) with
+        lends := g.lends.filter (·.1 != x), deadLends := (x, r, a, e) :: g.deadLends }
   | 18 =>
-      -- a number goes out of scope; the slip is to do it while the number is lent
-      let lentNow := g.ints.filter fun x => g.lends.any (·.1 == x)
-      let free := g.ints.filter fun x => !(g.lends.any (·.1 == x))
+      -- a number goes out of scope; the slip is to do it while the number is lent or held
+      let lentNow := g.ints.filter fun x => g.busy x
+      let free := g.ints.filter fun x => !(g.busy x)
       let pool := if bad == 0 then lentNow else free
       if pool.isEmpty then g else
       let x := pick pool i
@@ -164,7 +173,7 @@ def Gen.step (g : Gen) (slip : Nat) : Gen :=
   | 7 =>
       let (body, g) := g.sub slip (i % 3 + 1)
       -- the slip: one branch does the work and the other does nothing
-      g.emit [.ite (.bool (i % 2 == 0)) (blk body) (if bad == 0 then .skip else blk body)]
+      g.emit [ite (.bool (i % 2 == 0)) (blk body) (if bad == 0 then .skip else blk body)]
   | 8 =>
       let (l, g) := g.name "L"
       let (body, g) := g.sub slip (i % 3 + 1)
@@ -191,15 +200,64 @@ def Gen.step (g : Gen) (slip : Nat) : Gen :=
         ptrs := (p2, k2, .pointsTo) :: g.ptrs.filter (·.1 != p) }
   | _ => g.act slip
 
+/-- Holds and elements. -/
+def Gen.more (g : Gen) (slip : Nat) : Gen :=
+  let (kind, g) := g.rand 5
+  let (bad, g) := g.rand slip
+  let (i, g) := g.rand 1000
+  match kind with
+  | 0 =>
+      -- a number held by &mut; the slip is to use it directly while it is held
+      let free := g.ints.filter fun x => !(g.busy x)
+      if free.isEmpty then g else
+      let x := pick free i
+      let (h, g) := g.name "held"
+      let (u, g) := g.name "u"
+      let target := if bad == 0 then Place.loc x else .loc h
+      { g.emit [.hold h .mut (.loc x), letv u .unit (call "bump" [.mut target]), .end_ u] with holds := (x, h) :: g.holds }
+  | 1 =>
+      if g.holds.isEmpty then g else
+      let (x, h) := pick g.holds i
+      { g.emit [.release h] with holds := g.holds.filter (·.1 != x) }
+  | 2 =>
+      let (a, g) := g.name "arr"
+      { g.emit [letv a (.array u32 2) (.array [.nat 1, .nat 2])] with arrays := a :: g.arrays }
+  | 3 =>
+      -- an element read at a number the checker knows nothing about (0, 1 or
+      -- 2); the slip is to read it with no test
+      if g.arrays.isEmpty || g.ints.isEmpty then g else
+      let a := pick g.arrays i
+      let x := pick g.ints (i / 3)
+      let (c, g) := g.name "c"
+      let (v, g) := g.name "v"
+      let read := letv v u32 (.use (.copy (el a (.loc x))))
+      if bad == 0 then g.emit [read]
+      else g.emit [letv c .bool (.prim "lt" (cp x) (.nat 2)), ite (cp c) (blk [read, .end_ v]) .skip, .end_ c]
+  | _ =>
+      -- two elements exchanged; the slip is to pass one element twice
+      if g.arrays.isEmpty || g.ints.isEmpty then g else
+      let a := pick g.arrays i
+      let x := pick g.ints (i / 3)
+      let (c, g) := g.name "c"
+      let (u, g) := g.name "u"
+      if bad == 0 then
+        g.emit [letv c .bool (.prim "lt" (cp x) (.nat 2)),
+          ite (cp c) (blk [letv u .unit (call "swap" [.mut (el a (.loc x)), .mut (el a (.loc x))]), .end_ u]) .skip,
+          .end_ c]
+      else g.emit [letv u .unit (call "swap" [.mut (el a (.lit 0)), .mut (el a (.lit 1))]), .end_ u]
+
 def Gen.steps (g : Gen) (slip : Nat) : Nat → Gen
   | 0 => g
-  | n + 1 => (g.step slip).steps slip n
+  | n + 1 =>
+      let (k, g') := g.rand 4
+      (if k == 0 then g'.more slip else g'.step slip).steps slip n
 
 /-- Release everything still live. With probability 1 in `slip` one thing is
 skipped, which plants a leak. -/
 def Gen.cleanup (g : Gen) (slip : Nat) : Gen :=
   let (skip, g) := g.rand slip
-  let g := g.lends.foldl (fun g (x, _, a) => g.emit [.unlend x a]) g
+  let g := g.holds.foldl (fun g (_, h) => g.emit [.release h]) g
+  let g := g.lends.foldl (fun g (_, _, a, e) => g.emit (endShr "u32" e a)) g
   let tickets := if skip == 0 then g.tickets.drop 1 else g.tickets
   let g := tickets.foldl (fun g t =>
     let (r, g) := g.name "r"
@@ -229,12 +287,20 @@ def genPrimitive (seed : Nat) : Program :=
   prog t [letv "value" t (.prim name a b), .ret (cp "value") []]
 
 def genProgram (seed : Nat) : Program :=
+  if seed % 17 == 0 then
+    let w := [8,16,32,64].getD ((seed / 17) % 4) 8
+    let signed := (seed / 68) % 2 == 0
+    let delta := Int.ofNat ((seed / 136) % 5) - 2
+    let n := (if signed then -(Int.ofNat (2^(w-1))) else Int.ofNat (2^w-1)) + delta
+    prog (if signed then .sint w else .int w) [.ret (.integer w signed n) []]
+  else
+  if seed % 19 == 0 then pick (decisionTests.map (·.prog)) (seed / 19) else
   if seed % 13 == 0 then pick (foreignTests.map (·.prog)) (seed / 13) else
   if seed % 11 == 0 then genPrimitive seed else
   let g : Gen := { seed := seed * 7919 + 17 }
   let (n, g) := g.rand 14
   let g := (g.steps 9 (n + 2)).cleanup 6
-  prog .unit (g.out ++ [retU])
+  withCore .unit (g.out ++ [retU])
 
 structure Tally where
   accepted : Nat := 0

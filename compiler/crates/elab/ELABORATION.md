@@ -22,16 +22,16 @@ functions are declared with their bodies still to be written
 
 | Surface | Core |
 |---|---|
-| `u32`, `bool`, `()`; a struct or enum of the program with no generic parameters | `int(32)`, `bool`, `()`, the named type. A struct or enum is `plain` when it is not declared `!Discard`, does not implement `Drop`, and every part is plain |
+| Fixed-width 8/16/32/64-bit integers, `bool`, `()`; a struct or enum of the program with no generic parameters | `int(width)` or `sint(width)`, `bool`, `()`, the named type. A struct or enum is `plain` when it is not declared `!Discard`, does not implement `Drop`, and every part is plain |
 | An extern declaration | Preserve private C versus unrestricted public export linkage. Extern structs retain qualification and publication. Resolved extern aliases publish target typedefs only when unrestricted public |
 | A function, an associated function, a method | A core function. One in the root module of the first package keeps its name; any other is named by its module's path, `a::b::name`; a method by its type, `Type::name`. A receiver is the parameter `self`, with its mode |
 | `let x = e;`, `let x;` | `var x: T;` and, with a value, the statements computing `e` into `x` |
 | A place in value position | `copy p` if its type is `Copy`, else `move p`. A place is a local or a field of a local |
 | A value with no place | A temporary `_tN`, declared where it is computed, ended with its block |
-| `x = e;`, `x += e;` | The new value computed first; the old one moved into a temporary, so that the core assigns to a moved-out place; then `x := ..` |
+| `x = e;`, `x += e;` | The new value computed first; a Copy or borrowed old value moved into a temporary; for an owned plain non-Copy local the old binding ends without reading it, so it may have been unavailable after a join; then `x := ..` |
 | `p.f = e;`, `p.f += e;`, on a local or a parameter | The new value computed first; `unpack p` if `p` is whole; the old value moved into a temporary unless the field is moved out; then `p.f := ..` |
 | A field moved out, `let y = p.f;` | `unpack p` if `p` is whole, then `move p.f` |
-| `let S { f, g: y, .. } = e;` | `e`'s place, or a temporary holding `e`, unpacked; each field named moved or copied into a local of its own. A linear struct is consumed this way: its place is never packed again |
+| `let S { f, g: y, .. } = e;` | A temporary holding `e`, opened with `destruct`; each field named moved or copied into a local of its own. A linear struct is consumed this way: its place is never packed again |
 | A place used as a whole, by passing, borrowing, returning or replacing it, or read in a proposition | `pack p` first if it is open |
 | `a + b`, `-`, `*`, `/`, `==`, `<` | `add`, `sub`, `mul`, `div`, `eq`, `lt` |
 | `a > b`, `a <= b`, `a >= b`, `a != b` | `lt` with the operands swapped, or `lt` or `eq` and a negation |
@@ -78,10 +78,8 @@ and they are reported as P0301 with its message and the function it names.
 
 Reported as P0300, the function or declaration left out:
 
-- every other type: other integers, floats, `char`, `str`, tuples, arrays,
-  slices, `Ptr`, `Option` and `Result`, generic types. The other unsigned
-  integers wait on the core, which gives every integer literal the type
-  `int(32)` ([issues/core-literal-width.md](../../../issues/core-literal-width.md));
+- pointer-width integers without a chosen target, floats, `char`, `str`, nonempty tuples, arrays, slices, `Ptr`, `Option` and `Result`, generic types; arithmetic beyond `u32`;
+- proof and permission fields in source structs (reported instead of silently erased);
 - generic functions; accessors, functions that return by `&` or `&mut`;
 - a call of a function of the standard library other than `assert`;
 - in a contract or a `prove`, a permission, a proof written out, and any

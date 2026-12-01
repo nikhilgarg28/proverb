@@ -157,7 +157,11 @@ fn execute(root: &Path, args: &[String]) -> Result<()> {
     // The workload includes the model's test-only ticket primitives. Compile
     // their observer bindings once, shared by every backend/profile, and report
     // that external C cost separately rather than hiding it in native timings.
-    fs::write(dir.join("bindings.c"), "typedef struct { unsigned char empty; } ticket;\ntypedef struct { unsigned char empty; } unit;\nticket test_mint(void) { return (ticket){0}; }\nunit test_redeem(ticket value) { (void)value; return (unit){0}; }\n").map_err(|e| e.to_string())?;
+    fs::write(
+        dir.join("bindings.c"),
+        "void test_mint(void) {}\nvoid test_redeem(void) {}\n",
+    )
+    .map_err(|e| e.to_string())?;
     let fixture_compile_ms = tool(
         Command::new(&cc)
             .args(["-std=c11", "-O2", "-fPIC", "-c"])

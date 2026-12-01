@@ -107,3 +107,26 @@ fn both_c_entry_points_reject_malformed_ir_before_indexing_it() {
     );
     assert_eq!(proverb_backend_c::header(&ir).unwrap_err(), expected);
 }
+
+#[test]
+fn zero_sized_fields_add_no_native_storage() {
+    let all = fixtures();
+    let f = &all
+        .iter()
+        .find(|(_, f)| f.name == "zero-sized fields add no payload to a struct")
+        .unwrap()
+        .1;
+    let ir = erase(&Checked::new(&f.program).unwrap(), 1).unwrap();
+    let mixed = ir
+        .structs
+        .iter()
+        .position(|s| s.name == "MixedZero")
+        .unwrap();
+    let c = proverb_backend_c::emit(&ir, &test_options()).unwrap();
+    assert!(!c.contains("unsigned char empty"));
+    let checks = format!(
+        "_Static_assert(sizeof(pv_s{mixed}) == sizeof(uint32_t), \"zero-sized fields took storage\");\n_Static_assert(_Alignof(pv_s{mixed}) == _Alignof(uint32_t), \"zero-sized fields changed alignment\");\nint main(void) {{ return 0; }}\n"
+    );
+    let c = c + &proverb_backend_c::namespace_types(&ir, &checks);
+    assert_eq!(run_c(&c, false, true).unwrap(), "");
+}

@@ -28,8 +28,7 @@ fn moved(p: Point) -> Point {
 }
 
 fn split(p: Pair) -> u32 {
-    let a = p.a;
-    let b = p.b;
+    let Pair { a, b } = p;
     redeem(a) + redeem(b)
 }
 

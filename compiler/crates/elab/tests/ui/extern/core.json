@@ -32,7 +32,9 @@
         ]
       ],
       "copy": true,
-      "plain": true
+      "plain": true,
+      "linear": false,
+      "invariants": []
     },
     {
       "name": "Ordinary",
@@ -45,7 +47,9 @@
         ]
       ],
       "copy": true,
-      "plain": true
+      "plain": true,
+      "linear": false,
+      "invariants": []
     }
   ],
   "enums": [],
@@ -89,7 +93,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "callback",
@@ -124,7 +130,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "module_callback",
@@ -159,7 +167,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "package_callback",
@@ -194,7 +204,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "ordinary_public",
@@ -228,7 +240,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "with_fact",
@@ -269,7 +283,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "nothing",
@@ -292,7 +308,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "divide",
@@ -381,7 +399,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "guarded",
@@ -551,7 +571,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "main",
@@ -642,7 +664,11 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     }
-  ]
+  ],
+  "scopes": [],
+  "statics": []
 }

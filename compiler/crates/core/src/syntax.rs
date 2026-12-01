@@ -5,8 +5,9 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Mode {
+    #[default]
     Val,
     Shr,
     Mut,
@@ -25,10 +26,16 @@ pub enum Term {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Ty {
     Int(u32),
+    SInt(u32),
     Bool,
     Unit,
     Ptr(Box<Ty>),
     Named(String),
+    Indexed(String, Vec<Term>),
+    Array(Box<Ty>, u64),
+    Slice(Box<Ty>),
+    FnPtr(Vec<(Mode, Ty)>, Box<Ty>),
+    ExternFn(Vec<Ty>, Box<Ty>),
     /// A permission type `K(index)`.
     Perm(String, Term),
     /// `Ref<k, T>`, or with `true`, `RefMut<k, T>`.
@@ -39,12 +46,47 @@ pub enum Ty {
 pub enum Place {
     Loc(String),
     Field(String, String),
+    Elem(Root, Ix),
+    Range(Root, Ix, Ix),
+    Stat(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Root {
+    Loc(String),
+    Stat(String),
+}
+impl Root {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Loc(x) | Self::Stat(x) => x,
+        }
+    }
+    pub fn place(&self) -> Place {
+        match self {
+            Self::Loc(x) => Place::Loc(x.clone()),
+            Self::Stat(x) => Place::Stat(x.clone()),
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ix {
+    Loc(String),
+    Lit(u64),
 }
 
 impl Place {
+    pub fn is_static(&self) -> bool {
+        matches!(
+            self,
+            Self::Stat(_) | Self::Elem(Root::Stat(_), _) | Self::Range(Root::Stat(_), _, _)
+        )
+    }
     pub fn root(&self) -> &str {
         match self {
             Place::Loc(x) | Place::Field(x, _) => x,
+            Place::Stat(x) => x,
+            Place::Elem(r, _) | Place::Range(r, _, _) => r.name(),
         }
     }
 }
@@ -54,6 +96,9 @@ pub enum Operand {
     Copy(Place),
     Move(Place),
     Nat(u64),
+    /// Width, signedness, canonical decimal mathematical value.
+    Integer(u32, bool, String),
+    FnAddr(String),
     Bool(bool),
     Unit,
 }
@@ -81,6 +126,9 @@ pub enum RVal {
     Call(String, Vec<Arg>, Vec<LArg>, Vec<String>),
     Struct(String, Vec<(String, Operand)>),
     Enum(String, String, Vec<Operand>),
+    Array(Vec<Operand>),
+    Len(Place),
+    CallPtr(Operand, Vec<Arg>),
     /// read through a reference; the second name is the lifetime's token
     Deref(String, String),
 }
@@ -102,6 +150,7 @@ pub enum Stmt {
     Take(String, Place),
     Put(Place, String),
     Unpack(String),
+    Destruct(String),
     Pack(String),
     Ite(Operand, Box<Stmt>, Box<Stmt>),
     CaseE(Operand, Vec<Arm>),
@@ -117,6 +166,11 @@ pub enum Stmt {
     Lend(String, String, String, bool),
     Unlend(String, String),
     Store(String, Operand, String),
+    Let(String, Term),
+    Hold(String, Mode, Place),
+    HoldCall(String, String, Vec<Arg>, Vec<LArg>, Vec<String>),
+    Release(String),
+    Enter(String, String, String, Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +181,10 @@ pub struct StructDecl {
     pub fields: Vec<(String, Ty)>,
     pub copy: bool,
     pub plain: bool,
+    #[serde(default)]
+    pub linear: bool,
+    #[serde(default)]
+    pub invariants: Vec<Term>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +233,19 @@ pub struct FnDecl {
     pub gives: Vec<(String, Ty)>,
     pub gives_p: Vec<Term>,
     pub body: Option<Stmt>,
+    #[serde(default)]
+    pub lresults: Vec<String>,
+    #[serde(default)]
+    pub ret_mode: Mode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaticDecl {
+    pub name: String,
+    pub ty: Ty,
+    pub init: Term,
+    #[serde(default, rename = "mut")]
+    pub is_mut: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,9 +258,22 @@ pub struct Program {
     /// permission type names, with whether each is linear
     pub perms: Vec<(String, bool)>,
     pub fns: Vec<FnDecl>,
+    #[serde(default)]
+    pub scopes: Vec<(String, String)>,
+    #[serde(default)]
+    pub statics: Vec<StaticDecl>,
 }
 
 impl Program {
+    pub fn static_(&self, name: &str) -> Option<&StaticDecl> {
+        self.statics.iter().find(|s| s.name == name)
+    }
+    pub fn is_enter(&self, name: &str) -> bool {
+        self.scopes.iter().any(|(e, _)| e == name)
+    }
+    pub fn is_exit(&self, name: &str) -> bool {
+        self.scopes.iter().any(|(_, e)| e == name)
+    }
     pub fn fn_(&self, name: &str) -> Option<&FnDecl> {
         self.fns.iter().find(|f| f.name == name)
     }

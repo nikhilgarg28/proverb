@@ -53,7 +53,7 @@ fn harness(p: &Program) -> Result<String> {
                     return Err("test mint signature changed".into());
                 }
                 out.push_str(&format!(
-                    "{} test_mint(void) {{ return ({}){{0}}; }}\n",
+                    "{} test_mint(void) {{ return; }} /* {} */\n",
                     c_type(f.result),
                     c_type(f.result)
                 ));
@@ -64,7 +64,7 @@ fn harness(p: &Program) -> Result<String> {
                 }
                 let t = f.locals[f.params[0].local.0].ty;
                 out.push_str(&format!(
-                    "{} test_redeem({} value) {{ (void)sizeof(value); return (pv_unit){{0}}; }}\n",
+                    "{} test_redeem(void) {{ return; }} /* {} */\n",
                     c_type(f.result),
                     c_type(t)
                 ));
@@ -84,6 +84,11 @@ fn harness(p: &Program) -> Result<String> {
     out.push_str("int main(void) {\n");
     let call = format!("{}()", c_function(id));
     match p.types[f.result.0] {
+        Type::Integer { signed, .. } => out.push_str(&format!(
+            "  printf(\"returns %\" PRI{}64 \"\\n\", ({}int64_t){call});\n",
+            if signed { "i" } else { "u" },
+            if signed { "" } else { "u" }
+        )),
         Type::U32 => out.push_str(&format!(
             "  printf(\"returns %\" PRIu32 \"\\n\", {call});\n"
         )),

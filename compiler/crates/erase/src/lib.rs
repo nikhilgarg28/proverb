@@ -91,6 +91,13 @@ impl<'p> Checked<'p> {
         c.intern(Type::U32);
         c.intern(Type::Bool);
         c.intern(Type::Unit);
+        for bits in [8, 16, 32, 64] {
+            for signed in [false, true] {
+                if bits != 32 || signed {
+                    c.intern(Type::Integer { bits, signed });
+                }
+            }
+        }
         for (i, d) in source.structs.iter().enumerate() {
             c.intern(Type::Struct(i));
             let mut fields = Vec::new();
@@ -107,7 +114,7 @@ impl<'p> Checked<'p> {
                 linkage: d.linkage.clone(),
                 copy: d.copy,
                 discard: d.plain,
-                has_erased_fields: fields.len() != d.fields.len(),
+                has_erased_fields: fields.len() != d.fields.len() || !d.invariants.is_empty(),
                 fields,
             });
         }
@@ -134,6 +141,28 @@ impl<'p> Checked<'p> {
             let ty = c.add_type(ty)?;
             c.program.type_exports.push((name.clone(), ty));
         }
+        for d in &source.statics {
+            let ty = c
+                .add_type(&d.ty)?
+                .ok_or_else(|| Error::new("logical static"))?;
+            let terms = static_elements(&d.init).unwrap_or_else(|| vec![d.init.clone()]);
+            let init = terms
+                .iter()
+                .map(|t| match t {
+                    core::Term::Nat(n) => Ok(Operand::U32(
+                        (*n).try_into()
+                            .map_err(|_| Error::new("static outside u32"))?,
+                    )),
+                    core::Term::Bool(b) => Ok(Operand::Bool(*b)),
+                    _ => Err(Error::new("unsupported static initializer")),
+                })
+                .collect::<Result<_>>()?;
+            c.program.statics.push(Static {
+                name: d.name.clone(),
+                ty,
+                init,
+            });
+        }
         for f in &source.fns {
             for p in &f.params {
                 c.add_type(&p.ty)?;
@@ -155,13 +184,83 @@ impl<'p> Checked<'p> {
         self.types.insert(ty, id);
         id
     }
+    /// Runtime bindings for the model's trusted, monomorphic lifetime library.
+    /// They have the same representation as legacy Ref: one pointer, no key.
+    fn model_view(&self, n: &str) -> Option<(core::Ty, bool)> {
+        let (suffix, pointer) =
+            if let Some(s) = n.strip_prefix("RefMut_").or_else(|| n.strip_prefix("Ref_")) {
+                (s, true)
+            } else {
+                let s = n
+                    .strip_prefix("LendingMut_")
+                    .or_else(|| n.strip_prefix("Lending_"))?;
+                (s, false)
+            };
+        let f = self.source.fn_(&format!("lend.{suffix}"))?;
+        if f.body.is_some()
+            || f.params.len() != 1
+            || f.params[0].mode != core::Mode::Shr
+            || f.ret_mode != core::Mode::Shr
+        {
+            return None;
+        }
+        if f.ret
+            != core::Ty::Indexed(
+                format!("Lending_{suffix}"),
+                f.lparams
+                    .iter()
+                    .map(|k| core::Term::Var(k.clone()))
+                    .collect(),
+            )
+        {
+            return None;
+        }
+        Some((f.params[0].ty.clone(), pointer))
+    }
     fn type_node(&self, t: &core::Ty) -> Result<Option<Type>> {
         Ok(Some(match t {
             core::Ty::Int(32) => Type::U32,
             core::Ty::Bool => Type::Bool,
             core::Ty::Unit => Type::Unit,
             core::Ty::Perm(..) => return Ok(None),
-            core::Ty::Named(n) => {
+            core::Ty::Indexed(n, _) if self.model_view(n).is_some() => {
+                let (t, ptr) = self.model_view(n).unwrap();
+                let id = self
+                    .ty(&t)?
+                    .ok_or_else(|| Error::new("logical lifetime referent"))?;
+                if ptr {
+                    Type::Pointer(id)
+                } else {
+                    self.program.types[id.0].clone()
+                }
+            }
+            core::Ty::Array(t, n) => Type::Array(
+                self.ty(t)?
+                    .ok_or_else(|| Error::new("logical array element"))?,
+                *n,
+            ),
+            core::Ty::Slice(t) => Type::Slice(
+                self.ty(t)?
+                    .ok_or_else(|| Error::new("logical slice element"))?,
+            ),
+            core::Ty::FnPtr(ps, ret) => Type::FnPtr(
+                ps.iter()
+                    .map(|(m, t)| {
+                        Ok((
+                            match m {
+                                core::Mode::Val => Mode::Value,
+                                core::Mode::Shr => Mode::Shared,
+                                core::Mode::Mut => Mode::Mutable,
+                            },
+                            self.ty(t)?
+                                .ok_or_else(|| Error::new("logical fn argument"))?,
+                        ))
+                    })
+                    .collect::<Result<_>>()?,
+                self.ty(ret)?
+                    .ok_or_else(|| Error::new("logical fn result"))?,
+            ),
+            core::Ty::Named(n) | core::Ty::Indexed(n, _) => {
                 if let Some(i) = self.structs.get(n.as_str()) {
                     Type::Struct(*i)
                 } else if let Some(i) = self.enums.get(n.as_str()) {
@@ -177,15 +276,36 @@ impl<'p> Checked<'p> {
                     )
                 })?)
             }
-            core::Ty::Int(w) => {
+            core::Ty::Int(bits) | core::Ty::SInt(bits) if matches!(bits, 8 | 16 | 32 | 64) => {
+                Type::Integer {
+                    bits: *bits,
+                    signed: matches!(t, core::Ty::SInt(_)),
+                }
+            }
+            _ => {
                 return Err(Error::new(format!(
-                    "runtime integer width {w} is not implemented; core format 0 runs u32"
+                    "runtime representation is not implemented for {t:?}"
                 )));
             }
         }))
     }
     fn add_type(&mut self, t: &core::Ty) -> Result<Option<TypeId>> {
-        if let core::Ty::Ptr(t) | core::Ty::Ref(_, _, t) = t {
+        if let core::Ty::Indexed(n, _) = t
+            && let Some((t, _)) = self.model_view(n)
+        {
+            self.add_type(&t)?;
+        }
+        if let core::Ty::FnPtr(ps, ret) = t {
+            for (_, t) in ps {
+                self.add_type(t)?;
+            }
+            self.add_type(ret)?;
+        }
+        if let core::Ty::Ptr(t)
+        | core::Ty::Ref(_, _, t)
+        | core::Ty::Array(t, _)
+        | core::Ty::Slice(t) = t
+        {
             self.add_type(t)?;
         }
         let node = self.type_node(t)?;
@@ -291,4 +411,16 @@ pub fn erase(checked: &Checked<'_>, threads: usize) -> Result<Program> {
         program.functions.push(function);
     }
     Ok(program)
+}
+
+fn static_elements(t: &core::Term) -> Option<Vec<core::Term>> {
+    match t {
+        core::Term::Const(n) if n == "arr" => Some(Vec::new()),
+        core::Term::App(f, a) => {
+            let mut es = static_elements(f)?;
+            es.push((**a).clone());
+            Some(es)
+        }
+        _ => None,
+    }
 }

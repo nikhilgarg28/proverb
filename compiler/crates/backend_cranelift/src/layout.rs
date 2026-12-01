@@ -42,7 +42,7 @@ pub(crate) fn layouts(p: &Program) -> Result<Vec<Layout>> {
             l.size = l.size.checked_add(f.size).ok_or("native layout overflow")?;
             l.align = l.align.max(f.align);
         }
-        l.size = align(l.size.max(1), l.align)?;
+        l.size = align(l.size, l.align)?;
         Ok(l)
     }
     fn get(t: TypeId, p: &Program, out: &mut [Option<Layout>]) -> Result<()> {
@@ -51,8 +51,34 @@ pub(crate) fn layouts(p: &Program) -> Result<Vec<Layout>> {
         }
         let l = match p.types[t.0] {
             Type::U32 => Layout::scalar(4),
-            Type::Bool | Type::Unit => Layout::scalar(1),
-            Type::Pointer(_) => Layout::scalar(8),
+            Type::Integer { bits, .. } => Layout::scalar(bits / 8),
+            Type::Bool => Layout::scalar(1),
+            Type::Unit => Layout {
+                size: 0,
+                ..Layout::scalar(1)
+            },
+            Type::Pointer(_) | Type::FnPtr(..) => Layout::scalar(8),
+            Type::Array(t, n) => {
+                get(t, p, out)?;
+                let element = out[t.0].as_ref().unwrap();
+                let size = u64::from(element.size)
+                    .checked_mul(n)
+                    .filter(|n| *n <= i32::MAX as u64)
+                    .ok_or("native array exceeds supported object size")?
+                    as u32;
+                Layout {
+                    size,
+                    align: if size == 0 { 1 } else { element.align },
+                    fields: vec![],
+                    variants: vec![],
+                }
+            }
+            Type::Slice(_) => Layout {
+                size: 16,
+                align: 8,
+                fields: vec![0, 8],
+                variants: vec![],
+            },
             Type::Struct(s) => tuple(p.structs[s].fields.iter().map(|f| f.ty), p, out)?,
             Type::Enum(e) => {
                 let mut l = Layout::scalar(4);
@@ -64,7 +90,7 @@ pub(crate) fn layouts(p: &Program) -> Result<Vec<Layout>> {
                     union_size = union_size.max(v.size);
                     l.variants.push(v.fields);
                 }
-                if p.enums[e].variants.iter().any(|v| !v.fields.is_empty()) {
+                if union_size != 0 {
                     let payload = align(4, union_align)?;
                     l.align = l.align.max(union_align);
                     l.size = align(
@@ -90,4 +116,45 @@ pub(crate) fn layouts(p: &Program) -> Result<Vec<Layout>> {
         get(TypeId(i), p, &mut out)?;
     }
     Ok(out.into_iter().map(Option::unwrap).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proverb_erase::{Field, Linkage, Struct};
+
+    #[test]
+    fn zero_sized_fields_and_arrays_have_no_payload_or_alignment_cost() {
+        let p = Program {
+            types: vec![
+                Type::Unit,
+                Type::U32,
+                Type::Array(TypeId(0), 32),
+                Type::Array(TypeId(1), 0),
+                Type::Struct(0),
+            ],
+            structs: vec![Struct {
+                name: "Mixed".into(),
+                linkage: Linkage::Internal,
+                copy: true,
+                discard: true,
+                has_erased_fields: false,
+                fields: [0, 2, 1, 3]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, t)| Field {
+                        name: format!("f{i}"),
+                        ty: TypeId(t),
+                    })
+                    .collect(),
+            }],
+            ..Program::default()
+        };
+        let l = layouts(&p).unwrap();
+        for id in [0, 2, 3] {
+            assert_eq!((l[id].size, l[id].align), (0, 1));
+        }
+        assert_eq!((l[4].size, l[4].align), (4, 4));
+        assert_eq!(l[4].fields, [0, 0, 0, 4]);
+    }
 }

@@ -192,6 +192,7 @@ impl Store {
                 let k = self.lower_term(k, name);
                 TyNode::Ref(k, *exclusive, self.lower_ty(u, name))
             }
+            _ => unreachable!("extended type is dispatched before interned lowering"),
         };
         self.ty(node)
     }

@@ -60,7 +60,11 @@ impl Types<'_> {
     /// The core's type for a type, if the slice covers it.
     pub fn core_ty(&self, t: Ty) -> Option<CTy> {
         match self.kind(t) {
-            Kind::Int(IntTy::U32) => Some(CTy::Int(32)),
+            Kind::Int(t) if !matches!(t, IntTy::Isize | IntTy::Usize) => Some(if t.signed() {
+                CTy::SInt(t.bits())
+            } else {
+                CTy::Int(t.bits())
+            }),
             Kind::Bool => Some(CTy::Bool),
             Kind::Tuple(l) if self.list_empty(l) => Some(CTy::Unit),
             Kind::Never => Some(CTy::Unit),
@@ -358,6 +362,8 @@ pub(crate) fn function(
     let stmts = lw.blocks.pop().unwrap_or_default();
     let _ = id;
     Ok(FnDecl {
+        lresults: Vec::new(),
+        ret_mode: proverb_core::Mode::Val,
         linkage: crate::linkage(decl, f.vis, &f.name),
         name: names.fns[&id].clone(),
         params,
@@ -628,9 +634,7 @@ impl<'a> Lw<'a> {
                     .ok_or_else(|| ny(e.span(), "here", "a field of a tuple"))?;
                 match self.place(base)? {
                     Place::Loc(x) => Ok(Place::Field(x, field.text(self.text).to_string())),
-                    Place::Field(..) => {
-                        Err(ny(e.span(), "a field of a field", "a field of a field"))
-                    }
+                    _ => Err(ny(e.span(), "a field of a field", "a field of a field")),
                 }
             }
             _ => Err(ny(
@@ -653,6 +657,32 @@ impl<'a> Lw<'a> {
 
     /// The value of an expression, as an operand.
     fn operand(&mut self, e: Node<'a>) -> R<Operand> {
+        if e.kind() == K::PrefixExpr && e.child(K::Minus).is_some() {
+            let inner = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this negation"))?;
+            if inner.kind() != K::Lit {
+                return Err(ny(e.span(), "here", "integer negation of a non-literal"));
+            }
+            let Kind::Int(t) = self.tys.kind(self.ty_of(e)?) else {
+                return Err(ny(e.span(), "here", "this negation"));
+            };
+            let tok = inner
+                .child(K::Int)
+                .ok_or_else(|| ny(e.span(), "here", "this negation"))?;
+            let text: String = tok.text(self.text).chars().filter(|c| *c != '_').collect();
+            let digits = text.trim_end_matches(t.name());
+            let (radix, digits) = if let Some(d) = digits.strip_prefix("0x") {
+                (16, d)
+            } else if let Some(d) = digits.strip_prefix("0o") {
+                (8, d)
+            } else if let Some(d) = digits.strip_prefix("0b") {
+                (2, d)
+            } else {
+                (10, digits)
+            };
+            let n = i128::from_str_radix(digits, radix)
+                .map_err(|_| ny(e.span(), "here", "this integer literal"))?;
+            return Ok(Operand::Integer(t.bits(), t.signed(), (-n).to_string()));
+        }
         if e.kind() == K::Lit {
             return self.literal(e);
         }
@@ -672,7 +702,7 @@ impl<'a> Lw<'a> {
                         moved.insert(f.clone(), e.span());
                     }
                 }
-                Place::Field(..) => {}
+                _ => {}
             }
             return Ok(if copy {
                 Operand::Copy(p)
@@ -703,15 +733,27 @@ impl<'a> Lw<'a> {
             K::True => Ok(Operand::Bool(true)),
             K::False => Ok(Operand::Bool(false)),
             K::Int => {
+                let Kind::Int(t) = self.tys.kind(self.ty_of(e)?) else {
+                    return Err(ny(e.span(), "here", "this integer type"));
+                };
                 let text: String = tok.text(self.text).chars().filter(|c| *c != '_').collect();
-                let digits = text.trim_end_matches("u32");
-                digits.parse::<u64>().map(Operand::Nat).map_err(|_| {
-                    ny(
-                        e.span(),
-                        "here",
-                        "an integer literal of a type other than `u32`",
-                    )
-                })
+                let digits = text.trim_end_matches(t.name());
+                let (radix, digits) = if let Some(d) = digits.strip_prefix("0x") {
+                    (16, d)
+                } else if let Some(d) = digits.strip_prefix("0o") {
+                    (8, d)
+                } else if let Some(d) = digits.strip_prefix("0b") {
+                    (2, d)
+                } else {
+                    (10, digits)
+                };
+                let n = u64::from_str_radix(digits, radix)
+                    .map_err(|_| ny(e.span(), "here", "this integer literal"))?;
+                if t == IntTy::U32 {
+                    Ok(Operand::Nat(n))
+                } else {
+                    Ok(Operand::Integer(t.bits(), t.signed(), n.to_string()))
+                }
             }
             _ => Err(ny(
                 e.span(),
@@ -759,7 +801,11 @@ impl<'a> Lw<'a> {
             K::MethodCall => self.method_call(e),
             K::StructExpr => self.struct_expr(e),
             K::PathExpr if !self.is_place(e) => self.unit_variant(e),
-            _ => Ok(RVal::Use(self.operand(e)?)),
+            K::Lit => Ok(RVal::Use(self.operand(e)?)),
+            K::TupleExpr if first_expr(e).is_none() => Ok(RVal::Use(Operand::Unit)),
+            K::PrefixExpr if e.child(K::Minus).is_some() => Ok(RVal::Use(self.operand(e)?)),
+            _ if self.is_place(e) => Ok(RVal::Use(self.operand(e)?)),
+            _ => Err(ny(e.span(), "here", "this expression")),
         }
     }
 
@@ -871,12 +917,10 @@ impl<'a> Lw<'a> {
             return Ok(Arg::Val(self.operand(inner)?));
         }
         let p = self.place(inner)?;
-        match &p {
-            // borrowing a place is a use of it as a whole
-            Place::Loc(x) => self.whole(x, inner.span())?,
-            // a field is changed through a `&mut` borrow of it
-            Place::Field(x, _) if mode == Mode::Mut => self.open_place(x),
-            Place::Field(..) => {}
+        // Borrowing a local uses it as a whole. The represented source fields
+        // have no logical siblings, so the core updates their parent directly.
+        if let Place::Loc(x) = &p {
+            self.whole(x, inner.span())?;
         }
         Ok(if mode == Mode::Shr {
             Arg::Shr(p)
@@ -1373,11 +1417,34 @@ impl<'a> Lw<'a> {
         };
         match e.kind() {
             K::ParenExpr if exprs(e).len() == 1 => self.term(exprs(e)[0]),
-            K::Lit => match self.literal(e)? {
-                Operand::Nat(n) => Ok(Term::Nat(n)),
-                Operand::Bool(b) => Ok(Term::Bool(b)),
-                _ => Err(ny(e.span(), "here", "this literal in a proposition")),
-            },
+            K::Lit => {
+                let tok = e
+                    .children()
+                    .next()
+                    .ok_or_else(|| ny(e.span(), "here", "this literal"))?;
+                match tok.kind() {
+                    K::True => Ok(Term::Bool(true)),
+                    K::False => Ok(Term::Bool(false)),
+                    K::Int => {
+                        let text: String =
+                            tok.text(self.text).chars().filter(|c| *c != '_').collect();
+                        let digits = text.split(['i', 'u']).next().unwrap_or(&text);
+                        let (radix, digits) = if let Some(d) = digits.strip_prefix("0x") {
+                            (16, d)
+                        } else if let Some(d) = digits.strip_prefix("0o") {
+                            (8, d)
+                        } else if let Some(d) = digits.strip_prefix("0b") {
+                            (2, d)
+                        } else {
+                            (10, digits)
+                        };
+                        u64::from_str_radix(digits, radix)
+                            .map(Term::Nat)
+                            .map_err(|_| ny(e.span(), "here", "this logical integer literal"))
+                    }
+                    _ => Err(ny(e.span(), "here", "this literal in a proposition")),
+                }
+            }
             K::PathExpr => {
                 let names = segments(e);
                 match names.as_slice() {
@@ -1542,11 +1609,26 @@ impl<'a> Lw<'a> {
                     "an assignment that drops a value that is not plain",
                 ));
             }
-            let d = self.temp(core);
-            self.emit(Stmt::Assign(
-                Place::Loc(d),
-                RVal::Use(Operand::Move(Place::Loc(x.clone()))),
-            ));
+            if self.borrowed.contains(&x) || self.tys.copy(lty) {
+                let d = self.temp(core);
+                self.emit(Stmt::Assign(
+                    Place::Loc(d),
+                    RVal::Use(Operand::Move(Place::Loc(x.clone()))),
+                ));
+            } else {
+                // A plain local may be unavailable after a join. Ending its
+                // old binding does not read it; its replacement is definite.
+                // Freeze the RHS first, since it may read that binding.
+                let tmp = self.temp(core.clone());
+                self.emit(Stmt::Assign(Place::Loc(tmp.clone()), RVal::Use(value)));
+                self.emit(Stmt::End(x.clone()));
+                self.emit(Stmt::Var(x.clone(), core));
+                self.emit(Stmt::Assign(
+                    Place::Loc(x),
+                    RVal::Use(Operand::Move(Place::Loc(tmp))),
+                ));
+                return Ok(());
+            }
         }
         self.emit(Stmt::Assign(Place::Loc(x), RVal::Use(value)));
         Ok(())
@@ -1556,21 +1638,12 @@ impl<'a> Lw<'a> {
     /// field named moved or copied into a local of its own
     /// (`values.open.move`). A field not named stays in the place.
     fn let_struct(&mut self, pat: Node<'a>, init: Node<'a>) -> R<()> {
-        // the place to take apart: the local itself, or a temporary
-        let x = match self.is_place(init).then(|| self.place(init)).transpose()? {
-            Some(Place::Loc(x)) => {
-                self.whole(&x, init.span())?;
-                x
-            }
-            _ => {
-                let ty = self.ty_of(init)?;
-                let core = self.core_ty(ty, init.span())?;
-                let t = self.temp(core);
-                self.compute_into(init, Place::Loc(t.clone()))?;
-                t
-            }
-        };
-        self.open_place(&x);
+        let ty = self.ty_of(init)?;
+        let core = self.core_ty(ty, init.span())?;
+        let value = self.operand(init)?;
+        let x = self.temp(core);
+        self.emit(Stmt::Assign(Place::Loc(x.clone()), RVal::Use(value)));
+        self.emit(Stmt::Destruct(x.clone()));
         for fp in pat.children().filter(|c| c.kind() == K::FieldPat) {
             let field = fp
                 .child(K::Ident)
@@ -1610,18 +1683,6 @@ impl<'a> Lw<'a> {
                 Operand::Move(from)
             };
             self.emit(Stmt::Assign(Place::Loc(y), RVal::Use(o)));
-        }
-        // a linear value is consumed by being taken apart
-        // (`types.class.discard`): its place stays open, every field gone
-        let ty = self.ty_of(init)?;
-        if let Kind::Adt(id, _) = self.tys.kind(ty)
-            && let Some(adt) = self.checked.sigs.adts.get(&id)
-            && adt.not_discard
-            && let Some(moved) = self.opened.get_mut(&x)
-        {
-            for f in &adt.fields {
-                moved.entry(f.name.clone()).or_insert(pat.span());
-            }
         }
         Ok(())
     }
