@@ -1,0 +1,8 @@
+pub interface Read {
+    pub fn get(&self) -> u32;
+}
+struct S {}
+impl Read for S {
+    pub fn get(&self) -> u32 { 1 }
+    fn helper() {}
+}

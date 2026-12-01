@@ -1171,6 +1171,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let last = last_segment(callee)?;
         match self.cx.reader.def(self.file, last.index())? {
+            Def::Local(l) => self
+                .cx
+                .sigs
+                .local_fns
+                .get(&(self.file, l.decl))
+                .map(|f| &self.cx.sigs.fns[f.0 as usize]),
             Def::Item(id) => {
                 let sigs = self.cx.sigs;
                 sigs.fn_of_item.get(&id).map(|f| &sigs.fns[f.0 as usize])
@@ -1779,9 +1785,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let args = Self::args_of(n);
         if callee.kind() != K::PathExpr {
-            let t = self.check(callee, None);
-            self.absorb(t);
-            return self.unchecked_args(&args);
+            return self.call_value(callee, callee, &args);
         }
         let names = segments(callee);
         let Some(last) = names.last().copied() else {
@@ -1790,6 +1794,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let def = self.cx.reader.def(self.file, last.index());
         let name = last.text(self.text).to_string();
         match def {
+            Some(Def::Local(l)) if self.cx.sigs.local_fns.contains_key(&(self.file, l.decl)) => {
+                let fid = self.cx.sigs.local_fns[&(self.file, l.decl)];
+                self.call_fn(n, fid, last, &args, None)
+            }
             Some(Def::Item(id)) => {
                 let item = self.cx.reader.resolved.world.item(id);
                 match (item.kind, self.cx.sigs.fn_of_item.get(&id)) {
@@ -1804,7 +1812,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.unchecked_args(&args);
                         self.error_ty()
                     }
-                    _ => self.unchecked_args(&args),
+                    _ => self.call_value(callee, last, &args),
                 }
             }
             Some(Def::Variant(id, i)) => {
@@ -1852,11 +1860,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 self.unchecked_args(&args)
             }
-            _ => {
-                let t = self.check(callee, None);
-                self.absorb(t);
-                self.unchecked_args(&args)
-            }
+            _ => self.call_value(callee, last, &args),
+        }
+    }
+
+    fn call_value(&mut self, callee: Node<'r>, at: Node<'r>, args: &[Node<'r>]) -> Ty {
+        let t = self.check(callee, None);
+        if matches!(
+            self.tys.kind(t),
+            Kind::Int(_)
+                | Kind::Float(_)
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Str
+                | Kind::Tuple(_)
+                | Kind::Array(..)
+                | Kind::Adt(..)
+                | Kind::Std(..)
+        ) {
+            let shown = self.show(t);
+            let spelling = at.text(self.text);
+            self.not_a_value(
+                at,
+                format!("`{spelling}` has type `{shown}`, which is not callable"),
+            );
+            self.unchecked_args(args);
+            self.error_ty()
+        } else {
+            self.absorb(t);
+            self.unchecked_args(args)
         }
     }
 
@@ -2137,7 +2169,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             [one] => {
                 let f = &sigs.fns[one.0 as usize];
-                if !self.visible(f.vis, f.file) {
+                if !self.visible(f.vis, f.visibility_file) {
                     let d = Diagnostic::new(
                         codes::MEMBER_NOT_VISIBLE,
                         format!(

@@ -15,6 +15,10 @@ pub const INCOHERENT_IMPL: Code = Code(109);
 pub const NAMED_STD: Code = Code(110);
 pub const BODY_TO_COME: Code = Code(111);
 
+pub const INTERFACE_MEMBER: Code = Code(112);
+
+pub const UNDECIDED_QUALIFIER: Code = Code(114);
+
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
     UNRESOLVED,
@@ -29,4 +33,6 @@ pub const ALL: &[Code] = &[
     INCOHERENT_IMPL,
     NAMED_STD,
     BODY_TO_COME,
+    INTERFACE_MEMBER,
+    UNDECIDED_QUALIFIER,
 ];

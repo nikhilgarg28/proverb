@@ -16,6 +16,12 @@ An implementation's member must satisfy the interface's contract (`gen.interface
 
 **Blocks:** implementations whose own contract is stronger than the interface's · **Raised:** 2026-12-01, core revision
 
+### [Qualification when a proposition and a type share a name](issues/proposition-namespace-qualification.md)
+
+N1 separates type and value names. A proposition family evaluates to a `Prop` (`logic.prop`) and is used in expressions and after `@`.
+
+**Blocks:** Complete namespace resolution for qualified proposition constructors · **Raised:** 2026-12-01, name-binding reconciliation
+
 ### [What the standard library cannot be written without](issues/std-library-gaps.md)
 
 The first files of `std` are written: `Option`, `Result`, `Drop`, the comparison interfaces, `Clone`, `Model`, `assert`, and the methods of the integer types.

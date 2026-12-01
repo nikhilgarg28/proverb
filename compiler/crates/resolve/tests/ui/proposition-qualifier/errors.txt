@@ -1,0 +1,9 @@
+error[P0114]: qualification shared by a proposition and a type is not supported yet
+ --> app/main.prvb:3:22
+  |
+3 | fn f() { let proof = P::Arm() @ _; }
+  |                      ^ this spelling selects two different namespaces
+  |
+  = the owner decision in issues/proposition-namespace-qualification.md is still open
+help: use distinct declaration names for the proposition and the type
+

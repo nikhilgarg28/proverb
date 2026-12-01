@@ -14,11 +14,11 @@ fixture convention validates the still-pending manifest encoding. They
 are tracked in `issues/name-binding-implementation.md` and the format
 decisions associated with package-management PR #36.
 
-The accepted per-entry alias syntax is also illustrated directly under
-`mod.import.forms`. Its executable source cases must accompany the parser
-implementation: the current repository validator uses the old parser and
-cannot parse `import p::{x as y};` yet. The source cases here use direct
-aliases to test namespace behavior independently of that parser change.
+Per-entry alias cases accompany the parser implementation. The name-binding
+frontend verdict test checks accepted/rejected results independently of the
+recorded diagnostic snapshots. Backend integration exercises aliases,
+coexisting type/function names, duplicate private helpers and a forward
+block-local function call through checked core, sanitized C and native code.
 
 The design PR supplies expected outcomes. The separate implementation
 PR must reconcile the Rust and Lean frontends and execute the cases;

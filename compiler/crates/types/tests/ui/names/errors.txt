@@ -1,32 +1,29 @@
-error[P0209]: `Point` is a struct, where a value is needed
- --> app/main.prvb:8:13
-  |
-8 |     let a = Point;
-  |             ^^^^^ not a value
+error[P0100]: nothing named `Point` is in scope
+  --> app/main.prvb:8:13
+   |
+ 8 |     let a = Point;
+   |             ^^^^^ not found
+...
+12 |     let p = Point(1);
+   |             ----- and here
+
+error[P0100]: nothing named `u32` is in scope
+  --> app/main.prvb:10:13
+   |
+10 |     let c = u32;
+   |             ^^^ not found
+
+error[P0100]: nothing named `get` is in scope
+  --> app/main.prvb:11:12
+   |
+11 |     let d: get = 1u32;
+   |            ^^^ not found
 
 error[P0209]: the variant `Circle` holds a payload, and is written with it: `Shape::Circle(..)`
  --> app/main.prvb:9:20
   |
 9 |     let b = Shape::Circle;
   |                    ^^^^^^ not a value
-
-error[P0209]: `u32` is a type, where a value is needed
-  --> app/main.prvb:10:13
-   |
-10 |     let c = u32;
-   |             ^^^ not a value
-
-error[P0209]: `get` is a function, where a type is needed
-  --> app/main.prvb:11:12
-   |
-11 |     let d: get = 1u32;
-   |            ^^^ not a type
-
-error[P0209]: `Point` is a struct, and is not called: a struct is built with `Point { .. }`
-  --> app/main.prvb:12:13
-   |
-12 |     let p = Point(1);
-   |             ^^^^^ not a value
 
 error[P0220]: only a place can be assigned
   --> app/main.prvb:13:5

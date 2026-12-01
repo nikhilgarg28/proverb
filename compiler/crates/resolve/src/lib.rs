@@ -27,6 +27,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// What resolution found in one file.
 #[derive(Default)]
 pub struct FileNames {
+    /// Function declaration nodes inside blocks, in source order. Resolution
+    /// already visits them; signature collection need not walk bodies again.
+    pub local_functions: Vec<u32>,
     /// each name used, in the order of the text
     pub uses: Vec<Use>,
     /// the file's errors, syntax errors included, in the order of the text

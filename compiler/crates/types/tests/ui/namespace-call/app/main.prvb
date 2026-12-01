@@ -1,0 +1,4 @@
+fn count() -> u32 { 1 }
+fn f() -> u32 { let count = 3u32; count() }
+const LENGTH: u32 = 4;
+fn g() -> u32 { LENGTH() }

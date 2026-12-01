@@ -217,12 +217,40 @@ impl PackageSource {
         packages
     }
 
-    /// Read a package from disk. A directory is a package named after it,
+    /// Read source with a caller-supplied package name. A manifest reader
+    /// must use this boundary; physical directory names are not identity.
+    /// The manifest encoding itself is tracked by the package-formats issue.
+    pub fn read_named(path: &std::path::Path, name: &str) -> std::io::Result<PackageSource> {
+        let spelling = format!("import {name};");
+        let parsed = proverb_syntax::parse(&spelling);
+        let valid = parsed.diags.is_empty()
+            && parsed.tree.root().children().count() == 1
+            && parsed.tree.root().children().next().is_some_and(|n| {
+                n.kind() == Kind::ImportItem
+                    && n.children().filter(|c| c.kind() == Kind::Ident).count() == 1
+                    && n.children()
+                        .find(|c| c.kind() == Kind::Ident)
+                        .is_some_and(|n| n.text(&spelling) == name)
+            });
+        if !valid {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "package naming metadata must provide one valid source identifier",
+            ));
+        }
+        let mut source = Self::read(path)?;
+        source.name = name.to_string();
+        Ok(source)
+    }
+
+    /// Read loose source for the prototype CLI and legacy test fixtures.
+    /// A directory is a package named after it,
     /// with every `.prvb` file beneath it; a file is a package of one
     /// module with that one file, named after the file.
     ///
-    /// How a package is named, and what else a manifest says, is not yet
-    /// specified; this is what stands in for it.
+    /// This compatibility entry does not implement normal package builds.
+    /// Those require explicit manifest metadata and `read_named`; the exact
+    /// manifest schema is still an owner decision in package-management PR #36.
     pub fn read(path: &std::path::Path) -> std::io::Result<PackageSource> {
         let stem = |p: &std::path::Path| {
             p.file_stem().map_or_else(

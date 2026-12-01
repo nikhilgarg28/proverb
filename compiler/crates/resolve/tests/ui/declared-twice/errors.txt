@@ -35,15 +35,3 @@ error[P0101]: `a` is declared twice
    |                - the first
    |                   ^ a second local named `a`
 
-error[P0101]: `shared` is declared twice in the module `app`
- --> app/b.prvb:2:8
-  |
-2 | struct shared {}
-  |        ^^^^^^ a second struct named `shared`
- ::: app/a.prvb:5:13
-  |
-5 | pub(mod) fn shared() {}
-  |             ------ the function declared first
-  |
-  = the files of a module share one set of names
-

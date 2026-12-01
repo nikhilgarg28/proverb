@@ -154,7 +154,16 @@ structure Generic where
   kind : GKind
   deriving Inhabited
 
+/-- Source visibility, read independently of the resolver. -/
+def visibility (f : SFile) (n : Nat) : Nat :=
+  match f.child n "Vis" with
+  | none => 0
+  | some v =>
+    let words := (f.children v).map f.text
+    if words.contains "mod" then 1 else if words.contains "pkg" then 2 else 3
+
 structure Field where
+  vis : Nat
   name : String
   ty : Ty
   /-- A logical field: a proof, a permission or a logical value.
@@ -185,6 +194,8 @@ structure Param where
   deriving Inhabited
 
 structure FnSig where
+  vis : Nat
+  visFile : Nat
   name : String
   file : Nat
   node : Nat
@@ -209,6 +220,7 @@ structure World where
   /-- the functions of each `impl` block of an interface, by the key of the
   type's declaration -/
   ifaceMethods : Std.HashMap String (Array Nat)
+  localFns : Std.HashMap String Nat
   fnOf : Std.HashMap String Nat
   /-- the interfaces each type of the program implements, by the last name
   of each -/
@@ -427,8 +439,45 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) : Array (String × Nat) 
   out := out ++ walk n
   return out
 
+/-- Class markers and logical bounds follow resolved declaration identity. -/
+def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
+  let tf := w.files[fi]!
+  let f := tf.src
+  ((f.child n "Bounds").map fun bs => (f.nodes bs).any fun b =>
+    !(f.has b "Bang") && !(f.has b "Question") &&
+    (f.nodes b).any fun p => ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "class" name)).getD false
+
+def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
+  match fuel, d with
+  | _, .builtin _ name | _, .planned _ name => logicalStd.contains name
+  | _, .loc _ "generic" => true
+  | fuel + 1, .item key =>
+    match w.locate key with
+    | none => false
+    | some (fi, n) =>
+      if hasClass w fi n "Logical" then true else
+      let tf := w.files[fi]!
+      if tf.src.kind n != "TypeItem" then false else
+      match tf.src.child n "PathType" with
+      | none => false
+      | some p => match (segments tf.src p).1.back?.bind (fun t => tf.names[t]?) with
+        | none => false
+        | some target => logicalBound w target fuel
+  | _, _ => false
+
 def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
-  genericsIn w.files[fi]!.src n
+  let tf := w.files[fi]!
+  let f := tf.src
+  let old := genericsIn f n
+  match f.child n "Generics" with
+  | none => old
+  | some g => old.map fun generic =>
+    let parameter := (f.nodes g).find? (fun p => f.child p "Ident" == some generic.decl)
+    let logical := parameter.any fun p => ((f.child p "Bounds").map fun bs =>
+      (f.nodes bs).any fun b => (f.nodes b).any fun p =>
+        ((segments f p).1.back?.bind (fun t => tf.names[t]?)).any
+          (fun d => logicalBound w d (w.kinds.size + 1))).getD false
+    { generic with kind := if generic.kind == .const then .const else if logical then .logical else .type }
 
 /-- A parameter's mode and type. -/
 def modeTy (w : World) (sc : TyScope) (n : Nat) : Mode × Ty :=
@@ -443,12 +492,7 @@ def modeTy (w : World) (sc : TyScope) (n : Nat) : Mode × Ty :=
 def adtKinds : List String := ["StructItem", "EnumItem", "UnionItem"]
 
 /-- Whether a declaration's class list says `Copy`. -/
-def declaresCopy (f : SFile) (n : Nat) : Bool :=
-  match f.child n "Bounds" with
-  | some b => (f.nodes b).any fun bd =>
-      !(f.children bd).any (fun t => f.kind t == "Bang" || f.kind t == "Question") &&
-      (f.nodes bd).any fun t => f.text t == "Copy"
-  | none => false
+def declaresCopy (w : World) (fi n : Nat) : Bool := hasClass w fi n "Copy"
 
 /-- Whether a field's type is logical: a proof, a permission, a logical
 type of `std`, or a type of the program declared `Logical`. -/
@@ -479,7 +523,7 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
       if f.kind fl != "Field" then continue
       let some tok := f.child fl "Ident" | continue
       let some t := (f.nodes fl).find? (fun c => isType (f.kind c)) | continue
-      fields := fields.push { name := f.text tok, ty := readTy w sc t, logical := logicalTy w fi t }
+      fields := fields.push { vis := visibility f fl, name := f.text tok, ty := readTy w sc t, logical := logicalTy w fi t }
   let mut variants := #[]
   if let some l := f.child n "VariantList" then
     for v in f.nodes l do
@@ -490,7 +534,7 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
       variants := variants.push (f.text tok, payload)
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { key := keyOf tf n, name, kind := f.kind n, file := fi, node := n, generics := gens,
-           fields, variants, copy := declaresCopy f n }
+           fields, variants, copy := declaresCopy w fi n }
 
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) : FnSig :=
   Id.run do
@@ -523,15 +567,23 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         | some t => modeTy w sc t
         | none => (.val, unit)
   let name := (f.child n "Ident").map f.text |>.getD ""
-  return { name, file := fi, node := n, generics := gens, receiver, params, ret, retMode,
+  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, params, ret, retMode,
            logic := f.has n "Logic", owner }
 
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "InterfaceItem", "TypeItem",
    "ConstItem", "StaticItem", "PropItem", "PermItem", "ImplItem"]
 
+/-- Named functions inside lexical blocks, independently collected before bodies. -/
+partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false) : Array Nat := Id.run do
+  let mut out := #[]
+  for child in f.nodes n do
+    if inside && f.kind child == "FnItem" then out := out.push child
+    out := out ++ nestedFunctions f child (inside || f.kind child == "Block")
+  return out
+
 def build (files : Array TFile) : World := Id.run do
-  let mut w : World := { files, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, fnOf := {},
+  let mut w : World := { files, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, localFns := {}, fnOf := {},
                          ifaces := {}, values := {}, kinds := {} }
   for fi in [0:files.size] do
     w := { w with byPath := w.byPath.insert s!"{files[fi]!.pkg}/{files[fi]!.path}" fi }
@@ -578,7 +630,14 @@ def build (files : Array TFile) : World := Id.run do
         for m in f.nodes l do
           if f.kind m != "FnItem" then continue
           let id := w.fns.size
-          w := { w with fns := w.fns.push (collectFn w fi m gens (some selfTy)) }
+          let mut sig := collectFn w fi m gens (some selfTy)
+          if iface then
+            if let some ip := tys[0]? then
+              if let some tok := (segments f ip).1.back? then
+                if let some (.item k) := tf.names[tok]? then
+                  if let some (ifi, inode) := w.locate k then
+                    sig := { sig with vis := visibility w.files[ifi]!.src inode, visFile := ifi }
+          w := { w with fns := w.fns.push sig }
           if let .adt k _ := selfTy then
             if iface then
               w := { w with ifaceMethods := w.ifaceMethods.insert k ((w.ifaceMethods[k]?.getD #[]).push id) }
@@ -595,6 +654,12 @@ def build (files : Array TFile) : World := Id.run do
         if let some t := (f.nodes n).find? (fun c => isType (f.kind c)) then
           w := { w with values := w.values.insert (keyOf tf n) (readTy w sc t) }
       | _ => pure ()
+  for fi in [0:files.size] do
+    let tf := files[fi]!
+    for n in nestedFunctions tf.src 0 do
+      if let some tok := tf.src.child n "Ident" then
+        w := { w with localFns := w.localFns.insert (keyOf tf tok) w.fns.size,
+                      fns := w.fns.push (collectFn w fi n #[] none) }
   return w
 
 end Reference.Types

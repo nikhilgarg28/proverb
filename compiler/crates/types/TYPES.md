@@ -30,6 +30,10 @@ is checked against the signatures alone, never against another body
 (`mod.check`). Bodies do not depend on each other, so they are checked in
 parallel, and so are the files whose signatures are read.
 
+Block-local function signatures use the declaration index produced during
+name resolution. Finding those declarations requires no additional walk of
+function bodies in this stage.
+
 ## Types
 
 | Type | Written |
@@ -158,3 +162,19 @@ aliases retain their target's qualification. No runtime checks are inserted.
 Nominal eligibility is computed once before parallel body checking; extern
 alias targets are resolved once and retained for elaboration/publication.
 The Lean type-checking reference compares P0221 and P0222 as well.
+
+
+## Accepted name-binding integration
+
+Type uses consume the resolver's namespace-specific declaration identities;
+imports do not reconstruct them from aliases. Ordinary methods retain file
+visibility by default. Interface implementations inherit the interface's
+visibility and its defining file/module/package, independently of the file
+containing the implementation. The independent Lean reference checks field,
+constructor-pattern and method privacy as P0204.
+
+Noncapturing block-local function signatures are collected before bodies,
+keyed by declaration token rather than spelling, and passed to elaboration.
+A call of a known scalar value is rejected as P0209 without retrying an
+outer function. General closure, function-pointer and logical checking
+retains the unsupported boundaries described above.
