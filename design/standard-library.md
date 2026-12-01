@@ -56,7 +56,7 @@ repository at `std/`. Its modules are directories, as in any package
 | `std::class` | `Copy`, `Discard`, `Drop`, `Logical` |
 | `std::cmp`, `std::clone`, `std::hash`, `std::fmt` | The interfaces of `gen.std` and `Ordering` |
 | `std::iter` | `Iterator`, `Iterate`, `IterateMut`, `Consume` |
-| `std::logic` | `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `ModelOf`, `model`, `snap`, `final`, the relations of `gen.std.logical`, and the equality lemmas |
+| `std::logical` | `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `ModelOf`, `model`, `snap`, `final`, the relations of `gen.std.logical`, and the equality lemmas. Not `std::logic`: `logic` is a keyword |
 | `std::mem` | `Ptr`, `size_of`, `align_of`, and the memory primitives of `mem.trusted`: `PointsTo`, `Uninit`, `UninitRange`, `cell_ref`, `cell_mut`, `init`, `take`, `free`, `leak` |
 | `std::alloc` | `Allocator`, `AllocId`, `System`, `SYS`, `Block`, `Raw`, `aligned_alloc` |
 | `std::vec`, `std::boxed`, `std::text` | `Vec`, `VecIn`, `Box`, `String`, `StringIn`, `StaticStr`, `CStr`, `CString` |
@@ -93,7 +93,7 @@ The same device declares what no source can: `Ptr`, a pointer, and
 classes `Copy`, `Discard` and `Logical` in `std::class`; and the types and
 functions the
 logic is built on, `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`,
-`model`, `snap` and `final`, in `std::logic`. The source of those modules
+`model`, `snap` and `final`, in `std::logical`. The source of those modules
 adds methods, laws and lemmas to them.
 
 **The integer methods are generated.** `ops.int.variants`,
@@ -177,5 +177,5 @@ runs.
 |---|---|
 | `mod.prelude` | The table of names usable without an import, each with its module in `std` |
 | `mod.std` | The standard library is the package `std`; no other package has that name |
-| `mod.std.builtin` | The primitive types, the classes and the logic's own types are declared by rule in `std::prim`, `std::class` and `std::logic`; only `std::prim` writes an `impl` block with no interface for a primitive type |
+| `mod.std.builtin` | The primitive types, the classes and the logic's own types are declared by rule in `std::prim`, `std::class` and `std::logical`; only `std::prim` writes an `impl` block with no interface for a primitive type |
 | `mod.std.pending` | In `std`, a body may be written `{ .. }`; callers are checked against the declaration, and a program that reaches it cannot be built |
