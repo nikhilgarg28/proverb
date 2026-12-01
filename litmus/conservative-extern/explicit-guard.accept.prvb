@@ -1,0 +1,7 @@
+//~ question: May an extern body explicitly validate before calling an internal function?
+//~ spec: trust.abi.definition, trust.abi.checks
+
+fn divide(a: u32, b: u32) -> u32 needs(@(b != 0)) { a / b }
+pub extern fn guarded(a: u32, b: u32) -> u32 {
+    if b == 0 { 0 } else { divide(a, b) }
+}

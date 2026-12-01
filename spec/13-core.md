@@ -426,6 +426,15 @@ operation has a proof parameter (`div(o1, o2; t)` with `t : @(o2 !== 0)`). A
 checked operation has none and may abort (`add(o1, o2)`); its result's
 content is the mathematical result.
 
+r[core.check.foreign]
+A core function records whether it is internal, a private C-ABI definition,
+or a named foreign export. The core checker validates every defined
+C-ABI function against the conservative entry rules before erasure,
+including functions never called by the program. A named foreign export
+has a checked body and a unique export name. Imported trusted declarations
+are separate. Erasure preserves this classification; code generation
+exposes only named foreign exports.
+
 r[core.check.closure]
 A closure is checked as a function body in the context where it appears. It
 may mention enclosing places; each one it mentions is treated as an

@@ -1,0 +1,5 @@
+//~ question: Do restricted extern visibilities keep named foreign exports private?
+//~ spec: trust.abi.export
+
+pub(mod) extern fn module_fn(x: u32) -> u32 { x }
+pub(pkg) extern fn package_fn(x: u32) -> u32 { x }

@@ -1,0 +1,6 @@
+//~ question: Is a logical field rejected through a nested runtime struct?
+//~ spec: trust.abi.definition, trust.abi.values
+
+struct Inner { n: u32, proof: @(true) }
+struct Outer { inner: Inner }
+extern fn bad(x: Outer) -> u32 { 0 } //~ error: the input contains a logical field

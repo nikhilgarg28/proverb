@@ -22,8 +22,8 @@ kind.
 | `trusted.core-checker` | The compiler's core checker | Accepting a core program only when the rules of chapter 13 do | Comparison with the Lean checker on the corpus, on random and mutated programs and on all small programs; the litmus examples that must be rejected | Tested. A proof exists only for a smaller language (`lean/Proverb/MemSound.lean`) |
 | `trusted.kernel` | The kernel | Accepting a proof term only if it proves its proposition | Every accepted term checked again by Lean | Open: [kernel-choice](../issues/kernel-choice.md) |
 | `trusted.core-format` | Reading and writing the core | That the program checked is the program compiled | Round trips; one schema for both sides | Tested |
-| `trusted.erasure` | Erasure | Removing permissions, proofs and logical values without changing what runs | The compiled program against the model's interpreter | Not proved |
-| `trusted.backend` | Code generation, the C compiler and the linker | Preserving the meaning of the erased core | Run results against the interpreter; sanitizers | Not proved |
+| `trusted.erasure` | Erasure | Removing permissions, proofs and logical values without changing what runs, and preserving checked foreign-entry classification | The compiled program against the model's interpreter | Not proved |
+| `trusted.backend` | Code generation, the C compiler and the linker | Preserving the meaning of the erased core and exposing only approved foreign entries | Run results against the interpreter; sanitizers | Not proved |
 | `trusted.model` | The Lean model | That it states the rules the specification intends | Review; the litmus examples | The specification is the authority; a disagreement is a defect in one of them |
 
 ## Trusted rules
