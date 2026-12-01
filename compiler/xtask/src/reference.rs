@@ -1,18 +1,23 @@
 //! The compiler's stages against their Lean references
 //! (`design/lean-references.md`).
 //!
-//! `cargo xtask lean-compare resolve` gathers the programs compared, writes
-//! what the stage reads (here, the parse trees) as JSON, runs the Lean
-//! reference on it, and compares what it answers with what the compiler's
-//! stage makes of the same trees. The answers are compared in one written
-//! form, the same for both sides:
+//! `cargo xtask lean-compare <stage>` gathers the programs compared, writes
+//! what the stage reads as JSON, runs the Lean reference on it, and
+//! compares what it answers with what the compiler's stage makes of the
+//! same input. Each reference reads the compiler's output of the stage
+//! before: name resolution reads the parse trees, and type checking reads
+//! them with what the compiler's resolver made of them. The answers are
+//! compared in one written form, the same for both sides, element by
+//! element of each file's tree:
 //!
-//! - for each file, each name the stage resolved: the index of its token
-//!   in the file's tree and what it refers to;
-//! - for each file, each error: its code and line.
+//! - `resolve`: each name, by its token, and what it refers to;
+//! - `types`: each function's signature, by its declaration, and in each
+//!   body the type of each expression and of each local;
 //!
-//! The standard library's own files are compared once, in the case that
-//! holds nothing else.
+//! and for each file its errors, by code and line, of the codes the
+//! reference reports. What the reference does not check yet it says, and
+//! that is left out and counted. The standard library's own files are
+//! compared once, in the case that holds nothing else.
 
 use crate::repo;
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};

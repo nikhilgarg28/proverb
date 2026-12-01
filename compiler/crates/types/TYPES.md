@@ -14,6 +14,15 @@ The input is what name resolution made. The output is a list of errors
 for each file, and, with `proverb check --types`, the type found for each
 local.
 
+`cargo xtask lean-compare types` compares this stage with a second
+implementation, written in Lean from the specification and the choices
+below (`lean/Reference/Types.lean` and `Check.lean`,
+`design/lean-references.md`). It reads the compiler's resolution of the
+same trees, and the two are compared on each function's signature, the
+type of each expression and each local of a body, and the errors of the
+codes the reference covers. Bodies with logical code in them are not
+compared yet, and are counted. CI runs it.
+
 Signatures are read first, once: the fields and variants of each struct,
 enum and union, the type of each constant and static, the parameters,
 modes and result of each function, and each `impl` block. Then each body
@@ -42,7 +51,9 @@ Inside a body, types are inferred: what an expression is expected to be
 is passed down, and what it is found to be is unified with that. A number
 without a suffix has the type its uses in the body give it, and is an
 `i32` or an `f64` if nothing fixes one (`types.primitive`). A number
-written directly under `as` takes the type it is converted to, as in Rust.
+written directly under `as` takes the type it is converted to, as in Rust. The variable of a `for` over a range is an integer of the type of the
+range's ends (`ops.for`); over anything else it has a type this stage
+does not know, as the iterator's items do.
 
 ## What is checked
 
