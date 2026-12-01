@@ -2,4 +2,4 @@
 //~ spec: trust.abi.values
 
 struct Ticket: !Discard { id: u32 }
-extern fn bad(t: Ticket) { .. } //~ error: extern inputs must be Copy and Discard
+extern fn bad(t: Ticket) -> Ticket { t } //~ error: extern inputs must be Copy and Discard
