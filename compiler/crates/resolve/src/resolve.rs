@@ -1016,25 +1016,29 @@ impl<'w> R<'w> {
                     return;
                 };
                 // a name that is a constant or a variant with no payload is
-                // matched against, not bound
+                // matched against, not bound; a local of the name hides
+                // either (choice 1)
                 let text = self.text(name);
-                let outer = self
-                    .imports
-                    .iter()
-                    .find(|i| i.name == text)
-                    .map(|i| i.def)
-                    .or_else(|| {
-                        self.w
-                            .module(self.f.module)
-                            .names
-                            .get(text)
-                            .and_then(|ids| {
-                                ids.iter()
-                                    .find(|id| self.w.visible(self.w.item(**id), self.id))
-                            })
-                            .map(|id| Def::Item(*id))
-                    })
-                    .or_else(|| self.w.prelude.get(text).copied());
+                let outer = if self.locals.iter().any(|(n, _)| *n == text) {
+                    None
+                } else {
+                    self.imports
+                        .iter()
+                        .find(|i| i.name == text)
+                        .map(|i| i.def)
+                        .or_else(|| {
+                            self.w
+                                .module(self.f.module)
+                                .names
+                                .get(text)
+                                .and_then(|ids| {
+                                    ids.iter()
+                                        .find(|id| self.w.visible(self.w.item(**id), self.id))
+                                })
+                                .map(|id| Def::Item(*id))
+                        })
+                        .or_else(|| self.w.prelude.get(text).copied())
+                };
                 let matched = match outer {
                     Some(Def::Item(id)) => {
                         matches!(self.w.item(id).kind, ItemKind::Const | ItemKind::Static)

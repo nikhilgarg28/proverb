@@ -11,3 +11,10 @@ root = "Main"
 [[lean_exe]]
 name = "export"
 root = "Export"
+
+[[lean_lib]]
+name = "Reference"
+
+[[lean_exe]]
+name = "reference"
+root = "ReferenceMain"

@@ -1,0 +1,84 @@
+error[P0101]: `p` is declared twice
+  --> app/main.prvb:13:13
+   |
+13 |     let (p, p) = (1, 2);
+   |          - the first
+   |             ^ a second local named `p`
+
+error[P0100]: `Self` means nothing here
+  --> app/main.prvb:18:5
+   |
+18 |     Self::zero();
+   |     ^^^^ not inside an interface or an implementation
+   |
+   = `Self` is the type an interface is implemented for, or the type of the `impl` block it is written in
+
+error[P0100]: `Self` means nothing here
+  --> app/main.prvb:19:5
+   |
+19 |     Self::one()
+   |     ^^^^ not inside an interface or an implementation
+   |
+   = `Self` is the type an interface is implemented for, or the type of the `impl` block it is written in
+
+error[P0100]: nothing named `n` is in scope
+  --> app/main.prvb:22:18
+   |
+22 | fn later(a: [u8; n], n: usize) {}
+   |                  ^ not found
+
+error[P0100]: nothing named `y` is in scope
+  --> app/main.prvb:27:13
+   |
+27 |     let y = y;
+   |             ^ not found
+
+error[P0100]: nothing named `i` is in scope
+  --> app/main.prvb:32:5
+   |
+30 |     for i in 0..3 {}
+   |         - a local `i` is declared here, and its scope has ended
+...
+32 |     i + k + inner()
+   |     ^ not found
+
+error[P0100]: nothing named `k` is in scope
+  --> app/main.prvb:32:9
+   |
+31 |     match 1 { k => k };
+   |               - a local `k` is declared here, and its scope has ended
+32 |     i + k + inner()
+   |         ^ not found
+
+error[P0100]: nothing named `g` is in scope
+  --> app/main.prvb:40:5
+   |
+37 |     gives(g: Budget(r))
+   |           - a permission or proof `g` is declared here, and its scope has ended
+...
+40 |     g;
+   |     ^ not found
+
+error[P0100]: nothing named `app` is in scope
+  --> app/main.prvb:46:5
+   |
+46 |     app::own();
+   |     ^^^ not found
+
+error[P0100]: nothing named `std` is in scope
+  --> app/main.prvb:47:5
+   |
+47 |     std::mem::size_of<u32>()
+   |     ^^^ not found
+
+error[P0102]: the function `assert` is visible only in its file
+ --> geo/b.prvb:2:5
+  |
+2 |     assert(true);
+  |     ^^^^^^ used here, outside it
+ ::: geo/a.prvb:1:4
+  |
+1 | fn assert(b: bool) {}
+  |    ------ declared with no visibility, so for its file alone
+help: to use it here, declare it `pub(mod)`
+
