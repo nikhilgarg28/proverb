@@ -73,8 +73,11 @@ calls, aggregate field erasure, borrowed arguments, references, and nested
 loop exits. Use C sanitizers, deterministic output across thread counts,
 mutation checks, the repository checks, and measurements of the new stages.
 
-Source-level diagnostic locations and foreign ABI support need information
-that core version 0 does not contain; neither should be claimed by M1.
+Source-level locations and imported-header declarations are not present in
+core version 0. Explicit defined-extern and type-publication metadata is now
+provided under the separate accepted
+[conservative extern decision](conservative-extern.md). Source-to-core
+elaboration remains outside this work.
 
 ## Log
 
@@ -95,3 +98,13 @@ checks; and explicit memory bindings with test-only ticket bindings.
 Public empty-type layout remains open in
 [empty-runtime-layout](empty-runtime-layout.md). The work proceeds as a
 build PR, without changes to the specification or trust model.
+
+### 2026-11-30, conservative extern implementation
+
+Following the owner's separate specification decision in PR #24, M1 now
+checks all defined extern interfaces before erasure and preserves explicit
+function/type qualification. The C backend emits only named public extern
+entries, with headers for published types and their dependencies. Ordinary
+representations remain internal. No automatic boundary validation is added.
+Source syntax and eligibility diagnostics are present, but source-to-core
+elaboration and function-pointer lowering are not connected by this PR.

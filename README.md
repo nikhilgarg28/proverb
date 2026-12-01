@@ -15,7 +15,7 @@ like in [design/diagnostics.md](design/diagnostics.md).
 ## What Proverb is
 
 - No garbage collector, no `async`, no `unsafe`.
-- Compiles to C, with the C ABI and C struct layout, and imports C headers.
+- Compiles to C, with explicit extern interfaces for the C ABI, and imports C headers.
 - Proofs are ordinary values, checked by a small kernel on Lean's type theory.
 - Permissions are values too. Ownership of memory, and any other resource a
   library wants to define, is expressed with them and verified.
@@ -49,9 +49,11 @@ Anyone changing the repository starts with [AGENTS.md](AGENTS.md).
 Start with `spec/README.md` for conventions, then `spec/01-overview.md`.
 
 From `compiler/`, `cargo run -p proverb-driver -- erase <core.json>` prints
-the runtime IR, and `emit-c <core.json>` prints its internal C11 translation
-unit. Both check the input first and accept raw programs or exported
-fixtures. The C output has no host entry-point convention. See
+the runtime IR, `emit-c <core.json>` prints its C11 translation
+unit, and `emit-header <core.json>` prints the approved public C interface.
+All check the input first and accept raw programs or exported fixtures.
+Only `pub extern` definitions publish foreign names; type qualification is
+validated before erasure. The C output has no host entry-point convention. See
 `compiler/crates/backend_c/README.md` for bindings and representation.
 `cargo xtask diff-run --fuzz 200` compares native execution with Lean
 (requires `cd lean && lake build export` and a C compiler with sanitizers).

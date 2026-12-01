@@ -17,3 +17,5 @@ extern type OrdinaryAlias = Ordinary;
 extern type GenericAlias<T> = T;
 extern perm Token;
 extern prop Fact;
+extern struct Plain: Copy { value: u32 }
+impl Plain { extern fn borrow(&self) -> u32 { self.value } }
