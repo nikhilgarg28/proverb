@@ -557,7 +557,10 @@ pub fn pr_check(
     errors.extend(acceptance.errors);
     let claims: BTreeSet<_> = rfcs
         .iter()
-        .filter(|r| live(r) && changed.iter().any(|(_, p)| p == &r.path))
+        .filter(|r| {
+            (matches!(r.status.as_str(), "draft" | "proposed") || newly_accepted.contains(&r.path))
+                && changed.iter().any(|(_, p)| p == &r.path)
+        })
         .flat_map(|r| r.rules.keys().cloned())
         .collect();
     for (_, path) in changed {
@@ -913,5 +916,34 @@ mod tests {
         assert_eq!(examples.len(), 1);
         assert_eq!(examples[0].spec, ["a.b"]);
         assert_eq!(examples[0].outcome, Some(repo::Outcome::Accept));
+    }
+
+    #[test]
+    fn editing_accepted_metadata_does_not_authorize_a_new_rule_revision() {
+        let f = complete();
+        let path = "design/rfcs/0001-test.md";
+        let before = draft().replace("draft", "accepted");
+        f.put(
+            path,
+            &before.replace("Status:** accepted", "Status:** accepted "),
+        );
+        let mut errors = vec![];
+        pr_check(
+            &f.0,
+            &[('M', path.into()), ('M', "spec/a.md".into())],
+            &|p| match p {
+                "design/rfcs/0001-test.md" => Some(before.clone()),
+                "spec/a.md" => Some("r[a.b]\nOld rule.\n".into()),
+                _ => None,
+            },
+            &mut errors,
+            &mut vec![],
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("added/changed rule `a.b`")),
+            "{errors:?}"
+        );
     }
 }
