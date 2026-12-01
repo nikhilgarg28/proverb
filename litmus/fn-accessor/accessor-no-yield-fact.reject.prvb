@@ -7,6 +7,6 @@ fn slot(v: &mut Vec<u32>) -> (e: &mut u32)
 { &mut v[0] }
 
 fn bad(v: &mut Vec<u32>) needs(@(v === [10])) {
-    let e = slot(v);
-    prove(*e == 10);
+    let e = &mut slot(&mut v);
+    prove(e == 10);
 }

@@ -1,0 +1,9 @@
+//~ question: Is a local with no value that is assigned twice rejected unless it is mut?
+//~ spec: values.local
+
+fn f() -> u32 {
+    let x;
+    x = 1u32;
+    x = 2u32;                   //~ error: `x` is assigned twice and is not declared `mut`
+    x
+}

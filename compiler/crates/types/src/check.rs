@@ -63,8 +63,6 @@ enum VarKind {
 struct Var {
     kind: VarKind,
     bound: Option<Ty>,
-    /// the literal it was made for
-    origin: Option<Span>,
 }
 
 /// Why an expression is expected to have a type: a place to point at, and
@@ -386,12 +384,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.common.never
     }
 
-    fn fresh(&mut self, kind: VarKind, origin: Option<Span>) -> Ty {
-        self.vars.push(Var {
-            kind,
-            bound: None,
-            origin,
-        });
+    fn fresh(&mut self, kind: VarKind) -> Ty {
+        self.vars.push(Var { kind, bound: None });
         self.mk(Kind::Var(self.vars.len() as u32 - 1))
     }
 
@@ -490,9 +484,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     _ => return false,
                 };
                 self.vars[j as usize].kind = kind;
-                if self.vars[j as usize].origin.is_none() {
-                    self.vars[j as usize].origin = self.vars[i as usize].origin;
-                }
                 self.vars[i as usize].bound = Some(b);
                 true
             }
@@ -755,34 +746,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.block(block, Some(&exp), true);
     }
 
+    /// Whether a literal's type is the one taken for a number nothing fixed.
+    fn was_defaulted(&self, mut t: Ty, defaulted: &[bool]) -> bool {
+        while let Kind::Var(i) = self.tys.kind(t) {
+            if defaulted[i as usize] {
+                return true;
+            }
+            match self.vars[i as usize].bound {
+                Some(b) => t = b,
+                None => return false,
+            }
+        }
+        false
+    }
+
     fn finish(mut self) -> FnResult {
-        // a number whose type nothing fixed
-        let mut seen = Vec::new();
-        for i in 0..self.vars.len() {
+        // a number whose type nothing fixed is an `i32` or an `f64`
+        // (`types.primitive`)
+        let mut defaulted = vec![false; self.vars.len()];
+        for (i, done) in defaulted.iter_mut().enumerate() {
             let v = self.vars[i];
-            if v.bound.is_some() || v.kind == VarKind::Any {
-                continue;
-            }
-            let Some(origin) = v.origin else { continue };
-            if seen.contains(&origin.start) {
-                continue;
-            }
-            seen.push(origin.start);
-            let (what, example) = match v.kind {
-                VarKind::Float => ("number", "`1.5f64`"),
-                _ => ("integer", "`1u32`"),
+            let default = match (v.bound, v.kind) {
+                (None, VarKind::Int) => Kind::Int(IntTy::I32),
+                (None, VarKind::Float) => Kind::Float(64),
+                _ => continue,
             };
-            let d = Diagnostic::new(
-                codes::AMBIGUOUS_NUMBER,
-                format!("nothing says which type this {what} is"),
-                origin,
-                "its type is not known",
-            )
-            .note("a number takes its type from where it is used; nothing here fixes it, and no type is assumed")
-            .help(format!(
-                "write the type after the number, as in {example}, or give the local it is bound to a type"
-            ));
-            self.report(d);
+            self.vars[i].bound = Some(self.mk(default));
+            *done = true;
         }
         // a literal must fit in its type
         for (span, ty, value) in std::mem::take(&mut self.literals) {
@@ -792,7 +782,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 && !(value < 0 && !t.signed())
             {
                 let text = &self.text[span.start as usize..span.end as usize];
-                let d = Diagnostic::new(
+                let mut d = Diagnostic::new(
                     codes::LITERAL_RANGE,
                     format!("`{text}` is not a value of `{}`", t.name()),
                     span,
@@ -804,6 +794,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     t.min(),
                     t.max()
                 ));
+                // its type was taken because nothing fixed one
+                if self.was_defaulted(ty, &defaulted) {
+                    d = d.note(
+                        "nothing in the function says which integer type it is, so it is an `i32`",
+                    );
+                    if let Some(wider) = [IntTy::U32, IntTy::I64, IntTy::U64]
+                        .into_iter()
+                        .find(|w| (w.min()..=w.max()).contains(&value))
+                    {
+                        d = d.fix(
+                            format!("give it a type that holds it, such as `{}`", wider.name()),
+                            span,
+                            format!("{text}{}", wider.name()),
+                        );
+                    }
+                }
                 self.report(d);
             }
         }
@@ -1018,7 +1024,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             None => exp
                 .as_ref()
                 .map(|e| e.ty)
-                .unwrap_or_else(|| self.fresh(VarKind::Any, None)),
+                .unwrap_or_else(|| self.fresh(VarKind::Any)),
         };
         let ty = exp.as_ref().map_or(ty, |e| e.ty);
         if let Some(p) = pat {
@@ -1256,7 +1262,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::ArrayExpr => {
                 let elems = exprs(n);
-                let elem = self.fresh(VarKind::Any, None);
+                let elem = self.fresh(VarKind::Any);
                 let mut first: Option<Span> = None;
                 for e in &elems {
                     let exp = Exp {
@@ -1527,7 +1533,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::Int => self.int_lit(tok, None),
             K::Float => match int_value_float_suffix(tok.text(self.text)) {
                 Some(w) => self.mk(Kind::Float(w)),
-                None => self.fresh(VarKind::Float, Some(tok.span())),
+                None => self.fresh(VarKind::Float),
             },
             _ => self.unknown(),
         }
@@ -1545,7 +1551,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let ty = match parsed.and_then(|(_, s)| s) {
             Some(Suffix::Int(t)) => self.mk(Kind::Int(t)),
             Some(Suffix::Float(w)) => self.mk(Kind::Float(w)),
-            None => self.fresh(VarKind::Int, Some(tok.span())),
+            None => self.fresh(VarKind::Int),
         };
         let value = match parsed {
             Some((v, _)) if negated.is_some() => -v,
@@ -1610,7 +1616,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             },
             Some(Def::Prelude(i)) => match PRELUDE[i as usize].0 {
                 "None" => {
-                    let v = self.fresh(VarKind::Any, None);
+                    let v = self.fresh(VarKind::Any);
                     let l = self.tys.mk_list(&[v]);
                     self.mk(Kind::Std(Std::Option, l))
                 }
@@ -1646,7 +1652,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn fresh_args(&mut self, n: usize) -> Vec<Ty> {
-        (0..n).map(|_| self.fresh(VarKind::Any, None)).collect()
+        (0..n).map(|_| self.fresh(VarKind::Any)).collect()
     }
 
     /// Fresh variables for a function's generic parameters; a logical or
@@ -1655,7 +1661,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         f.generics
             .iter()
             .map(|g| match g.kind {
-                GenericKind::Type => self.fresh(VarKind::Any, None),
+                GenericKind::Type => self.fresh(VarKind::Any),
                 _ => self.unknown(),
             })
             .collect()
@@ -2369,7 +2375,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => true,
                 VarKind::Float => !ints_only,
-                // not yet known: its use here is checked when it is
+                // nothing is known of it yet
                 VarKind::Any => true,
             },
             _ => false,
@@ -2444,22 +2450,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match op.as_str() {
             "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
                 let lt = self.check(l, None);
-                let exp = Exp {
-                    ty: lt,
-                    why: self.why(l.span(), Reason::Said("the other operand")),
-                };
-                self.check(r, Some(&exp));
-                let ints_only = !matches!(op.as_str(), "+" | "-" | "*" | "/" | "%");
-                if !self.numeric(lt, ints_only) {
-                    let what = if ints_only {
-                        "the bit and shift operators are defined on integers of one type"
-                    } else {
-                        "the arithmetic operators are defined on integers and floats of one type"
-                    };
-                    self.no_operator(&op, span, lt, what);
-                    return self.error_ty();
+                if self.operands(&op, span, (l.span(), "the other operand"), lt, r) {
+                    lt
+                } else {
+                    self.error_ty()
                 }
-                lt
             }
             "&&" | "||" => {
                 let b = self.bool();
@@ -2617,8 +2612,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return to;
         }
-        // a literal converted takes the type it is converted to
-        if let Kind::Var(i) = self.kind(from)
+        // a number written under `as` takes the type it is converted to, as
+        // in Rust; any other is converted from the type it has
+        let literal = e.kind() == K::Lit
+            || (e.kind() == K::PrefixExpr
+                && e.child(K::Minus).is_some()
+                && first_expr(e).is_some_and(|i| i.kind() == K::Lit));
+        if literal
+            && let Kind::Var(i) = self.kind(from)
             && self.vars[i as usize].kind == VarKind::Int
         {
             self.unify(from, to);
@@ -2657,24 +2658,63 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let lt = self.check(l, None);
         self.require_mutable(l, "assigned");
-        let exp = Exp {
-            ty: lt,
-            why: self.why(l.span(), Reason::Said("the place assigned")),
-        };
-        self.check(r, Some(&exp));
-        if op != "=" {
-            let base = op.trim_end_matches('=');
-            let ints_only = !matches!(base, "+" | "-" | "*" | "/" | "%");
-            if !self.numeric(lt, ints_only) {
-                self.no_operator(
-                    &op,
-                    span,
-                    lt,
-                    "a compound assignment is defined where its operator is",
-                );
-            }
+        if op == "=" {
+            let exp = Exp {
+                ty: lt,
+                why: self.why(l.span(), Reason::Said("the place assigned")),
+            };
+            self.check(r, Some(&exp));
+        } else {
+            // `a op= b` is defined where `a op b` is
+            self.operands(&op, span, (l.span(), "the place assigned"), lt, r);
         }
         self.unit()
+    }
+
+    /// The right operand of a binary operator, or of the compound assignment
+    /// written with it, whose left operand is `lt`; and whether the operator
+    /// is defined on `lt` (`ops.int.bits`). An error is reported if not.
+    /// `left`: where the left operand is, and what to call it.
+    fn operands(
+        &mut self,
+        op: &str,
+        span: Span,
+        left: (Span, &'static str),
+        lt: Ty,
+        r: Node<'r>,
+    ) -> bool {
+        let base = op.strip_suffix('=').unwrap_or(op);
+        let shift = matches!(base, "<<" | ">>");
+        let exp = if shift {
+            Exp {
+                ty: self.mk(Kind::Int(IntTy::U32)),
+                why: self.why(span, Reason::Said("a shift amount is a `u32`")),
+            }
+        } else {
+            Exp {
+                ty: lt,
+                why: self.why(left.0, Reason::Said(left.1)),
+            }
+        };
+        self.check(r, Some(&exp));
+        let (defined, what) = match base {
+            "+" | "-" | "*" | "/" | "%" => (
+                self.numeric(lt, false),
+                "the arithmetic operators are defined on integers and floats of one type",
+            ),
+            "&" | "|" | "^" => (
+                self.numeric(lt, true) || matches!(self.kind(lt), Kind::Bool),
+                "`&`, `|` and `^` are defined on integers of one type, and on `bool`",
+            ),
+            _ => (
+                self.numeric(lt, true),
+                "`<<` and `>>` shift an integer by a `u32`",
+            ),
+        };
+        if !defined {
+            self.no_operator(op, span, lt, what);
+        }
+        defined
     }
 
     fn struct_expr(&mut self, n: Node<'r>) -> Ty {
@@ -3030,7 +3070,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                     }
                     Some(Def::Prelude(_)) => {
-                        let v = self.fresh(VarKind::Any, None);
+                        let v = self.fresh(VarKind::Any);
                         let l = self.tys.mk_list(&[v]);
                         let none = self.mk(Kind::Std(Std::Option, l));
                         let exp = Exp { ty, why: None };
@@ -3090,10 +3130,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                     }
                     Kind::Var(_) if !rest => {
-                        let parts: Vec<Ty> = subs
-                            .iter()
-                            .map(|_| self.fresh(VarKind::Any, None))
-                            .collect();
+                        let parts: Vec<Ty> =
+                            subs.iter().map(|_| self.fresh(VarKind::Any)).collect();
                         let l = self.tys.mk_list(&parts);
                         let t = self.mk(Kind::Tuple(l));
                         self.unify(ty, t);

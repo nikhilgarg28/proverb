@@ -1,0 +1,7 @@
+//~ question: Does a later use fix the type of a number?
+//~ spec: types.primitive
+
+fn big() -> u64 {
+    let n = 3000000000;         // the result fixes n as a u64
+    n
+}

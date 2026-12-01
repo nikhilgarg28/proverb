@@ -17,14 +17,24 @@ app/main.prvb:
   43:9 found: u32
   50:9 flag: bool
   51:9 small: u8
-  55:12 s: Stack<u8>, held by `&`
-  56:13 p: Point
-  58:9 q: Point
-  59:9 shape: Shape
-  60:9 a: u64
-  61:10 left: u64
-  61:16 right: i64
-  62:9 bits: u16
-  63:9 chars: [char; 2]
-  64:9 label: str
-  65:9 neg: i8
+  57:13 flag: bool
+  57:25 x: u64
+  57:33 n: u32
+  58:9 small: i32
+  59:9 ratio: f64
+  60:13 seen: bool
+  62:9 packed: u64
+  63:13 acc: u32
+  65:9 later: u8
+  67:9 big: i64
+  72:12 s: Stack<u8>, held by `&`
+  73:13 p: Point
+  75:9 q: Point
+  76:9 shape: Shape
+  77:9 a: u64
+  78:10 left: u64
+  78:16 right: i64
+  79:9 bits: u16
+  80:9 chars: [char; 2]
+  81:9 label: str
+  82:9 neg: i8

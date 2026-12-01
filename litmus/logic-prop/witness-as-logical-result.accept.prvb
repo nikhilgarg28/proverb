@@ -6,7 +6,7 @@ fn find(xs: &[u32], key: u32) -> (found: bool, i: Nat)
 { .. }
 
 fn user(xs: &[u32]) {
-    let (found, i) = find(xs, 7);
+    let (found, i) = find(&xs, 7);
     if found {
         prove(i < xs.len() && xs[i] == 7);      // i is a logical value here, named outside any match
     }

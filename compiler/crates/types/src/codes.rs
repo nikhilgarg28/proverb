@@ -10,7 +10,8 @@ pub const MEMBER_NOT_VISIBLE: Code = Code(204);
 pub const STRUCT_FIELDS: Code = Code(205);
 pub const NO_OPERATOR: Code = Code(206);
 pub const LITERAL_RANGE: Code = Code(207);
-pub const AMBIGUOUS_NUMBER: Code = Code(208);
+// P0208, a number whose type nothing fixed, is retired: such a number is
+// an `i32` or an `f64` (`types.primitive`).
 pub const NOT_A_VALUE: Code = Code(209);
 pub const NOT_MUTABLE: Code = Code(210);
 pub const BORROW_AS_VALUE: Code = Code(211);
@@ -34,7 +35,6 @@ pub const ALL: &[Code] = &[
     STRUCT_FIELDS,
     NO_OPERATOR,
     LITERAL_RANGE,
-    AMBIGUOUS_NUMBER,
     NOT_A_VALUE,
     NOT_MUTABLE,
     BORROW_AS_VALUE,

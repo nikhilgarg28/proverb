@@ -1,0 +1,8 @@
+//~ question: Is a number that nothing in its function fixes an i32?
+//~ spec: types.primitive
+
+fn doubled() -> i64 {
+    let n = 21;                 // nothing fixes n, so it is an i32
+    let m = n * 2;
+    m as i64
+}

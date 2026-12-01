@@ -1,0 +1,8 @@
+//~ question: Are `&`, `|` and `^` defined on bool?
+//~ spec: ops.int.bits
+
+fn odd_one(a: bool, b: bool, c: bool) -> bool {
+    let mut any = a | b;
+    any &= !(a & b);
+    any ^ c
+}

@@ -2,10 +2,10 @@ fn main() {
     let a = 300u8;
     let b: i8 = -129;
     let c: u16 = 70000;
-    let d = 5;
-    let e = 2.5;
+    let d = 3000000000;
+    let e = -2147483649;
     let f: i8 = -128;
     let g = 0xffu8;
     let h = 99999999999999999999u64;
-    let _ = (a, b, c, f, g, h);
+    let _ = (a, b, c, d, e, f, g, h);
 }

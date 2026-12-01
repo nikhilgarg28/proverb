@@ -48,3 +48,11 @@ Each litmus program that uses one would then need an import.
 ### 2026-11-30, name resolution
 
 Raised with the resolver, which needs some answer.
+
+### 2026-11-30, owner, in conversation on #11
+
+The standard library is to be written in Proverb: declarations, with
+their contracts as the specification gives them, and bodies elided until
+the logic stage and a backend can check and compile them. The compiler is
+to read it as a package. Which of its names need no import is still the
+question here.
