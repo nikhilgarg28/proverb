@@ -5,7 +5,7 @@ statements", for the fragment of Syntax.lean.
 The checker is a total function. It threads the symbolic store `G` and the
 permission variables of the logical context `L`.
 -/
-import Proverb.Syntax
+import Proverb.Foreign
 
 namespace Proverb
 
@@ -705,7 +705,8 @@ def checkArms (env : Env) (heads : List (String × Sym)) (d : EnumDecl) (left : 
 end
 
 /-- A function definition (core.syntax.functions). -/
-def checkFn (prog : Program) (f : FnDecl) : Chk Unit :=
+def checkFn (prog : Program) (f : FnDecl) : Chk Unit := do
+  checkForeign prog f
   match f.body with
   | none => pure ()
   | some body => do
@@ -722,6 +723,7 @@ def checkFn (prog : Program) (f : FnDecl) : Chk Unit :=
       | (none, _) => pure ()
 
 def checkProgram (prog : Program) : Chk Unit := do
+  checkExportNames prog
   for f in prog.fns do
     match checkFn prog f with
     | .ok _ => pure ()

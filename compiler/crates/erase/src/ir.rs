@@ -1,3 +1,4 @@
+pub use proverb_core::Linkage;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -19,6 +20,7 @@ pub struct Field {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Struct {
     pub name: String,
+    pub linkage: proverb_core::Linkage,
     pub fields: Vec<Field>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -52,6 +54,7 @@ pub struct Param {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Function {
     pub name: String,
+    pub linkage: proverb_core::Linkage,
     pub params: Vec<Param>,
     pub result: TypeId,
     pub locals: Vec<Local>,
@@ -60,6 +63,7 @@ pub struct Function {
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Program {
+    pub type_exports: Vec<(String, TypeId)>,
     pub types: Vec<Type>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,

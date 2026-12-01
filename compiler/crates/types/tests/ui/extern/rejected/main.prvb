@@ -1,0 +1,19 @@
+struct Ordinary: Copy { x: u32 }
+extern fn missing_opt_in(x: Ordinary) { }
+extern fn proof_input(p: @(true)) { }
+extern fn even_true_needs(x: u32) -> u32 needs(@(true)) { x }
+pub(pkg) extern fn borrowed(x: &u32) { }
+extern fn generic<T>(x: T) { }
+extern fn unit_input(x: ()) { }
+extern fn tuple_result() -> (u32, bool) { (1, true) }
+extern struct MissingInnerOptIn: Copy { inner: Ordinary }
+extern struct Empty: Copy { }
+extern struct NonCopy { x: u32 }
+extern struct Generic<T: Copy>: Copy { x: T }
+extern enum Choice: Copy { A, B }
+extern union Slot: Copy { A(u32), B(bool) }
+extern type BadAlias = (u32, bool);
+extern type OrdinaryAlias = Ordinary;
+extern type GenericAlias<T> = T;
+extern perm Token;
+extern prop Fact;

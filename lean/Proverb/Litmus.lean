@@ -179,7 +179,80 @@ def loweringTests : List Test := [
     run := some .aborted, prog := prog .unit [.abort] }
 ]
 
-def tests : List Test := primitiveTests ++ loweringTests ++ [
+def externIdentity : FnDecl := {
+  name := "foreign_identity", linkage := .exported "proverb_identity",
+  params := [⟨"x", .val, u32⟩], ret := u32, body := some (.ret (cp "x") []) }
+
+def externProgram (f : FnDecl) : Program := withFns [f, mainFn u32 [
+  letv "answer" u32 (.use (.nat 7)), .ret (cp "answer") []]]
+
+def foreignTests : List Test := [
+  { name := "a standalone published struct and aliases", rule := "trust.abi", accept := true,
+    prog := { (prog u32 [.ret (.nat 7) []]) with
+      structs := base.structs ++ [{ name := "Pair", linkage := .exported "ProverbPair", copy := true, plain := true, fields := [("value", u32), ("flag", .bool)] }],
+      typeExports := [("ProverbCount", u32), ("ProverbAlias", .named "Pair")] } },
+  { name := "a published alias cannot qualify its target", rule := "trust.abi", accept := false,
+    prog := { (prog u32 [.ret (.nat 7) []]) with
+      structs := base.structs ++ [{ name := "Pair", copy := true, plain := true, fields := [("value", u32)] }],
+      typeExports := [("ProverbPair", .named "Pair")] } },
+  { name := "nested extern type opt in is required", rule := "trust.abi", accept := false,
+    prog := { (prog u32 [.ret (.nat 7) []]) with structs := base.structs ++ [
+      { name := "Inner", copy := true, plain := true, fields := [("value", u32)] },
+      { name := "Outer", linkage := .c, copy := true, plain := true, fields := [("inner", .named "Inner")] }] } },
+  { name := "nested extern types qualify recursively", rule := "trust.abi", accept := true,
+    prog := { (externProgram { externIdentity with params := [⟨"x", .val, .named "Outer"⟩], ret := .named "Outer", body := some (.ret (cp "x") []) }) with structs := base.structs ++ [
+      { name := "Inner", linkage := .c, copy := true, plain := true, fields := [("value", u32)] },
+      { name := "Outer", linkage := .exported "ProverbOuter", copy := true, plain := true, fields := [("inner", .named "Inner")] }] } },
+  { name := "an unused extern enum has no admitted representation", rule := "trust.abi", accept := false,
+    prog := { (prog u32 [.ret (.nat 7) []]) with enums := [
+      { name := "Choice", linkage := .c, copy := true, plain := true, variants := [("A", []), ("B", [])] }] } },
+  { name := "an unused extern type cannot contain a permission", rule := "trust.abi", accept := false,
+    prog := { (prog u32 [.ret (.nat 7) []]) with structs := base.structs ++ [
+      { name := "Hidden", linkage := .c, copy := true, plain := true, fields := [("own", .perm "K" (.nat 0))] }] } },
+  { name := "a scalar struct still needs extern opt in", rule := "trust.abi", accept := false,
+    prog := { (externProgram { externIdentity with params := [⟨"x", .val, .named "Pair"⟩], body := some (.ret (.copy (.field "x" "value")) []) }) with
+      structs := base.structs ++ [{ name := "Pair", copy := true, plain := true, fields := [("value", u32)] }] } },
+  { name := "a named scalar foreign export", rule := "trust.abi", accept := true,
+    prog := externProgram externIdentity },
+  { name := "a private C callback", rule := "trust.abi.callback", accept := true,
+    prog := externProgram { externIdentity with linkage := .c } },
+  { name := "an extern function with a pure postcondition", rule := "trust.abi", accept := true,
+    prog := externProgram { externIdentity with givesP := [.bool true] } },
+  { name := "a void foreign export", rule := "trust.abi", accept := true,
+    prog := externProgram { externIdentity with params := [], ret := .unit, body := some retU } },
+  { name := "a private extern with logical parameters", rule := "trust.abi", accept := false,
+    prog := externProgram { externIdentity with linkage := .c, lparams := ["k"] } },
+  { name := "an extern with a true needs proposition", rule := "trust.abi", accept := false,
+    prog := externProgram { externIdentity with needsP := [.bool true] } },
+  { name := "an extern with a permission need", rule := "trust.abi", accept := false,
+    prog := externProgram { externIdentity with needs := [⟨"own", .shr, .perm "K" (.nat 0)⟩] } },
+  { name := "an extern with a borrowed argument", rule := "trust.abi", accept := false,
+    prog := externProgram { externIdentity with params := [⟨"x", .mut, u32⟩] } },
+  { name := "an extern with a pointer argument", rule := "trust.abi", accept := false,
+    prog := externProgram { externIdentity with params := [⟨"x", .val, ptrT⟩], body := some (.ret (.nat 0) []) } },
+  { name := "an extern with nested permission fields", rule := "trust.abi", accept := false,
+    prog := { (externProgram { externIdentity with params := [⟨"x", .val, .named "Outer"⟩], body := some (.ret (.nat 0) []) }) with structs := base.structs ++ [
+        { name := "Inner", linkage := .c, copy := true, plain := true, fields := [("proof", .perm "K" (.nat 0))] },
+        { name := "Outer", linkage := .c, copy := true, plain := true, fields := [("inner", .named "Inner")] }] } },
+  { name := "an extern with a linear runtime argument", rule := "trust.abi", accept := false,
+    prog := { (externProgram { externIdentity with params := [⟨"x", .val, .named "Linear"⟩], ret := .named "Linear", body := some (.ret (mv "x") []) }) with
+      structs := base.structs ++ [{ name := "Linear", linkage := .c, copy := true, plain := false, fields := [("value", u32)] }] } },
+  { name := "an extern cannot return a permission", rule := "trust.abi", accept := false,
+    prog := externProgram { externIdentity with gives := [("own", .perm "K" (.nat 0))], body := some .abort } },
+  { name := "an extern cannot return a pointer", rule := "trust.abi", accept := false,
+    prog := externProgram { externIdentity with ret := ptrT, body := some .abort } },
+  { name := "an empty runtime aggregate is not a foreign value", rule := "trust.abi", accept := false,
+    prog := { (externProgram { externIdentity with params := [⟨"x", .val, .named "Empty"⟩], body := some (.ret (.nat 0) []) }) with
+      structs := base.structs ++ [{ name := "Empty", linkage := .c, fields := [], copy := true, plain := true }] } },
+  { name := "an extern scalar struct by value", rule := "trust.abi", accept := true,
+    prog := { (externProgram { externIdentity with params := [⟨"x", .val, .named "Pair"⟩], body := some (.ret (.copy (.field "x" "value")) []) }) with
+      structs := base.structs ++ [{ name := "Pair", linkage := .exported "ProverbPair", copy := true, plain := true, fields := [("value", u32), ("flag", .bool)] }] } },
+  { name := "a named export requires a body", rule := "trust.abi", accept := false,
+    prog := externProgram { externIdentity with body := none } },
+  { name := "duplicate foreign export names", rule := "trust.abi.export", accept := false,
+    prog := withFns [externIdentity, { externIdentity with name := "other" }, mainFn .unit [retU]] } ]
+
+def tests : List Test := primitiveTests ++ loweringTests ++ foreignTests ++ [
   { name := "plain values", rule := "core.check.copy", accept := true, run := some (.returned "3"),
     prog := prog u32 [
       letv "a" u32 (.use (.nat 1)),

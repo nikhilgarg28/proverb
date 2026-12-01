@@ -14,3 +14,10 @@ report, unexpected signal or compiler failure fails the comparison.
 Artifacts are removed on success and retained under `compiler/target/runs`
 on failure. Runtime expected aborts must actually terminate with SIGABRT,
 not merely print an abort-shaped line.
+
+The test entry's original signature is validated before erasure: no logical
+requirements or permission results may be silently dropped to create a
+host call. Separate C translation-unit tests compile generated headers and
+callers, check shared-library exports with `nm`, and require linking to an
+internal function to fail. Standalone types, aliases, nested layouts and
+void results are covered.

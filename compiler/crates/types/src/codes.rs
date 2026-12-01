@@ -25,6 +25,9 @@ pub const ALIAS_CYCLE: Code = Code(218);
 pub const METHOD_CLASH: Code = Code(219);
 pub const NOT_A_PLACE: Code = Code(220);
 
+pub const FOREIGN_ENTRY: Code = Code(221);
+pub const FOREIGN_TYPE: Code = Code(222);
+
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
     MISMATCH,
@@ -47,4 +50,6 @@ pub const ALL: &[Code] = &[
     ALIAS_CYCLE,
     METHOD_CLASH,
     NOT_A_PLACE,
+    FOREIGN_ENTRY,
+    FOREIGN_TYPE,
 ];

@@ -13,7 +13,11 @@ The supported input is core format 0: unsigned 32-bit integers, bool, unit,
 pointers, structs, enums, structured control flow, calls and the model's
 reference operations. Other integer widths and unresolved types are reported
 as unsupported. Core format 0 cannot express the full language's generics,
-foreign ABI declarations, source locations or explicit join points.
+foreign import declarations, source locations or explicit join points.
+Optional linkage and public type-alias metadata classify foreign entries
+and layouts. The checker validates every extern definition and marked type
+before erasure, including unused ones. Erasure preserves that metadata;
+logical fields cannot disappear before boundary eligibility is decided.
 
 The IR keeps function calls even when they return unit. Moves and copies
 both become reads. Logical fields and operations disappear. Runtime struct

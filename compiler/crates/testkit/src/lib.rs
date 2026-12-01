@@ -35,7 +35,7 @@ pub fn test_options() -> Options {
     options
 }
 
-pub fn harness(p: &Program) -> Result<String> {
+fn harness(p: &Program) -> Result<String> {
     let mut out = String::from("\n#include <inttypes.h>\n");
     // Only test declarations, never a fallback for arbitrary trusted code.
     for f in &p.functions {
@@ -95,7 +95,8 @@ pub fn harness(p: &Program) -> Result<String> {
     Ok(out)
 }
 
-fn run_bounded(
+/// Run test tooling with a deadline and retained output files.
+pub fn run_bounded(
     command: &mut Command,
     seconds: u64,
     dir: &std::path::Path,
@@ -202,9 +203,13 @@ pub fn run_c(source: &str, optimized: bool, sanitize: bool) -> Result<String> {
 }
 
 pub fn run_program(p: &proverb_core::Program, optimized: bool, sanitize: bool) -> Result<String> {
+    proverb_core::foreign::check_test_entry(p)?;
     let checked = Checked::new(p).map_err(|e| e.to_string())?;
     let erased = erase(&checked, 1).map_err(|e| e.to_string())?;
     let mut source = proverb_backend_c::emit(&erased, &test_options())?;
-    source.push_str(&harness(&erased)?);
+    source.push_str(&proverb_backend_c::namespace_types(
+        &erased,
+        &harness(&erased)?,
+    ));
     run_c(&source, optimized, sanitize)
 }
