@@ -23,7 +23,7 @@ kind.
 | `trusted.kernel` | The kernel | Accepting a proof term only if it proves its proposition | Every accepted term checked again by Lean | Open: [kernel-choice](../issues/kernel-choice.md) |
 | `trusted.core-format` | Reading and writing the core | That the program checked is the program compiled | Round trips; one schema for both sides | Tested |
 | `trusted.erasure` | Erasure | Removing permissions, proofs and logical values without changing what runs, and preserving checked foreign-entry classification and the type properties needed for backend publication checks | The compiled program against the model's interpreter | Not proved |
-| `trusted.backend` | Code generation, the C compiler and the linker | Preserving the meaning of the erased core and exposing only approved foreign entries and type layouts | Run results against the interpreter; sanitizers | Not proved |
+| `trusted.backend` | Code generation, the C compiler and the linker | Preserving the meaning of the erased core, selecting executable entries from checked original signatures before erasure, and exposing only approved foreign entries and type layouts | Run results against the interpreter; sanitizers | Not proved |
 | `trusted.model` | The Lean model | That it states the rules the specification intends | Review; the litmus examples | The specification is the authority; a disagreement is a defect in one of them |
 
 ## Trusted rules
