@@ -1,0 +1,28 @@
+// `Option`: a value, or none (`types.class.discard.param`).
+
+pub enum Option<T: ?Discard> {
+    Some(T),
+    None,
+}
+
+impl<T: ?Discard> Option<T> {
+    pub fn is_some(&self) -> (r: bool)
+        gives(@(r <==> match self { Some(_) => true, None => false }))
+    { .. }
+
+    pub fn is_none(&self) -> (r: bool)
+        gives(@(r <==> match self { Some(_) => false, None => true }))
+    { .. }
+
+    // proved: the precondition is about the shape of the value (`ops.split`)
+    pub fn unwrap(self) -> (x: T)
+        needs(@(self.is_some()))
+        gives(@(self === Some(x)))
+    { .. }
+
+    // the value inside, as a place
+    pub fn get(&self) -> (r: &T)
+        needs(@(self.is_some()))
+        gives(@(self === Some(r)))
+    { .. }
+}

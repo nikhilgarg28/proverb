@@ -1,0 +1,10 @@
+// `Drop`: what runs when a value goes out of scope (`values.drop`). A type
+// that implements it is `Discard`, whatever its fields are, and its `drop`
+// consumes every linear field (`values.drop.discharges`).
+//
+// `Copy`, `Discard` and `Logical`, the other classes of this module, are
+// declared by `mod.std.builtin` and have no source.
+
+pub interface Drop {
+    fn drop(&mut self);
+}

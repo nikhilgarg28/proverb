@@ -1,7 +1,8 @@
 # The contents of the prelude
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** `mod.prelude` and design/standard-library.md, accepted
 - **Rules:** `mod.prelude`
 
 ## Question
@@ -56,3 +57,12 @@ their contracts as the specification gives them, and bodies elided until
 the logic stage and a backend can check and compile them. The compiler is
 to read it as a package. Which of its names need no import is still the
 question here.
+
+### 2026-11-30, owner, in conversation on #14
+
+Accepted the record and its table: the everyday types, classes and
+interfaces, `assert`, `unreachable`, `size_of`, `align_of`, and the logic's
+vocabulary including `Snap`, `Held` and `Model`. The memory primitives,
+the equality lemmas and the lifetime library are imported. The
+provisional list in the resolver stays until the compiler reads the
+prelude from `std`.

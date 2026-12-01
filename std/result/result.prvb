@@ -1,0 +1,28 @@
+// `Result`: a value, or an error (`types.class.discard.param`).
+
+pub enum Result<T: ?Discard, E: ?Discard> {
+    Ok(T),
+    Err(E),
+}
+
+impl<T: ?Discard, E: ?Discard> Result<T, E> {
+    pub fn is_ok(&self) -> (r: bool)
+        gives(@(r <==> match self { Ok(_) => true, Err(_) => false }))
+    { .. }
+
+    pub fn is_err(&self) -> (r: bool)
+        gives(@(r <==> match self { Ok(_) => false, Err(_) => true }))
+    { .. }
+
+    // proved: the precondition is about the shape of the value (`ops.split`)
+    pub fn unwrap(self) -> (x: T)
+        needs(@(self.is_ok()))
+        gives(@(self === Ok(x)))
+    { .. }
+
+    // the value, or an abort: for a type bound to the system allocator
+    // (`mem.alloc.failure`)
+    pub fn or_abort(self) -> (x: T)
+        gives(@(self === Ok(x)))
+    { .. }
+}

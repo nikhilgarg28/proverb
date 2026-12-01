@@ -1,0 +1,6 @@
+// `Clone`: a copy whose model is the original's (`gen.std`).
+
+pub interface Clone: Model {
+    fn clone(&self) -> (r: Self)
+        gives(@(r === self));
+}

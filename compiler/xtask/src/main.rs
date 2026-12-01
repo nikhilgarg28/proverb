@@ -3,6 +3,7 @@
 mod bench;
 mod questions;
 pub(crate) mod repo;
+mod stdgen;
 
 use repo::{Example, Outcome};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,6 +22,7 @@ fn main() -> ExitCode {
         },
         Some("coverage") => coverage(&root, args.iter().any(|a| a == "--all")),
         Some("questions") => questions::write(&root),
+        Some("std") => stdgen::write(&root),
         Some("pr-check") => {
             let base = flag(&args, "--base").unwrap_or_else(|| "origin/main".to_string());
             pr_check(&root, &base)
@@ -74,6 +76,7 @@ fn usage() -> bool {
          \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
          \x20 coverage [--all]          rules without examples, examples without error lines\n\
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
+         \x20 std                       write std/prim's integer files from int.template\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 check-core <file>         both core checkers on one serialized program\n\
@@ -398,6 +401,14 @@ fn check(root: &Path) -> bool {
                 "no stage reports this code, and the page is not marked retired",
             );
         }
+    }
+
+    // The integer files of the standard library are what the template makes.
+    for path in stdgen::stale(root) {
+        r.error(
+            &path,
+            "out of date with std/prim/int.template: run `cargo xtask std`",
+        );
     }
 
     // The list of open questions is what the issues say.

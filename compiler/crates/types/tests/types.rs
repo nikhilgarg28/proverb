@@ -188,3 +188,15 @@ fn damaged_programs_are_checked() {
         }
     }
 }
+
+/// The standard library parses, resolves and type checks with no error.
+#[test]
+fn the_standard_library_checks() {
+    let std = PackageSource::read(&here().join("../../../std")).unwrap();
+    assert_eq!(std.name, "std");
+    assert!(std.files.len() >= 10, "std has {} files", std.files.len());
+    let resolved = resolve(vec![std]);
+    let checked = check(&resolved, 0);
+    let errors = format!("{}{}", resolved.render(), checked.render(&resolved));
+    assert!(errors.is_empty(), "{errors}");
+}
