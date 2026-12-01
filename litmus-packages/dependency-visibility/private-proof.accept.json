@@ -1,5 +1,5 @@
 {
-  "question": "Private proof?",
+  "question": "Can a public lemma use a private dependency only inside its opaque proof body?",
   "spec": [
     "mod.dependency.logical"
   ],

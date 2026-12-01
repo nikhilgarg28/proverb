@@ -1,5 +1,5 @@
 {
-  "question": "Private result?",
+  "question": "Is exposing a type through an explicitly private dependency rejected?",
   "spec": [
     "mod.dependency.exposure"
   ],

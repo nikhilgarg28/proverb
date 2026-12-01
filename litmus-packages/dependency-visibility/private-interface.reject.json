@@ -1,5 +1,5 @@
 {
-  "question": "Private interface?",
+  "question": "Does an external interface implementation expose an otherwise private dependency?",
   "spec": [
     "mod.dependency.exposure"
   ],

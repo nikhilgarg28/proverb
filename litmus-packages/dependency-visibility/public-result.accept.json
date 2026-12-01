@@ -1,5 +1,5 @@
 {
-  "question": "Public result?",
+  "question": "May a public signature expose a type reached by a public dependency edge?",
   "spec": [
     "mod.dependency.exposure"
   ],

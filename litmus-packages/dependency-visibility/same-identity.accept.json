@@ -1,5 +1,5 @@
 {
-  "question": "Same identity?",
+  "question": "Are direct and transitive uses of the same resolved package identity compatible?",
   "spec": [
     "mod.dependency.identity"
   ],

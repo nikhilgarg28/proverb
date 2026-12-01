@@ -1,5 +1,5 @@
 {
-  "question": "Inferred result?",
+  "question": "Can a caller receive an inferred external type without importing its package?",
   "spec": [
     "mod.dependency.import"
   ],

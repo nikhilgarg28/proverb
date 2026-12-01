@@ -1,5 +1,5 @@
 {
-  "question": "Private storage?",
+  "question": "Can a public struct keep a private dependency in a private representation field?",
   "spec": [
     "mod.dependency.representation"
   ],

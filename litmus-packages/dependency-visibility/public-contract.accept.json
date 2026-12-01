@@ -1,5 +1,5 @@
 {
-  "question": "Public contract?",
+  "question": "May a public contract name a predicate from a public dependency?",
   "spec": [
     "mod.dependency.logical"
   ],

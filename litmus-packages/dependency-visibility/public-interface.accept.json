@@ -1,5 +1,5 @@
 {
-  "question": "Public interface?",
+  "question": "May a public type implement an interface from a public dependency?",
   "spec": [
     "mod.dependency.exposure"
   ],

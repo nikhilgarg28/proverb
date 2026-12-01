@@ -1,5 +1,5 @@
 {
-  "question": "Non boolean?",
+  "question": "Is a string rejected where the public attribute requires a Boolean?",
   "spec": [
     "mod.dependency.visibility"
   ],

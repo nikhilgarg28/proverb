@@ -1,5 +1,5 @@
 {
-  "question": "Direct import?",
+  "question": "Can a direct private dependency be imported for internal use?",
   "spec": [
     "mod.dependency.import"
   ],

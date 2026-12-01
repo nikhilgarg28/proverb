@@ -1,5 +1,5 @@
 {
-  "question": "Public field?",
+  "question": "Does publishing a representation field require exposing its type dependency?",
   "spec": [
     "mod.dependency.representation"
   ],

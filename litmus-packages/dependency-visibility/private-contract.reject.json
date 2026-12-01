@@ -1,5 +1,5 @@
 {
-  "question": "Private contract?",
+  "question": "Does a public contract expose the package that defines its predicate?",
   "spec": [
     "mod.dependency.logical"
   ],

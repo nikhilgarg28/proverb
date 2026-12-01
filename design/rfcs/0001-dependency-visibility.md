@@ -1,6 +1,6 @@
 # RFC 0001: Public and private package dependencies
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/dependency-visibility.md
 - **Supersedes:** none
 
@@ -187,7 +187,7 @@ resolved identity. See the cases themselves for complete virtual trees.
 
 | Rule | Examples |
 |---|---|
-| `mod.dependency.visibility` | `litmus-packages/dependency-visibility/default-private.accept.json`, `litmus-packages/dependency-visibility/non-boolean.reject.json` |
+| `mod.dependency.visibility` | `litmus-packages/dependency-visibility/default-private.accept.json`, `litmus-packages/dependency-visibility/default-private-result.reject.json`, `litmus-packages/dependency-visibility/non-boolean.reject.json` |
 | `mod.dependency.exposure` | `litmus-packages/dependency-visibility/public-result.accept.json`, `litmus-packages/dependency-visibility/private-result.reject.json`, `litmus-packages/dependency-visibility/transitive-public.accept.json`, `litmus-packages/dependency-visibility/transitive-private.reject.json`, `litmus-packages/dependency-visibility/public-interface.accept.json`, `litmus-packages/dependency-visibility/private-interface.reject.json` |
 | `mod.dependency.logical` | `litmus-packages/dependency-visibility/public-contract.accept.json`, `litmus-packages/dependency-visibility/private-contract.reject.json`, `litmus-packages/dependency-visibility/private-proof.accept.json`, `litmus-packages/dependency-visibility/public-model.accept.json`, `litmus-packages/dependency-visibility/private-model.reject.json` |
 | `mod.dependency.representation` | `litmus-packages/dependency-visibility/private-storage.accept.json`, `litmus-packages/dependency-visibility/public-field.reject.json`, `litmus-packages/dependency-visibility/public-abi.accept.json`, `litmus-packages/dependency-visibility/private-abi.reject.json` |

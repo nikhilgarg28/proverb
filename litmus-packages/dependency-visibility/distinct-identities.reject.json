@@ -1,5 +1,5 @@
 {
-  "question": "Distinct identities?",
+  "question": "Do identically named types from distinct resolved package instances remain distinct?",
   "spec": [
     "mod.dependency.identity"
   ],

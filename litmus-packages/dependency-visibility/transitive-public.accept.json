@@ -1,5 +1,5 @@
 {
-  "question": "Transitive public?",
+  "question": "Can an all-public transitive path authorize exposure despite a private direct edge?",
   "spec": [
     "mod.dependency.exposure"
   ],

@@ -1,5 +1,5 @@
 {
-  "question": "Transitive import?",
+  "question": "Does a source import require a direct dependency even when a transitive public path exists?",
   "spec": [
     "mod.dependency.import"
   ],

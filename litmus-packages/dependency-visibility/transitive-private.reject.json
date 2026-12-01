@@ -1,5 +1,5 @@
 {
-  "question": "Transitive private?",
+  "question": "Does a private edge block public exposure through an otherwise public transitive path?",
   "spec": [
     "mod.dependency.exposure"
   ],

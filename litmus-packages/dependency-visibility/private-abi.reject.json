@@ -1,5 +1,5 @@
 {
-  "question": "Private abi?",
+  "question": "Does a published C layout expose a dependency even through a private source field?",
   "spec": [
     "mod.dependency.representation"
   ],

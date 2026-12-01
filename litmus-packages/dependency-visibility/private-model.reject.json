@@ -1,5 +1,5 @@
 {
-  "question": "Private model?",
+  "question": "Does a public Model associated type expose its defining dependency?",
   "spec": [
     "mod.dependency.logical"
   ],

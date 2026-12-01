@@ -1,5 +1,5 @@
 {
-  "question": "Public abi?",
+  "question": "May a published C layout name a type from a public dependency?",
   "spec": [
     "mod.dependency.representation"
   ],

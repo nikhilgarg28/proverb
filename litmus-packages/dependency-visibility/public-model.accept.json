@@ -1,5 +1,5 @@
 {
-  "question": "Public model?",
+  "question": "May a public Model implementation name a model type from a public dependency?",
   "spec": [
     "mod.dependency.logical"
   ],

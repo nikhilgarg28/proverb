@@ -1,5 +1,5 @@
 {
-  "question": "Default private?",
+  "question": "Can a private dependency be called inside a public function without exposing it?",
   "spec": [
     "mod.dependency.visibility"
   ],
