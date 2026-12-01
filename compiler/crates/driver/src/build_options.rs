@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 pub const HELP: &str = "\
-usage: proverb build <path>.. [options]
-       proverb check <path>.. [options]
-       proverb run <path>.. [options]
+usage: proverb build [<path>..] [options]
+       proverb check [<path>..] [options]
+       proverb run [<path>..] [options]
 
   --profile dev|release       optimization profile (default: dev)
   --backend cranelift|c        dev defaults to Cranelift on Linux x86-64;
@@ -11,7 +11,7 @@ usage: proverb build <path>.. [options]
   --emit exe|obj|c|header|clif  build artifact (default: exe); obj/c/header/clif
                               are library artifacts with no host launcher
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
-  --core                      read core JSON instead of source (one file)
+  --core                      read core JSON instead of source (explicit file required)
   --std <directory>           replace the built-in standard library
   --threads <N>               worker count; 0 uses available cores (default: 0)
   --executable                check the executable entry as well (`check` only)
@@ -21,6 +21,7 @@ usage: proverb build <path>.. [options]
   --json                      render compiler diagnostics as JSON
   -h, --help                  show this help
 
+Source paths default to the current directory (.), without searching parents.
 `check` checks source through elaboration, core and runtime IR, without codegen
 or linking. `typecheck` retains the earlier source name/type-only command.
 `run` builds an executable and returns its process status; program arguments
@@ -184,7 +185,10 @@ impl Options {
             i += 1;
         }
         if result.paths.is_empty() {
-            return Err("give a source file/package path, or --core <file.json>".into());
+            if result.core {
+                return Err("--core requires an explicit JSON file path".into());
+            }
+            result.paths.push(".".into());
         }
         if result.core && (result.paths.len() != 1 || result.standard.is_some() || result.types) {
             return Err(

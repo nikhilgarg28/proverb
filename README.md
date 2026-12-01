@@ -77,8 +77,10 @@ proverb build path/to/package --emit header -o library.h
 Development builds default to Cranelift on Linux x86-64; release builds use
 C. `--backend c|cranelift` selects explicitly. `build` emits an executable by
 default; `--emit obj|c|header|clif` emits a library artifact without a launcher.
-`--core file.json` accepts checked core input instead of source. The initial
-entry is an ordinary root `main()` returning unit or `u32` with no caller
+Source paths default to `.` without searching parent directories.
+`--core file.json` requires an explicit file and accepts core input instead of
+source, checking it before use. The initial entry is an ordinary root `main()`
+returning unit or `u32` with no caller
 obligations. Unit exits successfully; POSIX observes the low eight bits of
 a `u32` status. Unsupported source features still receive diagnostics.
 
