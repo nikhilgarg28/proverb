@@ -35,3 +35,13 @@ extern function's signature must qualify, recursively. Only extern types
 and functions promise the C ABI; ordinary user-defined layouts and calling
 conventions are implementation-defined. Arithmetic scalars qualify
 intrinsically, and aliases preserve their target's qualification.
+
+### 2026-12-01, owner review of PRs #24 and #17
+
+The owner requested preservation of the nullable-pointer layout guarantee,
+core checks limited to function entry obligations, and backend ownership
+of publication validation. Linear/logical-field rejection examples now
+opt in with extern and fail on the type declaration. Callback examples
+must actually pass an address; publication exclusions are exercised by
+negative C compilation/linking cases, not by rejecting valid Proverb
+visibility declarations. Elisions in defined extern contracts are rejected.

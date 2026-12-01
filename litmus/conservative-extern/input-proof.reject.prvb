@@ -1,4 +1,4 @@
 //~ question: Is an ordinary proof parameter rejected even on a private extern?
-//~ spec: trust.abi.definition, trust.abi.callback
+//~ spec: trust.abi.definition
 
 extern fn bad(x: u32, proof: @(true)) -> u32 { x } //~ error: logical inputs are not admitted on defined extern functions

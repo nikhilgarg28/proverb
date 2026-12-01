@@ -1,0 +1,14 @@
+//~ question: Do only unrestricted pub extern declarations publish standalone C names?
+//~ spec: trust.abi.export, trust.abi.type.export
+
+pub extern struct Public: Copy { value: u32 }
+extern struct Private: Copy { value: u32 }
+pub(mod) extern struct ModuleType: Copy { value: u32 }
+pub(pkg) extern struct PackageType: Copy { value: u32 }
+pub struct Ordinary: Copy { value: u32 }
+
+pub extern fn published(x: u32) -> u32 { x }
+extern fn private_function(x: u32) -> u32 { x }
+pub(mod) extern fn module_function(x: u32) -> u32 { x }
+pub(pkg) extern fn package_function(x: u32) -> u32 { x }
+pub fn ordinary_function(x: u32) -> u32 { x }

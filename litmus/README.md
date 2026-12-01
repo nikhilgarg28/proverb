@@ -84,6 +84,15 @@ so a missing feature cannot pass as a soundness test. An example that uses
 something not yet supported is reported as unsupported: neither passing nor
 failing.
 
+## Foreign publication examples
+
+A publication rule may accept a Proverb declaration while forbidding a C
+caller from naming it. Companion `.reject.c` files name their Proverb source
+and the compilation or linking step that must fail. The C backend tests
+compile that source into `library.h` and `library.o` and exercise the callers.
+These are foreign-artifact tests, not rejected Proverb programs; the source
+coverage report counts only `.prvb` examples.
+
 ## Core examples
 
 `litmus-core/` holds programs written directly in the core, as serialized

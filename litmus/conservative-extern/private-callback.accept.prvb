@@ -2,3 +2,7 @@
 //~ spec: trust.abi.callback, trust.abi.export
 
 extern fn callback(x: u32) -> u32 { x }
+
+trusted "invokes only the supplied C callback"
+fn invoke(cb: extern fn(u32) -> u32) -> u32 { cb(7) }
+fn pass_callback() -> u32 { invoke(callback) }
