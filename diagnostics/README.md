@@ -6,6 +6,7 @@ same page. What a diagnostic must contain is in
 [design/diagnostics.md](../design/diagnostics.md). Codes below P0100 are the
 parser's; P0100 to P0199 are name resolution's; P0200 to P0299 are type
 checking's; P0300 to P0399 are elaboration's.
+P0900 and P0901 are the serialized-core developer commands' diagnostics.
 
 ## A page
 
@@ -38,6 +39,10 @@ Enforces: [types.primitive](../spec/02-types.md).
   line `// file: package/directory/name.prvb`.
 - The page links the rules the error enforces. One rule may be enforced by
   several codes, and one code may enforce several rules.
+
+The serialized-core commands use `core reject P0900`, `core reject P0901`
+and `core check` fences containing a core JSON program instead of source.
+`cargo xtask check` checks and lowers these examples through the C backend.
 
 ## Codes
 

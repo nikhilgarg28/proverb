@@ -236,3 +236,26 @@ lake build litmus && ./.lake/build/bin/litmus
 ```
 
 Lean 4.36.0, with no dependencies.
+
+## M1 runtime comparison, 2026-11-30
+
+Primitive checking now rejects unknown operations, wrong operand types,
+and runtime literals outside `u32`, and gives `ne` a boolean result. The
+original model accepted boolean addition and an unknown primitive and then
+got stuck. The issue and reproducer are in
+`issues/core-primitive-signatures.md`.
+
+The new primitive and lowering cases cover the integer boundaries,
+overflow, branches introducing locals, reused names, loop exits, nested
+references, struct construction, field borrows and empty payloads. Fuzzing
+now varies primitive names, operand types and boundary literals as well
+as the existing memory and lifetime programs. On 20,000 seeds, 14,542 are
+accepted and 5,458 rejected; no accepted program gets stuck.
+
+The exporter includes interpreter outcomes for random programs. The M1
+backend runs accepted litmus programs as C11 at `-O0` and `-O2` with address
+and undefined-behavior sanitizers, and `cargo xtask diff-run` compares
+generated programs too. This tests erasure and C generation; it is not a
+proof of either. Removing primitive validation or the literal bound from
+Lean is caught by the litmus suite. Removing logical field erasure, overflow
+checks or unit-returning effects in the compiler is caught by its tests.

@@ -14,4 +14,7 @@ proverb-syntax = { path = "../syntax" }
 proverb-resolve = { path = "../resolve" }
 proverb-types = { path = "../types" }
 proverb-elab = { path = "../elab" }
+proverb-core = { path = "../core" }
+proverb-erase = { path = "../erase" }
+proverb-backend-c = { path = "../backend_c" }
 serde_json = "1"

@@ -24,6 +24,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-backend-c"
+version = "0.0.0"
+dependencies = [
+ "proverb-core",
+ "proverb-erase",
+ "serde_json",
+]
+
+[[package]]
 name = "proverb-core"
 version = "0.0.0"
 dependencies = [
@@ -35,7 +44,10 @@ dependencies = [
 name = "proverb-driver"
 version = "0.0.0"
 dependencies = [
+ "proverb-backend-c",
+ "proverb-core",
  "proverb-elab",
+ "proverb-erase",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-types",
@@ -54,6 +66,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-erase"
+version = "0.0.0"
+dependencies = [
+ "proverb-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "proverb-resolve"
 version = "0.0.0"
 dependencies = [
@@ -68,6 +89,16 @@ version = "0.0.0"
 [[package]]
 name = "proverb-syntax"
 version = "0.0.0"
+
+[[package]]
+name = "proverb-testkit"
+version = "0.0.0"
+dependencies = [
+ "proverb-backend-c",
+ "proverb-core",
+ "proverb-erase",
+ "serde_json",
+]
 
 [[package]]
 name = "proverb-types"
@@ -150,10 +181,13 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 name = "xtask"
 version = "0.0.0"
 dependencies = [
+ "proverb-backend-c",
  "proverb-core",
  "proverb-elab",
+ "proverb-erase",
  "proverb-resolve",
  "proverb-syntax",
+ "proverb-testkit",
  "proverb-types",
  "serde_json",
 ]

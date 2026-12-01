@@ -60,6 +60,9 @@ jobs:
           cd compiler
           cargo xtask lean-compare resolve
           cargo xtask lean-compare types
+      - name: Native C execution against the model, with sanitizers
+        working-directory: compiler
+        run: cargo xtask diff-run --fuzz 200
 
   compile-time:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'compile-time-change'))
