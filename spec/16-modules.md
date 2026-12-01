@@ -11,7 +11,9 @@ effect on what its names mean.
 r[mod.package]
 A package is a tree of modules with one manifest. It is the unit that is
 versioned, distributed and linked. Each directory of source files under the
-package's root is one module of it.
+manifest's selected source root is one module of it; a nested package is a
+separate package. [Chapter 17](17-packages.md) defines manifests, package
+identity, and dependency management.
 
 r[mod.no-declaration]
 The modules of a package are the directories that exist. Nothing in the
@@ -51,8 +53,10 @@ module that declares it.
 
 r[mod.import]
 `import a::b::c;` makes the module `c` usable in the file as `c`, and its
-visible names as `c::Name`. A path begins with the name of a package; the
-package a file belongs to is named like any other.
+visible names as `c::Name`. A path begins with the package's own local source
+name, `std`, or a direct dependency's alias in the manifest
+([pkg.import](17-packages.md)). The dependency's canonical distribution
+identity is resolved through that alias, not written into the source path.
 
 ```
 import std::net::http;                       // http::Client

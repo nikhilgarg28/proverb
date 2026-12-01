@@ -1,0 +1,474 @@
+# Decided design examples, not executed package-manager tests.
+# See README.md for the scenario container and symbolic fixture notation.
+
+[[case]]
+id = "manifest-format-version"
+rules = ["pkg.manifest"]
+given = "A reader supports manifest format 1; all package fields are otherwise valid."
+accept = "Read a Proverb.toml declaring manifest-version = 1."
+reject = "Read the same fields with manifest-version = 999 as though they used format 1."
+reason = "An unsupported manifest format must be diagnosed rather than reinterpreted."
+
+[[case]]
+id = "current-directory-root"
+rules = ["pkg.root"]
+given = "The current directory is /work/app; its parent has a different Proverb.toml. The operation is proverb add common --path ../common."
+accept = "Read and edit /work/app/Proverb.toml when it exists."
+reject = "With only /work/Proverb.toml present, search upward and edit that manifest."
+reason = "A manifest-editing command requires the manifest at its selected root."
+
+[[case]]
+id = "source-root"
+rules = ["pkg.source", "mod.package"]
+given = "The manifest chooses source-root = src. Both src/math/value.prvb and notes/example.prvb exist."
+accept = "Include src/math/value.prvb as a file of module math."
+reject = "Include notes/example.prvb as another module of that package despite its being outside src."
+reason = "The selected source root defines the module tree."
+
+[[case]]
+id = "nested-package-boundary"
+rules = ["pkg.source", "mod.package"]
+given = "An enclosing package uses src; src/tool has its own Proverb.toml and source root."
+accept = "Treat tool as a separate package that needs an explicit dependency edge when used."
+reject = "Automatically absorb tool's source as modules of the enclosing package."
+reason = "A nested manifest starts a separate package."
+
+[[case]]
+id = "library-and-executable"
+rules = ["pkg.target"]
+given = "A valid library has public functions and no main."
+accept = "Check it and request a library object without a launcher."
+reject = "Run it as an executable by inventing an entry."
+reason = "A library need not have main; run requires the existing executable entry convention."
+
+[[case]]
+id = "entry-obligation"
+rules = ["pkg.target"]
+given = "An executable's root has an ordinary nongeneric main returning unit, and its body checks."
+accept = "Build a launcher when main has no parameters, needs, or permission results."
+reject = "Build the same launcher after adding needs(@(true)) to main."
+reason = "Even a provable caller obligation makes the original entry ineligible."
+
+[[case]]
+id = "authority-distinguishes-packages"
+rules = ["pkg.identity"]
+given = "github.com/acme/parser and gitlab.com/acme/parser contain byte-identical source."
+accept = "Retain two identities with two local aliases."
+reject = "Merge them into one identity because acme/parser and their contents match."
+reason = "Matching path suffixes and contents do not equate different authorities."
+
+[[case]]
+id = "nominal-types"
+rules = ["pkg.identity.nominal"]
+given = "Distinct packages a.dev/p and b.dev/p each define pub struct Ticket with the same fields. A function requires a.dev/p's Ticket."
+accept = "Pass a Ticket from the selected a.dev/p instance."
+reject = "Pass b.dev/p's Ticket as if layout equality established nominal equality."
+reason = "A nominal declaration includes its defining package instance."
+
+[[case]]
+id = "nominal-permissions"
+rules = ["pkg.identity.nominal"]
+given = "Distinct packages a.dev/p and b.dev/p declare permissions with the same short name Permit. An operation needs the first package's Permit."
+accept = "Supply the permission declared by a.dev/p."
+reject = "Satisfy the need with b.dev/p's permission merely because both are called Permit."
+reason = "Permission identity is package-qualified even though permissions erase."
+
+[[case]]
+id = "manifest-identity-match"
+rules = ["pkg.identity.declaration"]
+given = "The authority authorizes a repository for acme.dev/parser, and that repository is fetched at the selected commit."
+accept = "Use it when its manifest declares identity acme.dev/parser."
+reject = "Use it when its manifest instead declares identity other.dev/parser."
+reason = "Authorized location alone does not excuse a mismatching package declaration."
+
+[[case]]
+id = "dependency-alias"
+rules = ["pkg.import", "mod.import"]
+given = "The app depends on acme.dev/parser under alias scan; that package's own local source name is parser and it has module tokens."
+accept = "Resolve import scan::tokens in the app."
+reject = "Resolve import parser::tokens in the app without declaring alias parser."
+reason = "The consumer's manifest alias determines its dependency import root."
+
+[[case]]
+id = "transitive-import"
+rules = ["pkg.import"]
+given = "app depends on a; a depends on b; b has a public tokens module."
+accept = "Let app import b::tokens after app explicitly declares b as a dependency."
+reject = "Let app import b::tokens with only its dependency on a."
+reason = "Fetching a transitive dependency does not make it directly importable."
+
+[[case]]
+id = "reserved-standard-alias"
+rules = ["pkg.import"]
+given = "A root depends on an ordinary package whose source name is helpers."
+accept = "Bind that dependency under alias helpers."
+reject = "Bind it under alias std."
+reason = "The standard-library import root cannot be replaced by a dependency alias."
+
+[[case]]
+id = "relative-path-base"
+rules = ["pkg.path"]
+given = "A manifest at /work/app/Proverb.toml declares common = { path = '../common' }; the process runs in /tmp."
+accept = "Resolve the dependency at /work/common."
+reject = "Resolve it relative to /tmp instead."
+reason = "Relative dependency paths use the declaring manifest's directory."
+
+[[case]]
+id = "remote-path-boundary"
+rules = ["pkg.path"]
+given = "A fetched repository contains app and common packages; app declares ../common. No root override is configured."
+accept = "Resolve common from the fetched repository tree."
+reject = "If common is outside that tree, satisfy the path using an unrelated directory on the consumer's machine."
+reason = "A remote package cannot turn relative paths into arbitrary local filesystem dependencies."
+
+[[case]]
+id = "authorized-domain-discovery"
+rules = ["pkg.discovery"]
+given = "A repository declares acme.dev/parser and contains valid source."
+accept = "Resolve it through an authenticated acme.dev mapping authorizing that repository for that identity."
+reject = "Accept the same claim solely because the unrelated repository declares acme.dev/parser, with no authority mapping or root override."
+reason = "Self-asserted identity is not an authorized discovery response."
+
+[[case]]
+id = "git-branch-lock"
+rules = ["pkg.git"]
+given = "A dependency selects branch stable, locked to commit C1 and digest H1; stable now points at C2. The manifest is unchanged."
+accept = "An ordinary build uses C1/H1."
+reject = "An ordinary build advances to C2 merely because the branch moved."
+reason = "A moving reference does not override a satisfying locked selection."
+
+[[case]]
+id = "git-tag-lock"
+rules = ["pkg.git"]
+given = "Tag v1.2.0 is locked to C1/H1 and later retargeted to C2. The cached C1 source is available."
+accept = "Build C1/H1 under the existing lock."
+reject = "Build C2 under the old lock because the tag spelling is unchanged."
+reason = "The commit and digest, not the mutable tag spelling, determine a locked Git input."
+
+[[case]]
+id = "single-instance-conflict"
+rules = ["pkg.resolve"]
+given = "One graph has requirements =1.4.2 and =2.0.0 for the same identity acme.dev/parser. Both releases exist."
+accept = "Report a resolution conflict with both dependency chains."
+reject = "Silently select two instances or arbitrarily ignore either requirement."
+reason = "The initial resolver must find one selection satisfying every active requirement."
+
+[[case]]
+id = "package-cycle"
+rules = ["mod.cycles"]
+given = "Package a depends on b; both otherwise have valid manifests and source."
+accept = "Resolve the graph when b has no dependency on a."
+reject = "Resolve it after b adds a dependency on a."
+reason = "The package graph is acyclic even though modules within a package may depend on one another."
+
+[[case]]
+id = "prefer-existing-lock"
+rules = ["pkg.resolve.preference"]
+given = "The graph admits both 1.4.2 and 1.5.0, and the root lock already selects 1.4.2."
+accept = "An ordinary build keeps 1.4.2; an explicit update can consider 1.5.0."
+reject = "An ordinary build upgrades to 1.5.0 solely because it is newer."
+reason = "A satisfying existing lock is preferred until reselection is requested or required."
+
+[[case]]
+id = "newest-globally-compatible"
+rules = ["pkg.resolve.preference"]
+given = "There is no lock. Releases 1.4.2, 1.5.0, and 1.6.0 satisfy the direct range; 1.6.0's dependencies conflict with another fixed requirement, while 1.5.0 and 1.4.2 allow complete graphs."
+accept = "Select 1.5.0 with a consistent graph."
+reject = "Select 1.4.2 without a constraint requiring it, or stop at the first conflict from 1.6.0."
+reason = "The preference is the newest eligible release consistent with the entire graph."
+
+[[case]]
+id = "stable-caret-boundary"
+rules = ["pkg.version"]
+given = "Evaluate eligibility for requirement ^1.4.0, with no other constraints."
+accept = "Treat stable version 1.9.0 as eligible."
+reject = "Treat version 2.0.0 as eligible."
+reason = "A stable-major caret range excludes the next major."
+
+[[case]]
+id = "exact-version-boundary"
+rules = ["pkg.version"]
+given = "Evaluate eligibility for requirement =1.4.2, with no other constraints."
+accept = "Treat version 1.4.2 as eligible."
+reject = "Treat version 1.4.3 as eligible merely because it is a patch release."
+reason = "An exact requirement does not admit a different compatible version."
+
+[[case]]
+id = "proof-contract-compatibility"
+rules = ["pkg.compatibility"]
+given = "A stable release accepts n: u32 with needs(@(n > 0)). The proposed replacement has the same runtime signature."
+accept = "Advertise a replacement with the same needs and guarantees as compatible."
+reject = "Advertise a replacement requiring @(n > 10) as compatible merely because runtime parameter types match."
+reason = "Strengthening a caller's proof obligation is a source-contract break."
+
+[[case]]
+id = "weakened-guarantee"
+rules = ["pkg.compatibility"]
+given = "A stable release guarantees @(result > 10); its successor has the same runtime signature."
+accept = "Preserve the guarantee when claiming compatibility."
+reject = "Promise only @(result > 0) while claiming compatibility."
+reason = "Consumers can rely on the stronger declared gives, even after proofs are erased."
+
+[[case]]
+id = "permission-flow-compatibility"
+rules = ["pkg.compatibility"]
+given = "An operation in a stable release returns a particular caller-visible permission."
+accept = "Keep that permission result in a compatible successor."
+reject = "Remove it and call the release compatible because the erased return type is unchanged."
+reason = "Compatibility includes permission flows, not only runtime layout."
+
+[[case]]
+id = "complete-lock-graph"
+rules = ["pkg.lock"]
+given = "The selected graph is app -> parser -> unicode; parser and unicode are fetched immutable releases."
+accept = "Lock both releases, their identities, selections, locations, digests, and edges."
+reject = "Call a file containing only parser's selection a complete graph lock."
+reason = "Transitive selections are part of the resolved input."
+
+[[case]]
+id = "root-lock-authority"
+rules = ["pkg.lock.root"]
+given = "The root selects parser -> unicode 1.2.0; parser's own development lock selects unicode 1.1.0. Both satisfy parser's declared requirement."
+accept = "Use the root's unicode 1.2.0 selection."
+reject = "Replace it with 1.1.0 because parser committed that development lock."
+reason = "A dependency lock does not constrain its consumer."
+
+[[case]]
+id = "locked-requires-sufficient-lock"
+rules = ["pkg.lock.locked"]
+given = "Run build --locked with all source available locally."
+accept = "Build when the existing lock completely satisfies the manifest."
+reject = "After adding an unlocked dependency to the manifest, resolve and write a new lock during the same --locked build."
+reason = "Locked mode must reject changes to resolutions even when no network is needed."
+
+[[case]]
+id = "offline-network-boundary"
+rules = ["pkg.lock.offline"]
+given = "Run build --offline with a valid graph selection."
+accept = "Use cached discovery data and source when all required inputs are local."
+reject = "Fetch one missing source archive from the network."
+reason = "Offline mode forbids network access, including on cache misses."
+
+[[case]]
+id = "frozen-combines-restrictions"
+rules = ["pkg.lock.frozen"]
+given = "Run build --frozen with the exact source already cached."
+accept = "Build using an existing sufficient lock without modifying its resolutions."
+reject = "Create missing resolutions from cached metadata while treating --frozen as only --offline."
+reason = "Frozen mode includes locked semantics even when resolution needs no network."
+
+[[case]]
+id = "frozen-forbids-fetching"
+rules = ["pkg.lock.frozen"]
+given = "Run build --frozen with an existing sufficient lock."
+accept = "Build when all selected source is local."
+reject = "Fetch missing source while treating --frozen as only --locked."
+reason = "Frozen mode also includes the offline restriction."
+
+[[case]]
+id = "immutable-content-check"
+rules = ["pkg.integrity"]
+given = "The lock expects digest H1 for a selected release."
+accept = "Use downloaded source whose digest is H1."
+reject = "Use source with digest H2 by rewriting the lock to bless the mismatch."
+reason = "A build must reject changed contents of a locked immutable input."
+
+[[case]]
+id = "vendor-is-not-patch"
+rules = ["pkg.vendor"]
+given = "A vendor operation is materializing an existing lock; no root override is present."
+accept = "Store the selected source under the same identities and digests for offline use."
+reject = "Silently add a source edit while continuing to describe the output as the unmodified locked graph."
+reason = "Vendoring preserves selections; a patch is a separately declared input."
+
+[[case]]
+id = "workspace-membership-is-not-dependency"
+rules = ["pkg.workspace"]
+given = "An explicitly selected workspace contains app and helper."
+accept = "Make helper available to app when app declares helper as a dependency."
+reject = "Make helper directly importable solely because both are workspace members."
+reason = "Shared resolution and cache do not create implicit dependency edges."
+
+[[case]]
+id = "workspace-shares-lock"
+rules = ["pkg.workspace"]
+given = "A selected workspace contains two members with compatible requirements for one shared dependency."
+accept = "Select one instance in the workspace root lock and shared cache."
+reject = "Use independent member lock selections as if they were two unrelated root invocations."
+reason = "The explicitly selected workspace is the resolution root."
+
+[[case]]
+id = "root-only-overrides"
+rules = ["pkg.override"]
+given = "A source replacement maps acme.dev/parser to a fork and records the fork's actual digest."
+accept = "Apply the replacement when it is explicitly configured by the selected root."
+reject = "Apply it to the consumer's graph solely because a transitive dependency declares it."
+reason = "Only the root can authorize source overrides for its graph."
+
+[[case]]
+id = "development-edge-is-not-runtime-edge"
+rules = ["pkg.dev-dependencies"]
+given = "Library parser declares fuzz_helper only as a development dependency."
+accept = "Use fuzz_helper in parser's explicitly selected development context."
+reject = "Use fuzz_helper from parser's ordinary library body without an ordinary dependency."
+reason = "Development dependencies do not enlarge ordinary-library import scopes."
+
+[[case]]
+id = "dependency-toolchain-pin"
+rules = ["pkg.toolchain"]
+given = "The root selects compiler T2; a dependency's minimum permits T2, but its own development toolchain pin names T1."
+accept = "Build the dependency with the root's T2 and its standard library."
+reject = "Switch the consumer to T1 solely because of the dependency's development pin."
+reason = "A dependency pin cannot replace the root toolchain."
+
+[[case]]
+id = "minimum-compiler"
+rules = ["pkg.toolchain"]
+given = "A package declares minimum compiler T2, and T1 is older than T2."
+accept = "Build it with a selected compatible compiler meeting T2."
+reject = "Ignore the declared minimum and proceed with T1."
+reason = "Compiler minima constrain compatibility independently of package version."
+
+[[case]]
+id = "registry-is-not-proof-authority"
+rules = ["pkg.check"]
+given = "A registry serves source with a matching checksum and labels the release verified."
+accept = "Elaborate and check that source normally, including its proof terms."
+reject = "Skip core or proof checking because of the verified label."
+reason = "Provenance and checksums do not discharge program obligations."
+
+[[case]]
+id = "body-edit-cache"
+rules = ["pkg.cache"]
+given = "A local dependency's body changes; every declaration used by its consumers, compiler, target, and options is unchanged. Its whole-source digest changes."
+accept = "Recheck the edited item and retain the consumers' declaration-based checking results, while updating affected generated code/linking."
+reject = "Invalidate all consumers' checking solely because the dependency's whole-source digest changed."
+reason = "Package content hashing must not replace item/declaration dependency tracking."
+
+[[case]]
+id = "native-library-is-explicit"
+rules = ["pkg.native"]
+given = "A binding package explicitly requires a native library that is absent on the selected machine."
+accept = "Report the missing native input and its explicit configuration requirement."
+reject = "Silently invoke an operating-system package manager to install it."
+reason = "A binding dependency does not authorize implicit system-library installation."
+
+[[case]]
+id = "dependency-hook"
+rules = ["pkg.scripts"]
+given = "A package supplies a generator program."
+accept = "Run it when the root invokes it explicitly."
+reject = "Execute it merely because a fetched dependency's manifest requests an automatic install hook."
+reason = "Dependency acquisition and ordinary builds do not authorize arbitrary hooks."
+
+[[case]]
+id = "release-keeps-checks"
+rules = ["pkg.profile"]
+given = "A source graph is built with either dev or release and either available backend."
+accept = "Change optimization and code-generation strategy while retaining proof checking and the specified overflow behavior."
+reject = "Interpret release as permission to omit proof checking or change checked arithmetic into wrapping arithmetic."
+reason = "Profile selection changes implementation choices, not the program's checking obligations or arithmetic meaning."
+
+[[case]]
+id = "c-compilation-in-timings"
+rules = ["pkg.timings"]
+given = "A timed build fetches a dependency, erases checked code, emits C, invokes a C compiler, and links an executable."
+accept = "Report dependency work, erasure, C generation, external C compilation, and linking as distinguishable stages within elapsed build work."
+reject = "Report only C text generation as the backend build cost while omitting actual external C compilation and linking."
+reason = "Requested build timings include external compilation and linking when performed."
+
+[[case]]
+id = "execution-outside-build-timing"
+rules = ["pkg.timings"]
+given = "A timed run builds an executable and then executes it for ten seconds."
+accept = "End the build total before execution begins."
+reject = "Attribute the program's ten seconds to code generation or build time."
+reason = "Program execution is outside the build total."
+
+[[case]]
+id = "hosting-move"
+rules = ["pkg.migration.location"]
+given = "acme.dev/parser is locked to C1/H1. Its authority changes the authorized Git location from host A to host B."
+accept = "Retrieve the preserved C1/H1 from B while retaining identity acme.dev/parser."
+reject = "Substitute C2/H2 for the old locked selection solely because B is now authorized."
+reason = "Location continuity does not authorize changing a previously selected release."
+
+[[case]]
+id = "identity-migration"
+rules = ["pkg.migration.identity"]
+given = "The old authority publishes a notice recommending new.dev/parser in place of old.dev/parser. Both publish nominal Ticket declarations."
+accept = "Keep the old lock until an explicit root change migrates and rechecks the graph."
+reject = "Automatically treat the new package's Ticket as the old package's Ticket during an ordinary build."
+reason = "A successor notice is not automatic identity equivalence."
+
+[[case]]
+id = "partial-identity-migration"
+rules = ["pkg.migration.identity"]
+given = "The root switches its direct dependency to new.dev/parser; an unchanged dependency still requires old.dev/parser."
+accept = "Retain distinct declarations unless the root explicitly replaces all relevant edges and rechecks the graph."
+reject = "Merge old and new declarations because the root migrated one direct edge."
+reason = "A direct-edge change cannot silently redirect transitive identities."
+
+[[case]]
+id = "authorized-maintenance-transfer"
+rules = ["pkg.ownership"]
+given = "A registry package remains named packages.example/acme/parser while Bob becomes its maintainer. Existing releases remain unchanged."
+accept = "Change publishing rights through an authorized, recorded transfer."
+reject = "Change those rights on an unauthenticated request from Bob."
+reason = "Maintenance is independent of naming, but publication-right transfers must be authorized and recorded."
+
+[[case]]
+id = "private-authority-no-fallback"
+rules = ["pkg.registry"]
+given = "The manifest requests private.example/acme/parser. Access fails, while public.example/acme/parser exists."
+accept = "Report the private authority's access failure."
+reject = "Resolve the public package instead because its namespace and short name match."
+reason = "An inaccessible authority does not authorize a search in another namespace."
+
+[[case]]
+id = "registry-retains-source-archive"
+rules = ["pkg.registry"]
+given = "A registry accepts release 1.2.0 of an authorized package whose source lives in Git."
+accept = "Retain immutable release source and metadata even if the repository later disappears."
+reject = "Store only a mutable repository URL as the published release."
+reason = "A registry release is an immutable source artifact, not just a link."
+
+[[case]]
+id = "publication-policy"
+rules = ["pkg.publish"]
+given = "A root has a complete, otherwise publishable source archive and valid registry runtime dependencies."
+accept = "Publish when its manifest policy permits publication."
+reject = "Publish the same package with publish = false."
+reason = "Publication must honor the package's explicit policy."
+
+[[case]]
+id = "publication-dry-run-input"
+rules = ["pkg.publish"]
+given = "A publication dry run packages a source tree whose working directory also contains an unshipped helper file. The archive itself is the proposed release."
+accept = "Check the isolated packaged archive, detecting any dependency on the missing helper."
+reject = "Report success solely because the original working directory builds using that helper."
+reason = "A dry run validates the distributable input, not accidental local state."
+
+[[case]]
+id = "registry-runtime-closure"
+rules = ["pkg.publish"]
+given = "A package permits official-registry publication and otherwise has a valid source archive."
+accept = "Publish when every runtime dependency is an authorized registry release."
+reject = "Publish with a runtime edge that still depends solely on an arbitrary Git revision."
+reason = "The initial official-registry policy requires a registry runtime closure; direct Git distribution remains a separate option."
+
+[[case]]
+id = "immutable-publication"
+rules = ["pkg.publish"]
+given = "Release 1.2.0 has already been published with contents H1."
+accept = "Publish changed source H2 under a new unused release version."
+reject = "Replace release 1.2.0 with H2."
+reason = "A published release is immutable even for its authorized maintainer."
+
+[[case]]
+id = "yanked-release"
+rules = ["pkg.yank"]
+given = "Release 1.2.0 has been yanked and its source remains available."
+accept = "Continue building an existing graph already locked to 1.2.0."
+reject = "Choose 1.2.0 for a new selection during a normal update."
+reason = "Yanking affects new selection, not availability for previously locked graphs."

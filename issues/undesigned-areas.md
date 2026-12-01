@@ -8,8 +8,10 @@
 - The kernel: Lean's own, an independent kernel for the same theory, or one
   written for the part Proverb uses ([design/compiler.md](../design/compiler.md)).
 - The core's serialized format.
-- The manifest; the contents of the prelude; the format of a package's
-  signature file.
+- The remaining [package formats](package-formats.md) and
+  [build interfaces](package-build-interfaces.md); the contents of the
+  prelude; the format of a package's signature file. The package-management
+  model is specified in [chapter 17](../spec/17-packages.md).
 - The `Try` interface behind `?`, and conventions for error types.
 - Whether an unused `Result` is an error.
 - The stored-proof format.
@@ -26,3 +28,10 @@
 ### 2026-11-30, restructure
 
 Moved here from the list of open questions.
+
+### 2026-12-01, package-management specification
+
+The owner accepted a declarative manifest and lockfile, domain-based package
+identity, Git/local distribution, and optional later registries. Chapter 17
+records the model. Remaining wire formats, resolution details, and build
+interfaces have focused issues; implementation is a separate task.

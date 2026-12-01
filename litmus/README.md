@@ -93,6 +93,14 @@ compile that source into `library.h` and `library.o` and exercise the callers.
 These are foreign-artifact tests, not rejected Proverb programs; the source
 coverage report counts only `.prvb` examples.
 
+## Package-operation examples
+
+Package-operation examples use [packages/cases.toml](packages/README.md)
+instead of `.prvb`: their inputs include manifests, dependency graphs, and
+discovery responses. They state decided outcomes but have no executable
+runner yet. Current source coverage does not count them; the implementation
+task tracks artifact coverage and expectation-guard support.
+
 ## Core examples
 
 `litmus-core/` holds programs written directly in the core, as serialized

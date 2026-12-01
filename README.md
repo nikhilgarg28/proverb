@@ -90,6 +90,15 @@ compilation and linking, separately from program execution. See the
 [CLI guide](compiler/crates/driver/README.md) for artifacts, profiles, failure
 handling and current limits. `typecheck` retains the name/type-only check.
 
+## Package management
+
+The package-management design is in [chapter 17](spec/17-packages.md) and
+[its design record](design/package-management.md): declarative manifests,
+domain-qualified identities, Git/local distribution, locked graphs, and
+optional registries. It is specification work; the commands above do not yet
+read `Proverb.toml` or fetch dependencies. Planned commands and format work
+are distinguished from the implemented CLI in those documents.
+
 ## Name
 
 A proverb is a short saying that is true. A checked contract is the same

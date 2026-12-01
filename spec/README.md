@@ -24,6 +24,7 @@ top of the repository and not in the chapters.
 | [14-elaboration](14-elaboration.md) | The translation from the surface language to the core |
 | [15-text](15-text.md) | Strings, characters, literals, formatting |
 | [16-modules](16-modules.md) | Modules, packages, visibility |
+| [17-packages](17-packages.md) | Manifests, dependency identities, discovery, resolution, and distribution |
 
 ## Conventions
 

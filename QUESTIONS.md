@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (15)
+## Decisions (18)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -15,6 +15,24 @@ Questions only you can answer. Each issue has the options and what each costs.
 An implementation's member must satisfy the interface's contract (`gen.interface.contract`). An implementation may say more: `impl Ord for u32` may give facts that `Ord::cmp` does not promise, and a caller that knows the type is `u32` may use them.
 
 **Blocks:** implementations whose own contract is stronger than the interface's · **Raised:** 2026-12-01, core revision
+
+### [Workspace, toolchain, and native-build interfaces](issues/package-build-interfaces.md)
+
+How should the manifest and CLI express the remaining accepted build concepts without introducing ancestor search or executable manifests?
+
+**Blocks:** complete workspace CLI, toolchain pinning, and native dependency configuration · **Raised:** 2026-12-01, package-management specification
+
+### [Manifest, identity, discovery, and integrity formats](issues/package-formats.md)
+
+Which exact encodings implement the accepted package model? Chapter 17 settles the authority/path identity, declarative TOML, authorized discovery, and integrity constraints, but its examples are not complete wire schemas.
+
+**Blocks:** interoperable manifest parsing, domain discovery, and source locking · **Raised:** 2026-12-01, package-management specification
+
+### [Release requirements and update scopes](issues/package-resolution-details.md)
+
+Which version grammar and update scope accompany the accepted one-instance resolver? Exact versions and stable-major caret ranges are specified; the following cases are not.
+
+**Blocks:** general version-range resolution and precise update CLI behavior · **Raised:** 2026-12-01, package-management specification
 
 ### [What the standard library cannot be written without](issues/std-library-gaps.md)
 

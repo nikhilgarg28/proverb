@@ -5,6 +5,31 @@ only the current rules; the history lives here.
 
 ## 2026-12-01
 
+### Package management ([design/package-management.md](design/package-management.md))
+
+- Specify declarative `Proverb.toml`, an explicit source root, package kind,
+  and whole-graph `Proverb.lock`. Previously a package was said to have a
+  manifest but neither dependency management nor distribution was defined.
+- Use domain-qualified identities and authorized discovery, with direct Git
+  hosting as a special case and no required central registry. Keep identity,
+  version/revision, content digest, local alias, and download location separate.
+- Make direct dependency aliases the import roots. Previously `mod.import`
+  referred to a package's name without a manifest alias map. A package keeps
+  its own local source name; `std` stays reserved and toolchain-provided.
+- Specify one selected instance per identity, lock preference, root-only
+  overrides, workspaces, offline/frozen builds, vendoring, and proof-aware
+  compatibility. Preserve item/declaration-based checking and caching.
+- Record hosting moves, explicit identity migrations, maintenance transfers,
+  and optional registry publication with immutable archives and yanks.
+  Source provenance never substitutes for core or proof checking.
+- Keep the current CLI's default `.` without ancestor search. Define the
+  package command families and require timings to separate fetching from
+  compiler stages and external C compilation/linking.
+- Add paired package-operation scenarios. Their TOML container is not yet
+  run or counted by the source-litmus tools. Complete protocol formats and
+  workspace/native-build interfaces remain explicit follow-up decisions;
+  compiler and package-manager implementation are separate work.
+
 ### Core semantics ([design/core-semantics.md](design/core-semantics.md))
 
 - State ownership soundness for permission-free linear values. Opening a

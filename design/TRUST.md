@@ -15,6 +15,17 @@ second implementation in Lean, and the parser with property tests
 ([lean references](lean-references.md)), to find mistakes of the second
 kind.
 
+Package discovery, dependency resolution, and source fetching likewise do
+not discharge any program obligation. All selected source is checked under
+the existing rules. A source checksum establishes content integrity, not a
+proof of correctness; a registry's metadata does not authorize unchecked
+code or trusted declarations. The compiler receives explicit package
+instances so that names from different dependencies remain distinct.
+[Package management](package-management.md) distributes source initially;
+remote native artifacts and remotely supplied verification caches need a
+separate trust design. Authenticating source origins and retaining releases
+are acquisition properties, not new axioms of the proof logic.
+
 ## Trusted components
 
 | ID | Component | What it must get right | What would detect a violation | Discharged by |
