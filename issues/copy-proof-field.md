@@ -22,7 +22,8 @@ logical field. Disabling the extern logical-field gate must admit that
 source declaration, so the example tests the intended rule in isolation.
 A separate regression keeps permission fields non-Copy. The current Lean
 frontend reference does not implement P0215 class checking, so its agreement
-is not evidence for this correction; the dedicated Rust tests cover it.
+is not evidence for this correction; the dedicated Rust tests cover it. Follow-up work is tracked in
+[lean-logical-copy-classes](lean-logical-copy-classes.md).
 
 ## Log
 

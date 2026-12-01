@@ -157,7 +157,10 @@ structure Generic where
 structure Field where
   name : String
   ty : Ty
-  /-- a logical field: a proof, a permission or a logical value -/
+  /-- A logical field: a proof, a permission or a logical value.
+  TODO (`issues/lean-logical-copy-classes.md`): distinguish copyable
+  propositions/proofs from non-copyable permissions when checking classes;
+  logicalness alone must not decide Copy. -/
   logical : Bool
   deriving Inhabited
 
