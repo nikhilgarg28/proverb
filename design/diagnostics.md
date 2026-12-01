@@ -28,6 +28,22 @@ symbolic value the checker tracks has a provenance, and the diagnostic
 prints the provenance: "`n` as it was on entry", "the result of `f(x)` on
 line 9", "`v` after the call on line 12".
 
+**Package provenance.** In a consumer's source, prefer its declared
+dependency alias. If an inferred type comes from a transitive package for
+which that consumer has no alias, describe its origin, for example "the
+`Ticket` returned by `a::make()`", and label the defining declaration in
+the dependency's source. A note may give that package's canonical identity
+and selected release from the resolved metadata; it must not invent an
+import alias or suggest that the canonical identity is valid source syntax.
+The same declaration can have different local aliases in different files'
+package contexts without changing its nominal identity.
+
+Manifest syntax, dependency conflicts, missing sources, and package cycles
+are reported by the package-management stage at the relevant manifest
+entries. Source import errors belong to name resolution. Both use this
+diagnostic standard and the driver's common structured format; concrete
+error codes and rendered fixture tests are added with their implementations.
+
 **One cause, one error.** After an error, what depended on it is marked
 and produces no further errors. Independent errors are all reported in one
 run.

@@ -35,3 +35,26 @@ The owner accepted a declarative manifest and lockfile, domain-based package
 identity, Git/local distribution, and optional later registries. Chapter 17
 records the model. Remaining wire formats, resolution details, and build
 interfaces have focused issues; implementation is a separate task.
+
+### 2026-12-01, PR #36 review: scope of approval
+
+The preceding log entry summarized the accepted proposal; it was not an
+exhaustive list of its policies. The initial survey/proposal also included
+one library/executable kind per package, one selected instance per identity,
+lock preference followed by newer eligible releases, exact and caret
+requirements, workspaces with a shared lock/cache, development dependencies,
+compiler minima and root toolchain pins, vendoring, locked/offline/frozen
+modes, root-only overrides, and later registry publication with immutable
+archives, registry runtime closures, and yanks. The owner replied "I like
+this" and proposed provider/user/name identities. Subsequent discussion
+covered hosting moves and maintenance transfers, then generalized identity
+to authority/package-path. The owner accepted that refinement and requested
+a PR with "all things related to package management" discussed so far.
+
+That approval covers the stated package policies, not every possible
+consequence or wire encoding. In particular, a mandatory backtracking
+algorithm, local path canonicalization, cross-identity substitution
+semantics, workspace-member root selection, and new trusted-import admission
+controls were not individually chosen; those boundaries require explicit
+clarification. Registry and testing details remain constraints on later
+designs, not claims that those facilities already exist.

@@ -29,6 +29,11 @@ only the current rules; the history lives here.
   run or counted by the source-litmus tools. Complete protocol formats and
   workspace/native-build interfaces remain explicit follow-up decisions;
   compiler and package-manager implementation are separate work.
+- Clarify graph-wide trusted-C inventories, package provenance in diagnostics,
+  both caller and implementer sides of interface compatibility, portable lock
+  locations, and hosting moves under locked/frozen operation. Record the
+  remaining local-identity, substitution, and workspace decisions explicitly;
+  root trusted-import admission remains a separate policy question.
 
 ### Core semantics ([design/core-semantics.md](design/core-semantics.md))
 

@@ -26,6 +26,17 @@ remote native artifacts and remotely supplied verification caches need a
 separate trust design. Authenticating source origins and retaining releases
 are acquisition properties, not new axioms of the proof logic.
 
+Dependency acquisition can nevertheless enlarge the concrete trusted base:
+every selected package can contribute imported C contracts whose behavior
+is assumed. The `assumed.c-contracts` report must enumerate these across the
+whole graph, grouped by canonical package identity and selected revision or
+release, with declarations, contracts, frame assumptions, source locations,
+and the written reasons. Dependency-update reports identify additions,
+removals, and changes. Successful core checking is not evidence that this
+inventory stayed unchanged. Root admission of such packages is tracked
+separately from reporting. The privileged `std` instance is toolchain- or
+explicit root-command-selected; no dependency manifest selects it.
+
 ## Trusted components
 
 | ID | Component | What it must get right | What would detect a violation | Discharged by |

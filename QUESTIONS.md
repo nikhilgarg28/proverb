@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (18)
+## Decisions (19)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -32,7 +32,13 @@ Which exact encodings implement the accepted package model? Chapter 17 settles t
 
 Which version grammar and update scope accompany the accepted one-instance resolver? Exact versions and stable-major caret ranges are specified; the following cases are not.
 
-**Blocks:** general version-range resolution and precise update CLI behavior · **Raised:** 2026-12-01, package-management specification
+**Blocks:** reusable Git library resolution, general version ranges, and precise update CLI behavior · **Raised:** 2026-12-01, package-management specification
+
+### [Root admission of dependencies with trusted C imports](issues/package-trust-policy.md)
+
+Should the root have to opt in to each dependency package that contributes trusted C imports, or is a complete trust inventory and update report enough?
+
+**Blocks:** admission policy for fetched packages containing trusted foreign declarations · **Raised:** 2026-12-01, PR #36 review
 
 ### [What the standard library cannot be written without](issues/std-library-gaps.md)
 

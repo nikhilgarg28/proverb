@@ -12,10 +12,10 @@ reason = "An unsupported manifest format must be diagnosed rather than reinterpr
 [[case]]
 id = "current-directory-root"
 rules = ["pkg.root"]
-given = "The current directory is /work/app; its parent has a different Proverb.toml. The operation is proverb add common --path ../common."
-accept = "Read and edit /work/app/Proverb.toml when it exists."
-reject = "With only /work/Proverb.toml present, search upward and edit that manifest."
-reason = "A manifest-editing command requires the manifest at its selected root."
+given = "The current directory /work/app has no Proverb.toml, but /work/Proverb.toml exists. Run proverb add common --path ../common."
+accept = "Report the missing manifest at /work/app and leave the parent manifest unchanged."
+reject = "Search upward and edit /work/Proverb.toml."
+reason = "The fixed command must not discover a root in an ancestor."
 
 [[case]]
 id = "source-root"
@@ -36,10 +36,10 @@ reason = "A nested manifest starts a separate package."
 [[case]]
 id = "library-and-executable"
 rules = ["pkg.target"]
-given = "A valid library has public functions and no main."
-accept = "Check it and request a library object without a launcher."
-reject = "Run it as an executable by inventing an entry."
-reason = "A library need not have main; run requires the existing executable entry convention."
+given = "A valid library has public functions and no main. Run build --emit obj."
+accept = "Build the library artifact without a launcher."
+reject = "Reject the library solely because it has no executable main."
+reason = "Requesting a library artifact does not impose the executable entry convention."
 
 [[case]]
 id = "entry-obligation"
@@ -196,26 +196,26 @@ reason = "An exact requirement does not admit a different compatible version."
 [[case]]
 id = "proof-contract-compatibility"
 rules = ["pkg.compatibility"]
-given = "A stable release accepts n: u32 with needs(@(n > 0)). The proposed replacement has the same runtime signature."
-accept = "Advertise a replacement with the same needs and guarantees as compatible."
-reject = "Advertise a replacement requiring @(n > 10) as compatible merely because runtime parameter types match."
-reason = "Strengthening a caller's proof obligation is a source-contract break."
+given = "The old ordinary function accepts n: u32 with needs(@(n > 0)). An existing consumer calls it with n = 1; no other declarations change."
+accept = "The consumer remains valid with the same needs; this example gives no compatibility counterexample."
+reject = "Classify a replacement requiring @(n > 10) as compatible even though the same consumer can no longer satisfy the call."
+reason = "The failed old consumer is a concrete counterexample to source compatibility."
 
 [[case]]
 id = "weakened-guarantee"
 rules = ["pkg.compatibility"]
-given = "A stable release guarantees @(result > 10); its successor has the same runtime signature."
-accept = "Preserve the guarantee when claiming compatibility."
-reject = "Promise only @(result > 0) while claiming compatibility."
-reason = "Consumers can rely on the stronger declared gives, even after proofs are erased."
+given = "A consumer relies on the old ordinary function giving @(result > 10) to call a helper needing that fact. Only the function guarantee is changed."
+accept = "The consumer remains valid when the guarantee is retained."
+reject = "Classify a replacement promising only @(result > 0) as compatible when that consumer can no longer establish its helper obligation."
+reason = "The original consumer supplies the counterexample; no publication validator is presumed."
 
 [[case]]
 id = "permission-flow-compatibility"
 rules = ["pkg.compatibility"]
-given = "An operation in a stable release returns a particular caller-visible permission."
-accept = "Keep that permission result in a compatible successor."
-reject = "Remove it and call the release compatible because the erased return type is unchanged."
-reason = "Compatibility includes permission flows, not only runtime layout."
+given = "An existing consumer passes an operation's returned permission to another operation needing exactly that permission. Only the first operation's permission result changes."
+accept = "Keep the permission result so the same consumer checks."
+reject = "Classify removal of that result as compatible because the erased return type is unchanged."
+reason = "The consumer can no longer supply its next operation's need."
 
 [[case]]
 id = "complete-lock-graph"
@@ -356,10 +356,10 @@ reason = "A binding dependency does not authorize implicit system-library instal
 [[case]]
 id = "dependency-hook"
 rules = ["pkg.scripts"]
-given = "A package supplies a generator program."
-accept = "Run it when the root invokes it explicitly."
-reject = "Execute it merely because a fetched dependency's manifest requests an automatic install hook."
-reason = "Dependency acquisition and ordinary builds do not authorize arbitrary hooks."
+given = "A dependency manifest requests an install hook. The root has not explicitly invoked the generator; the fixed operation is fetching that dependency."
+accept = "Fetch its source without executing the hook."
+reject = "Execute the hook as part of fetching."
+reason = "The same fetch operation must not become automatic dependency code execution."
 
 [[case]]
 id = "release-keeps-checks"
@@ -412,10 +412,10 @@ reason = "A direct-edge change cannot silently redirect transitive identities."
 [[case]]
 id = "authorized-maintenance-transfer"
 rules = ["pkg.ownership"]
-given = "A registry package remains named packages.example/acme/parser while Bob becomes its maintainer. Existing releases remain unchanged."
-accept = "Change publishing rights through an authorized, recorded transfer."
-reject = "Change those rights on an unauthenticated request from Bob."
-reason = "Maintenance is independent of naming, but publication-right transfers must be authorized and recorded."
+given = "Bob requests publishing rights to packages.example/acme/parser but has no authorization for that transfer. The package name and all releases are unchanged."
+accept = "Refuse the unauthorized transfer."
+reject = "Grant Bob publishing rights."
+reason = "The fixed request cannot change administration rights without authorization."
 
 [[case]]
 id = "private-authority-no-fallback"
@@ -472,3 +472,99 @@ given = "Release 1.2.0 has been yanked and its source remains available."
 accept = "Continue building an existing graph already locked to 1.2.0."
 reject = "Choose 1.2.0 for a new selection during a normal update."
 reason = "Yanking affects new selection, not availability for previously locked graphs."
+
+[[case]]
+id = "reserved-package-name"
+rules = ["pkg.import", "mod.std"]
+given = "An ordinary local package has valid source and a valid manifest. No dependency alias is std."
+accept = "Use a local source name such as helpers."
+reject = "Admit the same ordinary package with local source name std."
+reason = "The privileged standard package cannot be impersonated by the manifest name."
+
+[[case]]
+id = "alias-collides-with-self"
+rules = ["pkg.import"]
+given = "A package has local source name app and declares one valid dependency acme.dev/parser."
+accept = "Bind the dependency under parser."
+reject = "Bind the dependency under app."
+reason = "A dependency alias cannot occupy the package's own self-import root."
+
+[[case]]
+id = "loose-source-no-parent-search"
+rules = ["pkg.root"]
+given = "The selected directory has valid loose source and no manifest; its parent has an unrelated Proverb.toml. Run check on the selected directory."
+accept = "Check the explicitly supplied loose source without fetching dependencies."
+reject = "Load the parent manifest and change the input graph."
+reason = "The preserved loose-source mode does not introduce ancestor discovery."
+
+[[case]]
+id = "offline-local-resolution"
+rules = ["pkg.lock.offline"]
+given = "There is no lock. Local metadata and cached source contain a complete graph satisfying the requirements. Run build --offline."
+accept = "Resolve using the local information and create the lock without network access, reporting that the candidates were locally known."
+reject = "Reject solely because offline mode requires an existing lock."
+reason = "Only locked/frozen mode requires preserving an existing resolution; offline can resolve locally."
+
+[[case]]
+id = "offline-candidate-scope"
+rules = ["pkg.lock.offline"]
+given = "Cached metadata contains eligible 1.4.2; no remote query is made. Offline resolution selects it."
+accept = "Describe the choice as made from locally known candidates."
+reject = "Claim 1.4.2 is the newest eligible release currently available from the authority."
+reason = "The same selection cannot establish a fact about unavailable remote metadata."
+
+[[case]]
+id = "locked-hosting-move"
+rules = ["pkg.lock.locked", "pkg.migration.location"]
+given = "The lock selects identity acme.dev/parser, revision C1, digest H1 and fixed edges. Its authority now authorizes host B, which serves the same C1/H1. Run build --locked with network permitted."
+accept = "Fetch the unchanged input through B, recording any new locator in the local cache and leaving the committed lock unchanged."
+reject = "Reject merely because the authorized locator changed, or rewrite the committed lock while claiming to preserve it."
+reason = "A locator hint is not the immutable resolution; locked mode need not rewrite it to fetch preserved bytes."
+
+[[case]]
+id = "interface-weaker-needs"
+rules = ["pkg.compatibility"]
+given = "A public interface member originally requires n > 10. A valid downstream implementation uses that fact to call a helper needing n > 10."
+accept = "The implementation remains valid when the interface needs stays n > 10."
+reject = "Classify weakening the interface needs to n > 0 as compatible when the same implementation can no longer establish its helper call."
+reason = "Interface implementations must handle every input the interface permits; caller variance alone is insufficient."
+
+[[case]]
+id = "interface-stronger-gives"
+rules = ["pkg.compatibility"]
+given = "An interface member originally guarantees result > 0. A valid downstream implementation always returns 1."
+accept = "The implementation remains valid under the original guarantee."
+reject = "Classify strengthening the interface gives to result > 10 as compatible when the same implementation fails that guarantee."
+reason = "A stronger interface guarantee imposes a stronger obligation on existing implementers."
+
+[[case]]
+id = "class-compatibility"
+rules = ["pkg.compatibility"]
+given = "An existing consumer implicitly copies a public Copy type; only that published class changes."
+accept = "The consumer remains valid when Copy is preserved."
+reject = "Classify removal of Copy as compatible when the same consumer becomes a use-after-move."
+reason = "The source class is part of the contract even if runtime layout is unchanged."
+
+[[case]]
+id = "enum-variant-compatibility"
+rules = ["pkg.compatibility"]
+given = "An existing consumer exhaustively matches every variant of a public enum; no wildcard or extensibility rule applies."
+accept = "The consumer remains valid with the original variant set."
+reject = "Classify adding another variant as compatible when the same match becomes non-exhaustive."
+reason = "A public variant addition can invalidate source despite preserving every old constructor."
+
+[[case]]
+id = "dependency-trust-inventory"
+rules = ["pkg.check"]
+given = "A fetched dependency declares a trusted C import with a contract and written reason. The root has no imports of its own."
+accept = "Include that declaration, package identity and selection, contract, frame, source location, and reason in the graph trust report."
+reject = "Report an empty trusted-C inventory because only the root source was inspected."
+reason = "The assumed foreign behavior comes from the entire selected graph."
+
+[[case]]
+id = "dependency-trust-update"
+rules = ["pkg.check"]
+given = "An already selected dependency has a new release adding a trusted import; all checkable source still passes."
+accept = "Report the added declaration and its reason as an assumption change during update."
+reject = "Report that the trusted base is unchanged solely because the package identity and proof-check verdict are unchanged."
+reason = "Successful checking does not establish unchanged foreign assumptions."

@@ -25,6 +25,14 @@ package also declares its canonical identity. The package version, manifest
 format version, and compiler compatibility requirement are different values.
 An unpublished local package need not own a public name.
 
+The local source name is used for self-imports; consumers choose their own
+aliases. `mod.std` forbids an ordinary package's local name from being `std`,
+as well as forbidding that dependency alias. In loose-source mode the
+existing driver derives the self-name from the supplied package directory;
+adding a manifest with a different explicit name therefore changes those
+self-imports. A fixed self-import root or a derived default name is an
+alternative tracked in the package-format issue, not an implicit rule here.
+
 The following illustrates the manifest fields; it does not specify the
 complete file grammar, defaults, or extension-key policy:
 
@@ -63,14 +71,16 @@ modules or files. A nested package with its own manifest is a separate
 package, not an additional module tree of the enclosing package.
 
 r[pkg.target]
-An executable package has one root entry with the requirements of
-[the executable convention](../design/executable-entry.md): an ordinary
-defined nongeneric `main`, no parameters or caller obligations, and a unit
-or `u32` result. A library does not require an entry. `run` requires an
-executable; requesting a library artifact does not synthesize an entry.
+An executable package has one root entry satisfying
+[the executable convention](../design/executable-entry.md), including its
+original-signature eligibility checks. A library does not require an entry.
+`run` requires an executable; requesting a library artifact does not
+synthesize an entry.
 
 Several executables can be separate workspace packages. A target/product
 hierarchy within one package is not part of this model.
+Whether an executable package may also supply imported modules is a
+separate decision in the package-build interface issue.
 
 ## Identity and imports
 
@@ -102,6 +112,10 @@ identity. Internal representations must distinguish identity, selection, and
 content so that this restriction is not built into nominal-name storage.
 An unpublished local instance is identified within the root graph by its
 package location, not by its short name or by a content hash.
+The location identity's representation, path equivalence, and treatment of
+identity-less siblings in fetched repositories remain explicit format
+decisions. This statement does not select an absolute machine path as a
+portable nominal identifier or symbol name.
 
 r[pkg.identity.declaration]
 A fetched package's manifest must declare the canonical identity requested
@@ -123,6 +137,15 @@ dependency. Two different dependencies ending in `parser` can use distinct
 aliases. The package's own `name` does not override its consumers' aliases.
 This changes package-root lookup, not module visibility or the prohibition on
 re-exports in [mod.vis.local](16-modules.md).
+
+A transitive package's public type may still occur in a direct dependency's
+public signature. A consumer can hold such an inferred value without having
+an import alias for its defining package. It cannot spell a path into that
+package or import an interface's module without declaring the direct edge;
+method lookup still follows `mod.method.own` and `mod.method.outside`.
+No implicit public-dependency or re-export mechanism is introduced. Error
+messages use the local alias when available and otherwise identify the
+declaration through its provenance as described in the diagnostics record.
 
 ## Sources and discovery
 
@@ -183,9 +206,9 @@ same identity. Package cycles are rejected by [mod.cycles](16-modules.md).
 
 r[pkg.resolve.preference]
 An existing lock selection that satisfies the active requirements is
-preferred to newer candidates. New selections consider newer eligible
-releases before older ones, backtracking where necessary to satisfy the
-whole graph rather than just one edge. `update` explicitly permits
+preferred to newer candidates. New selections prefer newer eligible
+releases subject to the whole graph's constraints rather than just one
+edge; this does not prescribe a particular search algorithm. `update` explicitly permits
 reselection in its requested scope, including necessary dependent
 adjustments, and reports the changes.
 
@@ -200,16 +223,30 @@ Zero-major, prerelease, and other version grammar details need the separate
 resolution design listed in the record; this example does not settle them.
 
 r[pkg.compatibility]
-A release advertised as compatible must preserve the public source contract,
-including types, visibility, classes, required proofs, returned guarantees,
-and permission flows, together with promised extern layouts. Strengthening a
-caller's `needs` or weakening its guaranteed `gives` is a compatibility break
-even when the runtime function signature is unchanged.
+A source-compatible release preserves valid uses of the public source
+contract, including types, visibility, classes, models, required proofs,
+returned guarantees, permission flows, and interface implementations,
+together with promised extern layouts. A formerly valid caller or
+implementation invalidated by a declaration change is a counterexample to
+compatibility, even when the erased runtime signatures match.
 
-Semantic versioning is a publisher's promise. The resolver does not prove
+Strengthening an ordinary function's `needs` or weakening its `gives` can
+invalidate its callers. Semantic versioning is a publisher's promise of
+compatibility, not an automatic compiler verdict. The resolver does not prove
 arbitrary logical implication between releases. Consumers and dependencies
 are checked against the declarations actually selected. Internal ABI choices
 are not made public promises by package versioning.
+
+The caller variance above describes an ordinary callable function. A public
+interface also constrains downstream implementations: weakening a member's
+`needs` can demand more inputs from implementations, and strengthening its
+`gives` can demand stronger proofs from them. Compatibility must account for
+both callers and implementers, not apply the caller test to interfaces.
+Public class changes, type-model changes, and new variants of an exhaustively
+matched public enum can also invalidate consumers. A future signature-diff
+tool can expose declaration changes, but mechanically detecting a change is
+not a general proof that changed propositions are compatible. The package
+resolution issue tracks that tool and its treatment of unproved equivalence.
 
 ## Lockfiles, integrity, and offline use
 
@@ -225,6 +262,13 @@ to their manifests require the graph to be checked again. The file is
 generated, versioned, and contains no credentials. Its precise encoding and
 content-digest scheme remain separate format work.
 
+Source locations are acquisition hints, distinct from the identity,
+selection, contents, and dependency edges that determine a resolution.
+Changing only an authorized acquisition location does not select a new
+package instance. Local path locations must be recorded portably relative
+to the root, not as machine-specific checkout or cache directory names;
+path normalization and symlink equivalence remain format decisions.
+
 r[pkg.lock.root]
 One root lockfile governs a build's entire selected graph. A dependency's
 own lockfile does not constrain its consumer. Packages intended as libraries
@@ -236,10 +280,22 @@ r[pkg.lock.locked]
 and rejects any operation that would change its resolutions. It may fetch
 the exact locked inputs if they are not cached.
 
+A hosting move may be followed through authorized discovery while keeping
+the same locked identity, selection, contents, and edges. `--locked` leaves
+the committed lockfile unchanged: refreshed location hints can be kept in
+the local acquisition cache. If the preserved input is unavailable, the
+operation fails. `--frozen` additionally forbids consulting the network to
+discover or fetch it.
+
 r[pkg.lock.offline]
 `--offline` forbids network access during discovery, resolution, and source
 fetching. It may resolve or update a lock using available local information;
 if a required input is unavailable locally, it fails rather than fetching it.
+
+An offline selection uses only the locally known candidates and must report
+that scope. It must not claim to have selected the newest release available
+from the authority when it has not queried that authority. The same
+unlocked requirements can resolve differently with different cached data.
 
 r[pkg.lock.frozen]
 `--frozen` applies both `--locked` and `--offline`: the operation may neither
@@ -322,6 +378,21 @@ contracts remain the explicit trust boundaries.
 Valid local checking results may be reused under the compiler's ordinary
 dependency-based cache rules; this is different from trusting a publisher's
 claim that its package has been checked.
+
+Fetched packages can contribute new trusted C declarations to the program's
+assumptions even when all checkable code passes. The build's trusted-contract
+report covers the complete selected graph, grouped by canonical package
+identity and selection, with each declaration's source location, contract,
+frame assumption, and stated `trusted` reason. Dependency updates expose
+added, removed, and changed declarations; graph metadata carries the same
+inventory. An unchanged package name does not imply an unchanged trusted
+base. This extends the reporting requirement of `assumed.c-contracts` to
+the graph; root admission policy is a separate decision.
+
+The special privileges of `mod.std.pending` and `mod.std.trusted` belong to
+the selected toolchain's `std` instance, not to arbitrary source named `std`.
+The existing `--std <dir>` option is an explicit root invocation choice;
+a dependency manifest cannot select it or replace that privileged instance.
 
 r[pkg.cache]
 Dependency management must preserve declaration-based checking: changing a

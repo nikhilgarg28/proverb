@@ -2,6 +2,16 @@
 
 - **Status:** accepted
 
+The accepted package policies and their implementation stages are distinct.
+The complete manifest/wire schemas, local-identity normalization, and
+cross-identity substitution semantics remain in the issues below. The
+acceptance record is in the package-management entries of
+[the issue log](../issues/undesigned-areas.md#log); it includes the initial
+package-management proposal as well as the later domain-identity refinement.
+The narrower unresolved clauses are listed in
+[provisional rules](../issues/provisional-rules.md), not implicitly decided
+by this record's status.
+
 ## Problem
 
 A source tree alone does not identify its dependencies, select their
@@ -89,6 +99,18 @@ interfaces. The initial resolver rejects those conflicts. Its representation
 still separates identity from selected instance so this restriction can be
 revisited without assuming short names identify all declarations.
 
+Minimum-version selection is an alternative resolution policy. With
+minimum-only requirements it selects the highest declared minimum for each
+identity, avoiding a general search for compatible upper bounds and making
+selection depend on the manifests rather than the newest releases available
+at resolution time. It costs a different requirement language: exact pins,
+upper bounds, and incompatible majors need explicit treatment. The accepted
+proposal instead permits exact and compatible-range requirements, preserves
+the root's lock, and prefers newer compatible releases for new selections.
+This specifies the selection policy, not a required backtracking algorithm.
+Minimum selection also does not authenticate first-time source bytes or
+make mutable Git tags immutable; integrity remains a separate property.
+
 Executable manifests and dependency build scripts can express arbitrary
 configuration. They also make fetching a dependency an execution boundary.
 Explicit root generators and declarative native requirements are the initial
@@ -107,6 +129,11 @@ A lockfile guards previously selected immutable bytes, but cannot guarantee
 that a source host remains available or that first-time users receive the
 same release bytes without a separate release-integrity service.
 
+Source locations are acquisition hints. Following an authority's hosting
+move preserves the locked identity, selection, content, and edges. A locked
+build can refresh hints in its local cache without rewriting the committed
+lock. Frozen builds can use only already available discovery data and source.
+
 ## Compiler and trust boundary
 
 The package manager supplies source and an explicit graph. Package signatures
@@ -121,6 +148,12 @@ assumptions. This design adds no trusted primitive or assumption that remote
 publishers obey Proverb contracts. Source provenance and availability are
 separate properties of dependency acquisition.
 
+The amount of assumed foreign behavior can change even though its kind does
+not: dependencies can add trusted C imports. The build and update reports
+enumerate them per package with their contracts, frame assumptions, and
+written reasons; machine-readable graph metadata carries the inventory.
+Root admission policy is a separate decision from displaying that inventory.
+
 ## Delivery order
 
 1. Manifests, explicit source roots, local dependency graphs, and workspace
@@ -134,6 +167,13 @@ These are required behaviors, not an assertion that the stages are
 implemented. The current source/core CLI has its documented limited fragment.
 Package timings augment compiler timings; timing fetching must not hide C
 compilation or linking.
+
+An exact-selector Git prototype must not be confused with a complete library
+ecosystem: differing pinned commits in a dependency diamond conflict under
+the one-instance policy. The proposed next step is explicit Git release
+ranges before registry infrastructure, preserving exact tag/revision
+semantics. That ordering and convention are recorded for decision in the
+resolution issue.
 
 ## Remaining work
 
@@ -151,6 +191,8 @@ issues record the boundaries instead of making illustrative syntax a protocol:
   native requirements, explicit generators, and development/test contexts.
 - [Registry service](../issues/package-registry.md): authentication,
   immutable archives, transfers, publication checks, and operation.
+- [Trusted-import admission](../issues/package-trust-policy.md): whether
+  graph-wide assumption reporting is accompanied by root per-package opt-in.
 - [Implementation and conformance](../issues/package-management-implementation.md):
   the compiler boundary and a scenario runner with package-artifact coverage.
 

@@ -47,6 +47,21 @@ and private-to-public fallback attempts.
 The existing compiler/backend tests are not substitutes for these checks.
 The fixture format is a design-example container, not the manifest wire schema.
 
+Rule citation counts are not clause coverage. Port each decided scenario
+into a directory fixture with concrete manifests, source files, discovery
+responses, and a fixed command, and vary one input at a time. Required gaps
+include self-name/alias collisions, reserved package name `std`, loose-source
+fallback without parent search, cached offline resolution, hosted moves in
+locked/frozen modes, and the workspace-root and substitution cases once
+their decisions are made. Compatibility examples should compile a concrete
+consumer or interface implementation against both declaration versions;
+they do not test what a publisher says in release metadata.
+
+The package resolver owns dependency-cycle and selection-conflict diagnostics
+at manifest entries; source name resolution owns inaccessible import paths.
+Add codes and rendered fixtures with the implementation, using the common
+diagnostics standard, rather than assigning placeholder codes in design data.
+
 ## Out of scope
 
 No automatic trust in downloaded native artifacts, no arbitrary dependency
@@ -60,3 +75,10 @@ design issue.
 
 Recorded the implementation contract and the coverage-runner gap for the
 design-only package-management PR requested by the owner.
+
+### 2026-12-01, PR #36 review
+
+Clarified that schema/citation checks establish neither clause coverage nor
+behavioral conformance. Recorded concrete fixture requirements and diagnostic
+ownership, including compatibility counterexamples in both caller and
+interface-implementer directions.

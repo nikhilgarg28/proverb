@@ -31,3 +31,11 @@ coverage or protect these expectations automatically. The
 requires an artifact runner and coverage/expectation-guard support. A format
 audit can check TOML validity, unique IDs, rule citations, and the presence
 of both neighbors, but cannot establish the specified behavior.
+
+Citation coverage is not clause coverage: a case naming a rule does not
+exercise every condition in its paragraph. Remaining decisions have examples
+in their issues, not fabricated decided outcomes in this file. Compatibility
+cases now identify concrete consumers or interface implementations that
+would stop checking after a declaration change; they do not presume a tool
+that validates a publisher's advertising. The future runner must materialize
+those source contexts and manifest graphs as actual directory fixtures.

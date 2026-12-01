@@ -50,8 +50,33 @@ been confirmed.
 | `mem.containers.release` | `Book<a>` and the block-counting convention are named, not defined |
 | `life.rules` | The eleven rules are named and described; their exact signatures are not written |
 
+The following clauses were exposed as unchosen consequences of the package
+proposal during PR #36 review. The package model and the policies recorded
+in its acceptance log remain accepted; these narrower choices do not.
+
+| Rule | What to confirm |
+|---|---|
+| `pkg.source` | Whether a manifest inside another package's source root starts a separate boundary or is rejected |
+| `pkg.target` | Whether an executable package can also be imported as a dependency |
+| `pkg.identity.nominal` | Portable local-location identity and equivalence of path spellings; identities of fetched path siblings |
+| `pkg.identity.declaration`, `pkg.override` | Which nominal identity a cross-identity replacement receives, including when its declared identity also occurs independently |
+| `pkg.path`, `pkg.resolve` | Whether a direct local path with a distributed identity implicitly replaces a remote requirement for that identity or needs an explicit root override |
+| `pkg.workspace` | Root selection when invoking a member directly, and the exact root-plus-package form |
+
+Options and recommendations are in [package formats](package-formats.md),
+[resolution details](package-resolution-details.md), and
+[build interfaces](package-build-interfaces.md). Root trusted-import
+admission is a [separate new policy question](package-trust-policy.md).
+
 ## Log
 
 ### 2026-11-30, restructure
 
 Moved here from the list of open questions.
+
+### 2026-12-01, PR #36 review
+
+Listed the package clauses whose consequences were not settled by the
+initial proposal. Kept previously approved package policies separate from
+these implementation-blocking decisions; expanded the acceptance log rather
+than treating its earlier abbreviated list as the entire approval.
