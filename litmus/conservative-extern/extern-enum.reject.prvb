@@ -1,0 +1,4 @@
+//~ question: Does annotating an unused enum reject its unsupported representation?
+//~ spec: trust.abi.type
+
+pub extern enum Choice: Copy { A, B } //~ error: extern enum representation is not supported

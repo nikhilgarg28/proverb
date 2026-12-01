@@ -1,5 +1,5 @@
 //~ question: Can a nonempty Copy Discard struct cross the boundary by value?
-//~ spec: trust.abi.values
+//~ spec: trust.abi.values, trust.abi.type, trust.layout
 
-pub struct Pair: Copy { pub x: u32, pub y: bool }
+pub extern struct Pair: Copy { pub x: u32, pub y: bool }
 pub extern fn first(p: Pair) -> u32 { p.x }

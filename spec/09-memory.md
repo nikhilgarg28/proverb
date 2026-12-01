@@ -9,7 +9,9 @@ arithmetic. There are no casts between pointers and integers. `Addr::NULL`
 is an address that no pointer has.
 
 r[mem.layout]
-`size_of<T>()` and `align_of<T>()` are constants fixed by C's layout rules.
+`size_of<T>()` and `align_of<T>()` are constants fixed by the target
+representation of `T`. They follow C's layout rules for admitted extern
+types and otherwise follow the implementation's layout.
 Cell `i` of type `T` from base `a` occupies the `size_of<T>()` bytes
 starting at offset `i * size_of<T>()` from `a`.
 

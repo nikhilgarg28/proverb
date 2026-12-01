@@ -18,7 +18,8 @@ The programmer writes a boundary function with admissible inputs, performs
 any explicit validation there, and calls a richer internal function.
 
 The first value subset admits C-compatible runtime arithmetic scalars and
-nonempty `Copy` and `Discard` structs recursively made from them. Unit is
+explicitly `extern`, nonempty `Copy` and `Discard` structs recursively
+made from them. Unit is
 permitted only as the result, corresponding to C `void`. Empty layouts,
 pointers, borrows, enums and resource-bearing values wait for explicitly
 designed boundary representations. Pure postconditions remain checked
@@ -35,7 +36,10 @@ facts; they are erased rather than demanded of foreign callers.
 | Results | Admitted runtime values or unit; pure gives facts only |
 | Runtime checks | Only those explicitly written by the programmer |
 | Imported C | Existing explicit trust and framing obligations remain |
-| Type publication | Headers contain the complete value layouts needed by named exports |
+| Type qualification | `extern` may annotate any type declaration; unsupported representations are errors |
+| Type publication | `pub extern` publishes a standalone declaration; headers also include required private dependencies |
+| Aliases | Transparent qualification; an extern alias validates its target and a public one publishes a typedef |
+| Ordinary layout and calling convention | Implementation-defined; only extern promises the C ABI |
 
 ## Alternatives
 
@@ -67,6 +71,8 @@ packages without becoming an unchecked foreign entry.
 | `trust.abi` | Defined extern functions satisfy the entry rules |
 | `trust.abi.definition` | Logical and resource requirements do not enter from C |
 | `trust.abi.values` | A conservative structural value subset |
+| `trust.abi.type` | Explicit opt-in and recursive type qualification |
+| `trust.abi.type.export` | Standalone type publication and required dependencies |
 | `trust.abi.checks` | No automatically inserted runtime validation |
 | `trust.abi.callback` | Private callbacks meet the same requirements |
 | `trust.abi.export` | Only pub extern publishes a name; headers expose required layouts |
