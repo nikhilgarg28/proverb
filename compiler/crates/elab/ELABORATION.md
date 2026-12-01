@@ -23,6 +23,7 @@ functions are declared with their bodies still to be written
 | Surface | Core |
 |---|---|
 | `u32`, `bool`, `()`; a struct or enum of the program with no generic parameters | `int(32)`, `bool`, `()`, the named type. A struct or enum is `plain` when it is not declared `!Discard`, does not implement `Drop`, and every part is plain |
+| An extern declaration | Preserve private C versus unrestricted public export linkage. Extern structs retain qualification and publication. Resolved extern aliases publish target typedefs only when unrestricted public |
 | A function, an associated function, a method | A core function. One in the root module of the first package keeps its name; any other is named by its module's path, `a::b::name`; a method by its type, `Type::name`. A receiver is the parameter `self`, with its mode |
 | `let x = e;`, `let x;` | `var x: T;` and, with a value, the statements computing `e` into `x` |
 | A place in value position | `copy p` if its type is `Copy`, else `move p`. A place is a local or a field of a local |
@@ -99,3 +100,11 @@ A `match` by value moves the scrutinee in every arm. `values.match.move`
 moves it only in an arm whose pattern binds something by value; until that
 is done, a non-`Copy` scrutinee used after a `match` that binds nothing is
 rejected by the core.
+
+Defined extern signatures and marked types are admitted by type checking
+before elaboration. The core checker independently validates this metadata
+before erasure. Source visibility is preserved separately from C linkage:
+ordinary `pub` items remain internal to the foreign artifact, and restricted
+extern visibility produces private C linkage. A source-to-C integration test
+checks headers and separately compiled callers, including an explicit guard
+that establishes an internal callee's precondition.

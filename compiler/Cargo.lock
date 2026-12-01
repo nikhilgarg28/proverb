@@ -96,7 +96,10 @@ version = "0.0.0"
 dependencies = [
  "proverb-backend-c",
  "proverb-core",
+ "proverb-elab",
  "proverb-erase",
+ "proverb-resolve",
+ "proverb-types",
  "serde_json",
 ]
 

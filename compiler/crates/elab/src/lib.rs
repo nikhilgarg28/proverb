@@ -17,7 +17,7 @@
 pub mod codes;
 mod lower;
 
-use proverb_core::{EnumDecl, Program, StructDecl};
+use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Source};
 use proverb_types::ty::FastMap;
@@ -69,6 +69,22 @@ fn item_name(resolved: &Resolved, modules: &[String], id: ItemId) -> String {
     }
 }
 
+/// Source lookup visibility and foreign publication are distinct. Only
+/// unrestricted pub extern declarations publish a foreign name.
+pub(crate) fn linkage(
+    decl: proverb_syntax::Node<'_>,
+    vis: proverb_resolve::Vis,
+    name: &str,
+) -> Linkage {
+    if decl.child(proverb_syntax::Kind::Extern).is_none() {
+        Linkage::Internal
+    } else if vis == proverb_resolve::Vis::Public {
+        Linkage::Export(name.into())
+    } else {
+        Linkage::C
+    }
+}
+
 /// Elaborate every function whose body was checked, against the types
 /// `checked` kept, on `threads` threads (0: as many as the machine has).
 /// `checked` must come from `check_with_locals`.
@@ -114,6 +130,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     }
 
     let mut program = Program {
+        type_exports: Vec::new(),
         structs: Vec::new(),
         enums: Vec::new(),
         perms: Vec::new(),
@@ -141,6 +158,9 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             continue;
         }
         let name = names.items[id].clone();
+        let item = resolved.world.item(*id);
+        let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
+        let linkage = linkage(decl, item.vis, &item.name);
         // a type is plain when it needs nothing done at the end of its
         // life: not linear, no `Drop`, and every part plain
         let drops =
@@ -172,6 +192,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                         && !drops
                         && adt.fields.iter().all(|f| f.logical || lw.plain(f.ty));
                     program.structs.push(StructDecl {
+                        linkage,
                         name,
                         fields,
                         copy: adt.copy,
@@ -210,6 +231,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                             .iter()
                             .all(|v| v.payload.iter().all(|t| lw.plain(*t)));
                     program.enums.push(EnumDecl {
+                        linkage,
                         name,
                         variants,
                         copy: adt.copy,
@@ -225,7 +247,39 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
 
     // what has no core form yet is reported, so that a program is never
     // taken to be checked in the core with a part of it left out unsaid
-    for item in resolved.world.items.iter().filter(|it| !in_std(it.file)) {
+    for (i, item) in resolved
+        .world
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, it)| !in_std(it.file))
+    {
+        if let Some(ty) = sigs.foreign_aliases.get(&ItemId(i as u32)) {
+            let lw = lower::Types {
+                sigs,
+                names: &names,
+                local: None,
+            };
+            match lw.core_ty(*ty) {
+                Some(target) => {
+                    if item.vis == proverb_resolve::Vis::Public {
+                        program.type_exports.push((item.name.clone(), target));
+                    }
+                    continue;
+                }
+                None => {
+                    diags.push((
+                        item.file,
+                        codes::not_yet(
+                            item.name_span,
+                            "alias target",
+                            "an extern alias target outside the core fragment",
+                        ),
+                    ));
+                    continue;
+                }
+            }
+        }
         let what = match item.kind {
             proverb_resolve::ItemKind::Const => "a constant",
             proverb_resolve::ItemKind::Static => "a static",

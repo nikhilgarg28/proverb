@@ -5,7 +5,7 @@ specification, the design record behind it, and a corpus of small programs
 that the specification must accept or reject.
 
 The compiler parses, resolves and type checks source, and compiles the
-modelled core fragment to C11. Source-to-executable elaboration is not connected yet;
+modelled core fragment to C11. The source elaborator and backend support a limited fragment;
 the programs in `examples/` and `litmus/` are written against the
 specification. The Lean model in `lean/` checks and runs core programs;
 native executions are compared with it. The plan for the compiler is in

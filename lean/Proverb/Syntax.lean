@@ -83,18 +83,20 @@ def norm (facts : List Term) (t : Term) : Term :=
   eval (rewriteWith facts (rewriteWith facts (rewriteWith facts t)))
 
 /-- The proof search of this model: evaluation after rewriting with known
-equalities, a known fact, or `t != 0` from a known `k < t`. It stands in for
+equalities, a known fact, inequality from a negated equality, or `t != 0`
+from a known `k < t`. It stands in for
 holes (chapter 5). It is sound for the standard meaning of the operations
 and is not complete. -/
 def provable (facts : List Term) (p : Term) : Bool :=
   let q := norm facts p
   q == bool true || facts.contains p || (facts.map (norm facts)).contains q ||
   match q with
-  | app (app (const "ne") t) (nat 0) =>
-      facts.any fun f =>
+  | app (app (const "ne") x) y =>
+      (facts.map (norm facts)).contains ((mk2 "eq" x y).not_) ||
+      (y == nat 0 && facts.any (fun f =>
         match norm facts f with
-        | app (app (const "lt") (nat _)) u => u == t
-        | _ => false
+        | app (app (const "lt") (nat _)) u => u == x
+        | _ => false))
   | _ => false
 
 /-- One-way matching: `vars` are the variables of the pattern that may be

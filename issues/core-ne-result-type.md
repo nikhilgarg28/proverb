@@ -1,7 +1,8 @@
 # The core checker types `ne` as its operands, and the interpreter gives a `bool`
 
 - **Kind:** soundness
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #17
 - **Rules:** `core.check.prim`
 
 ## What is accepted
@@ -37,3 +38,12 @@ by hand or by another tool can reach the mismatch.
 ### 2026-11-30, elaboration
 
 Found when elaboration first emitted comparisons.
+
+### 2026-12-01, M1 integration
+
+PR #17 fixes the primitive signature in the Lean model and both Rust
+checkers, with accepted boolean-result and rejected integer-result core
+fixtures. These checks also cover unknown primitives and operand types.
+The model's exported regressions and runtime differential tests exercise
+the corrected behavior. This closes the duplicate report raised while
+the frontend and backend work were proceeding in parallel.

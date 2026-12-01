@@ -55,5 +55,18 @@ do not include or edit them to create extra unchecked entries. Ordinary
 function and type representations are internal details, even though this
 backend implements them using C.
 
-Imported-header validation and source-to-core elaboration remain separate
-work. `emit-c` and `emit-header` currently consume checked core JSON.
+`emit-c` and `emit-header` consume checked core JSON. The source elaborator
+preserves extern qualification, publication and resolved extern aliases;
+its successful `elab --core` output can feed these commands. Always check
+that elaboration succeeded before using its output. Unsupported source
+features and imported-header validation remain separate work.
+
+For a supported source package and a separate C caller:
+
+```sh
+proverb elab --core path/to/package > core.json &&
+proverb emit-c core.json > library.c &&
+proverb emit-header core.json > library.h &&
+cc -std=c11 -c library.c -o library.o &&
+cc -std=c11 caller.c library.o -o app
+```

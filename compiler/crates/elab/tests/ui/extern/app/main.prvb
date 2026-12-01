@@ -1,0 +1,18 @@
+pub extern struct Pair: Copy { pub value: u32, pub flag: bool }
+pub extern type Count = u32;
+pub extern type PairAlias = Pair;
+pub struct Ordinary: Copy { pub value: u32 }
+
+pub extern fn first(p: Pair) -> Count { p.value }
+extern fn callback(x: u32) -> u32 { x }
+pub(mod) extern fn module_callback(x: u32) -> u32 { x }
+pub(pkg) extern fn package_callback(x: u32) -> u32 { x }
+pub fn ordinary_public(x: u32) -> u32 { x }
+pub extern fn with_fact(x: u32) -> u32 gives(@(true)) { x }
+pub extern fn nothing() { }
+
+fn divide(a: u32, b: u32) -> u32 needs(@(b != 0)) { a / b }
+pub extern fn guarded(a: u32, b: u32) -> u32 {
+    if b == 0 { 0 } else { divide(a, b) }
+}
+fn main() -> u32 { first(Pair { value: 42, flag: true }) }

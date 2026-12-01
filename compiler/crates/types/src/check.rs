@@ -344,7 +344,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     if let Some(diagnostic) = crate::foreign::function(&cx.reader, cx.foreign, f) {
         return FnResult {
             diags: vec![(f.file, diagnostic)],
-            locals: Vec::new(),
+            ..FnResult::default()
         };
     }
     if f.logic || elided(body) {

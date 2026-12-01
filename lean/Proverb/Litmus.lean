@@ -186,7 +186,23 @@ def externIdentity : FnDecl := {
 def externProgram (f : FnDecl) : Program := withFns [f, mainFn u32 [
   letv "answer" u32 (.use (.nat 7)), .ret (cp "answer") []]]
 
+def guardedDivision (wrong : Bool := false) : FnDecl :=
+  { name := "guarded", linkage := .exported "guarded", params := [⟨"x", .val, u32⟩], ret := u32,
+    body := some (blk [
+      letv "zero" .bool (.prim "eq" (cp "x") (.nat 0)),
+      .ite (cp "zero")
+        (if wrong then blk [letv "r" u32 (.prim "div" (.nat 100) (cp "x")), .ret (mv "r") []] else .ret (.nat 0) [])
+        (if wrong then .ret (.nat 0) [] else blk [letv "r" u32 (.prim "div" (.nat 100) (cp "x")), .ret (mv "r") []]) ]) }
+
 def foreignTests : List Test := [
+  { name := "an explicit extern guard establishes inequality", rule := "core.check.case", accept := true,
+    run := some (.returned "20"), prog := withFns [guardedDivision, mainFn u32 [
+      letv "r" u32 (call "guarded" [.val (.nat 5)]), .ret (mv "r") [] ]] },
+  { name := "an explicit extern guard handles zero", rule := "core.check.case", accept := true,
+    run := some (.returned "0"), prog := withFns [guardedDivision, mainFn u32 [
+      letv "r" u32 (call "guarded" [.val (.nat 0)]), .ret (mv "r") [] ]] },
+  { name := "the zero branch does not establish inequality", rule := "core.check.case", accept := false,
+    prog := withFns [guardedDivision true, mainFn .unit [retU]] },
   { name := "a standalone published struct and aliases", rule := "trust.abi", accept := true,
     prog := { (prog u32 [.ret (.nat 7) []]) with
       structs := base.structs ++ [{ name := "Pair", linkage := .exported "ProverbPair", copy := true, plain := true, fields := [("value", u32), ("flag", .bool)] }],
