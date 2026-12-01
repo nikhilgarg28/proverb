@@ -15,9 +15,13 @@ reference operations. Other integer widths and unresolved types are reported
 as unsupported. Core format 0 cannot express the full language's generics,
 foreign import declarations, source locations or explicit join points.
 Optional linkage and public type-alias metadata classify foreign entries
-and layouts. The checker validates every extern definition and marked type
-before erasure, including unused ones. Erasure preserves that metadata;
-logical fields cannot disappear before boundary eligibility is decided.
+and layouts. The core checker validates every extern function definition
+before erasure, including unused functions. Publication requests are left
+for the backend. Erasure retains Copy/Discard flags and whether logical
+fields were removed, as well as enum linkage and alias targets (an erased
+logical target is represented by absence). This lets the backend reject
+ineligible standalone types after erasure without putting publication
+checks in the core checker.
 
 The IR keeps function calls even when they return unit. Moves and copies
 both become reads. Logical fields and operations disappear. Runtime struct

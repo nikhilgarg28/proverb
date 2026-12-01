@@ -26,3 +26,6 @@ struct Wrapped { held: Generic<Ticket> }
 
 // and not where it is given a type that is `Discard`
 struct Kept { slot: Option<u32>, held: Generic<bool> }
+
+// Proofs are duplicable, unlike permissions (`logic.prop`).
+struct Proven: Copy { n: u32, proof: @(n > 0) }

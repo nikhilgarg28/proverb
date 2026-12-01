@@ -269,3 +269,124 @@ fn source_qualifications_survive_elaboration_to_the_separate_c_interface() {
             && !header.contains("divide")
     );
 }
+
+#[test]
+fn publication_is_validated_by_the_backend_not_the_core_checker() {
+    let cases = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/publication");
+    for path in fs::read_dir(cases).unwrap().map(|e| e.unwrap().path()) {
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let p: Program = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_backend_rejects_publication(&p);
+    }
+    let mut p = fixture("a standalone published struct and aliases");
+    // A nonempty runtime layout must not conceal a removed logical field.
+    p.structs.last_mut().unwrap().fields.push((
+        "proof".into(),
+        proverb_core::Ty::Perm("K".into(), Term::Nat(0)),
+    ));
+    assert_backend_rejects_publication(&p);
+    let mut p = fixture("plain values");
+    p.type_exports.push((
+        "Proof".into(),
+        proverb_core::Ty::Perm("K".into(), Term::Nat(0)),
+    ));
+    assert_backend_rejects_publication(&p);
+    let mut p = fixture("a standalone published struct and aliases");
+    p.type_exports
+        .push(("ProverbPair".into(), proverb_core::Ty::Int(32)));
+    assert_backend_rejects_publication(&p);
+    for copy in [false, true] {
+        let mut p = fixture("a standalone published struct and aliases");
+        let d = p.structs.last_mut().unwrap();
+        d.copy = copy;
+        d.plain = !copy;
+        assert_backend_rejects_publication(&p);
+    }
+    let mut p = fixture("a named scalar foreign export");
+    p.fns
+        .iter_mut()
+        .find(|f| f.name == "foreign_identity")
+        .unwrap()
+        .linkage = Linkage::Export(String::new());
+    assert_backend_rejects_publication(&p);
+}
+
+fn assert_backend_rejects_publication(p: &Program) {
+    assert!(proverb_core::check_program(p).is_ok());
+    assert!(proverb_core::reference::check_program(p).is_ok());
+    let ir = erase(&Checked::new(p).unwrap(), 1).unwrap();
+    assert!(
+        proverb_backend_c::emit(&ir, &test_options()).is_err(),
+        "publication reached C generation"
+    );
+    assert!(
+        proverb_backend_c::header(&ir).is_err(),
+        "publication reached a C header"
+    );
+}
+
+#[test]
+fn unpublished_source_names_fail_in_separate_c_callers() {
+    let source = include_str!("../../../../litmus/conservative-extern/publication.accept.prvb");
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let lowered = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(lowered.diags.is_empty(), "{}", lowered.render(&resolved));
+    let build = Build::new();
+    build.library(&lowered.program);
+    build.caller("#include \"library.h\"\nint main(void) { Public x = { .value = 42 }; return published(x.value) == 42 ? 0 : 1; }\n");
+    let bad_type = include_str!("../../../../litmus/conservative-extern/private-type.reject.c");
+    for name in ["Private", "ModuleType", "PackageType", "Ordinary"] {
+        build.write("bad-type.c", &bad_type.replace("Private", name));
+        let out = build.command(
+            &std::env::var("CC").unwrap_or("cc".into()),
+            &[
+                "-std=c11",
+                "-Werror",
+                "-c",
+                "bad-type.c",
+                "-o",
+                "bad-type.o",
+            ],
+            "unpublished-type",
+            false,
+        );
+        assert!(String::from_utf8_lossy(&out.stderr).contains(name));
+    }
+    let bad_function =
+        include_str!("../../../../litmus/conservative-extern/private-function.reject.c");
+    for name in [
+        "private_function",
+        "module_function",
+        "package_function",
+        "ordinary_function",
+    ] {
+        build.write(
+            "bad-function.c",
+            &bad_function.replace("private_function", name),
+        );
+        build.cc(
+            &[
+                "-std=c11",
+                "-Werror",
+                "-c",
+                "bad-function.c",
+                "-o",
+                "bad-function.o",
+            ],
+            "unpublished-prototype",
+            true,
+        );
+        let out = build.command(
+            &std::env::var("CC").unwrap_or("cc".into()),
+            &["bad-function.o", "library.o", "-o", "bad-function"],
+            "unpublished-function",
+            false,
+        );
+        assert!(String::from_utf8_lossy(&out.stderr).contains(name));
+    }
+}

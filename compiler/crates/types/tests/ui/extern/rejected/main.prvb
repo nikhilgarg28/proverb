@@ -19,3 +19,5 @@ extern perm Token;
 extern prop Fact;
 extern struct Plain: Copy { value: u32 }
 impl Plain { extern fn borrow(&self) -> u32 { self.value } }
+pub extern fn elided_needs(x: u32) -> u32 needs(..) { x }
+pub extern fn elided_gives(x: u32) -> u32 gives(..) { x }

@@ -28,19 +28,23 @@ Function, struct and enum declarations have optional `linkage`: `"Internal"`
 `{"Export":"PublicName"}` (unrestricted public extern publication).
 Omitted metadata preserves the meaning of existing files. The Lean writer
 omits defaults. Defined C functions are checked against the conservative
-entry rule before erasure, even when unused. Extern structs are checked
-recursively from complete fields; annotated enums are currently rejected.
+entry rule before erasure, even when unused. The checker inspects complete
+struct types recursively when they occur in an entry signature. It does
+not validate standalone type publication or unused type annotations.
 
 Programs have optional `type_exports`, a list of `["PublicAlias", type]`
 pairs with already-resolved targets. These publish typedefs, not new nominal
 types or symbols; the targets must already be admitted extern values.
-Foreign publication names must be nonempty and unique across functions,
-structs and aliases. The backend additionally validates C identifiers.
+Publication metadata is not part of the core verdict. The backend validates
+unused extern representation requests, published alias targets, and foreign
+names (nonempty, unique across functions/structs/aliases, and available C
+identifiers). Erasure retains type-class flags and whether fields were
+removed so that publication cannot silently qualify a logical-field type.
 
 Imported trusted declarations with no body remain distinct from checked
 foreign entries: they cannot declare named exports. Core v0 has no C header
 imports or function-pointer values. Source-to-core elaboration must preserve
-qualification, publication and logical obligations for the core checker.
+entry obligations for the core checker and publication metadata for the backend.
 
 ## Differences between the two sides
 

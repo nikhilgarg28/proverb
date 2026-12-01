@@ -220,6 +220,16 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
             "nonempty needs block",
         ),
         (
+            "pub extern fn f(x: u32) -> u32 needs(..) { x }",
+            "P0221",
+            "extern contracts cannot contain `..`",
+        ),
+        (
+            "pub extern fn f(x: u32) -> u32 gives(..) { x }",
+            "P0221",
+            "extern contracts cannot contain `..`",
+        ),
+        (
             "extern enum Choice: Copy { A, B }",
             "P0222",
             "not supported yet",
@@ -236,4 +246,41 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
         assert!(json.contains(code) && json.contains(why) && json.contains("example.prvb"));
         assert!(shown.contains(code) && shown.contains(why));
     }
+}
+
+#[test]
+fn reviewed_extern_type_examples_fail_for_one_reason() {
+    for (source, why) in [
+        (
+            include_str!("../../../../litmus/conservative-extern/linear-value.reject.prvb"),
+            "Copy and Discard",
+        ),
+        (
+            include_str!("../../../../litmus/conservative-extern/nested-logical.reject.prvb"),
+            "field `proof` is logical",
+        ),
+    ] {
+        let resolved = resolve(PackageSource::from_example(source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check(&resolved, 1);
+        let diags: Vec<_> = checked.files.iter().flat_map(|f| &f.diags).collect();
+        assert_eq!(diags.len(), 1, "{}", checked.render(&resolved));
+        assert_eq!(diags[0].code, codes::FOREIGN_TYPE);
+        assert!(checked.render(&resolved).contains(why));
+    }
+    let source = "struct Proven: Copy { n: u32, proof: @(n > 0) }";
+    let resolved = resolve(PackageSource::from_example(source));
+    let checked = check(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+}
+
+#[test]
+fn permissions_remain_non_copyable() {
+    let source = "perm Token; struct Bad: Copy { token: Token }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check(&resolved, 1);
+    let diags: Vec<_> = checked.files.iter().flat_map(|f| &f.diags).collect();
+    assert_eq!(diags.len(), 1, "{}", checked.render(&resolved));
+    assert_eq!(diags[0].code, codes::COPY_FIELD);
 }

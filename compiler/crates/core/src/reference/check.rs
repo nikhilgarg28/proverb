@@ -1303,7 +1303,6 @@ pub fn check_fn(prog: &Program, f: &FnDecl) -> Chk<()> {
 
 /// Every function of a program.
 pub fn check_program(prog: &Program) -> Chk<()> {
-    crate::foreign::check_export_names(prog)?;
     for f in &prog.fns {
         check_fn(prog, f).map_err(|e| format!("{}: {e}", f.name))?;
     }

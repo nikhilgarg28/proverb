@@ -100,6 +100,9 @@ impl<'p> Checked<'p> {
             c.program.structs.push(Struct {
                 name: d.name.clone(),
                 linkage: d.linkage.clone(),
+                copy: d.copy,
+                discard: d.plain,
+                has_erased_fields: fields.len() != d.fields.len(),
                 fields,
             });
         }
@@ -118,13 +121,12 @@ impl<'p> Checked<'p> {
             }
             c.program.enums.push(Enum {
                 name: d.name.clone(),
+                linkage: d.linkage.clone(),
                 variants,
             });
         }
         for (name, ty) in &source.type_exports {
-            let ty = c
-                .add_type(ty)?
-                .ok_or_else(|| Error::new("published alias has no runtime type"))?;
+            let ty = c.add_type(ty)?;
             c.program.type_exports.push((name.clone(), ty));
         }
         for f in &source.fns {

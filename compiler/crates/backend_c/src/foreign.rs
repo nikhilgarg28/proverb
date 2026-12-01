@@ -60,26 +60,77 @@ fn identifier(s: &str) -> bool {
         ]
         .contains(&s)
 }
-pub(super) fn validate_names(p: &Program) -> Result<()> {
-    for linkage in p
+/// Qualification uses retained source properties as well as runtime fields.
+/// A removed logical field cannot turn an ineligible type into a C value.
+fn admitted(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
+    if let Some(result) = seen[ty.0] {
+        return result;
+    }
+    // A recursive by-value occurrence has no finite layout.
+    seen[ty.0] = Some(false);
+    let result = match p.types[ty.0] {
+        Type::U32 | Type::Bool => true,
+        Type::Struct(s) => {
+            let d = &p.structs[s];
+            !d.linkage.is_internal()
+                && d.copy
+                && d.discard
+                && !d.has_erased_fields
+                && !d.fields.is_empty()
+                && d.fields.iter().all(|f| admitted(p, f.ty, seen))
+        }
+        _ => false,
+    };
+    seen[ty.0] = Some(result);
+    result
+}
+pub(super) fn validate_interface(p: &Program) -> Result<()> {
+    let mut values = vec![None; p.types.len()];
+    for (i, t) in p.types.iter().enumerate() {
+        if let Type::Struct(s) = t
+            && !p.structs[*s].linkage.is_internal()
+            && !admitted(p, TypeId(i), &mut values)
+        {
+            return Err(format!(
+                "{}: extern type is not a conservative C value type",
+                p.structs[*s].name
+            ));
+        }
+    }
+    for d in &p.enums {
+        if !d.linkage.is_internal() {
+            return Err(format!(
+                "{}: extern enum representation is not supported",
+                d.name
+            ));
+        }
+    }
+    for (name, ty) in &p.type_exports {
+        if !ty.is_some_and(|t| admitted(p, t, &mut values)) {
+            return Err(format!(
+                "{name}: published alias target is not a conservative C value type"
+            ));
+        }
+    }
+    let mut names = BTreeSet::new();
+    for name in p
         .structs
         .iter()
         .map(|d| &d.linkage)
         .chain(p.functions.iter().map(|f| &f.linkage))
+        .filter_map(|l| match l {
+            Linkage::Export(n) => Some(n),
+            _ => None,
+        })
+        .chain(p.type_exports.iter().map(|(name, _)| name))
     {
-        if let Linkage::Export(n) = linkage
-            && !identifier(n)
-        {
-            return Err(format!(
-                "{n}: foreign name is not an available C identifier"
-            ));
-        }
-    }
-    for (name, _) in &p.type_exports {
         if !identifier(name) {
             return Err(format!(
                 "{name}: foreign name is not an available C identifier"
             ));
+        }
+        if !names.insert(name) {
+            return Err(format!("{name}: foreign export name is duplicated"));
         }
     }
     for d in &p.structs {
@@ -97,6 +148,7 @@ pub(super) fn validate_names(p: &Program) -> Result<()> {
     }
     Ok(())
 }
+
 fn abi_type(p: &Program, t: TypeId) -> String {
     match p.types[t.0] {
         Type::U32 => "uint32_t".into(),
@@ -137,7 +189,12 @@ pub(super) fn type_aliases(p: &Program, out: &mut String) {
 }
 pub(super) fn published_aliases(p: &Program, out: &mut String) {
     for (name, ty) in &p.type_exports {
-        writeln!(out, "typedef {} {name};", c_type(*ty)).unwrap();
+        writeln!(
+            out,
+            "typedef {} {name};",
+            c_type(ty.expect("backend validated alias target"))
+        )
+        .unwrap();
     }
 }
 pub(super) fn definitions(p: &Program, out: &mut String) {
@@ -238,7 +295,7 @@ pub fn namespace_types(p: &Program, text: &str) -> String {
 /// A standalone C header: named functions, published type aliases, and their
 /// complete layout dependencies. No bodies or private function declarations.
 pub fn header(p: &Program) -> Result<String> {
-    validate_names(p)?;
+    validate_interface(p)?;
     let mut used = vec![false; p.types.len()];
     for (s, d) in p.structs.iter().enumerate() {
         if matches!(d.linkage, Linkage::Export(_)) {
@@ -260,7 +317,7 @@ pub fn header(p: &Program) -> Result<String> {
         }
     }
     for (_, ty) in &p.type_exports {
-        mark(p, *ty, &mut used);
+        mark(p, ty.expect("backend validated alias target"), &mut used);
     }
     let guard = format!("PROVERB_{:X}_H", tag(p).unwrap_or(0));
     let mut out =

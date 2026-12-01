@@ -1,0 +1,89 @@
+{
+  "structs": [],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "foreign_identity",
+      "params": [
+        {
+          "name": "x",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Ret": [
+          {
+            "Copy": {
+              "Loc": "x"
+            }
+          },
+          []
+        ]
+      },
+      "linkage": {
+        "Export": "proverb_identity"
+      }
+    },
+    {
+      "name": "other",
+      "params": [
+        {
+          "name": "x",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Ret": [
+          {
+            "Copy": {
+              "Loc": "x"
+            }
+          },
+          []
+        ]
+      },
+      "linkage": {
+        "Export": "proverb_identity"
+      }
+    },
+    {
+      "name": "main",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": "Unit",
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Ret": [
+          "Unit",
+          []
+        ]
+      }
+    }
+  ]
+}

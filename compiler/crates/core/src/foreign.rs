@@ -6,58 +6,23 @@ pub struct Interface<'a> {
     admitted: FxMap<&'a str, Option<bool>>,
 }
 
-pub fn check_export_names(p: &Program) -> Result<Interface<'_>, String> {
-    let mut names = FxMap::default();
-    let mut values = Values::new(p);
-    for d in &p.structs {
-        if !d.linkage.is_internal() && !values.admits(&Ty::Named(d.name.clone())) {
-            return Err(format!(
-                "{}: extern type is not a conservative C value type",
-                d.name
-            ));
+impl<'a> Interface<'a> {
+    /// Prepare only the complete types reachable from foreign entry signatures.
+    /// Unused type annotations, aliases and publication names are backend data.
+    pub fn new(p: &'a Program) -> Self {
+        let mut values = Values::new(p);
+        for f in &p.fns {
+            if !f.linkage.is_internal() && f.body.is_some() {
+                for param in &f.params {
+                    values.admits(&param.ty);
+                }
+                values.admits(&f.ret);
+            }
         }
-        if let Linkage::Export(name) = &d.linkage
-            && (name.is_empty() || names.insert(name, ()).is_some())
-        {
-            return Err(format!(
-                "{}: foreign export name is empty or duplicated",
-                d.name
-            ));
+        Self {
+            admitted: values.checked,
         }
     }
-    for d in &p.enums {
-        if !d.linkage.is_internal() {
-            return Err(format!(
-                "{}: extern enum representation is not supported",
-                d.name
-            ));
-        }
-    }
-    for (name, ty) in &p.type_exports {
-        if !values.admits(ty) {
-            return Err(format!(
-                "{name}: published alias target is not a conservative C value type"
-            ));
-        }
-        if name.is_empty() || names.insert(name, ()).is_some() {
-            return Err(format!(
-                "{name}: foreign export name is empty or duplicated"
-            ));
-        }
-    }
-    for f in &p.fns {
-        if let Linkage::Export(name) = &f.linkage
-            && (name.is_empty() || names.insert(name, ()).is_some())
-        {
-            return Err(format!(
-                "{}: foreign export name is empty or duplicated",
-                f.name
-            ));
-        }
-    }
-    Ok(Interface {
-        admitted: values.checked,
-    })
 }
 
 struct Values<'a> {
@@ -97,7 +62,7 @@ impl<'a> Values<'a> {
 }
 
 pub fn check_definition(p: &Program, f: &FnDecl) -> Result<(), String> {
-    check_export_names(p)?.check_definition(f)
+    Interface::new(p).check_definition(f)
 }
 impl Interface<'_> {
     fn admits(&self, ty: &Ty) -> bool {

@@ -723,7 +723,6 @@ def checkFn (prog : Program) (f : FnDecl) : Chk Unit := do
       | (none, _) => pure ()
 
 def checkProgram (prog : Program) : Chk Unit := do
-  checkExportNames prog
   for f in prog.fns do
     match checkFn prog f with
     | .ok _ => pure ()

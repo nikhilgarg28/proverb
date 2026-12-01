@@ -36,8 +36,14 @@ logical arguments or fields disappear. Optional declaration `linkage` is
 (named publication). Only defined externs with no logical requirements,
 by-value u32/bool or admitted extern struct inputs/results, and optional
 unit results pass. Structs must explicitly qualify, recursively, and be
-nonempty, Copy and Discard. Marked enums are rejected even if unused.
-Published aliases use `type_exports: [["Name", resolved_type]]`.
+nonempty, Copy and Discard. The core checks types used by function entries;
+the backend checks standalone publication, alias targets, names and unused
+extern representation requests. Marked enums are rejected even if unused.
+The IR retains type-class flags and whether logical fields were removed,
+so a surviving runtime layout alone cannot qualify a type. Both `emit` and
+`header` validate these properties. Core aliases use
+`type_exports: [["Name", resolved_type]]`; an erased logical alias target
+has no runtime type and is rejected by the backend.
 
 `header` (CLI `emit-header`) emits named prototypes and public extern types,
 including standalone type declarations and the complete private layouts

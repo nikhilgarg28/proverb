@@ -21,6 +21,10 @@ pub struct Field {
 pub struct Struct {
     pub name: String,
     pub linkage: proverb_core::Linkage,
+    pub copy: bool,
+    pub discard: bool,
+    /// The backend must not qualify a layout by silently losing logical fields.
+    pub has_erased_fields: bool,
     pub fields: Vec<Field>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -31,6 +35,7 @@ pub struct Variant {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Enum {
     pub name: String,
+    pub linkage: proverb_core::Linkage,
     pub variants: Vec<Variant>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -63,7 +68,7 @@ pub struct Function {
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Program {
-    pub type_exports: Vec<(String, TypeId)>,
+    pub type_exports: Vec<(String, Option<TypeId>)>,
     pub types: Vec<Type>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
