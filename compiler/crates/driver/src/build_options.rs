@@ -5,6 +5,8 @@ usage: proverb build [<path>..] [options]
        proverb check [<path>..] [options]
        proverb run [<path>..] [options]
 
+Aliases: b = build, c = check, r = run.
+
   --profile dev|release       optimization profile (default: dev)
   --backend cranelift|c        dev defaults to Cranelift on Linux x86-64;
                               release and other hosts default to C

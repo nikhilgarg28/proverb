@@ -26,6 +26,7 @@ usage: proverb <command>
   elab [--core] <path>..             translate packages to the core and check it there
                                      --core prints the core program as JSON
   build / check / run               compile, check through core, or build and execute; use --help
+                                     aliases: b / c / r
   explain <code>                     what an error code means and how to fix it
 
   resolve, typecheck and elab read the standard library they were built with;
@@ -44,9 +45,9 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("parse") => parse_files(&args[1..]),
         Some("resolve") => resolve(&args[1..]),
-        Some("check") => build::command(build_options::Mode::Check, &args[1..]),
-        Some("build") => build::command(build_options::Mode::Build, &args[1..]),
-        Some("run") => build::command(build_options::Mode::Run, &args[1..]),
+        Some("check" | "c") => build::command(build_options::Mode::Check, &args[1..]),
+        Some("build" | "b") => build::command(build_options::Mode::Build, &args[1..]),
+        Some("run" | "r") => build::command(build_options::Mode::Run, &args[1..]),
         Some("typecheck") => check(&args[1..]),
         Some("--help" | "-h") => {
             print!("{USAGE}\n{}", build_options::HELP);
