@@ -1,0 +1,8 @@
+error[P0301]: the core checker rejects this program: main: call of div: cannot prove (ne 0 0)
+ --> app/main.prvb:6:4
+  |
+6 | fn main() -> u32 {
+  |    ^^^^ in this function
+  |
+  = the front end does not check ownership or prove contracts yet, so a use after a move, a linear value left unused or a fact that cannot be proved is found in the core, without a place in the source
+

@@ -1,3 +1,5 @@
+import std::logical::{sym};
+
 // What elaboration does not cover yet: each function is left out.
 
 struct Pair { a: u32, b: u32 }
@@ -22,3 +24,14 @@ fn guard(n: u32) -> u32 {
 }
 
 fn fine() -> u32 { 1 }
+
+// a proposition the core has no form for yet
+fn either(a: u32, b: u32) -> u32 needs(@(a < 10 || b < 10)) {
+    a
+}
+
+// a proof written out
+fn written(a: u32) -> u32 {
+    prove(a === a) by sym(_);
+    a
+}

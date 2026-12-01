@@ -1,0 +1,696 @@
+{
+  "structs": [],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "div",
+      "params": [
+        {
+          "name": "a",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        },
+        {
+          "name": "b",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [
+        {
+          "App": [
+            {
+              "App": [
+                {
+                  "Const": "ne"
+                },
+                {
+                  "Var": "b"
+                }
+              ]
+            },
+            {
+              "Nat": 0
+            }
+          ]
+        },
+        {
+          "App": [
+            {
+              "App": [
+                {
+                  "Const": "lt"
+                },
+                {
+                  "Var": "a"
+                }
+              ]
+            },
+            {
+              "Nat": 1000
+            }
+          ]
+        }
+      ],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [
+        {
+          "App": [
+            {
+              "App": [
+                {
+                  "Const": "eq"
+                },
+                {
+                  "Var": "result"
+                }
+              ]
+            },
+            {
+              "App": [
+                {
+                  "App": [
+                    {
+                      "Const": "div"
+                    },
+                    {
+                      "Var": "a"
+                    }
+                  ]
+                },
+                {
+                  "Var": "b"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "body": {
+        "Block": [
+          {
+            "Prove": {
+              "App": [
+                {
+                  "App": [
+                    {
+                      "Const": "ne"
+                    },
+                    {
+                      "Var": "b"
+                    }
+                  ]
+                },
+                {
+                  "Nat": 0
+                }
+              ]
+            }
+          },
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Prim": [
+                  "div",
+                  {
+                    "Copy": {
+                      "Loc": "a"
+                    }
+                  },
+                  {
+                    "Copy": {
+                      "Loc": "b"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "halve",
+      "params": [
+        {
+          "name": "n",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [
+        {
+          "App": [
+            {
+              "App": [
+                {
+                  "Const": "lt"
+                },
+                {
+                  "Var": "n"
+                }
+              ]
+            },
+            {
+              "Nat": 1000
+            }
+          ]
+        }
+      ],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Call": [
+                  "div",
+                  [
+                    {
+                      "Val": {
+                        "Copy": {
+                          "Loc": "n"
+                        }
+                      }
+                    },
+                    {
+                      "Val": {
+                        "Nat": 2
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "checked",
+      "params": [
+        {
+          "name": "n",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t1",
+              "Bool"
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t1"
+              },
+              {
+                "Prim": [
+                  "lt",
+                  {
+                    "Copy": {
+                      "Loc": "n"
+                    }
+                  },
+                  {
+                    "Nat": 1000
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ite": [
+              {
+                "Move": {
+                  "Loc": "_t1"
+                }
+              },
+              {
+                "Block": [
+                  {
+                    "Block": [
+                      {
+                        "Prove": {
+                          "App": [
+                            {
+                              "App": [
+                                {
+                                  "Const": "lt"
+                                },
+                                {
+                                  "Var": "n"
+                                }
+                              ]
+                            },
+                            {
+                              "Nat": 1000
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "Var": [
+                          "_t2",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t2"
+                          },
+                          {
+                            "Call": [
+                              "halve",
+                              [
+                                {
+                                  "Val": {
+                                    "Copy": {
+                                      "Loc": "n"
+                                    }
+                                  }
+                                }
+                              ],
+                              [],
+                              []
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t0"
+                          },
+                          {
+                            "Use": {
+                              "Move": {
+                                "Loc": "_t2"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "End": "_t2"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "Block": [
+                  {
+                    "Block": [
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t0"
+                          },
+                          {
+                            "Use": {
+                              "Nat": 0
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "between",
+      "params": [
+        {
+          "name": "n",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [
+        {
+          "App": [
+            {
+              "App": [
+                {
+                  "Const": "lt"
+                },
+                {
+                  "Nat": 5
+                }
+              ]
+            },
+            {
+              "Var": "n"
+            }
+          ]
+        },
+        {
+          "App": [
+            {
+              "Const": "not"
+            },
+            {
+              "App": [
+                {
+                  "App": [
+                    {
+                      "Const": "lt"
+                    },
+                    {
+                      "Var": "n"
+                    }
+                  ]
+                },
+                {
+                  "Nat": 6
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "App": [
+            {
+              "Const": "not"
+            },
+            {
+              "App": [
+                {
+                  "App": [
+                    {
+                      "Const": "lt"
+                    },
+                    {
+                      "Var": "n"
+                    }
+                  ]
+                },
+                {
+                  "Nat": 3
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "App": [
+            {
+              "Const": "not"
+            },
+            {
+              "App": [
+                {
+                  "App": [
+                    {
+                      "Const": "eq"
+                    },
+                    {
+                      "Var": "n"
+                    }
+                  ]
+                },
+                {
+                  "Nat": 9
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Loc": "n"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "main",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "y",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "y"
+              },
+              {
+                "Call": [
+                  "between",
+                  [
+                    {
+                      "Val": {
+                        "Nat": 7
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "x",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "x"
+              },
+              {
+                "Call": [
+                  "halve",
+                  [
+                    {
+                      "Val": {
+                        "Nat": 10
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t0",
+              "Bool"
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Prim": [
+                  "eq",
+                  {
+                    "Copy": {
+                      "Loc": "x"
+                    }
+                  },
+                  {
+                    "Nat": 5
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Assert": {
+              "Move": {
+                "Loc": "_t0"
+              }
+            }
+          },
+          {
+            "Var": [
+              "_t1",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t1"
+              },
+              {
+                "Call": [
+                  "checked",
+                  [
+                    {
+                      "Val": {
+                        "Copy": {
+                          "Loc": "x"
+                        }
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t1"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,156 @@
+{
+  "structs": [],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "div",
+      "params": [
+        {
+          "name": "a",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        },
+        {
+          "name": "b",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [
+        {
+          "App": [
+            {
+              "App": [
+                {
+                  "Const": "ne"
+                },
+                {
+                  "Var": "b"
+                }
+              ]
+            },
+            {
+              "Nat": 0
+            }
+          ]
+        }
+      ],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Prim": [
+                  "div",
+                  {
+                    "Copy": {
+                      "Loc": "a"
+                    }
+                  },
+                  {
+                    "Copy": {
+                      "Loc": "b"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "main",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Call": [
+                  "div",
+                  [
+                    {
+                      "Val": {
+                        "Nat": 10
+                      }
+                    },
+                    {
+                      "Val": {
+                        "Nat": 0
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

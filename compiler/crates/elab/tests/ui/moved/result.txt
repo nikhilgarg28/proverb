@@ -4,5 +4,5 @@ error[P0301]: the core checker rejects this program: main: use of a place that i
 9 | fn main() -> u32 {
   |    ^^^^ in this function
   |
-  = the front end does not check ownership yet, so a use after a move or a linear value left unused is found in the core, without a place in the source
+  = the front end does not check ownership or prove contracts yet, so a use after a move, a linear value left unused or a fact that cannot be proved is found in the core, without a place in the source
 
