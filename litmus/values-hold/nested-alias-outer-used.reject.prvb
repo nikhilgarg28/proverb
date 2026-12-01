@@ -1,0 +1,12 @@
+//~ question: Is the outer place unusable while an alias of a part of it lasts, through any number of aliases?
+//~ spec: core.check.hold
+
+struct Inner { n: u32 }
+struct Outer { inner: Inner, m: u32 }
+
+fn bad(o: &mut Outer) -> u32 {
+    let i = &mut o.inner;
+    let n = &mut i.n;
+    o.inner.n //~ error: o.inner is held by &mut while n lasts
+}
+//~ if-run: reads a value the alias may be about to change, so a fact stated through n could be false of it
