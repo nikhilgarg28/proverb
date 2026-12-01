@@ -1,14 +1,20 @@
 # Proverb command
 
-`build`, `check` and `run` accept one or more source paths. Each directory is
-a package; a file is a package of one file. The first package supplies the
-executable entry. Source flows through parsing, resolution, typing,
-elaboration, core checking, erasure and runtime IR verification. Unsupported
+`build`, `check` and `run` accept source paths, defaulting to the current
+directory (`.`) when none are supplied. They do not search parent directories.
+Each directory is a package; a file is a package of one file. The first
+package supplies the executable entry. Source flows through parsing, resolution,
+typing, elaboration, core checking, erasure and runtime IR verification. Unsupported
 source constructs fail with their existing diagnostic; this CLI does not
 extend the elaborator's fragment. `--core` instead reads one raw core JSON
 program or exported fixture and checks it independently of the fixture label.
+It requires an explicit JSON file path; the directory default applies only to
+source compilation.
 
 ```sh
+proverb check
+proverb build
+proverb run
 proverb check app/ --executable
 proverb build app/ --profile dev --backend cranelift -o target/app
 proverb run app/ --profile release

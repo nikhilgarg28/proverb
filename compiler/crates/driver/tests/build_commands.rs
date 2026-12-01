@@ -354,6 +354,41 @@ fn abort_and_overflow_remain_failures_in_every_profile() {
 }
 
 #[test]
+fn source_paths_default_to_current_directory_but_core_requires_a_file() {
+    let w = Workspace::new();
+    w.write("main.prvb", "fn main() -> u32 { 7u32 }");
+    success(w.run(&["check"]));
+    for backend in backends() {
+        success(w.run(&["build", "--backend", backend]));
+        assert_eq!(
+            Command::new(w.0.join("target/dev/app"))
+                .status()
+                .unwrap()
+                .code(),
+            Some(7)
+        );
+        let implicit = w.run(&["run", "--backend", backend]);
+        let explicit = w.run(&["run", ".", "--backend", backend]);
+        assert_eq!(implicit.status.code(), Some(7), "{}", text(&implicit));
+        assert_eq!(implicit.status.code(), explicit.status.code());
+    }
+    for command in ["build", "check", "run"] {
+        let out = w.run(&[command, "--core"]);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(text(&out).starts_with("error: --core requires an explicit JSON file path\n"));
+    }
+    // An empty child directory does not inherit its parent's main.
+    fs::create_dir(w.0.join("child")).unwrap();
+    let out = w
+        .command(&["check", "--executable"])
+        .current_dir(w.0.join("child"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).contains("P0902"), "{}", text(&out));
+}
+
+#[test]
 fn help_and_invalid_options() {
     let w = Workspace::new();
     for command in ["build", "check", "run"] {
@@ -362,7 +397,6 @@ fn help_and_invalid_options() {
     success(w.run(&["--help"]));
     success(w.run(&["--version"]));
     for args in [
-        vec!["build"],
         vec!["build", "x", "--profile=fast"],
         vec!["build", "x", "--emit=native"],
         vec!["build", "x", "--backend=c", "--emit=clif"],
