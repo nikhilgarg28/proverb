@@ -1,0 +1,7 @@
+//~ question: Is a memory primitive used with no import rejected?
+//~ spec: mod.prelude
+
+fn keep(p: Ptr<u32>)
+    needs(cell: &PointsTo<u32>(p.addr, 1))  //~ error[P0100]: nothing named `PointsTo` is in scope
+{
+}

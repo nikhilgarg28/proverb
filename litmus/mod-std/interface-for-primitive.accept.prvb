@@ -1,0 +1,8 @@
+//~ question: May a program implement its own interface for a primitive type?
+//~ spec: mod.std.builtin
+
+interface Halve { fn halve(self) -> Self; }
+
+impl Halve for u32 { fn halve(self) -> u32 { self / 2u32 } }
+
+fn quarter(n: u32) -> u32 { n.halve().halve() }
