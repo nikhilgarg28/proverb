@@ -1,0 +1,7 @@
+//~ question: Can a permission be installed in a constructed struct exactly once?
+//~ spec: core.check.construct, core.check.put, core.check.pack
+import std::mem::{PointsTo};
+struct Slot: !Discard { p: Ptr<u32>, cell: PointsTo<u32>(p.addr, 1) }
+fn wrap(p: Ptr<u32>) -> Slot needs(c: PointsTo<u32>(p.addr, 1)) {
+    Slot { p, cell: c }
+}

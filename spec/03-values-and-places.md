@@ -132,7 +132,11 @@ A place held by `&mut` must be whole when the borrow ends.
 r[values.open.owned]
 An owned place may go out of scope open. Its initialized fields are dropped
 one by one. If its type implements `Drop`, going out of scope is a use of
-the whole, and the place must be whole.
+the whole, and the place must be whole. A place declared `!Discard` still
+has its enclosing obligation: opening it does not consume it, even when
+all fields are plain, moved out or absent. Explicit by-value destructuring
+where its fields are visible consumes that obligation; each field retains
+its own obligations. Moving or returning the whole transfers the obligation.
 
 r[values.open.dependent]
 For a struct with dependent fields, opening binds each field with its type
@@ -151,9 +155,13 @@ self.spare = rest;       // self is whole again
 ```
 
 r[values.open.join]
-Where control-flow paths meet, a place must be in the same state on each. A
-place moved on one branch and not on another is an error. There are no
-run-time drop flags.
+Where control-flow paths meet, a place must be in the same state on each,
+except that an owned plain local with no outstanding borrow may be whole
+on one path and moved-out on another. Such a local is unavailable after
+the merge: a read, borrow or by-value use requires initialization on every
+reaching path. It may be ended or reinitialized under the ordinary
+assignment rules. Nonplain and borrowed places still require agreement.
+There are no run-time drop flags.
 
 r[values.open.enum]
 An enum place has no open state. A payload leaves an enum only through a

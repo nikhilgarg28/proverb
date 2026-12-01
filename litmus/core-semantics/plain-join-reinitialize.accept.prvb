@@ -1,0 +1,10 @@
+//~ question: Can a plain local be reinitialized after a conditional move?
+//~ spec: values.open.join, core.check.join
+struct Plain { value: u32 }
+fn consume(p: Plain) {}
+fn f(b: bool, p: Plain) -> u32 {
+    let mut p = p;
+    if b { consume(p); }
+    p = Plain { value: 9u32 };
+    p.value
+}

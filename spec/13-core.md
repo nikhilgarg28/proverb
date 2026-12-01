@@ -91,6 +91,10 @@ a ::= t                                       logical arguments: a term,
     | &p | &mut p                             or a permission held in a place, borrowed
 ```
 
+An integer constant is `integer(n, int(w, sign))`: its mathematical value
+and its fully resolved integer type. Logical integers remain terms of the
+logic; they are not runtime constants with an inferred width.
+
 r[core.syntax.statements]
 
 ```
@@ -101,6 +105,7 @@ s ::= var x: T; s                             declare a place, uninitialized
     | take k := p; s                          move the permission held in the place p into the logical context
     | put p := k; s                           move the permission k into the moved-out place p
     | unpack p; s                             open a struct place
+    | destruct p; s                           open and consume the enclosing struct obligation
     | pack p using (t..); s                   close it; t.. prove the dependent fields' index equalities
     | case o of { V(x..) => s | .. }          branch on an enum tag or a bool, by value
     | case M p of { V => s | .. }             branch on the tag of a place; payload is p@V in each arm
@@ -200,6 +205,14 @@ arguments it holds, and the mode ([core.check.hold](#checking-statements)).
 
 A place is *whole* when its content is a term.
 
+r[core.ctx.initialized]
+A whole value contains every initialized component required by its type
+and active variant. Assignment, construction, calls, returns and `pack`
+preserve this invariant. It concerns the value itself, not padding,
+inactive variant storage, pointed-to memory or uninitialized spare capacity
+owned by a container. A whole operand therefore meets `init`'s value
+initialization obligation without a runtime check or zero fill.
+
 r[core.ctx.own]
 A permission is always in exactly one of four homes: a variable in `L`, a
 whole place in `G`, an initialized cell of the heap, or a `static mut` that
@@ -209,8 +222,9 @@ type `T` is the home of everything `Held<T>` lists
 stores a `T`. Its content term
 describes the value and grants nothing
 ([types.logical.snapshot.perm](02-types.md)); the permissions come from the
-place being whole, not from the term. An open place is the home of nothing
-itself: each of its whole fields is a home. A moved-out place is the home
+place being whole, not from the term. An open place retains its enclosing
+`!Discard` obligation until explicit consumption; each whole field is the
+home of its own holdings. A moved-out place is the home
 of nothing. A permission moves between homes only by `take`, `put`, a call
 that passes or returns it, and the loss of a place that `end` or `move`
 accounts for.
@@ -301,6 +315,10 @@ it.
 
 r[core.check.unpack]
 
+An uninitialized struct destination may instead be opened with every field
+moved-out for field-by-field construction. It has no completed enclosing
+value to consume, but every field installed in it has its own holdings.
+
 ```
 G(p) = t        p : S<..>  with fields f1: T1, .., fn: Tn
 ----------------------------------------------
@@ -315,6 +333,22 @@ moment of opening. Writing a sibling afterwards does not change it.
 field is whole and is the home of its own part of `Held<S>`. Nothing enters
 or leaves `L`.
 
+r[core.check.construct]
+A struct containing permissions is constructed in an open destination
+whose fields are initially moved-out. Runtime fields are initialized by
+`:=`, pure logical fields by their checked terms, and permission fields
+by `put`; `pack` completes the value. A struct literal is not a pure term
+that creates permissions. Every installed field's holdings must be
+accounted for if construction exits normally.
+
+r[core.check.destruct]
+`destruct p` requires a whole owned struct and permission to take apart its
+fields. It opens the fields as `unpack` does and consumes the enclosing
+struct's explicit `!Discard` obligation. Each field's obligation remains.
+`unpack`, including opening for a field mutation, never consumes that
+enclosing obligation. Reassembling consumed fields constructs a new value
+with its own enclosing obligation.
+
 r[core.check.take]
 
 ```
@@ -327,7 +361,7 @@ take k := p   leaves  G[p -> _|_]  and  L, k : A        the snapshot of k is t
 r[core.check.put]
 
 ```
-G(p) = _|_      L(k) = A        p : A', and A equals A' given the proofs in scope
+G(p) = _|_      L(k) = A        p is an open field, or its declared type equals A
 ----------------------------------------------
 put p := k   leaves  G[p -> the snapshot of k]  and  L without k
 ```
@@ -335,6 +369,12 @@ put p := k   leaves  G[p -> the snapshot of k]  and  L without k
 `take` and `put` are the only ways a permission moves between a place and
 `L`. A place whose type is a permission type is never the operand of `move`
 or the target of `:=`.
+
+For a field of an open struct, `put` records the actual type of the
+transferred permission. Compatibility with the declared sibling-dependent
+type is checked at `pack`, not at `put`; a standalone permission local
+still checks its declared type at `put`. No use of an open field may assume
+its declared type in place of the actual type recorded for it.
 
 r[core.check.pack]
 
@@ -533,7 +573,10 @@ at its variable and every other place as at the `join` statement. A
 `jump J(t..)` requires each listed place to be whole, binds its variable to
 the place's current content, and checks `t..` against the parameter types.
 The states of all places must agree across the jumps to one join point:
-this is [values.open.join](03-values-and-places.md).
+this is [values.open.join](03-values-and-places.md), including its exception
+for an owned, unborrowed plain local that merges as unavailable. Such a
+local supplies no content variable or fact and cannot be one of the join's
+listed whole places until initialized on every path.
 
 r[core.check.loop]
 A loop is a join point that its own body may jump to. On entry and at each
@@ -586,11 +629,15 @@ place `self` is open or whole; elaboration then drops every field that is
 still whole, in declaration order, and a field of a linear type must
 already be moved-out. The return rule for `&mut` parameters does not apply
 to `self` here. An open place whose every field is moved-out is
-moved-out.
+moved-out only after any explicit enclosing `!Discard` obligation has been
+consumed. After that consumption, plain remaining fields may be ended
+without runtime cleanup; nonplain fields retain their obligations.
 
 r[core.check.end]
 `end x` requires `G(x)` to be moved-out, or `x` to be plain, and no hold in
-force on `x` or a part of it.
+force on `x` or a part of it. It also accepts an open place whose enclosing
+obligation was explicitly consumed and whose remaining fields are plain
+or moved-out. An outstanding enclosing linear obligation always rejects.
 
 r[core.check.prim]
 Each primitive operation has a signature in `D` like a function. A proved
@@ -661,6 +708,13 @@ contracts of [static.mut](03-values-and-places.md). It is not a place. The
 permission `PointsTo<T>(X.addr, 1)` is with the static until `acquire`
 gives it out, and again once `release` has taken it back.
 
+r[core.check.literal]
+An integer constant carries a supported resolved integer type and a value
+in that type's representable range. The core validates both independently
+of the source type checker, rejecting malformed direct core input. An
+out-of-range constant emitted by elaboration is a compiler defect. The
+annotation requires no runtime conversion or metadata.
+
 ## Run-time semantics
 
 r[core.dyn.state]
@@ -676,6 +730,10 @@ Logical terms, logical fields, `let` of logical values, `unpack`, `pack`,
 and range places and in `apart`, and the logical parameters of join points,
 loops, calls and returns have no run-time effect. The erased program is the
 program run.
+
+`destruct` and ownership accounting also erase. A move reads storage
+without invalidating it: invalid ownership use is rejected by checking,
+even when executing the unchecked program would not get stuck.
 
 r[core.dyn.steps]
 The remaining forms step as follows.
@@ -722,6 +780,15 @@ location to the join of all token values that exist for it. The token rules
 of [perm.rules](08-permissions.md) are its only transitions. The ledger is
 not part of the run-time state.
 
+r[core.ghost.linear]
+The extended semantics also accounts for every move-only and linear
+obligation, including a declared `!Discard` value with no permission or
+payload. A move transfers its obligation; explicit destruction consumes
+the enclosing obligation and transfers its fields' obligations. No
+obligation is duplicated. Snapshots and stale storage contents grant no
+ownership. This accounting belongs to checking and the soundness model
+and introduces no runtime ownership flags.
+
 r[core.ghost.homes]
 The tokens that exist are exactly those in the homes of
 [core.ctx.own](#contexts), over all frames, all initialized cells and all
@@ -750,7 +817,11 @@ the heap:
    resulting state.
 3. *The invariants are preserved.* The ledger stays valid and stays in
    agreement with the heap.
-4. *Erasure.* The erased program takes the same run-time steps.
+4. *Ownership.* No move-only or linear obligation is duplicated. On every
+   normal return, each linear obligation is consumed or transferred,
+   including through returned aggregates. This promises neither
+   termination nor cleanup after abort.
+5. *Erasure.* The erased program takes the same run-time steps.
 
 r[core.sound.trusted]
 The proof obligations for the trusted parts are separate and finite: each

@@ -5,6 +5,26 @@ only the current rules; the history lives here.
 
 ## 2026-12-01
 
+### Core semantics ([design/core-semantics.md](design/core-semantics.md))
+
+- State ownership soundness for permission-free linear values. Opening a
+  struct no longer permits plain or absent fields to hide an enclosing
+  `!Discard` obligation; explicit destructuring consumes that obligation.
+  Runtime moves still read without invalidating storage.
+- Define permission-bearing construction through open fields and `pack`,
+  defer dependent field compatibility to packing, and require every whole
+  value to have all active components initialized.
+- Permit an owned, unborrowed plain local to merge as unavailable after a
+  conditional move. Previously every whole/moved-out mismatch was an error.
+- Give core integer literals their resolved width and signedness, and
+  require independent range validation after source type checking.
+- Specify size zero and alignment one for empty runtime payloads.
+  Replace address-only cell identity with erased origins and slots;
+  retyping transfers authority between views and zero-sized regions get
+  fresh origins through Create. No runtime identity machinery is added.
+- Adopt the revised holds and scopes of `core-contents`, retaining old
+  facts at old versions and semantic lifetime freshness on each entry.
+
 ### Foreign-entry checking and publication
 
 - Preserve the existing nullable C pointer representation of `Option<Ptr<T>>`
@@ -68,6 +88,25 @@ only the current rules; the history lives here.
   already trusted. (`mod.std.trusted`, `trust.no-assume`)
 
 ## 2026-11-30
+
+### Empty resource validity
+
+- Every `Resource` implementation proves `valid(empty())` as a fifth law.
+  The token invariant includes locations with no tokens. Previously the
+  specification asserted that invariant without an empty-validity law,
+  while the Lean model restricted it to locations with tokens. Empty
+  ownership does not mean uninitialized storage. Model, compiler and
+  example updates are tracked for the core section's implementation pass.
+  (`perm.resource.empty`, `perm.invariant`)
+
+### Proof-kernel implementation
+
+- The reference compiler will implement its proof kernel independently in
+  Rust and compare it with Lean's kernel on the same terms, claimed types
+  and logical environment. Before, the compiler record left the kernel
+  implementation open. This settles the architecture for M5; it changes
+  no language rule and adds no trusted axiom. Implementation and
+  comparison are still to come.
 
 ### Operator precedence
 

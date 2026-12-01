@@ -1,0 +1,4 @@
+//~ question: Does explicit destructuring consume an empty linear value?
+//~ spec: core.check.destruct, core.ghost.linear, values.open.owned, types.zero-size
+struct Ticket: !Discard {}
+fn redeem(t: Ticket) { let Ticket {} = t; }

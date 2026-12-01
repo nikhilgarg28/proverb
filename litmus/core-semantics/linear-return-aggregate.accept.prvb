@@ -1,0 +1,5 @@
+//~ question: Can a linear obligation transfer through a returned aggregate?
+//~ spec: core.sound.statement, core.ghost.linear, core.ctx.initialized
+struct Ticket: !Discard {}
+struct Envelope: !Discard { ticket: Ticket }
+fn wrap(t: Ticket) -> Envelope { Envelope { ticket: t } }

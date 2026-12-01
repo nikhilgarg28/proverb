@@ -1,0 +1,4 @@
+//~ question: Can an incomplete aggregate become a whole value?
+//~ spec: core.ctx.initialized, core.check.construct, core.check.pack
+struct Pair { x: u32, y: u32 }
+fn f() -> Pair { Pair { x: 1u32 } } //~ error: missing field y

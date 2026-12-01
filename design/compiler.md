@@ -46,10 +46,15 @@ are compared in continuous integration. A later mode may run the Lean
 checker, linked in or as a tool, on the very program being built; the
 boundaries above are what keep that possible.
 
-The kernel is one of: Lean's own, called from the compiler; an independent
-kernel for the same theory, with every accepted term exported and checked
-again by Lean; or a kernel written for the part of the theory Proverb uses.
-This is to be settled by trying the first two.
+The compiler's proof kernel is an independent implementation in Rust of
+the logic's type theory. Lean's kernel is its reference. In continuous
+integration, both check the same terms against the same claimed types and
+logical environment, including declarations and axioms. Their verdicts
+are compared on accepted and rejected examples, generated terms and
+mutations; every term the Rust kernel accepts in the comparison is
+exported and checked again by Lean. A disagreement is investigated against
+the logic's rules, and a weakened checking rule must make the tests fail.
+This comparison tests the Rust kernel; it does not prove its correctness.
 
 The stages before the core have Lean references of their own, compared
 with the compiler stage by stage: [lean references](lean-references.md).
@@ -67,7 +72,7 @@ with the compiler stage by stage: [lean references](lean-references.md).
 | Behaviour | The compiled program against the Lean interpreter, and under sanitizers |
 | The tests themselves | Each rule weakened in turn; a weakening no test notices is a missing test |
 | Coverage | Each rule has a program accepted under it and one rejected by it alone |
-| The kernel | Every accepted proof term checked again by Lean |
+| The kernel | The Rust kernel's verdicts compared with Lean on the same terms, claimed types and logical environment; every accepted term in the comparison checked again by Lean |
 | The format | Writer and reader from one schema; round trips tested |
 
 ## Layout
@@ -89,7 +94,7 @@ reference.
 | M2 | Parser, resolution and types for the first slice |
 | M3 | Elaboration of plain programs, end to end from source |
 | M4 | Elaboration of ownership: linear types, `&` and `&mut`, `pack` and `unpack`, permissions, contracts |
-| M5 | Proof terms and a kernel, checked again by Lean |
+| M5 | Proof terms and an independent Rust kernel, compared with Lean's kernel |
 | M6 | Chosen programs from `litmus/` pass from source; one small real program runs |
 
 The first slice is what the Lean model covers, without lifetimes: `u32` and

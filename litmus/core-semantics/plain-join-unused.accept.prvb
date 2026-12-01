@@ -1,0 +1,5 @@
+//~ question: May an unborrowed plain local be moved on only one path and then unused?
+//~ spec: values.open.join, core.check.join
+struct Plain { value: u32 }
+fn consume(p: Plain) {}
+fn f(b: bool, p: Plain) { if b { consume(p); } }
