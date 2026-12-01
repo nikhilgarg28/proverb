@@ -10,6 +10,10 @@ The parser, name resolution, type checking, elaboration and proof search.
 Whatever they produce is a core program with proof terms, and the core
 checker and the kernel examine all of it. A mistake in them yields a
 program that is rejected, or one that is safe and not what was meant.
+Name resolution, type checking and elaboration are each compared with a
+second implementation in Lean, and the parser with property tests
+([lean references](lean-references.md)), to find mistakes of the second
+kind.
 
 ## Trusted components
 

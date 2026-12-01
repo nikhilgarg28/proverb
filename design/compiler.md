@@ -51,6 +51,9 @@ kernel for the same theory, with every accepted term exported and checked
 again by Lean; or a kernel written for the part of the theory Proverb uses.
 This is to be settled by trying the first two.
 
+The stages before the core have Lean references of their own, compared
+with the compiler stage by stage: [lean references](lean-references.md).
+
 ## Keeping the checkers in agreement
 
 | What | How |
