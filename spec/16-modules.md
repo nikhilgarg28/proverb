@@ -90,7 +90,7 @@ A fixed set of standard names is usable in every file without an import:
 | `Debug` | `std::fmt` |
 | `Iterator`, `Iterate`, `IterateMut`, `Consume` | `std::iter` |
 | `assert`, `unreachable` | `std::ops` |
-| `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `model`, `snap`, `final` | `std::logic` |
+| `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `model`, `snap`, `final` | `std::logical` |
 | `Lifetime` | `std::lifetime` |
 
 A declaration of the module, or an import of the file, with one of these
@@ -168,7 +168,7 @@ source: the primitive types of [types.primitive](02-types.md), in
 `std::prim`; `Ptr`, `size_of` and `align_of`, in `std::mem`; `Copy`,
 `Discard` and `Logical`, in `std::class`; and `Nat`,
 `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final`,
-in `std::logic`. For `mod.coherence` and `mod.method.own` that module is
+in `std::logical`. For `mod.coherence` and `mod.method.own` that module is
 the one that declares them, and an `impl` block with no interface for one
 of the primitive types is written nowhere else. The names of the primitive
 types are usable in every file without an import, as the prelude's are.
