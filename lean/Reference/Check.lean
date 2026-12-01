@@ -321,7 +321,10 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   | "RangeExpr" =>
     for p in parts do let _ ← expr p (some .unknown)
     return .unknown
-  | "Hole" | "ClosureExpr" => return .unknown
+  -- logical code is not this stage's (TYPES.md), nor are closures
+  | "Hole" | "ClosureExpr" | "ProveExpr" | "QuantExpr" | "TakeExpr" => return .unknown
+  -- `e # (p, q)`: the call, with what the logic passes it
+  | "WithPerms" => expr parts[0]! exp
   | k =>
     unsupported k
     return .unknown
@@ -668,7 +671,7 @@ partial def placeRoot (n : Nat) : B (Option (Option Nat)) := do
       | _ => return none
     | none => return none
   | "FieldExpr" | "IndexExpr" => placeRoot (f.nodes n)[0]!
-  | "ParenExpr" => placeRoot (f.nodes n)[0]!
+  | "ParenExpr" | "WithPerms" => placeRoot (f.nodes n)[0]!
   | "PrefixExpr" => return some none
   | "MethodCall" => return some none
   | "CallExpr" =>
@@ -881,6 +884,8 @@ partial def fieldOf (n : Nat) : B Ty := do
         return .error
     | none => return .unknown
   | .unknown | .error | .var _ => return .unknown
+  -- the fields of a standard type declared by rule are not this stage's
+  | .ptr _ => return .unknown
   | _ =>
     report "P0203" tok
     return .error

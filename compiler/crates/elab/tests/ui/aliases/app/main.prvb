@@ -1,0 +1,75 @@
+// Aliases of locals and fields (`values.alias`), each accepted.
+
+struct Pair { x: u32, y: u32 }
+struct Ticket: !Discard { id: u32 }
+struct Holder: !Discard { t: Ticket, n: u32 }
+
+fn bump(p: &mut Pair) { p.x = p.x + 1; }
+
+// an alias of a local: read, assigned and passed on through it
+fn local() -> u32 {
+    let mut p = Pair { x: 1, y: 2 };
+    let a = &mut p;
+    a.x = 5;
+    bump(&mut a);
+    a.y + a.x
+}
+
+// aliases of two fields of one place at once (`values.exclusive.fields`)
+fn disjoint(p: &mut Pair) {
+    let a = &mut p.x;
+    let b = &mut p.y;
+    a = b + 1;
+}
+
+// the place is used again once the alias's block ends (`values.alias.extent`)
+fn extent(p: &mut Pair) -> u32 {
+    {
+        let a = &mut p.x;
+        a = 3;
+    }
+    p.x + p.y
+}
+
+// while an alias by `&` lasts, its place is still read (`values.alias.exclusive`)
+fn shared(p: Pair) -> u32 {
+    let a = &p.x;
+    a + p.x + p.y
+}
+
+// moved out through an alias, and given a value again before its block
+// ends (`values.alias.whole`)
+fn restore(h: &mut Holder, t: Ticket) -> Ticket {
+    let old = {
+        let r = &mut h.t;
+        let taken = r;
+        r = t;
+        taken
+    };
+    old
+}
+
+// an alias in a proposition
+fn proved(p: &mut Pair) {
+    let a = &mut p.x;
+    a = 7;
+    prove(a == 7);
+}
+
+// an alias made through another
+fn nested(p: &mut Pair) -> u32 {
+    let a = &mut p;
+    let b = &mut a.x;
+    b = 1;
+    b
+}
+
+// one alias for each pass of a loop
+fn looped(p: &mut Pair, n: u32) {
+    let mut i = 0;
+    while i < n {
+        let a = &mut p.x;
+        a = a + 1;
+        i = i + 1;
+    }
+}

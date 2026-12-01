@@ -128,12 +128,67 @@ struct Lw<'a> {
     opened: Opened,
     /// the `&mut` parameters, by core name (`values.open.borrowed`)
     borrowed: Vec<String>,
+    /// the `&` parameters, by core name: nothing is moved out of them
+    shared: Vec<String>,
+    /// the aliases in force, in the order they were bound (`values.alias`)
+    aliases: Vec<Alias>,
     /// for each loop being written: the places open at its head, and at
     /// each way out of it
     flows: Vec<(Opened, Vec<Opened>)>,
     /// the name in the source of each core name, for messages
     shown: HashMap<String, String>,
 }
+
+/// An alias, `let x = &p;` or `let x = &mut p;` (`values.alias`): in the
+/// core, a hold of the place `p` (`core.check.alias`), released at the end
+/// of its block and before every way out of it. The core rejects a use of
+/// the place against the hold; elaboration finds it first, to say where.
+#[derive(Clone, Debug)]
+struct Alias {
+    /// the name the hold binds
+    core: String,
+    /// the place held: a local, a field of one, or a field of an alias
+    place: Place,
+    mode: Mode,
+    /// how many scopes are open where it is bound: it lasts until the
+    /// innermost of them closes
+    depth: usize,
+    /// the name, and the place as the source writes it
+    name: String,
+    shown: String,
+    /// the binding
+    at: Span,
+}
+
+/// What a use does to a place: reads it, or changes it by assigning,
+/// moving out of or borrowing it by `&mut`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Use {
+    Read,
+    Change,
+}
+
+/// The local or alias a place of the core is in.
+fn root(p: &Place) -> &str {
+    match p {
+        Place::Loc(x) | Place::Field(x, _) => x,
+        Place::Stat(x) => x,
+        Place::Elem(r, _) | Place::Range(r, _, _) => r.name(),
+    }
+}
+
+/// Whether two places of the core share storage: a local and any field of
+/// it, a field and itself (`core.check.apart`).
+fn overlaps(a: &Place, b: &Place) -> bool {
+    match (a, b) {
+        (Place::Field(x, f), Place::Field(y, g)) => x == y && f == g,
+        _ => root(a) == root(b),
+    }
+}
+
+/// A field name that stands for the whole of an alias moved out, in the
+/// open places: the place is then moved-out, not open.
+const WHOLE: &str = "";
 
 /// The struct places that are open (`values.open`), by core name: for each,
 /// the fields moved out of it and where. A place whose fields all hold
@@ -295,6 +350,8 @@ pub(crate) fn function(
         deferred_depth: HashMap::default(),
         opened: Opened::new(),
         borrowed: Vec::new(),
+        shared: Vec::new(),
+        aliases: Vec::new(),
         flows: Vec::new(),
         shown: HashMap::default(),
     };
@@ -309,8 +366,10 @@ pub(crate) fn function(
         let span = tree.node(tok).span();
         let ty = lw.core_ty(ty, span)?;
         let name = lw.declare(tok, "self");
-        if mode == Mode::Mut {
-            lw.borrowed.push(name.clone());
+        match mode {
+            Mode::Mut => lw.borrowed.push(name.clone()),
+            Mode::Shr => lw.shared.push(name.clone()),
+            Mode::Val => {}
         }
         params.push(Param {
             name,
@@ -321,8 +380,10 @@ pub(crate) fn function(
     for p in &f.params {
         let ty = lw.core_ty(p.ty, p.span)?;
         let name = lw.declare(p.decl, &p.name);
-        if p.mode == Mode::Mut {
-            lw.borrowed.push(name.clone());
+        match p.mode {
+            Mode::Mut => lw.borrowed.push(name.clone()),
+            Mode::Shr => lw.shared.push(name.clone()),
+            Mode::Val => {}
         }
         params.push(Param {
             name,
@@ -443,10 +504,22 @@ impl<'a> Lw<'a> {
     /// Close every open place whose fields all hold values, where paths
     /// meet: there only a moved field keeps a place open.
     fn settle(&mut self) {
+        self.settle_within(usize::MAX);
+    }
+
+    /// `settle`, but a place a field of which is held by an alias bound in
+    /// a scope outside `depth` stays open: opening it again would be a use
+    /// of the whole against the hold.
+    fn settle_within(&mut self, depth: usize) {
         let complete: Vec<String> = self
             .opened
             .iter()
-            .filter(|(_, moved)| moved.is_empty())
+            .filter(|(x, moved)| {
+                moved.is_empty()
+                    && !self.aliases.iter().any(|a| {
+                        a.depth < depth && matches!(&a.place, Place::Field(y, _) if y == *x)
+                    })
+            })
             .map(|(x, _)| x.clone())
             .collect();
         for x in complete {
@@ -534,6 +607,8 @@ impl<'a> Lw<'a> {
     /// Close a block: its locals leave scope, newest first.
     fn close(&mut self, ended: bool) -> Stmt {
         let scope = self.scopes.pop().unwrap_or_default();
+        let depth = self.scopes.len();
+        self.aliases.retain(|a| a.depth <= depth);
         for x in &scope {
             self.opened.remove(x);
         }
@@ -583,6 +658,252 @@ impl<'a> Lw<'a> {
             Some(Def::Local(l)) if l.kind != LocalKind::Generic => Some(l.decl),
             _ => None,
         }
+    }
+
+    // ---- aliases (`values.alias`) -------------------------------------------
+
+    fn alias_of(&self, core: &str) -> Option<&Alias> {
+        self.aliases.iter().find(|a| a.core == core)
+    }
+
+    /// A use of a place against the aliases in force
+    /// (`values.alias.exclusive`): while a `&mut` alias lasts, no place that
+    /// overlaps its place is used but through it; while a `&` alias lasts,
+    /// such a place is read and not changed. A use through an alias is a use
+    /// of the alias's own name, which overlaps no other alias's place but
+    /// one made through it.
+    fn check_use(&self, place: &Place, kind: Use, at: Span) -> R<()> {
+        for a in &self.aliases {
+            if !overlaps(place, &a.place) {
+                continue;
+            }
+            if a.mode == Mode::Mut || kind == Use::Change {
+                let used = &self.text[at.start as usize..at.end as usize];
+                return Err(Box::new(crate::codes::overlaps_alias(
+                    used,
+                    &a.name,
+                    &a.shown,
+                    a.mode,
+                    kind == Use::Change,
+                    at,
+                    a.at,
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// What holds a place by `&`, so that nothing is moved out of it: an
+    /// alias by `&`, or a parameter taken by `&`. In words, with where the
+    /// alias is bound.
+    fn held_by_shared(&self, place: &Place) -> Option<(String, Option<Span>)> {
+        let x = root(place);
+        if let Some(a) = self.alias_of(x) {
+            return (a.mode == Mode::Shr)
+                .then(|| (format!("`{}`, an alias by `&`", a.name), Some(a.at)));
+        }
+        self.shared.iter().any(|p| p == x).then(|| {
+            (
+                format!("`{}`, a parameter taken by `&`", self.source_name(x)),
+                None,
+            )
+        })
+    }
+
+    /// `let x = &p;`, `let x = &mut p;`: `x` names the place `p` to the end
+    /// of the block, a hold of `p` in the core (`core.check.alias`). The
+    /// place is a local or a field of one, so it has no index to evaluate.
+    fn bind_alias(&mut self, pat: Node<'a>, init: Node<'a>) -> R<()> {
+        let name_tok = pat
+            .child(K::Ident)
+            .ok_or_else(|| ny(pat.span(), "here", "this alias"))?;
+        if pat.children().any(|c| !c.is_token()) {
+            return Err(ny(pat.span(), "here", "an alias with a pattern"));
+        }
+        let inner = first_expr(init).ok_or_else(|| ny(init.span(), "here", "this alias"))?;
+        if !self.is_place(inner) {
+            return Err(ny(
+                inner.span(),
+                "here",
+                "an alias of an element, of a dereference or of a place an accessor yields",
+            ));
+        }
+        let mode = if init.child(K::Mut).is_some() {
+            Mode::Mut
+        } else {
+            Mode::Shr
+        };
+        let place = self.place(inner)?;
+        let kind = if mode == Mode::Mut {
+            Use::Change
+        } else {
+            Use::Read
+        };
+        self.check_use(&place, kind, inner.span())?;
+        match &place {
+            // the hold borrows the place as a whole, as passing it would
+            Place::Loc(x) => {
+                let x = x.clone();
+                self.whole(&x, inner.span())?;
+            }
+            // The place is opened first, so that its other fields can be
+            // used while the hold lasts: opening it then would use it as a
+            // whole. One held by `&` is not opened, and nothing changes it.
+            Place::Field(x, f) => {
+                let x = x.clone();
+                if let Some(from) = self.opened.get(&x).and_then(|m| m.get(f)) {
+                    let shown = format!("{}.{f}", self.source_name(&x));
+                    return Err(Box::new(crate::codes::used_moved(
+                        &shown,
+                        inner.span(),
+                        *from,
+                    )));
+                }
+                let whole = Place::Loc(x.clone());
+                let held = self.held_by_shared(&whole).is_some()
+                    || self
+                        .aliases
+                        .iter()
+                        .any(|a| matches!(&a.place, Place::Loc(y) if *y == x));
+                if !held {
+                    self.open_place(&x);
+                }
+            }
+            _ => return Err(ny(inner.span(), "here", "this alias")),
+        }
+        let core = self.declare(name_tok.index(), name_tok.text(self.text));
+        let core_mode = match mode {
+            Mode::Mut => proverb_core::Mode::Mut,
+            _ => proverb_core::Mode::Shr,
+        };
+        self.emit(Stmt::Hold(core.clone(), core_mode, place.clone()));
+        let shown = self.text[inner.span().start as usize..inner.span().end as usize].to_string();
+        self.aliases.push(Alias {
+            core,
+            place,
+            mode,
+            depth: self.scopes.len(),
+            name: name_tok.text(self.text).to_string(),
+            shown,
+            at: init.span(),
+        });
+        Ok(())
+    }
+
+    /// Release the aliases bound in the scopes from `depth` in, newest
+    /// first, where control leaves them: at the end of their block
+    /// (`end`), or by a jump or a return. The place of a `&mut` alias is
+    /// whole there (`values.alias.whole`). The aliases stay in force for
+    /// what is written after a jump; the block's end drops them.
+    fn release(&mut self, depth: usize, at: Span, end: bool) -> R<()> {
+        for i in (0..self.aliases.len()).rev() {
+            if self.aliases[i].depth < depth {
+                continue;
+            }
+            let a = self.aliases[i].clone();
+            // every alias made through this one is released by now
+            if let Some(moved) = self.opened.get(&a.core) {
+                if let Some((f, from)) = moved.iter().next() {
+                    let what = if f == WHOLE {
+                        a.name.clone()
+                    } else {
+                        format!("{}.{f}", a.name)
+                    };
+                    if a.mode == Mode::Mut {
+                        return Err(Box::new(crate::codes::alias_not_whole(
+                            &a.name, &a.shown, &what, *from, at, end, a.at,
+                        )));
+                    }
+                } else {
+                    self.emit(Stmt::Pack(a.core.clone()));
+                }
+                self.opened.remove(&a.core);
+            }
+            self.emit(Stmt::Release(a.core.clone()));
+        }
+        // what an alias released held a field of may close now
+        self.settle_within(depth);
+        Ok(())
+    }
+
+    /// An operand that does not name an alias of the scopes from `depth`
+    /// in, which are about to be released: one that does is copied or moved
+    /// into a temporary first.
+    fn unalias(&mut self, v: Operand, ty: Ty, depth: usize, at: Span) -> R<Operand> {
+        let named = match &v {
+            Operand::Copy(p) | Operand::Move(p) => self
+                .aliases
+                .iter()
+                .any(|a| a.depth >= depth && a.core == root(p)),
+            _ => false,
+        };
+        if !named {
+            return Ok(v);
+        }
+        let core = self.core_ty(ty, at)?;
+        let t = self.temp(core);
+        self.emit(Stmt::Assign(Place::Loc(t.clone()), RVal::Use(v)));
+        Ok(Operand::Move(Place::Loc(t)))
+    }
+
+    /// A return of `v`: the aliases released, then what is held by `&mut`
+    /// whole.
+    fn ret(&mut self, v: Operand, ty: Ty, at: Span) -> R<()> {
+        let v = if self.aliases.is_empty() {
+            v
+        } else {
+            let v = self.unalias(v, ty, 0, at)?;
+            self.release(0, at, false)?;
+            v
+        };
+        self.returning(at)?;
+        self.emit(Stmt::Ret(v, Vec::new()));
+        Ok(())
+    }
+
+    /// The operand for a use of a place by value: a copy, or a move. A move
+    /// out of a field opens the place (`values.open.move`); a move of a
+    /// whole alias leaves it moved-out until it is given a value again.
+    fn place_operand(&mut self, p: Place, ty: Ty, at: Span) -> R<Operand> {
+        let copy = self.tys.copy(ty);
+        let kind = if copy { Use::Read } else { Use::Change };
+        self.check_use(&p, kind, at)?;
+        if !copy && let Some((held, bound)) = self.held_by_shared(&p) {
+            let shown = &self.text[at.start as usize..at.end as usize];
+            return Err(Box::new(crate::codes::moved_from_shared(
+                shown, &held, at, bound,
+            )));
+        }
+        // a whole alias moved out holds nothing to read until it is given
+        // a value again
+        if !self.aliases.is_empty()
+            && let Some(from) = self.opened.get(root(&p)).and_then(|m| m.get(WHOLE))
+        {
+            let x = self.source_name(root(&p));
+            return Err(Box::new(crate::codes::used_moved(&x, at, *from)));
+        }
+        match &p {
+            Place::Loc(x) if !copy && self.alias_of(x).is_some() => {
+                self.whole(x, at)?;
+                self.opened.insert(
+                    x.clone(),
+                    std::iter::once((WHOLE.to_string(), at)).collect(),
+                );
+            }
+            Place::Loc(x) => self.whole(x, at)?,
+            Place::Field(x, f) if !copy => {
+                self.open_place(x);
+                if let Some(moved) = self.opened.get_mut(x) {
+                    moved.insert(f.clone(), at);
+                }
+            }
+            _ => {}
+        }
+        Ok(if copy {
+            Operand::Copy(p)
+        } else {
+            Operand::Move(p)
+        })
     }
 
     fn name_of(&self, decl: u32, at: Span) -> R<String> {
@@ -692,23 +1013,7 @@ impl<'a> Lw<'a> {
         if self.is_place(e) {
             let ty = self.ty_of(e)?;
             let p = self.place(e)?;
-            let copy = self.tys.copy(ty);
-            match &p {
-                Place::Loc(x) => self.whole(x, e.span())?,
-                // moving a field out opens the place (`values.open.move`)
-                Place::Field(x, f) if !copy => {
-                    self.open_place(x);
-                    if let Some(moved) = self.opened.get_mut(x) {
-                        moved.insert(f.clone(), e.span());
-                    }
-                }
-                _ => {}
-            }
-            return Ok(if copy {
-                Operand::Copy(p)
-            } else {
-                Operand::Move(p)
-            });
+            return self.place_operand(p, ty, e.span());
         }
         let ty = self.ty_of(e)?;
         if matches!(self.tys.kind(ty), Kind::Never) {
@@ -917,6 +1222,18 @@ impl<'a> Lw<'a> {
             return Ok(Arg::Val(self.operand(inner)?));
         }
         let p = self.place(inner)?;
+        let kind = if mode == Mode::Mut {
+            Use::Change
+        } else {
+            Use::Read
+        };
+        self.check_use(&p, kind, inner.span())?;
+        if !self.aliases.is_empty()
+            && let Some(from) = self.opened.get(root(&p)).and_then(|m| m.get(WHOLE))
+        {
+            let x = self.source_name(root(&p));
+            return Err(Box::new(crate::codes::used_moved(&x, inner.span(), *from)));
+        }
         // Borrowing a local uses it as a whole. The represented source fields
         // have no logical siblings, so the core updates their parent directly.
         if let Place::Loc(x) = &p {
@@ -1118,11 +1435,13 @@ impl<'a> Lw<'a> {
                         _ => return Err(ny(init.span(), "here", "this field")),
                     };
                     let x = self.name_of(decl, init.span())?;
-                    let fty = self.body.locals.get(&decl).map(|l| l.ty);
-                    match fty {
-                        Some(t) if self.tys.copy(t) => Operand::Copy(Place::Loc(x)),
-                        _ => Operand::Move(Place::Loc(x)),
-                    }
+                    let fty = self
+                        .body
+                        .locals
+                        .get(&decl)
+                        .map(|l| l.ty)
+                        .ok_or_else(|| ny(init.span(), "here", "this field"))?;
+                    self.place_operand(Place::Loc(x), fty, tok.span())?
                 }
             };
             given.insert(fname, value);
@@ -1182,17 +1501,29 @@ impl<'a> Lw<'a> {
                 return Ok(None);
             }
         }
-        match tail.and_then(first_expr) {
+        let value = match tail.and_then(first_expr) {
             Some(e) => {
                 let ty = self.ty_of(e)?;
                 if matches!(self.tys.kind(ty), Kind::Never) {
                     self.effect(e)?;
                     return Ok(None);
                 }
-                Ok(Some(self.operand(e)?))
+                (self.operand(e)?, Some((ty, e.span())))
             }
-            None => Ok(Some(Operand::Unit)),
+            None => (Operand::Unit, None),
+        };
+        // the block's aliases end with it, after its value is taken
+        let depth = self.scopes.len();
+        if !self.aliases.iter().any(|a| a.depth >= depth) {
+            return Ok(Some(value.0));
         }
+        let v = match value {
+            (v, Some((ty, at))) => self.unalias(v, ty, depth, at)?,
+            (v, None) => v,
+        };
+        self.release(depth, block_end(block), true)?;
+        self.aliases.retain(|a| a.depth < depth);
+        Ok(Some(v))
     }
 
     /// A statement; whether control can reach the end of it.
@@ -1237,8 +1568,8 @@ impl<'a> Lw<'a> {
                 "a `let` with a pattern other than a name",
             ));
         };
-        if init.is_some_and(|i| i.kind() == K::RefExpr) {
-            return Err(ny(s.span(), "here", "an alias, `let x = &p;`"));
+        if let Some(init) = init.filter(|i| i.kind() == K::RefExpr) {
+            return self.bind_alias(pat, init);
         }
         let name_tok = pat
             .child(K::Ident)
@@ -1294,6 +1625,7 @@ impl<'a> Lw<'a> {
                     return Err(ny(e.span(), "here", "this `break`"));
                 };
                 self.settle();
+                self.release(depth + 1, e.span(), false)?;
                 let state = self.opened_outside(depth);
                 if e.kind() == K::BreakExpr {
                     if let Some((_, outs)) = self.flows.last_mut() {
@@ -1311,13 +1643,11 @@ impl<'a> Lw<'a> {
                 Ok(())
             }
             K::ReturnExpr => {
-                let v = match first_expr(e) {
-                    Some(v) => self.operand(v)?,
-                    None => Operand::Unit,
+                let (v, ty) = match first_expr(e) {
+                    Some(v) => (self.operand(v)?, self.ty_of(v)?),
+                    None => (Operand::Unit, self.ty_of(e)?),
                 };
-                self.returning(e.span())?;
-                self.emit(Stmt::Ret(v, Vec::new()));
-                Ok(())
+                self.ret(v, ty, e.span())
             }
             K::CallExpr | K::MethodCall => {
                 // `assert` is a statement of its own, with no value
@@ -1454,6 +1784,11 @@ impl<'a> Lw<'a> {
                         }
                         Some(Def::Local(l)) if l.kind != LocalKind::Generic => {
                             let x = self.name_of(l.decl, e.span())?;
+                            // logical code uses places as runtime code does
+                            // (`values.alias.exclusive`)
+                            if !self.aliases.is_empty() {
+                                self.check_use(&Place::Loc(x.clone()), Use::Read, e.span())?;
+                            }
                             // a proof reads the content of the whole place
                             if self.opened.get(&x).is_some_and(|m| !m.is_empty()) {
                                 return Err(ny(
@@ -1469,6 +1804,28 @@ impl<'a> Lw<'a> {
                     },
                     _ => Err(ny(e.span(), "here", "this path in a proposition")),
                 }
+            }
+            // a field of a local while an alias lasts: the field's place, which
+            // is checked against the aliases on its own
+            K::FieldExpr
+                if !self.aliases.is_empty()
+                    && self.is_place(e)
+                    && matches!(first_expr(e).map(|b| b.kind()), Some(K::PathExpr)) =>
+            {
+                let p = self.place(e)?;
+                self.check_use(&p, Use::Read, e.span())?;
+                let Place::Field(x, f) = p else {
+                    return Err(ny(e.span(), "here", "this field"));
+                };
+                if self.opened.get(&x).is_some_and(|m| !m.is_empty()) {
+                    return Err(ny(
+                        e.span(),
+                        "here",
+                        "a proposition about a place with a field moved out",
+                    ));
+                }
+                self.whole(&x, e.span())?;
+                Ok(app(&format!(".{f}"), vec![Term::Var(x)]))
             }
             // a field of a struct's content: its projection
             K::FieldExpr => {
@@ -1554,6 +1911,9 @@ impl<'a> Lw<'a> {
             .local_of(l)
             .ok_or_else(|| ny(l.span(), "here", "an assignment to anything but a local"))?;
         let x = self.name_of(decl, l.span())?;
+        if !self.aliases.is_empty() {
+            self.check_use(&Place::Loc(x.clone()), Use::Change, l.span())?;
+        }
         let op = self.operator(e);
         let lty = self.ty_of(l)?;
         let core = self.core_ty(lty, l.span())?;
@@ -1597,6 +1957,15 @@ impl<'a> Lw<'a> {
                 )));
             }
             self.deferred.insert(decl, Given::Yes(e.span()));
+        } else if !self.aliases.is_empty()
+            && self
+                .opened
+                .get(&x)
+                .is_some_and(|m| m.len() == 1 && m.contains_key(WHOLE))
+        {
+            // an alias moved out as a whole holds a value again
+            // (`values.alias.fixed`)
+            self.opened.remove(&x);
         } else {
             // the old value is dropped, a use of the place as a whole
             self.whole(&x, l.span())?;
@@ -1609,7 +1978,8 @@ impl<'a> Lw<'a> {
                     "an assignment that drops a value that is not plain",
                 ));
             }
-            if self.borrowed.contains(&x) || self.tys.copy(lty) {
+            // what a parameter or an alias holds is not ended, only replaced
+            if self.borrowed.contains(&x) || self.alias_of(&x).is_some() || self.tys.copy(lty) {
                 let d = self.temp(core);
                 self.emit(Stmt::Assign(
                     Place::Loc(d),
@@ -1638,6 +2008,16 @@ impl<'a> Lw<'a> {
     /// field named moved or copied into a local of its own
     /// (`values.open.move`). A field not named stays in the place.
     fn let_struct(&mut self, pat: Node<'a>, init: Node<'a>) -> R<()> {
+        if self.is_place(init) && !self.aliases.is_empty() {
+            let p = self.place(init)?;
+            if self.alias_of(root(&p)).is_some() {
+                return Err(ny(
+                    init.span(),
+                    "here",
+                    "taking a place apart through an alias",
+                ));
+            }
+        }
         let ty = self.ty_of(init)?;
         let core = self.core_ty(ty, init.span())?;
         let value = self.operand(init)?;
@@ -1693,6 +2073,13 @@ impl<'a> Lw<'a> {
     /// closed where it is next used as a whole, or where paths meet.
     fn assign_field(&mut self, e: Node<'a>, l: Node<'a>, r: Node<'a>) -> R<()> {
         let place = self.place(l)?;
+        self.check_use(&place, Use::Change, l.span())?;
+        if !self.aliases.is_empty()
+            && let Some(from) = self.opened.get(root(&place)).and_then(|m| m.get(WHOLE))
+        {
+            let x = self.source_name(root(&place));
+            return Err(Box::new(crate::codes::used_moved(&x, l.span(), *from)));
+        }
         let Place::Field(x, f) = place.clone() else {
             return Err(ny(l.span(), "here", "this assignment"));
         };

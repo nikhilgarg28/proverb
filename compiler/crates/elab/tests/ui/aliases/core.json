@@ -1,0 +1,1392 @@
+{
+  "structs": [
+    {
+      "name": "Pair",
+      "fields": [
+        [
+          "x",
+          {
+            "Int": 32
+          }
+        ],
+        [
+          "y",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": false,
+      "plain": true,
+      "linear": false,
+      "invariants": []
+    },
+    {
+      "name": "Ticket",
+      "fields": [
+        [
+          "id",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": false,
+      "plain": false,
+      "linear": true,
+      "invariants": []
+    },
+    {
+      "name": "Holder",
+      "fields": [
+        [
+          "t",
+          {
+            "Named": "Ticket"
+          }
+        ],
+        [
+          "n",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": false,
+      "plain": false,
+      "linear": true,
+      "invariants": []
+    }
+  ],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "bump",
+      "params": [
+        {
+          "name": "p",
+          "mode": "Mut",
+          "ty": {
+            "Named": "Pair"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": "Unit",
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Prim": [
+                  "add",
+                  {
+                    "Copy": {
+                      "Field": [
+                        "p",
+                        "x"
+                      ]
+                    }
+                  },
+                  {
+                    "Nat": 1
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Unpack": "p"
+          },
+          {
+            "Var": [
+              "_t1",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t1"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Field": [
+                      "p",
+                      "x"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Field": [
+                  "p",
+                  "x"
+                ]
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "_t0"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Pack": "p"
+          },
+          {
+            "Ret": [
+              "Unit",
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    },
+    {
+      "name": "local",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "p",
+              {
+                "Named": "Pair"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "p"
+              },
+              {
+                "Struct": [
+                  "Pair",
+                  [
+                    [
+                      "x",
+                      {
+                        "Nat": 1
+                      }
+                    ],
+                    [
+                      "y",
+                      {
+                        "Nat": 2
+                      }
+                    ]
+                  ]
+                ]
+              }
+            ]
+          },
+          {
+            "Hold": [
+              "a",
+              "Mut",
+              {
+                "Loc": "p"
+              }
+            ]
+          },
+          {
+            "Unpack": "a"
+          },
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Field": [
+                      "a",
+                      "x"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Field": [
+                  "a",
+                  "x"
+                ]
+              },
+              {
+                "Use": {
+                  "Nat": 5
+                }
+              }
+            ]
+          },
+          {
+            "Pack": "a"
+          },
+          {
+            "Var": [
+              "_t1",
+              "Unit"
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t1"
+              },
+              {
+                "Call": [
+                  "bump",
+                  [
+                    {
+                      "Mut": {
+                        "Loc": "a"
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t2",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t2"
+              },
+              {
+                "Prim": [
+                  "add",
+                  {
+                    "Copy": {
+                      "Field": [
+                        "a",
+                        "y"
+                      ]
+                    }
+                  },
+                  {
+                    "Copy": {
+                      "Field": [
+                        "a",
+                        "x"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Release": "a"
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t2"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    },
+    {
+      "name": "disjoint",
+      "params": [
+        {
+          "name": "p",
+          "mode": "Mut",
+          "ty": {
+            "Named": "Pair"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": "Unit",
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Unpack": "p"
+          },
+          {
+            "Hold": [
+              "a",
+              "Mut",
+              {
+                "Field": [
+                  "p",
+                  "x"
+                ]
+              }
+            ]
+          },
+          {
+            "Hold": [
+              "b",
+              "Mut",
+              {
+                "Field": [
+                  "p",
+                  "y"
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Prim": [
+                  "add",
+                  {
+                    "Copy": {
+                      "Loc": "b"
+                    }
+                  },
+                  {
+                    "Nat": 1
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t1",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t1"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "a"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "a"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "_t0"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Release": "b"
+          },
+          {
+            "Release": "a"
+          },
+          {
+            "Pack": "p"
+          },
+          {
+            "Ret": [
+              "Unit",
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    },
+    {
+      "name": "extent",
+      "params": [
+        {
+          "name": "p",
+          "mode": "Mut",
+          "ty": {
+            "Named": "Pair"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Block": [
+              {
+                "Unpack": "p"
+              },
+              {
+                "Hold": [
+                  "a",
+                  "Mut",
+                  {
+                    "Field": [
+                      "p",
+                      "x"
+                    ]
+                  }
+                ]
+              },
+              {
+                "Var": [
+                  "_t0",
+                  {
+                    "Int": 32
+                  }
+                ]
+              },
+              {
+                "Assign": [
+                  {
+                    "Loc": "_t0"
+                  },
+                  {
+                    "Use": {
+                      "Move": {
+                        "Loc": "a"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "Assign": [
+                  {
+                    "Loc": "a"
+                  },
+                  {
+                    "Use": {
+                      "Nat": 3
+                    }
+                  }
+                ]
+              },
+              {
+                "Release": "a"
+              },
+              {
+                "Pack": "p"
+              },
+              {
+                "End": "_t0"
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t1",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t1"
+              },
+              {
+                "Prim": [
+                  "add",
+                  {
+                    "Copy": {
+                      "Field": [
+                        "p",
+                        "x"
+                      ]
+                    }
+                  },
+                  {
+                    "Copy": {
+                      "Field": [
+                        "p",
+                        "y"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t1"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    },
+    {
+      "name": "shared",
+      "params": [
+        {
+          "name": "p",
+          "mode": "Val",
+          "ty": {
+            "Named": "Pair"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Unpack": "p"
+          },
+          {
+            "Hold": [
+              "a",
+              "Shr",
+              {
+                "Field": [
+                  "p",
+                  "x"
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t1",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t1"
+              },
+              {
+                "Prim": [
+                  "add",
+                  {
+                    "Copy": {
+                      "Loc": "a"
+                    }
+                  },
+                  {
+                    "Copy": {
+                      "Field": [
+                        "p",
+                        "x"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Prim": [
+                  "add",
+                  {
+                    "Move": {
+                      "Loc": "_t1"
+                    }
+                  },
+                  {
+                    "Copy": {
+                      "Field": [
+                        "p",
+                        "y"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Release": "a"
+          },
+          {
+            "Pack": "p"
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    },
+    {
+      "name": "restore",
+      "params": [
+        {
+          "name": "h",
+          "mode": "Mut",
+          "ty": {
+            "Named": "Holder"
+          }
+        },
+        {
+          "name": "t",
+          "mode": "Val",
+          "ty": {
+            "Named": "Ticket"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Named": "Ticket"
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "old",
+              {
+                "Named": "Ticket"
+              }
+            ]
+          },
+          {
+            "Block": [
+              {
+                "Unpack": "h"
+              },
+              {
+                "Hold": [
+                  "r",
+                  "Mut",
+                  {
+                    "Field": [
+                      "h",
+                      "t"
+                    ]
+                  }
+                ]
+              },
+              {
+                "Var": [
+                  "taken",
+                  {
+                    "Named": "Ticket"
+                  }
+                ]
+              },
+              {
+                "Assign": [
+                  {
+                    "Loc": "taken"
+                  },
+                  {
+                    "Use": {
+                      "Move": {
+                        "Loc": "r"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "Assign": [
+                  {
+                    "Loc": "r"
+                  },
+                  {
+                    "Use": {
+                      "Move": {
+                        "Loc": "t"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "Release": "r"
+              },
+              {
+                "Pack": "h"
+              },
+              {
+                "Assign": [
+                  {
+                    "Loc": "old"
+                  },
+                  {
+                    "Use": {
+                      "Move": {
+                        "Loc": "taken"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "End": "taken"
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "old"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    },
+    {
+      "name": "proved",
+      "params": [
+        {
+          "name": "p",
+          "mode": "Mut",
+          "ty": {
+            "Named": "Pair"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": "Unit",
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Unpack": "p"
+          },
+          {
+            "Hold": [
+              "a",
+              "Mut",
+              {
+                "Field": [
+                  "p",
+                  "x"
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "a"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "a"
+              },
+              {
+                "Use": {
+                  "Nat": 7
+                }
+              }
+            ]
+          },
+          {
+            "Prove": {
+              "App": [
+                {
+                  "App": [
+                    {
+                      "Const": "eq"
+                    },
+                    {
+                      "Var": "a"
+                    }
+                  ]
+                },
+                {
+                  "Nat": 7
+                }
+              ]
+            }
+          },
+          {
+            "Release": "a"
+          },
+          {
+            "Pack": "p"
+          },
+          {
+            "Ret": [
+              "Unit",
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    },
+    {
+      "name": "nested",
+      "params": [
+        {
+          "name": "p",
+          "mode": "Mut",
+          "ty": {
+            "Named": "Pair"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Hold": [
+              "a",
+              "Mut",
+              {
+                "Loc": "p"
+              }
+            ]
+          },
+          {
+            "Unpack": "a"
+          },
+          {
+            "Hold": [
+              "b",
+              "Mut",
+              {
+                "Field": [
+                  "a",
+                  "x"
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "b"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "b"
+              },
+              {
+                "Use": {
+                  "Nat": 1
+                }
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t1",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t1"
+              },
+              {
+                "Use": {
+                  "Copy": {
+                    "Loc": "b"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Release": "b"
+          },
+          {
+            "Pack": "a"
+          },
+          {
+            "Release": "a"
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t1"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    },
+    {
+      "name": "looped",
+      "params": [
+        {
+          "name": "p",
+          "mode": "Mut",
+          "ty": {
+            "Named": "Pair"
+          }
+        },
+        {
+          "name": "n",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": "Unit",
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "i",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "i"
+              },
+              {
+                "Use": {
+                  "Nat": 0
+                }
+              }
+            ]
+          },
+          {
+            "Loop": [
+              "L0",
+              {
+                "Block": [
+                  {
+                    "Var": [
+                      "_t0",
+                      "Bool"
+                    ]
+                  },
+                  {
+                    "Assign": [
+                      {
+                        "Loc": "_t0"
+                      },
+                      {
+                        "Prim": [
+                          "lt",
+                          {
+                            "Copy": {
+                              "Loc": "i"
+                            }
+                          },
+                          {
+                            "Copy": {
+                              "Loc": "n"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "Ite": [
+                      {
+                        "Move": {
+                          "Loc": "_t0"
+                        }
+                      },
+                      {
+                        "Block": [
+                          {
+                            "End": "_t0"
+                          }
+                        ]
+                      },
+                      {
+                        "Block": [
+                          {
+                            "End": "_t0"
+                          },
+                          {
+                            "Brk": "L0"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "Block": [
+                      {
+                        "Unpack": "p"
+                      },
+                      {
+                        "Hold": [
+                          "a",
+                          "Mut",
+                          {
+                            "Field": [
+                              "p",
+                              "x"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "Var": [
+                          "_t1",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t1"
+                          },
+                          {
+                            "Prim": [
+                              "add",
+                              {
+                                "Copy": {
+                                  "Loc": "a"
+                                }
+                              },
+                              {
+                                "Nat": 1
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "Var": [
+                          "_t2",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t2"
+                          },
+                          {
+                            "Use": {
+                              "Move": {
+                                "Loc": "a"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "a"
+                          },
+                          {
+                            "Use": {
+                              "Move": {
+                                "Loc": "_t1"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "Var": [
+                          "_t3",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t3"
+                          },
+                          {
+                            "Prim": [
+                              "add",
+                              {
+                                "Copy": {
+                                  "Loc": "i"
+                                }
+                              },
+                              {
+                                "Nat": 1
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "Var": [
+                          "_t4",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t4"
+                          },
+                          {
+                            "Use": {
+                              "Move": {
+                                "Loc": "i"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "i"
+                          },
+                          {
+                            "Use": {
+                              "Move": {
+                                "Loc": "_t3"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "Release": "a"
+                      },
+                      {
+                        "Pack": "p"
+                      },
+                      {
+                        "End": "_t4"
+                      },
+                      {
+                        "End": "_t3"
+                      },
+                      {
+                        "End": "_t2"
+                      },
+                      {
+                        "End": "_t1"
+                      }
+                    ]
+                  },
+                  {
+                    "Cont": "L0"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              "Unit",
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    }
+  ],
+  "scopes": [],
+  "statics": []
+}

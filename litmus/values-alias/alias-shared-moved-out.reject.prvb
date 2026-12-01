@@ -1,0 +1,10 @@
+//~ question: Is a value moved out through an alias by `&` rejected?
+//~ spec: values.alias.meaning
+
+struct Name { len: u32 }
+struct Holder { name: Name, id: u32 }
+
+fn f(h: &mut Holder) -> Name {
+    let r = &h.name;
+    r                           //~ error[P0308]: as from a parameter taken by &, nothing is moved out through r
+}

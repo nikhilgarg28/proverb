@@ -39,7 +39,7 @@ functions are declared with their bodies still to be written
 | `if`, with or without a value | `case` on the condition, each branch a block; the value assigned to a temporary in each branch that reaches its end |
 | `match e { V(x, ..) => .. }` on an enum | `case` by value on the scrutinee, one arm per variant in the enum's order; `_` stands for each variant no arm names |
 | `loop`, `while c` | `loop L { .. }` ending in `continue L`; `while` tests `c` at the top and breaks |
-| `break`, `continue`, `return` | `end` for every local of the scopes left, then `break L`, `continue L`, or `return` |
+| `break`, `continue`, `return` | `release` for every alias of the scopes left, `end` for every local of them, then `break L`, `continue L`, or `return` |
 | A call, a method call | The call, each argument with its parameter's mode |
 | A struct literal, a variant | `S { f = o, .. }` in the order the struct declares its fields; `E::V(o..)` |
 | `assert(c)`, the function of `std::ops` | `assert` |
@@ -47,7 +47,8 @@ functions are declared with their bodies still to be written
 | `prove(p)`, `prove(p) by _` | `prove` for each part of `p`; the core's search stands in for the hole |
 | In a proposition: a literal, a parameter, a local, the result; `+ - * /`; `==` and `===`, `!=`, `<`, `>`, `<=`, `>=`; `!` | `Nat`, `Bool`, `Var`; `add`, `sub`, `mul`, `div`; `eq`, `ne`, `lt`, and `lt` swapped or negated; `not` |
 | `p.f` in a proposition; `final(p)` of a `&mut` parameter | `.f` applied to `p`'s term; `final p` |
-| The end of a block | `end x` for each local declared in it, newest first |
+| `let x = &p;`, `let x = &mut p;`, `p` a local, a field of one, or a field of an alias | `hold x = & p` or `hold x = &mut p` (`core.check.alias`); for a field, `unpack` of what it is in first, unless that is held by `&` |
+| The end of a block | `release x` for each alias bound in it, newest first; then `end x` for each local declared in it, newest first |
 
 ### Open places
 
@@ -60,6 +61,41 @@ the places still open there are those with a field moved out, and they must
 be the same on every path. Before a return, the same is done, and a `&mut`
 parameter must be whole.
 
+### Aliases
+
+An alias, `let x = &p;` or `let x = &mut p;`, names the place `p` from the
+binding to the end of the block (`values.alias`). In the core it is a hold
+of `p` that binds `x` (`core.check.hold`), released at the end of the block
+and before every `return`, `break` or `continue` that leaves it
+(`core.check.alias`, `core.check.hold.exit`). A use of `x`, or of a field of
+it, is a use of the name the hold binds, so the core's rules for a hold are
+those of `values.alias.meaning`, and an alias made through another is a hold
+of a field of that one's name. A value that names an alias and leaves its
+block, as the block's value or a returned one, is put in a temporary before
+the alias is released.
+
+A hold of a field of a place opens the place first, with `unpack`, so that
+its other fields can be used while the hold lasts (`values.exclusive.fields`);
+the place stays open while a field of it is held. A place held by `&`, by a
+parameter or another alias, is not opened, and nothing changes it.
+
+The core rejects a use of a place against a hold; so that the error has a
+place in the source, these are checked here first:
+
+- every use of a place, in runtime code and in propositions, against the
+  aliases that last. While a `&mut` alias lasts, a place that overlaps its
+  place is used only through it; while a `&` alias lasts, such a place is
+  read and not changed. A local overlaps each of its fields; two fields of
+  one place do not overlap;
+- nothing is moved out through a `&` alias, as nothing is moved out of a
+  parameter taken by `&`, which is checked here too;
+- the place of a `&mut` alias holds a value where the alias is released
+  (`values.alias.whole`). Its value may be moved out as a whole for a while,
+  and then nothing is read through it until it is given a value again.
+
+Assigning through a `&` alias, and borrowing through it by `&mut`, are type
+checking's (P0210).
+
 ## What is checked here
 
 | Rule | Code |
@@ -69,6 +105,10 @@ parameter must be whole.
 | a place is used as a whole only when no field of it is moved out (`values.open.close`) | P0304 |
 | where paths meet, the same fields are moved out on each (`values.open.join`) | P0305 |
 | a place held by `&mut` is whole when the function returns (`values.open.borrowed`) | P0306 |
+| while an alias lasts, what overlaps its place is used only through it, or only read (`values.alias.exclusive`) | P0307 |
+| nothing is moved out of a place held by `&`, a parameter or an alias (`values.alias.meaning`) | P0308 |
+| the place of a `&mut` alias is whole where its block ends and where control leaves it (`values.alias.whole`) | P0309 |
+| an alias whose value is moved out is not used until it is given one again | P0310 |
 
 Whether a value is used after it is moved, and whether a linear value is
 used, are not checked by the front end yet: the core checker finds them,
@@ -86,7 +126,9 @@ Reported as P0300, the function or declaration left out:
   proposition beyond those above (`||`, `==>`, quantifiers, `match`,
   calls of logic fns, `final`); logic fns and the rest of logical code;
   constants, statics, interfaces and their implementations;
-- aliases, `let x = &p;`; patterns in `let` other than a name and a
+- an alias of an element, of a dereference or of a place an accessor
+  yields; an alias with a tuple pattern (`values.alias.tuple`); a place
+  taken apart through an alias; patterns in `let` other than a name and a
   struct's fields; nested patterns, guards, a `match` on a borrow or on
   anything but an enum;
 - a field of a field; a proposition about a place with a field moved out;

@@ -9,6 +9,10 @@ pub const NOT_ASSIGNED: Code = Code(303);
 pub const USED_OPEN: Code = Code(304);
 pub const MOVED_ON_ONE_PATH: Code = Code(305);
 pub const NOT_WHOLE_AT_RETURN: Code = Code(306);
+pub const OVERLAPS_ALIAS: Code = Code(307);
+pub const MOVED_FROM_SHARED: Code = Code(308);
+pub const ALIAS_NOT_WHOLE: Code = Code(309);
+pub const USED_MOVED: Code = Code(310);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -19,6 +23,10 @@ pub const ALL: &[Code] = &[
     USED_OPEN,
     MOVED_ON_ONE_PATH,
     NOT_WHOLE_AT_RETURN,
+    OVERLAPS_ALIAS,
+    MOVED_FROM_SHARED,
+    ALIAS_NOT_WHOLE,
+    USED_MOVED,
 ];
 
 /// A construct elaboration does not cover yet. `what` names it in the
@@ -30,7 +38,7 @@ pub(crate) fn not_yet(at: Span, label: &str, what: &str) -> Diagnostic {
         at,
         label.to_string(),
     )
-    .note("elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic")
+    .note("elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic")
     .note("the function is left out of the core program; the rest is still checked")
 }
 
@@ -147,4 +155,113 @@ pub(crate) fn not_whole_at_return(x: &str, f: &str, moved: Span, at: Span) -> Di
     .also(moved, format!("`{x}.{f}` is moved out here"))
     .note("a place held by `&mut` belongs to the caller, who gets it back whole")
     .help(format!("give `{x}.{f}` a value before returning"))
+}
+
+/// `values.alias.exclusive`: a place used, not through the alias, while an
+/// alias of a place it overlaps lasts. `used`: the place as written at the
+/// use; `name` and `shown`: the alias and its place; `change`: the use
+/// changes the place.
+pub(crate) fn overlaps_alias(
+    used: &str,
+    name: &str,
+    shown: &str,
+    mode: proverb_types::Mode,
+    change: bool,
+    at: Span,
+    bound: Span,
+) -> Diagnostic {
+    let shared = mode == proverb_types::Mode::Shr;
+    let message = if shared {
+        format!("`{used}` is changed while `{name}`, an alias of `{shown}` by `&`, lasts")
+    } else if change {
+        format!("`{used}` is changed while `{name}`, an alias of `{shown}`, lasts")
+    } else {
+        format!("`{used}` is used while `{name}`, an alias of `{shown}`, lasts")
+    };
+    let note = if shared {
+        "while an alias by `&` lasts, what it names may be read and not changed, as an argument by `&` is held for a call"
+    } else {
+        "while an alias by `&mut` lasts, what it names is used only through it, as an argument by `&mut` is held for a call"
+    };
+    Diagnostic::new(
+        OVERLAPS_ALIAS,
+        message,
+        at,
+        if change { "changed here" } else { "used here" },
+    )
+    .also(bound, format!("`{name}` lasts from here to the end of its block"))
+    .note(note)
+    .help(if shared {
+        format!("change `{used}` after the block of `{name}` ends, or put `{name}` in a block of its own")
+    } else {
+        format!("use it through `{name}`, or put `{name}` in a block of its own that ends before this")
+    })
+}
+
+/// A value moved out of a place held by `&`: through an alias by `&`, or
+/// out of a parameter taken by `&`. `held`: what holds it, in words.
+pub(crate) fn moved_from_shared(
+    used: &str,
+    held: &str,
+    at: Span,
+    bound: Option<Span>,
+) -> Diagnostic {
+    let mut d = Diagnostic::new(
+        MOVED_FROM_SHARED,
+        format!("`{used}` is moved out of a place held by `&`"),
+        at,
+        "moved out here",
+    );
+    if let Some(b) = bound {
+        d = d.also(b, "borrowed by `&` here");
+    }
+    d.note(format!("it is reached through {held}; what is held by `&` is given back as it was, so nothing is moved out of it"))
+        .help("copy the value if its type is `Copy`, pass it on by `&`, or hold the place by `&mut`")
+}
+
+/// `values.alias.whole`: the place of a `&mut` alias not whole where the
+/// alias ends, at the end of its block (`end`) or where control leaves it.
+pub(crate) fn alias_not_whole(
+    name: &str,
+    shown: &str,
+    moved: &str,
+    from: Span,
+    at: Span,
+    end: bool,
+    bound: Span,
+) -> Diagnostic {
+    let (message, label) = if end {
+        (
+            format!("`{moved}` is moved out where `{name}`, an alias of `{shown}`, ends"),
+            "the alias's block ends here",
+        )
+    } else {
+        (
+            format!(
+                "`{moved}` is moved out where control leaves the block of `{name}`, an alias of `{shown}`"
+            ),
+            "control leaves the block here",
+        )
+    };
+    Diagnostic::new(ALIAS_NOT_WHOLE, message, at, label)
+        .also(from, format!("`{moved}` is moved out here"))
+        .also(bound, format!("`{name}` holds `{shown}` by `&mut` from here"))
+        .note("a place held by `&mut` holds a value again before the borrow ends, as an argument by `&mut` does when the call returns")
+        .help(format!("give `{moved}` a value before the block of `{name}` ends or is left"))
+}
+
+/// A place used, or borrowed, after the value it held was moved out of it,
+/// before it is given one again.
+pub(crate) fn used_moved(x: &str, at: Span, moved: Span) -> Diagnostic {
+    Diagnostic::new(
+        USED_MOVED,
+        format!("`{x}` is used after its value is moved out"),
+        at,
+        "used here",
+    )
+    .also(moved, "moved out here")
+    .note("a place whose value is moved out holds nothing until it is given one again")
+    .help(format!(
+        "give `{x}` a value before this use, or copy the value if its type is `Copy`"
+    ))
 }
