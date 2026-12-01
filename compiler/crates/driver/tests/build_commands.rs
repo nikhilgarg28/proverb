@@ -441,3 +441,35 @@ fn cli_diagnostic_pages_are_executable_examples() {
         assert!(examples >= 2);
     }
 }
+
+#[test]
+fn revised_integer_and_zero_payload_helpers_build_in_both_backends() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "\
+struct Empty {}\n\
+fn zero(e: Empty) -> Empty { e }\n\
+fn signed(x: i64) -> i64 { x }\n\
+fn unsigned(x: u64) -> u64 { x }\n\
+fn main() -> u32 {\n\
+    let e = zero(Empty {});\n\
+    let x = signed(-9223372036854775808i64);\n\
+    let y = unsigned(18446744073709551615u64);\n\
+    7u32\n\
+}\n",
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let run = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(run.status.code(), Some(7), "{}", text(&run));
+        }
+    }
+}

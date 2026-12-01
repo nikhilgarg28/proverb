@@ -2,7 +2,7 @@
 
 - **Kind:** task
 - **Status:** open
-- **Blocks:** the core-semantics section's pull request
+- **Blocks:** completion of core-semantics reconciliation
 - **Rules:** `perm.resource.empty`, `perm.invariant`, `core.sound.statement`
 
 ## Goal
@@ -22,9 +22,10 @@ commit for this section's decisions; implementation changes belong in
 separate build commits, as required by the repository's PR boundary.
 
 The interactive decisions C1-C16 and the C16a follow-up are now accepted.
-The implementation and validation below remain pending. The owner asked
-for that work to proceed in the background while name-binding decisions
-are discussed, followed by the section PR once reconciliation is complete.
+The existing compiler fragments now implement the changes recorded in the
+implementation log below. Full language coverage and the M5 proof kernel
+remain pending. Keep those limits separate from the completed checks of
+the represented fragment.
 
 The later publication instruction supersedes that ordering: publish the
 specification first and follow it with the implementation PRs.
@@ -310,3 +311,87 @@ questions. Requested publication of the core specification PR first,
 followed by changes throughout the compiler pipeline to bring it into
 agreement. Specification and implementation now use separate PRs;
 unanswered name-binding and type-checker choices remain deferred.
+
+### 2026-12-01, implementation across the current fragments
+
+Published the specification as PR #30, separate from the build work.
+Reconciled #28 with current main and ported its explicit holds/scopes,
+parts, function pointers and static reads into the Rust checker and native
+pipeline. Added the fifth resource law, enclosing linear consumption,
+plain-local availability joins, stable-index permission state, explicit
+integer widths, and zero-sized runtime payloads. The source elaborator
+preserves explicit linear declarations, emits destruct for patterns,
+allows reinitializing unavailable plain locals and retains resolved integer
+constants. Resolution/type-checker snapshots include the new spec litmus;
+source integer overflow remains P0207 before core checking.
+
+The former accepted `open` UI example consumed `Pair` by moving its fields
+separately. C8 now requires explicit parent consumption, so that example
+uses `let Pair { a, b } = p`; dedicated rejection fixtures retain the old
+boundary. The empty-ticket core example similarly uses destruct. These
+are intentional expectation/program updates under the owner's C8 decision.
+
+The complete language is still not implemented. `lean/LOG.md` records the
+remaining fragment limits and proof obligations. The optimized Rust checker
+has not yet been ported to the revised forms; dispatch uses the readable
+Rust checker compared directly with Lean. No second independent Rust
+implementation of those forms, full ownership theorem, complete kernel,
+or general source permission/accessor support is claimed. This task stays
+open for those obligations; the build PR is reviewable progress through the
+existing compiler stages, with validation recorded in its description.
+
+### 2026-12-01, reconciliation validation
+
+The model passes 190 litmus programs and 20,000 generated programs
+(14,164 accepted, 5,836 rejected; no accepted undefined behavior). Rust
+agrees with Lean on all 190 fixtures and all 20,000 generated verdicts.
+All 81 accepted core fixtures run identically at -O0 and -O2 with
+ASan/UBSan; another 200 generated programs yield 138 native executions
+and no disagreement. Resolution compares 324 of 325 programs and typing
+compares 325, with no disagreement and the documented reference exclusions.
+
+Weakening parent-consumption, literal-range and permission-version checks
+causes thirteen Lean tests to fail. Separately, removing exclusive
+permission argument alias checks fails the Rust fixture test, and adding
+storage for zero-sized fields fails the native layout test. All mutations
+were restored. The benchmark exposed an unsupported-expression recursion
+in elaboration; a diagnostic and regression example now cover it.
+
+The instruction comparison against the specification branch measures core
+checking at +3.91% (short functions) and +3.69% (long functions), below the
+5% gate. Elaboration is +6.15% while translating the added integer and
+ownership cases and preserving logical-field rejection. The build PR uses
+the repository's `compile-time-change` label and reports this failed gate;
+it does not claim a passing performance check. The before/after wall-time
+log also includes a larger source corpus after integration, so source
+timings alone are not a like-for-like comparison. The new reference path
+runs across function workers; its interned optimization remains separate.
+
+
+### 2026-12-01, owner acceptance and PR #34 integration
+
+The owner accepted the compiler-time increase and requested that PR #34 be
+rebased and made ready to ship. PR #30 has merged with the accepted core
+design; #34 now builds directly on current main, including its runtime-IR
+verifier, Cranelift backend and executable build/run commands. The model
+work from #28 is included in this build change and no longer requires a
+separate prerequisite merge. No additional language decisions were made.
+
+The runtime verifier and Cranelift lowering now cover the represented
+fixed-width integers, zero-sized values, arrays, slices, indirect calls and
+immutable statics. Function-address references require trusted bindings
+just as direct calls do. Public foreign-entry eligibility is unchanged;
+test observers use an explicitly bound private adapter for wide integers.
+Both backends erase zero-sized payloads while preserving calls and effects.
+The compile-time-change label records the accepted cost; the independent
+kernel and other fragment limits above remain separate implementation work.
+
+After integration, all 190 Lean fixtures and 20,000 generated checker
+comparisons agree. The runtime comparison executes 138 of 200 generated
+programs through sanitized C and both Cranelift profiles, with no
+disagreement; the workspace suite also runs all 81 accepted core fixtures
+in both profiles. Source build/run regression checks cover fixed-width
+helper calls and zero-sized arguments/results on both backends.
+The added verifier/layout tests detect three deliberate mutations: removed
+integer bounds, missing trusted function-address bindings, and nonzero
+unit storage. Each mutation was restored and the affected tests passed.

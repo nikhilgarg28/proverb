@@ -51,6 +51,7 @@ impl<'a> Values<'a> {
                 let valid = !d.linkage.is_internal()
                     && d.copy
                     && d.plain
+                    && d.invariants.is_empty()
                     && !d.fields.is_empty()
                     && d.fields.iter().all(|(_, t)| self.admits(t));
                 self.checked.insert(&d.name, Some(valid));
@@ -126,8 +127,11 @@ pub fn check_test_entry(p: &Program) -> Result<(), String> {
     {
         return Err("test entry main must have a body and no arguments, logical requirements, or permission results".into());
     }
-    if !matches!(f.ret, Ty::Int(32) | Ty::Bool | Ty::Unit) {
-        return Err("test entry main must return u32, bool, or unit".into());
+    if !matches!(
+        f.ret,
+        Ty::Int(8 | 16 | 32 | 64) | Ty::SInt(8 | 16 | 32 | 64) | Ty::Bool | Ty::Unit
+    ) {
+        return Err("test entry main must return a fixed-width integer, bool, or unit".into());
     }
     Ok(())
 }

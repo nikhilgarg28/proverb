@@ -196,7 +196,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "odd_sum",
@@ -609,7 +611,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "main",
@@ -1156,7 +1160,11 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     }
-  ]
+  ],
+  "scopes": [],
+  "statics": []
 }

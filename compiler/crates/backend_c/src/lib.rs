@@ -16,12 +16,18 @@ pub fn c_function(id: usize) -> String {
 }
 
 fn representation(p: &Program, ty: TypeId) -> String {
+    if p.zero_sized(ty) {
+        return "void".into();
+    }
     match p.types[ty.0] {
+        Type::Integer { bits, signed } => format!("{}int{bits}_t", if signed { "" } else { "u" }),
         Type::U32 => "uint32_t".into(),
         Type::Bool => "bool".into(),
         Type::Unit => "pv_unit".into(),
         Type::Struct(i) => format!("pv_s{i}"),
         Type::Enum(i) => format!("pv_e{i}"),
+        Type::Array(_, _) | Type::Slice(_) => format!("struct pv_a{}", ty.0),
+        Type::FnPtr(..) => unreachable!("function pointer typedef has its own declarator"),
         // Pointee types are interned before pointers, so aliases keep even
         // deep reference chains linear in size.
         Type::Pointer(t) => format!("{} *", c_type(t)),
@@ -36,6 +42,10 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
         return Err("recursive aggregate has no finite C layout".into());
     }
     state[ty.0] = 1;
+    if p.zero_sized(ty) {
+        state[ty.0] = 2;
+        return Ok(());
+    }
     match p.types[ty.0] {
         Type::Struct(id) => {
             let d = &p.structs[id];
@@ -43,10 +53,12 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
                 declaration(p, f.ty, state, out)?;
             }
             writeln!(out, "struct pv_s{id} {{").unwrap();
-            if d.fields.is_empty() {
-                out.push_str("  unsigned char empty;\n");
-            }
-            for (i, f) in d.fields.iter().enumerate() {
+            for (i, f) in d
+                .fields
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| !p.zero_sized(f.ty))
+            {
                 writeln!(out, "  {} {};", c_type(f.ty), field_name(p, id, i)).unwrap();
             }
             out.push_str("};\n");
@@ -59,16 +71,24 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
                 }
             }
             writeln!(out, "struct pv_e{id} {{\n  uint32_t tag;").unwrap();
-            if d.variants.iter().any(|v| !v.fields.is_empty()) {
+            if d.variants
+                .iter()
+                .any(|v| v.fields.iter().any(|t| !p.zero_sized(*t)))
+            {
                 out.push_str("  union {\n");
                 for (i, v) in d
                     .variants
                     .iter()
                     .enumerate()
-                    .filter(|(_, v)| !v.fields.is_empty())
+                    .filter(|(_, v)| v.fields.iter().any(|t| !p.zero_sized(*t)))
                 {
                     out.push_str("    struct {\n");
-                    for (j, t) in v.fields.iter().enumerate() {
+                    for (j, t) in v
+                        .fields
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, t)| !p.zero_sized(**t))
+                    {
                         writeln!(out, "      {} f{j};", c_type(*t)).unwrap();
                     }
                     writeln!(out, "    }} v{i};").unwrap();
@@ -77,17 +97,32 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
             }
             out.push_str("};\n");
         }
+        Type::Array(t, n) => {
+            declaration(p, t, state, out)?;
+            writeln!(out, "struct pv_a{} {{ {} data[{n}]; }};", ty.0, c_type(t)).unwrap();
+        }
+        Type::Slice(t) => {
+            writeln!(
+                out,
+                "struct pv_a{} {{ {} *data; uint32_t len; }};",
+                ty.0,
+                c_type(t)
+            )
+            .unwrap();
+        }
+        Type::FnPtr(..) => (),
         // A pointer needs only its pointee's forward declaration.
-        Type::Pointer(_) | Type::U32 | Type::Bool | Type::Unit => (),
+        Type::Pointer(_) | Type::U32 | Type::Integer { .. } | Type::Bool | Type::Unit => (),
     }
     state[ty.0] = 2;
     Ok(())
 }
 
-pub(crate) fn prototype(f: &Function, name: &str) -> String {
+pub(crate) fn prototype(p: &Program, f: &Function, name: &str) -> String {
     let params = f
         .params
         .iter()
+        .filter(|a| !p.zero_sized(f.locals[a.local.0].ty))
         .map(|p| {
             let star = if p.mode == Mode::Value { "" } else { " *" };
             format!("{}{star} pv_l{}", c_type(f.locals[p.local.0].ty), p.local.0)
@@ -108,16 +143,20 @@ fn trusted(p: &Program, id: usize, binding: &Binding) -> Result<String> {
     let f = &p.functions[id];
     let mut out = String::new();
     if let Binding::External(symbol) = binding {
-        writeln!(out, "extern {};", prototype(f, symbol)).unwrap();
+        writeln!(out, "extern {};", prototype(p, f, symbol)).unwrap();
     }
-    writeln!(out, "static inline {} {{", prototype(f, &c_function(id))).unwrap();
+    writeln!(out, "static inline {} {{", prototype(p, f, &c_function(id))).unwrap();
     let arg = |i: usize| format!("pv_l{}", f.params[i].local.0);
     match binding {
         Binding::AllocU32 => out.push_str("  uint32_t *p = malloc(sizeof(uint32_t));\n  if (!p) pv_abort(\"allocation failed\");\n  return p;\n"),
-        Binding::InitU32 => writeln!(out, "  *{} = {};\n  return (pv_unit){{0}};", arg(0), arg(1)).unwrap(),
+        Binding::InitU32 => writeln!(out, "  *{} = {};\n  return;", arg(0), arg(1)).unwrap(),
         Binding::ReadU32 | Binding::TakeU32 => writeln!(out, "  return *{};", arg(0)).unwrap(),
-        Binding::FreeU32 => writeln!(out, "  free({});\n  return (pv_unit){{0}};", arg(0)).unwrap(),
-        Binding::External(symbol) => writeln!(out, "  return {symbol}({});", (0..f.params.len()).map(arg).collect::<Vec<_>>().join(", ")).unwrap(),
+        Binding::FreeU32 => writeln!(out, "  free({});\n  return;", arg(0)).unwrap(),
+        Binding::External(symbol) => {
+            let args = (0..f.params.len()).filter(|i| !p.zero_sized(f.locals[f.params[*i].local.0].ty)).map(arg).collect::<Vec<_>>().join(", ");
+            if p.zero_sized(f.result) { writeln!(out, "  {symbol}({args});\n  return;").unwrap(); }
+            else { writeln!(out, "  return {symbol}({args});").unwrap(); }
+        },
     }
     out.push_str("}\n");
     Ok(out)
@@ -136,12 +175,45 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     let options = prepared.options();
     let mut out = String::from(RUNTIME);
     for i in 0..p.structs.len() {
+        if p.types
+            .iter()
+            .position(|t| *t == Type::Struct(i))
+            .is_some_and(|t| p.zero_sized(TypeId(t)))
+        {
+            continue;
+        }
         writeln!(out, "typedef struct pv_s{i} pv_s{i};").unwrap();
     }
     for i in 0..p.enums.len() {
         writeln!(out, "typedef struct pv_e{i} pv_e{i};").unwrap();
     }
     for i in 0..p.types.len() {
+        if let Type::FnPtr(args, ret) = &p.types[i] {
+            let args = args
+                .iter()
+                .filter(|(_, t)| !p.zero_sized(*t))
+                .map(|(m, t)| {
+                    format!(
+                        "{}{}",
+                        c_type(*t),
+                        if *m == Mode::Value { "" } else { " *" }
+                    )
+                })
+                .collect::<Vec<_>>();
+            writeln!(
+                out,
+                "typedef {} (*{})({});",
+                c_type(*ret),
+                c_type(TypeId(i)),
+                if args.is_empty() {
+                    "void".into()
+                } else {
+                    args.join(", ")
+                }
+            )
+            .unwrap();
+            continue;
+        }
         writeln!(
             out,
             "typedef {} {};",
@@ -154,12 +226,33 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     for i in 0..p.types.len() {
         declaration(p, TypeId(i), &mut state, &mut out)?;
     }
+    for (i, s) in p.statics.iter().enumerate() {
+        if p.zero_sized(s.ty) {
+            continue;
+        }
+        let init = s
+            .init
+            .iter()
+            .map(|o| match o {
+                Operand::U32(n) => format!("UINT32_C({n})"),
+                Operand::Bool(b) => b.to_string(),
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let init = if matches!(p.types[s.ty.0], Type::Array(..)) {
+            format!("{{ .data = {{{init}}} }}")
+        } else {
+            init
+        };
+        writeln!(out, "static const {} pv_static{i} = {init};", c_type(s.ty)).unwrap();
+    }
     foreign::type_aliases(p, &mut out);
     foreign::published_aliases(p, &mut out);
     let called = prepared.called();
     for (id, f) in p.functions.iter().enumerate() {
         if f.body.is_some() || called.contains(&id) {
-            writeln!(out, "static inline {};", prototype(f, &c_function(id))).unwrap();
+            writeln!(out, "static inline {};", prototype(p, f, &c_function(id))).unwrap();
         }
     }
     let bodies = map_items(p.functions.len(), options.threads, |id| {
@@ -197,7 +290,7 @@ const RUNTIME: &str = r#"/* Generated from checked Proverb core. Internal C11 re
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
-typedef struct { unsigned char empty; } pv_unit;
+typedef void pv_unit;
 _Noreturn static inline void pv_abort(const char *reason) {
   fputs("proverb: ", stderr); fputs(reason, stderr); fputc('\n', stderr);
   abort();

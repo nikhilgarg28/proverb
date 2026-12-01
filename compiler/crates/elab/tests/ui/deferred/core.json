@@ -82,7 +82,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "leaves",
@@ -159,7 +161,11 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     }
-  ]
+  ],
+  "scopes": [],
+  "statics": []
 }

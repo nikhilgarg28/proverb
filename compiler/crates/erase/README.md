@@ -9,11 +9,20 @@ Structured statements live in a per-function array, with child IDs instead
 of individual boxed allocations. Reference types introduced by lending
 are interned per function and merged deterministically after workers finish.
 
-The supported input is core format 0: unsigned 32-bit integers, bool, unit,
-pointers, structs, enums, structured control flow, calls and the model's
-reference operations. Other integer widths and unresolved types are reported
-as unsupported. Core format 0 cannot express the full language's generics,
-foreign import declarations, source locations or explicit join points.
+The supported input includes resolved 8/16/32/64-bit integer constants,
+bool, unit, pointers, structs, enums, fixed arrays, slices, indirect calls,
+immutable scalar/array statics, structured control flow and holds. Integer
+arithmetic remains the model's u32 fragment. Direct holds become aliases;
+the model's trusted monomorphic lifetime declarations use the same
+one-pointer representation as legacy references. Logical keys and tokens
+never become pointer fields. General accessor bodies, arbitrary trusted
+accessor implementations, projected references beyond the represented
+place forms, and generic source elaboration remain unsupported.
+
+Permission state and proof-field invariants are checked before erasure.
+Unit, empty structs, all-erased structs and arrays of zero-sized elements
+have no payload. The typed IR retains their logical component positions;
+the backend omits their physical fields and storage. Calls still execute.
 Optional linkage and public type-alias metadata classify foreign entries
 and layouts. The core checker validates every extern function definition
 before erasure, including unused functions. Publication requests are left

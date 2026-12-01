@@ -171,6 +171,7 @@ impl<'p> Names<'p> {
         Name(i)
     }
 
+    #[inline]
     pub fn get(&self, s: &str) -> Option<Name> {
         self.map.get(s).map(|&i| Name(i))
     }

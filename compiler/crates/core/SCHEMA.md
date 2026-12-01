@@ -43,7 +43,8 @@ removed so that publication cannot silently qualify a logical-field type.
 
 Imported trusted declarations with no body remain distinct from checked
 foreign entries: they cannot declare named exports. Core v0 has no C header
-imports or function-pointer values. Source-to-core elaboration must preserve
+imports; ordinary function-pointer values are represented separately.
+Source-to-core elaboration must preserve
 entry obligations for the core checker and publication metadata for the backend.
 
 ## Differences between the two sides
@@ -71,3 +72,29 @@ The two sides are written by hand against this page. `cargo xtask
 diff-core` reads everything the Lean side writes, so a mismatch fails
 there. A single schema from which both are generated is an
 [issue](../../../issues/core-schema-single-source.md).
+
+## Revised core fragment
+
+`Integer` is `[width, signed, canonical_decimal_string]`. The string avoids
+JSON number truncation, represents signed minima directly, and can carry
+an out-of-range value for the checker to reject. `Nat` as a runtime operand
+is retained as legacy u32 notation; logical `Nat` terms remain mathematical.
+`SInt`, `Indexed`, `Array`, `Slice`, `FnPtr`, and `ExternFn` extend the types.
+
+Struct declarations carry `linear` for an explicit enclosing !Discard
+obligation, separately from field obligations. `invariants` contains the
+propositions of erased proof fields in this model. They are required at
+pack and available after unpacking a whole value. Their presence also
+prevents foreign-layout admission. Source proof-field elaboration is not
+implemented by this metadata.
+
+Functions have `ret_mode` and `lresults`. Programs can have `scopes` pairs
+and `statics`. `Hold`, `HoldCall`, `Release`, `Enter`, `Destruct`, and `Let`
+are explicit statements. `Elem`/`Range` carry a `Root` (local or static) and
+`Ix` (local or literal). `FnAddr`, `Array`, `Len`, and `CallPtr` preserve their
+runtime operations. See `syntax.rs` for exact constructor arities.
+
+This is a development format, not a compatibility promise for old checker
+binaries. Legacy forms remain readable; revised programs require this
+checker. In particular, an older reader must not ignore the new ownership
+metadata and claim to have checked the revised program.

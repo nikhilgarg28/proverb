@@ -1,19 +1,10 @@
-error[P0300]: the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
- --> app/main.prvb:7:12
-  |
-7 | fn wide(x: i64) -> i64 { x }
-  |            ^^^ of this type
-  |
-  = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
-  = the function is left out of the core program; the rest is still checked
-
 error[P0300]: the compiler cannot translate a generic function to the core yet
  --> app/main.prvb:9:4
   |
 9 | fn generic<T>(x: T) -> T { x }
   |    ^^^^^^^ a generic function
   |
-  = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
+  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
   = the function is left out of the core program; the rest is still checked
 
 error[P0300]: the compiler cannot translate an alias, `let x = &p;` to the core yet
@@ -22,7 +13,7 @@ error[P0300]: the compiler cannot translate an alias, `let x = &p;` to the core 
 12 |     let a = &p;
    |     ^^^^^^^^^^^ here
    |
-   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
+   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
 error[P0300]: the compiler cannot translate a field of a field to the core yet
@@ -31,7 +22,7 @@ error[P0300]: the compiler cannot translate a field of a field to the core yet
 20 |     q.inner.a = 1;
    |     ^^^^^^^^^ a field of a field
    |
-   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
+   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
 error[P0300]: the compiler cannot translate a `match` on a value other than an enum to the core yet
@@ -40,7 +31,7 @@ error[P0300]: the compiler cannot translate a `match` on a value other than an e
 25 |     match n { _ => 1 }
    |           ^ here
    |
-   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
+   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
 error[P0300]: the compiler cannot translate this operation in a proposition to the core yet
@@ -49,7 +40,7 @@ error[P0300]: the compiler cannot translate this operation in a proposition to t
 31 | fn either(a: u32, b: u32) -> u32 needs(@(a < 10 || b < 10)) {
    |                                          ^^^^^^^^^^^^^^^^ here
    |
-   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
+   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
 error[P0300]: the compiler cannot translate a proof written out to the core yet
@@ -58,7 +49,25 @@ error[P0300]: the compiler cannot translate a proof written out to the core yet
 37 |     prove(a === a) by sym(_);
    |                       ^^^^^^ here
    |
-   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
+   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
+   = the function is left out of the core program; the rest is still checked
+
+error[P0300]: the compiler cannot translate proof or permission fields in a source struct to the core yet
+  --> app/main.prvb:42:27
+   |
+42 | struct Positive { n: u32, proof: @(n > 0) }
+   |                           ^^^^^ this logical field
+   |
+   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
+   = the function is left out of the core program; the rest is still checked
+
+error[P0300]: the compiler cannot translate this expression to the core yet
+  --> app/main.prvb:45:26
+   |
+45 | fn cast(x: u32) -> i32 { x as i32 }
+   |                          ^^^^^^^^ here
+   |
+   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
 the core checker accepts the program

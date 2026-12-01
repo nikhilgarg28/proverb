@@ -289,6 +289,8 @@ fn generate(spec: &Spec) -> Program {
         }
         body.push(Stmt::Ret(mv("x"), vec![]));
         prog.fns.push(FnDecl {
+            lresults: Vec::new(),
+            ret_mode: proverb_core::Mode::Val,
             linkage: proverb_core::Linkage::Internal,
             name: format!("f{f}"),
             params: vec![Param {

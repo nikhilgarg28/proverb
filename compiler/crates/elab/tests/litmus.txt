@@ -7,6 +7,19 @@ conservative-extern/private-callback.accept.prvb: 2 left out
 conservative-extern/publication.accept.prvb: core accepts
 conservative-extern/restricted-visibility.accept.prvb: core accepts
 conservative-extern/standalone-type.accept.prvb: core accepts
+core-semantics/complete-whole.accept.prvb: core accepts
+core-semantics/empty-linear-consume.accept.prvb: core accepts
+core-semantics/empty-linear-discard.reject.prvb: core rejects
+core-semantics/linear-double-move.reject.prvb: core rejects
+core-semantics/linear-field-write-discard.reject.prvb: core rejects
+core-semantics/linear-return-aggregate.accept.prvb: core accepts
+core-semantics/permission-struct-reuse.reject.prvb: 3 left out
+core-semantics/permission-struct.accept.prvb: 3 left out
+core-semantics/plain-join-read.reject.prvb: core rejects
+core-semantics/plain-join-reinitialize.accept.prvb: core accepts
+core-semantics/plain-join-unused.accept.prvb: core accepts
+core-semantics/typed-integer-boundaries.accept.prvb: core accepts
+core-semantics/zero-sized-layout.accept.prvb: 1 left out
 fn-accessor/accessor-chooses-field.accept.prvb: 1 left out
 fn-accessor/accessor-no-yield-fact.reject.prvb: 2 left out
 fn-accessor/accessor-returns-local.reject.prvb: 1 left out
@@ -47,7 +60,7 @@ mod-prelude/prelude-name-hidden.accept.prvb: core accepts
 mod-prelude/prelude-names-need-no-import.accept.prvb: 1 left out
 mod-std/interface-for-primitive.accept.prvb: 3 left out
 mod-std/primitive-method-needs-no-import.accept.prvb: 1 left out
-mod-vis/field-pub-module.accept.prvb: 3 left out
+mod-vis/field-pub-module.accept.prvb: core accepts
 ops-assert/assert-gives-fact.accept.prvb: 1 left out
 ops-for/for-consume.accept.prvb: 1 left out
 ops-for/for-lend-holds.reject.prvb: 1 left out
@@ -63,6 +76,9 @@ ops-precedence/subtraction-groups-left.reject.prvb: core rejects
 ops-proved/index-by-test.accept.prvb: 1 left out
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: 1 left out
+ops-using/token-borrowed-by-helper.accept.prvb: 2 left out
+ops-using/token-hidden-in-struct.reject.prvb: 2 left out
+ops-using/token-to-helper.reject.prvb: 2 left out
 ops-using/using-block-value.accept.prvb: 1 left out
 ops-using/using-early-return.accept.prvb: 1 left out
 ops-using/using-enter-called.reject.prvb: 1 left out
@@ -75,6 +91,7 @@ static-mut/static-mut-initial-value.reject.prvb: 2 left out
 static-mut/static-mut-no-permission.reject.prvb: 2 left out
 static-mut/static-mut-not-released.reject.prvb: 2 left out
 static-read/static-table.accept.prvb: 2 left out
+static-read/static-written.reject.prvb: 2 left out
 trust-abi/extern-fn-call-untrusted.reject.prvb: 1 left out
 trust-conditional/conditional-result-perm-unmatched.reject.prvb: 1 left out
 trust-conditional/conditional-result-perm.accept.prvb: 1 left out
@@ -86,9 +103,9 @@ types-logical/snapshot-grants-nothing.reject.prvb: 1 left out
 types-param/generic-discards-param.reject.prvb: 1 left out
 types-param/linear-elements-consumed.accept.prvb: 1 left out
 types-param/linear-in-unmarked-param.reject.prvb: 1 left out
-types-primitive/number-fixed-by-use.accept.prvb: 1 left out
+types-primitive/number-fixed-by-use.accept.prvb: core accepts
 types-primitive/unfixed-number-is-i32.accept.prvb: 1 left out
-values-alias/alias-as-accessor-result.accept.prvb: 2 left out
+values-alias/alias-as-accessor-result.accept.prvb: 3 left out
 values-alias/alias-index-frozen.accept.prvb: 1 left out
 values-alias/alias-read-keeps-root-readable.accept.prvb: 1 left out
 values-alias/alias-returned-final.accept.prvb: 2 left out
@@ -96,13 +113,24 @@ values-alias/alias-root-read-in-proof.reject.prvb: 1 left out
 values-alias/alias-root-used.reject.prvb: 1 left out
 values-alias/alias-slice.accept.prvb: 1 left out
 values-drop/drop-wraps-linear.accept.prvb: 1 left out
+values-element/assign-element.accept.prvb: 1 left out
+values-element/assign-linear-element.reject.prvb: 1 left out
+values-element/fact-about-old-version-kept.accept.prvb: 1 left out
+values-element/fact-about-old-version.reject.prvb: core rejects
+values-element/move-out-of-element.reject.prvb: 1 left out
+values-element/part-updates-whole.accept.prvb: core accepts
+values-element/replace-element.accept.prvb: 1 left out
 values-exclusive/access-ends-with-expression.accept.prvb: 1 left out
 values-exclusive/two-mut-one-place.reject.prvb: 2 left out
 values-exclusive/two-mut-slice-elements.accept.prvb: 1 left out
+values-exclusive/two-mut-slice-same-element.reject.prvb: 1 left out
 values-exclusive/two-mut-vec-elements.reject.prvb: 1 left out
+values-hold/nested-alias-outer-used.reject.prvb: 1 left out
+values-hold/nested-alias-writes-through.accept.prvb: 1 left out
 values-local/assigned-later.accept.prvb: core accepts
 values-local/assigned-twice.reject.prvb: P0302
 values-local/read-before-assigned.reject.prvb: P0303
 values-modes/modes-at-call-site.accept.prvb: 4 left out
 values-open/dependent-fields-reassigned.accept.prvb: 2 left out
+values-open/nested-stale-field.reject.prvb: 2 left out
 values-open/stale-field.reject.prvb: 2 left out

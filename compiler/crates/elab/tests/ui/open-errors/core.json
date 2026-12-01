@@ -11,7 +11,9 @@
         ]
       ],
       "copy": false,
-      "plain": false
+      "plain": false,
+      "linear": true,
+      "invariants": []
     },
     {
       "name": "Wrap",
@@ -30,7 +32,9 @@
         ]
       ],
       "copy": false,
-      "plain": false
+      "plain": false,
+      "linear": true,
+      "invariants": []
     }
   ],
   "enums": [],
@@ -58,7 +62,29 @@
       "body": {
         "Block": [
           {
-            "Unpack": "t"
+            "Var": [
+              "_t0",
+              {
+                "Named": "Ticket"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "t"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Destruct": "_t0"
           },
           {
             "Var": [
@@ -77,7 +103,7 @@
                 "Use": {
                   "Copy": {
                     "Field": [
-                      "t",
+                      "_t0",
                       "id"
                     ]
                   }
@@ -96,7 +122,9 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "give",
@@ -120,7 +148,29 @@
       "body": {
         "Block": [
           {
-            "Unpack": "w"
+            "Var": [
+              "_t0",
+              {
+                "Named": "Wrap"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "w"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Destruct": "_t0"
           },
           {
             "Var": [
@@ -139,7 +189,7 @@
                 "Use": {
                   "Move": {
                     "Field": [
-                      "w",
+                      "_t0",
                       "t"
                     ]
                   }
@@ -164,19 +214,11 @@
                 "Use": {
                   "Copy": {
                     "Field": [
-                      "w",
+                      "_t0",
                       "n"
                     ]
                   }
                 }
-              }
-            ]
-          },
-          {
-            "Var": [
-              "_t0",
-              {
-                "Int": 32
               }
             ]
           },
@@ -189,9 +231,17 @@
             ]
           },
           {
+            "Var": [
+              "_t2",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
             "Assign": [
               {
-                "Loc": "_t1"
+                "Loc": "_t2"
               },
               {
                 "Call": [
@@ -214,14 +264,14 @@
           {
             "Assign": [
               {
-                "Loc": "_t0"
+                "Loc": "_t1"
               },
               {
                 "Prim": [
                   "add",
                   {
                     "Move": {
-                      "Loc": "_t1"
+                      "Loc": "_t2"
                     }
                   },
                   {
@@ -237,14 +287,16 @@
             "Ret": [
               {
                 "Move": {
-                  "Loc": "_t0"
+                  "Loc": "_t1"
                 }
               },
               []
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     },
     {
       "name": "refilled",
@@ -333,7 +385,11 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     }
-  ]
+  ],
+  "scopes": [],
+  "statics": []
 }

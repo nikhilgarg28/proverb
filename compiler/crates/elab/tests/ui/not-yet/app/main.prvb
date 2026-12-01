@@ -37,3 +37,9 @@ fn written(a: u32) -> u32 {
     prove(a === a) by sym(_);
     a
 }
+
+// Proof fields must not disappear before their obligations are checked.
+struct Positive { n: u32, proof: @(n > 0) }
+
+// Unsupported casts must diagnose instead of recursing through operand lowering.
+fn cast(x: u32) -> i32 { x as i32 }

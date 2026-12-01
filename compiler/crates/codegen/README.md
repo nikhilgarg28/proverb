@@ -2,8 +2,8 @@
 
 `verify` checks the structural and runtime typing invariants of erased IR.
 `Prepared::new` additionally validates foreign publication and the signatures
-of called trusted bindings. Its immutable borrow lets a driver time preparation
-separately and reuse the result for backend emission. Header generation uses
+of directly called or addressed trusted bindings. Its immutable borrow lets a
+driver time preparation separately and reuse the result for backend emission. Header generation uses
 `Interface::new` (also exposed as `verify_interface`), which needs no
 implementations of trusted declarations. Its immutable borrow lets header
 rendering reuse verification.
@@ -15,8 +15,14 @@ proofs and valid pointers. Only `Checked` core may enter erasure. Verifier error
 are compiler bugs; they identify the function and statement arena entry to help
 reproduce them. The verifier adds no assumptions to checked source programs.
 
-Types are uniquely interned. Pointees precede pointer types; nominal aggregate
-references may point forward. By-value aggregate cycles have no finite layout.
+Types are uniquely interned. Pointees, array/slice elements and function-pointer
+signature types precede their container; nominal aggregate references may point
+forward. Integer constants retain their signedness, width and checked range.
+Static initializers are closed scalar constants (or arrays of them), and direct
+static writes and mutable arguments are rejected. Array/range shapes and indirect
+call signatures are checked. The current runtime length representation is u32;
+arrays longer than that representation are unsupported. By-value aggregate cycles
+have no finite layout.
 Statement children precede parents in each function's arena. Empty blocks may
 be shared; other statements form a tree rooted at the body. Nonempty orphan
 statements, invalid IDs, duplicate or out-of-scope loop labels, mismatched call

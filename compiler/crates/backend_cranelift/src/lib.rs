@@ -64,6 +64,7 @@ struct Shared<'a> {
     imports: &'a Imports,
     messages: &'a [(DataId, usize)],
     stderr: DataId,
+    statics: &'a [Option<DataId>],
     bindings: &'a BTreeMap<String, Binding>,
     target: cranelift_codegen::isa::TargetFrontendConfig,
 }
@@ -162,7 +163,7 @@ fn emit_impl(
                 Linkage::Export(name) => (name.clone(), NativeLinkage::Export),
                 _ => (format!("pv_c{id}"), NativeLinkage::Local),
             };
-            let decl = declare(&mut module, &name, Abi::c(p, f, &layouts, true)?, linkage)?;
+            let decl = declare(&mut module, &name, Abi::c(p, f, &layouts)?, linkage)?;
             jobs.push(Job {
                 decl,
                 kind: Kind::Export(id),
@@ -215,7 +216,7 @@ fn emit_impl(
                 declare(
                     &mut module,
                     name,
-                    Abi::c(p, f, &layouts, false)?,
+                    Abi::c(p, f, &layouts)?,
                     NativeLinkage::Import,
                 )?,
             );
@@ -240,6 +241,38 @@ fn emit_impl(
         module.define_data(id, &data).map_err(|e| e.to_string())?;
         messages.push((id, message.len()));
     }
+    let mut statics = Vec::new();
+    for s in &p.statics {
+        let layout = &layouts[s.ty.0];
+        if layout.size == 0 {
+            statics.push(None);
+            continue;
+        }
+        let mut bytes = vec![0u8; layout.size as usize];
+        let element = match p.types[s.ty.0] {
+            Type::Array(t, _) => t,
+            _ => s.ty,
+        };
+        let stride = layouts[element.0].size as usize;
+        for (i, value) in s.init.iter().enumerate() {
+            let bits = match value {
+                proverb_erase::Operand::U32(n) => u64::from(*n),
+                proverb_erase::Operand::Integer { value, .. } => *value as u64,
+                proverb_erase::Operand::Bool(b) => u64::from(*b),
+                proverb_erase::Operand::Unit => 0,
+                _ => return Err("unsupported native static initializer".into()),
+            };
+            bytes[i * stride..(i + 1) * stride].copy_from_slice(&bits.to_le_bytes()[..stride]);
+        }
+        let id = module
+            .declare_anonymous_data(false, false)
+            .map_err(|e| e.to_string())?;
+        let mut data = DataDescription::new();
+        data.define(bytes.into_boxed_slice());
+        data.set_align(u64::from(layout.align));
+        module.define_data(id, &data).map_err(|e| e.to_string())?;
+        statics.push(Some(id));
+    }
     let shared = Shared {
         p,
         type_ids: p
@@ -253,6 +286,7 @@ fn emit_impl(
         imports: &imports,
         messages: &messages,
         stderr,
+        statics: &statics,
         bindings: &prepared.options().bindings,
         target: module.target_config(),
     };

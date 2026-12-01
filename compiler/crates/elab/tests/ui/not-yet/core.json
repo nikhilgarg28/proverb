@@ -17,7 +17,9 @@
         ]
       ],
       "copy": false,
-      "plain": true
+      "plain": true,
+      "linear": false,
+      "invariants": []
     },
     {
       "name": "Outer",
@@ -30,12 +32,50 @@
         ]
       ],
       "copy": false,
-      "plain": true
+      "plain": true,
+      "linear": false,
+      "invariants": []
     }
   ],
   "enums": [],
   "perms": [],
   "fns": [
+    {
+      "name": "wide",
+      "params": [
+        {
+          "name": "x",
+          "mode": "Val",
+          "ty": {
+            "SInt": 64
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "SInt": 64
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Loc": "x"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    },
     {
       "name": "fine",
       "params": [],
@@ -58,7 +98,11 @@
             ]
           }
         ]
-      }
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     }
-  ]
+  ],
+  "scopes": [],
+  "statics": []
 }

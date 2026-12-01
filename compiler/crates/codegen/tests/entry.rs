@@ -4,11 +4,15 @@ use proverb_erase::Checked;
 
 fn program() -> Program {
     Program {
+        scopes: vec![],
+        statics: vec![],
         type_exports: vec![],
         structs: vec![],
         enums: vec![],
         perms: vec![("Token".into(), true)],
         fns: vec![FnDecl {
+            lresults: vec![],
+            ret_mode: Mode::Val,
             name: "main".into(),
             linkage: Linkage::Internal,
             params: vec![],

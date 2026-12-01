@@ -67,18 +67,48 @@ pub struct Prepared<'p> {
 impl<'p> Prepared<'p> {
     pub fn new(program: &'p Program, options: &'p Options) -> Result<Self> {
         Interface::new(program, options.threads)?;
-        let called: BTreeSet<_> = program
-            .functions
-            .iter()
-            .flat_map(|f| &f.statements)
-            .filter_map(|s| {
-                if let Stmt::Assign(_, Value::Call(id, _)) = s {
-                    Some(*id)
-                } else {
-                    None
+        let mut called = BTreeSet::new();
+        let operand = |o: &Operand, called: &mut BTreeSet<usize>| {
+            if let Operand::Function(id) = o {
+                called.insert(*id);
+            }
+        };
+        for s in program.functions.iter().flat_map(|f| &f.statements) {
+            if let Stmt::Assign(_, Value::Call(id, _)) = s {
+                called.insert(*id);
+            }
+            match s {
+                Stmt::Assign(_, Value::Call(_, args) | Value::CallPtr(_, args)) => {
+                    for a in args {
+                        if let Arg::Value(o) = a {
+                            operand(o, &mut called);
+                        }
+                    }
+                    if let Stmt::Assign(_, Value::CallPtr(o, _)) = s {
+                        operand(o, &mut called);
+                    }
                 }
-            })
-            .collect();
+                Stmt::Assign(_, Value::Use(o))
+                | Stmt::Return(o)
+                | Stmt::Store(_, o)
+                | Stmt::Assert(o)
+                | Stmt::If(o, ..)
+                | Stmt::Case(o, _) => operand(o, &mut called),
+                Stmt::Assign(
+                    _,
+                    Value::Array(os) | Value::Struct(_, os) | Value::Enum(_, _, os),
+                ) => {
+                    for o in os {
+                        operand(o, &mut called);
+                    }
+                }
+                Stmt::Assign(_, Value::Prim(_, a, b)) => {
+                    operand(a, &mut called);
+                    operand(b, &mut called);
+                }
+                _ => (),
+            }
+        }
         for &id in &called {
             let f = &program.functions[id];
             if f.body.is_none() {

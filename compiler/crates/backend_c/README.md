@@ -9,10 +9,13 @@ C syntax. The output is deterministic across thread counts.
 
 The internal representation is C structs in runtime field order, enums
 with a `uint32_t` tag and payload union, and pointers for references and
-borrowed arguments. Unit and empty runtime aggregates have a one-byte
-placeholder. Logical fields have no C member. These are internal core-v0
-representations, not an exported ABI or a decision about public empty-type
-layout. C11's fixed-width types must exist on the target.
+borrowed arguments. Zero-sized components have no C member, local, argument or result payload.
+Their type aliases use C void; no one-byte placeholder is emitted. Calls
+with such results remain statements, and effects of arguments are already
+explicit in the IR. Pointers to zero-sized cells carry an address only;
+logical origin/slot identity is erased. Arrays use a struct containing an
+array, slices a pointer and length, and function pointers typed C function
+pointer aliases. C11's fixed-width types must exist on the target.
 
 `Options::model_memory` supplies explicit bindings for the five one-cell
 memory primitives. Each binding checks its complete erased signature.
@@ -60,7 +63,8 @@ Generated implementation functions have internal linkage. Exported
 wrappers perform only ABI adaptation (notably internal unit to C void),
 without validating inputs or synthesizing proofs. Private extern wrappers
 also have internal linkage; future function-address lowering can select
-those wrappers for callbacks. Core format 0 has no function pointer values.
+those wrappers for callbacks. Function-address values select the checked internal implementation;
+extern eligibility remains the conservative scalar/struct subset.
 Compile generated implementation files separately from foreign source;
 do not include or edit them to create extra unchecked entries. Ordinary
 function and type representations are internal details, even though this

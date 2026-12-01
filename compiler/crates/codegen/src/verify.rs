@@ -14,6 +14,22 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
             return Err(format!("type {i}: duplicate interned type"));
         }
         match t {
+            Type::Integer { bits, signed }
+                if !matches!(bits, 8 | 16 | 32 | 64) || (*bits == 32 && !signed) =>
+            {
+                return Err(format!("type {i}: invalid or noncanonical integer type"));
+            }
+            Type::Array(_, n) if *n > u64::from(u32::MAX) => {
+                return Err(format!("type {i}: array length exceeds u32"));
+            }
+            Type::Array(t, _) | Type::Slice(t) if t.0 >= i => {
+                return Err(format!("type {i}: element must precede its container type"));
+            }
+            Type::FnPtr(args, ret) if ret.0 >= i || args.iter().any(|(_, t)| t.0 >= i) => {
+                return Err(format!(
+                    "type {i}: signature types must precede the function pointer"
+                ));
+            }
             Type::Pointer(t) if t.0 >= i => {
                 return Err(format!("type {i}: pointee must precede its pointer type"));
             }
@@ -87,6 +103,7 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
             state[t.0] = 1;
             work.push((t, true));
             match p.types[t.0] {
+                Type::Array(t, _) => work.push((t, false)),
                 Type::Struct(s) => work.extend(p.structs[s].fields.iter().map(|f| (f.ty, false))),
                 Type::Enum(e) => work.extend(
                     p.enums[e]
@@ -97,6 +114,46 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
                 ),
                 _ => (),
             }
+        }
+    }
+    // Static initializers are closed constants in the represented fragment.
+    let empty = Function {
+        name: String::new(),
+        linkage: Linkage::Internal,
+        params: vec![],
+        result: types[&Type::Unit],
+        locals: vec![],
+        body: None,
+        statements: vec![],
+    };
+    let constants = Verify {
+        p,
+        f: &empty,
+        types: &types,
+    };
+    for s in &p.statics {
+        valid_ty(s.ty)?;
+        if s.init
+            .iter()
+            .any(|o| matches!(o, Operand::Read(_) | Operand::Function(_)))
+        {
+            return Err(format!(
+                "{}: static initializer is not a closed scalar constant",
+                s.name
+            ));
+        }
+        let (element, count) = match p.types[s.ty.0] {
+            Type::Array(t, n) => (t, n),
+            _ => (s.ty, 1),
+        };
+        if s.init.len() as u64 != count {
+            return Err(format!(
+                "{}: static initializer length differs from its type",
+                s.name
+            ));
+        }
+        for o in &s.init {
+            constants.expect(constants.operand(*o)?, element)?;
         }
     }
     // Validate every declaration first: calls can refer forward to any function.
@@ -145,6 +202,34 @@ struct Verify<'a> {
     types: &'a HashMap<&'a Type, TypeId>,
 }
 impl Verify<'_> {
+    fn index(&self, i: Index) -> Result<()> {
+        if let Index::Local(l) = i {
+            self.expect(self.local(l)?, self.ty(Type::U32)?)?;
+        }
+        Ok(())
+    }
+    fn element(&self, t: TypeId, i: Index) -> Result<TypeId> {
+        self.index(i)?;
+        match self.p.types[t.0] {
+            Type::Array(t, n) => {
+                if let Index::Literal(i) = i
+                    && i >= n
+                {
+                    return Err("literal element index is out of bounds".into());
+                }
+                Ok(t)
+            }
+            Type::Slice(t) => Ok(t),
+            _ => Err("element projection requires an array or slice".into()),
+        }
+    }
+    fn static_ty(&self, id: usize) -> Result<TypeId> {
+        self.p
+            .statics
+            .get(id)
+            .map(|s| s.ty)
+            .ok_or_else(|| format!("unknown static {id}"))
+    }
     fn ty(&self, t: Type) -> Result<TypeId> {
         self.types
             .get(&t)
@@ -160,6 +245,10 @@ impl Verify<'_> {
     }
     fn place(&self, p: Place) -> Result<TypeId> {
         match p {
+            Place::Static(i) => self.static_ty(i),
+            Place::StaticElement(i, ix) => self.element(self.static_ty(i)?, ix),
+            Place::Deref(l) => self.pointee(l),
+            Place::Element(l, ix) => self.element(self.local(l)?, ix),
             Place::Local(l) => self.local(l),
             Place::Field(l, field) => {
                 let Type::Struct(s) = self.p.types[self.local(l)?.0] else {
@@ -175,6 +264,39 @@ impl Verify<'_> {
     }
     fn operand(&self, o: Operand) -> Result<TypeId> {
         match o {
+            Operand::Integer {
+                bits,
+                signed,
+                value,
+            } => {
+                if !matches!(bits, 8 | 16 | 32 | 64) {
+                    return Err("invalid integer width".into());
+                }
+                let low = if signed { -(1i128 << (bits - 1)) } else { 0 };
+                let high = 1i128 << (bits - u32::from(signed));
+                if value < low || value >= high {
+                    return Err("integer constant is out of range".into());
+                }
+                self.ty(if bits == 32 && !signed {
+                    Type::U32
+                } else {
+                    Type::Integer { bits, signed }
+                })
+            }
+            Operand::Function(id) => {
+                let f = self
+                    .p
+                    .functions
+                    .get(id)
+                    .ok_or_else(|| format!("unknown function {id}"))?;
+                self.ty(Type::FnPtr(
+                    f.params
+                        .iter()
+                        .map(|a| (a.mode, f.locals[a.local.0].ty))
+                        .collect(),
+                    f.result,
+                ))
+            }
             Operand::Read(p) => self.place(p),
             Operand::U32(_) => self.ty(Type::U32),
             Operand::Bool(_) => self.ty(Type::Bool),
@@ -208,8 +330,56 @@ impl Verify<'_> {
             _ => Err("load or store requires a pointer".into()),
         }
     }
-    fn value(&self, v: &Value) -> Result<TypeId> {
+    fn value(&self, v: &Value, expected: TypeId) -> Result<TypeId> {
         match v {
+            Value::Array(os) => {
+                let Type::Array(t, n) = self.p.types[expected.0] else {
+                    return Err("array literal assigned to a non-array".into());
+                };
+                if os.len() as u64 != n {
+                    return Err("array literal length differs from its type".into());
+                }
+                self.operands(os, std::iter::repeat_n(t, os.len()))?;
+                Ok(expected)
+            }
+            Value::Range(l, lo, hi) => {
+                self.index(*lo)?;
+                self.index(*hi)?;
+                let t = match self.p.types[self.local(*l)?.0] {
+                    Type::Array(t, n) => {
+                        if matches!(hi, Index::Literal(i) if *i > n)
+                            || matches!(lo, Index::Literal(i) if *i > n)
+                        {
+                            return Err("literal range endpoint is out of bounds".into());
+                        }
+                        t
+                    }
+                    Type::Slice(t) => t,
+                    _ => return Err("range requires an array or slice".into()),
+                };
+                if let (Index::Literal(a), Index::Literal(b)) = (lo, hi)
+                    && a > b
+                {
+                    return Err("reversed literal range".into());
+                }
+                self.ty(Type::Slice(t))
+            }
+            Value::Len(l) => {
+                if !matches!(
+                    self.p.types[self.local(*l)?.0],
+                    Type::Array(..) | Type::Slice(_)
+                ) {
+                    return Err("length requires an array or slice".into());
+                }
+                self.ty(Type::U32)
+            }
+            Value::CallPtr(o, args) => {
+                let Type::FnPtr(params, result) = &self.p.types[self.operand(*o)?.0] else {
+                    return Err("indirect call requires a function pointer".into());
+                };
+                self.arguments(args, params.iter().copied())?;
+                Ok(*result)
+            }
             Value::Use(o) => self.operand(*o),
             Value::Prim(op, a, b) => {
                 let u = self.ty(Type::U32)?;
@@ -230,20 +400,10 @@ impl Verify<'_> {
                     .functions
                     .get(*id)
                     .ok_or_else(|| format!("unknown function {id}"))?;
-                if args.len() != f.params.len() {
-                    return Err("call argument count differs from signature".into());
-                }
-                for (arg, param) in args.iter().zip(&f.params) {
-                    let (mode, ty) = match arg {
-                        Arg::Value(o) => (Mode::Value, self.operand(*o)?),
-                        Arg::Shared(p) => (Mode::Shared, self.place(*p)?),
-                        Arg::Mutable(p) => (Mode::Mutable, self.place(*p)?),
-                    };
-                    if mode != param.mode {
-                        return Err("call argument mode differs from signature".into());
-                    }
-                    self.expect(ty, f.locals[param.local.0].ty)?;
-                }
+                self.arguments(
+                    args,
+                    f.params.iter().map(|a| (a.mode, f.locals[a.local.0].ty)),
+                )?;
                 Ok(f.result)
             }
             Value::Struct(id, fields) => {
@@ -270,6 +430,41 @@ impl Verify<'_> {
             }
             Value::Address(p) => self.ty(Type::Pointer(self.place(*p)?)),
             Value::Load(l) => self.pointee(*l),
+        }
+    }
+    fn arguments(
+        &self,
+        args: &[Arg],
+        params: impl IntoIterator<Item = (Mode, TypeId)>,
+    ) -> Result<()> {
+        let mut params = params.into_iter();
+        for arg in args {
+            let (expected_mode, expected_ty) = params
+                .next()
+                .ok_or("call argument count differs from signature")?;
+            let (mode, ty) = match arg {
+                Arg::Value(o) => (Mode::Value, self.operand(*o)?),
+                Arg::Shared(p) => (Mode::Shared, self.place(*p)?),
+                Arg::Mutable(p) => {
+                    self.writable(*p)?;
+                    (Mode::Mutable, self.place(*p)?)
+                }
+            };
+            if mode != expected_mode {
+                return Err("call argument mode differs from signature".into());
+            }
+            self.expect(ty, expected_ty)?;
+        }
+        if params.next().is_some() {
+            return Err("call argument count differs from signature".into());
+        }
+        Ok(())
+    }
+    fn writable(&self, p: Place) -> Result<()> {
+        if matches!(p, Place::Static(_) | Place::StaticElement(..)) {
+            Err("static storage is read-only".into())
+        } else {
+            Ok(())
         }
     }
     fn body(&self) -> Result<()> {
@@ -315,7 +510,11 @@ impl Verify<'_> {
                             child(s)?;
                         }
                     }
-                    Stmt::Assign(p, v) => self.expect(self.value(v)?, self.place(*p)?)?,
+                    Stmt::Assign(p, v) => {
+                        self.writable(*p)?;
+                        let t = self.place(*p)?;
+                        self.expect(self.value(v, t)?, t)?;
+                    }
                     Stmt::If(o, a, b) => {
                         self.expect(self.operand(*o)?, self.ty(Type::Bool)?)?;
                         child(*b)?;

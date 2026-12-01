@@ -9,7 +9,7 @@ def foreignValue (p : Program) : Nat → Ty → Bool
   | _ + 1, .int 32 | _ + 1, .bool => true
   | fuel + 1, .named n => match p.struct? n with
       | none => false
-      | some d => d.linkage != .internal && d.copy && d.plain && !d.fields.isEmpty &&
+      | some d => d.linkage != .internal && d.copy && d.plain && d.invariants.isEmpty && !d.fields.isEmpty &&
           d.fields.all (fun (_, t) => foreignValue p fuel t)
   | _, _ => false
 

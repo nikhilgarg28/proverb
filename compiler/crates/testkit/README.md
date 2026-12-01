@@ -23,7 +23,10 @@ internal function to fail. Standalone types, aliases, nested layouts and
 void results are covered.
 
 `run_cranelift` checks the original test entry before creating a private test
-copy with an approved scalar/void export for its separate C observer. Native
+copy with a unit-returning export that calls the original entry and passes its
+result to a separately bound C observer. This observes every represented integer
+width without widening public foreign-entry eligibility. Test mint/redeem
+bindings take and return no payload for zero-sized tickets. Native
 objects are not sanitizer-instrumented. The C path stays sanitized independently.
 `cargo xtask diff-run --fuzz 200` compares optimized sanitized C and both native
 profiles with Lean; `--backend c` or `--backend cranelift` narrows that selection.

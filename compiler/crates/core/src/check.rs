@@ -533,6 +533,13 @@ impl<'a, 'p> Cx<'a, 'p> {
         if callee.needs.len() != largs.len() {
             return Err("wrong number of permission arguments".to_string());
         }
+        if largs.iter().enumerate().any(|(i, (k, mode))| {
+            largs[..i]
+                .iter()
+                .any(|(other, prior)| other == k && (*mode != Mode::Shr || *prior != Mode::Shr))
+        }) {
+            return Err("an exclusive permission argument aliases another argument".into());
+        }
         self.lb.clear();
         for (pp, &(k, mode)) in callee.needs.iter().zip(largs) {
             let m = &self.m;
@@ -784,10 +791,29 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     /// Join `y` into `x`, two states that both continue.
     fn join_sym(&mut self, what: &str, x: &mut Sym, y: &Sym) -> Chk<()> {
-        if !x.shape_eq(y) {
-            return Err(format!(
-                "{what}: the branches leave places or permissions in different states"
-            ));
+        let mut y = std::borrow::Cow::Borrowed(y);
+        if !x.shape_eq(&y) {
+            for (lx, ly) in x.g.iter_mut().zip(&mut y.to_mut().g) {
+                let mismatch = matches!(
+                    (&lx.c, &ly.c),
+                    (Content::Flat(FC::Whole(_)), Content::Flat(FC::Moved))
+                        | (Content::Flat(FC::Moved), Content::Flat(FC::Whole(_)))
+                );
+                if lx.name == ly.name
+                    && self.is_plain(lx.ty)
+                    && mismatch
+                    && self.param_mode(lx.name).is_none_or(|m| m == Mode::Val)
+                    && !x.lent.iter().any(|(n, _, _)| *n == lx.name)
+                {
+                    lx.c = Content::Flat(FC::Moved);
+                    ly.c = Content::Flat(FC::Moved);
+                }
+            }
+            if !x.shape_eq(&y) {
+                return Err(format!(
+                    "{what}: the branches leave places or permissions in different states"
+                ));
+            }
         }
         for (lx, ly) in x.g.iter_mut().zip(&y.g) {
             match (lx.c.flat(), ly.c.flat()) {
@@ -1560,8 +1586,12 @@ fn weight(f: &FnDecl) -> usize {
 /// machine has. The answer does not depend on the number: if functions are
 /// rejected, the error is that of the first in the program's order.
 pub fn check_program_on(prog: &Program, threads: usize) -> Chk<()> {
-    let foreign = crate::foreign::Interface::new(prog);
-    let d = Decls::new(prog);
+    let legacy = crate::dispatch::legacy(prog);
+    if !legacy {
+        crate::reference::check::check_statics(prog)?;
+    }
+    let foreign = legacy.then(|| crate::foreign::Interface::new(prog));
+    let d = legacy.then(|| Decls::new(prog));
     let n = prog.fns.len();
     let work: usize = prog.fns.iter().map(weight).sum();
     let threads = match threads {
@@ -1590,10 +1620,13 @@ pub fn check_program_on(prog: &Program, threads: usize) -> Chk<()> {
                 if i > first_bad.load(Ordering::Relaxed) {
                     continue;
                 }
-                if let Err(e) = foreign
-                    .check_definition(&prog.fns[i])
-                    .and_then(|()| worker.check_fn(&d, &prog.fns[i], &d.fns[i]))
-                {
+                let result = match (&foreign, &d) {
+                    (Some(foreign), Some(d)) => foreign
+                        .check_definition(&prog.fns[i])
+                        .and_then(|()| worker.check_fn(d, &prog.fns[i], &d.fns[i])),
+                    _ => crate::reference::check_fn(prog, &prog.fns[i]),
+                };
+                if let Err(e) = result {
                     first_bad.fetch_min(i, Ordering::Relaxed);
                     let mut slot = error.lock().unwrap_or_else(|p| p.into_inner());
                     if slot.as_ref().is_none_or(|(j, _)| i < *j) {

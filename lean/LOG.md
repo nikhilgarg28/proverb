@@ -109,27 +109,87 @@ variable, which is what makes such a declaration possible. Functions
 generic in a lifetime are modelled: the lifetime parameter is bound by
 matching the type of a reference passed.
 
+**14. The core revision (design/core-contents.md).** Entries 6 and 11 to
+13 are settled by that record, and the model follows it. There is no
+lending statement, no reference type and no read or write through a
+reference: the lifetime library is a set of trusted declarations
+(`lend`, the scopes' `enter` and `exit`, `Ref.deref`, `RefMut.deref`),
+declared in this monomorphic model once per type lent. `using` is an
+accessor hold of the lent place, a second hold by `&` where the accessor
+yields a `&mut` place, `enter`, and at the end `exit` and the releases. A
+key is a logical result of `enter`, a fresh variable at every call; the
+model never relies on two keys being different, only on not identifying
+them. `assert` is a function with a checked body, a branch on a `bool` is
+`case`, and a proposition proved by the search is a `let`. `&mut` of a
+field of a whole struct updates the struct's term with `set.f`, unless a
+sibling field's type mentions the field.
+
+**15. Two rejected programs had a second reason.** Weakening a rule found
+two: "a release before the scope's exit" and "a scope's enter called as a
+function" each also called `exit` on a place whose scope had not been
+entered properly, so they stayed rejected with the rule removed. Both now
+consume the token with a trusted function instead.
+
+**16. Accepted core-semantics reconciliation.** The fifth resource law is
+`valid_empty`; the ledger invariant now includes empty locations. An
+explicit enclosing !Discard obligation survives opening and field writes;
+`destruct` consumes it and leaves each field's obligation. Owned, unheld
+plain locals may lose availability at joins. Typed integer constants carry
+width and signedness and are range checked independently of source checks.
+
+Permission types now retain stable indices: the one-cell example uses
+`PointsTo(p)`, with the stored value in `.value`. Permission snapshots are
+versioned on calls, mutable borrows, joins and loop heads. Take/put and
+pack/unpack preserve those snapshots. `StructDecl.invariants` is this
+fragment's representation of erased proof-field propositions; packing
+requires their proofs. `Box` retains the same relation between `val` and
+`own.value` without making the stored value an index of PointsTo.
+Accessor holds also retain borrowed permissions, so exit cannot consume a
+token while a dereference accessor still borrows it.
+
+`Identity.lean` separates logical cells from addresses and proves that
+zero-stride slots can share an address while having distinct identities.
+`WorldStep` strengthens the existing ledger projection with an issued-origin
+history; its theorems preserve validity and exclude reusing an origin after
+its tokens are gone. These are ghost definitions, not runtime counters.
+They do not constitute a refinement proof for the complete core checker or
+for every retyping, lending and allocator primitive.
+
 ## Limits of the model
 
 These are restrictions of the first fragment, not findings.
 
-- Monomorphic: no type, const or logical parameters.
-- A place is a local or one field of a local. No arrays, no payload places,
-  no accessor calls in place position, no aliases.
+- Monomorphic: no type or const parameters. A struct type may carry logical
+  indices (`Ref<k, u32>`), and a function's logical parameters are found by
+  matching the indices of what is passed.
+- A place is a local, one field of a local, an element or range of an array
+  local, a slice parameter, a held name or a static, or a static. There are
+  no fields of fields or of elements, and no payload places. So the
+  level-by-level dependency check of `core.check.call.part` is only
+  exercised at one level here.
+- Accessors are trusted declarations only: an accessor with a body, and
+  `core.check.accessor.pass`, are not modelled.
+- A `static mut` is only rejected as a place: its address and its
+  `acquire` and `release` are not modelled.
+- Interfaces are not modelled, so `core.check.interface` is not either.
 - Propositions are terms built from `eq`, `lt`, `ne`, `not` and arithmetic.
   A function has preconditions and postconditions, a branch adds its
-  condition or the negation, `assert` adds what it tested, division needs
-  its divisor proved non-zero, and `prove` states a proposition. Facts
+  condition or the negation, a call adds its `gives` facts, division needs
+  its divisor proved non-zero, element and range places need their bounds,
+  and `let` states a proposition. An array literal's term lists its
+  elements, and the search evaluates an element, a field or a length of a
+  term built by an update or a literal. Facts
   that hold in only one branch are dropped where branches meet.
 - There are no proof terms and no kernel. A small proof search stands in
   for holes: rewrite with known equalities, evaluate closed arithmetic,
-  look the result up among known facts, and conclude `t != 0` from a known
-  `k < t`. It is not a model of the logic of chapter 5.
+  look the result up among known facts, conclude `t != 0` from a known
+  `k < t` and `a <= b` from a known `a < b`. It is not a model of the logic
+  of chapter 5. The `apart` proofs of a call are found the same way.
 - A callee's logical parameters are found by matching the permissions
   passed. The core writes them explicitly.
 - `case` is by value only. There are no unions and no closures.
-- Control flow is structured (`if`, `case`, `loop`) with joins implied at
-  the merge, over all places. The core's explicit `join` and `jump` with
+- Control flow is structured (`case`, `loop`) with joins implied at
+  the merge, over all places and holds. The core's explicit `join` and `jump` with
   listed places and logical parameters are not modelled. A loop is checked
   in two passes: the first finds the locals its body changes, the second
   checks the body knowing nothing about them. A permission whose index
@@ -145,14 +205,11 @@ These are restrictions of the first fragment, not findings.
   something still points into are therefore not represented.
 - Memory is one-cell blocks with five primitives: `alloc`, `init`, `read`,
   `take`, `free`. No ranges, fractions or `Raw`.
-- Lifetimes are modelled only as far as entry 11 to 13 describe: lending a
-  local, shared or exclusive; reading and writing through the reference
-  with the token; ending the lifetime; passing a reference to a function
-  generic in the lifetime and returning one at the same lifetime. Of the
-  eleven trusted rules this
-  covers New, End, Lend, Reclaim, Open, Read and Final value in one
-  combined form. Freeze, Project and Split are not modelled.
-- Interfaces, models and text are not modelled.
+- The lifetime library is modelled as the trusted declarations entry 14
+  lists. The interpreter runs them by name. Freeze, Project and Split are
+  not declared.
+- `usize` is the model's one integer type, `u32`.
+- Models and text are not modelled.
 
 ## What is checked by Lean
 
@@ -162,14 +219,14 @@ Everything below is accepted by Lean's kernel with no `sorry` and no
 | File | Content |
 |---|---|
 | `Syntax.lean` | Types, terms, places, operands, statements, declarations |
-| `Check.lean` | The checker as a total function: `move`, `copy`, assignment, `take`, `put`, `unpack`, `pack`, calls with `&` and `&mut` and permission arguments, steps, `if`, `case`, loops, `return`, `end` |
+| `Check.lean` | The checker as a total function: `move`, `copy`, assignment, `take`, `put`, `unpack`, `pack`, calls with `&` and `&mut` and permission arguments, `&mut` of a part of a whole place, steps, `case` on enums and on `bool`, loops, `return`, `end`, holds of paths and of accessor calls, `release`, `enter` and the pinned token, element and range places, `len`, function pointers, statics |
 | `Dyn.lean` | The interpreter as a total function with a step budget; stuck states reported with a reason |
 | `Ledger.lean` | For every `Resource`: Create, Split, Join and Update preserve the token invariant; Validate and Validate-two follow from it; so does any sequence of rules |
 | `AuthSet.lean` | The arena's authoritative-set resource satisfies every law of `Resource`, including associativity; the updates for inserting and removing a key are frame-preserving; a fragment beside the full set proves its key is live |
 | `MemSound.lean` | Soundness for a small language of its own: a straight-line program of memory operations that a permission checker accepts is never stuck when run by the interpreter's primitives, and with no permission left at the end nothing is leaked |
 | `Memory.lean` | Each memory primitive of the interpreter, called with the permission its contract needs, is not stuck, and leaves the heap in agreement with the permissions its contract gives |
-| `Litmus.lean` | 52 programs in the core with required verdicts; each accepted one is run |
-| `Fuzz.lean` | 20,000 random programs with planted mistakes (use after move, use after free, double free, a permission for the wrong pointer, a stale permission packed into a struct, branches that disagree, leaks), using branches, loops and structs that hold permissions, plus division by numbers the checker knows nothing about, guarded by a test, by an assert, by the wrong test or by nothing, and lifetimes with reads through references in and out of them: 15,522 accepted, none of which reaches a stuck state |
+| `Litmus.lean` | 158 programs in the core with required verdicts; each accepted one is run |
+| `Fuzz.lean` | 20,000 random programs with planted mistakes (use after move, use after free, double free, a permission for the wrong pointer, a stale permission packed into a struct, branches that disagree, leaks), using branches, loops and structs that hold permissions, plus division by numbers the checker knows nothing about, guarded by a test, by an assert, by the wrong test or by nothing, lifetimes with reads through references in and out of them, numbers held by `&mut` and used directly, and elements read at unchecked indices or passed twice: 14,444 accepted, none of which reaches a stuck state; 889 of them hold a place, 893 enter a scope and 471 use an element place |
 
 ## Whether the tests can fail
 
@@ -188,6 +245,13 @@ tests notice an unsound checker.
 | A lent local may not go out of scope | 0 at first, 1 after the program was corrected | 2 |
 | Reading through a reference needs its lifetime's token | 2 | 0 |
 | A loop is checked knowing nothing of the locals it changes | 0 at first, 1 after a program was added | 0: no random program states a fact about a loop's variable |
+| Nothing overlapping a held place is used against the hold | 6 | 1 |
+| An element place needs its bound | 3 | 19 |
+| The pinned token is passed by value only to its scope's `exit` | 2 | 0 |
+| `release` needs the token to have been passed to `exit` | 0 at first, 1 after the program was corrected | 0 |
+| Two `&mut` arguments are apart | 3 | 0 |
+| A field a sibling's type mentions is not passed by `&mut` while whole | 1 | 0 |
+| A function implementing `Scope::enter` is called only by `enter` | 0 at first, 1 after the program was corrected | 0 |
 
 The first row was 0 and 0 before a wrong-pointer mistake was added to the
 random programs, so the litmus set has a hole there: its one program for
@@ -224,8 +288,9 @@ and four random programs divided by zero after being accepted.
 - That the checker in `Check.lean` implements the rules of chapter 13. The
   chapter gives rules for selected forms in prose; the model is one reading
   of them.
-- Anything about lifetimes: the eleven rules remain assumptions. The model
-  implements some of them and tests them; it does not derive them.
+- Anything about lifetimes: the eleven rules remain assumptions, including
+  that each `enter` gives a new lifetime. The model declares some of them,
+  runs them by name and tests them; it does not derive them.
 - Erasure, and contracts holding on return.
 
 ## How to run
@@ -330,3 +395,21 @@ as non-Copy; permitting contract elisions in Rust or Lean; publishing private
 symbols; and publishing private header types. The corrected linear and
 logical-field source examples become accepted when only their respective
 restriction is weakened. Sources were restored after each mutation.
+
+## Implementation boundary after reconciliation
+
+The new core syntax and checks are shared by the Lean export and Rust
+comparison. Rust uses its readable checker for the revised fragment and
+keeps the interned checker for its original fragment; both dispatch over
+function workers. Erasure/C covers the
+executable fixtures, including array/slice views, the monomorphic trusted
+lifetime library, function pointers, fixed-width constants and zero-sized
+payloads. This does not extend source elaboration to every core construct.
+
+Still outside this fragment: proof terms and the independent Rust kernel,
+generic source permissions/resources, nested dependent places, accessor
+bodies and passing a hold out of an accessor, fractional/region retyping,
+and a whole-core ownership/refinement theorem. Existing small memory
+soundness theorems and the new ghost identity lemmas must not be described
+as that theorem. Source ownership/proof errors not yet diagnosed in the
+front end still appear as P0301; this remains a compiler limitation.

@@ -176,6 +176,7 @@ impl<'p> Lower<'_, 'p> {
         match p {
             Place::Loc(x) => IPlace::Loc(self.name(x)),
             Place::Field(x, f) => IPlace::Field(self.name(x), self.name(f)),
+            _ => unreachable!("extended place is dispatched before interned lowering"),
         }
     }
 
@@ -186,6 +187,7 @@ impl<'p> Lower<'_, 'p> {
             Operand::Nat(n) => IOperand::Nat(*n),
             Operand::Bool(b) => IOperand::Bool(*b),
             Operand::Unit => IOperand::Unit,
+            _ => unreachable!("extended operand is dispatched before interned lowering"),
         }
     }
 
@@ -275,6 +277,7 @@ impl<'p> Lower<'_, 'p> {
                 )
             }
             RVal::Deref(r, alive) => IRVal::Deref(self.name(r), self.name(alive)),
+            _ => unreachable!("extended value is dispatched before interned lowering"),
         }
     }
 
@@ -357,6 +360,7 @@ impl<'p> Lower<'_, 'p> {
             Stmt::Store(r, o, alive) => {
                 IStmt::Store(self.name(r), self.operand(o), self.name(alive))
             }
+            _ => unreachable!("extended statement is dispatched before interned lowering"),
         }
     }
 }
