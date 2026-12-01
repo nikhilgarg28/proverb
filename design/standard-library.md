@@ -88,8 +88,10 @@ The rules then apply to them as to any type:
 - `mod.method.own` makes those methods the type's own, callable everywhere
   with no import: `n.wrapping_add(1)`.
 
-The same device declares what no source can: the classes `Copy`,
-`Discard` and `Logical` in `std::class`, and the types and functions the
+The same device declares what no source can: `Ptr`, a pointer, and
+`size_of` and `align_of`, which the compiler computes, in `std::mem`; the
+classes `Copy`, `Discard` and `Logical` in `std::class`; and the types and
+functions the
 logic is built on, `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`,
 `model`, `snap` and `final`, in `std::logic`. The source of those modules
 adds methods, laws and lemmas to them.

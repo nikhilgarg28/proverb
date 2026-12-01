@@ -165,7 +165,8 @@ no other package is named `std`.
 r[mod.std.builtin]
 Some names of `std` are declared by the specification and not by its
 source: the primitive types of [types.primitive](02-types.md), in
-`std::prim`; `Copy`, `Discard` and `Logical`, in `std::class`; and `Nat`,
+`std::prim`; `Ptr`, `size_of` and `align_of`, in `std::mem`; `Copy`,
+`Discard` and `Logical`, in `std::class`; and `Nat`,
 `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final`,
 in `std::logic`. For `mod.coherence` and `mod.method.own` that module is
 the one that declares them, and an `impl` block with no interface for one
