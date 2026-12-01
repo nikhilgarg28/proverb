@@ -280,3 +280,29 @@ soundness proof. Mutations removing function admission, nominal type opt-in,
 or recursive logical-field checks are caught by the Lean suite. Rust tests
 also catch disabled core/source entry checks, exported internal C functions,
 and a test harness that silently erases the entry's preconditions.
+
+## Frontend boundary integration, 2026-12-01
+
+The Lean frontend reference now checks the same extern admission rules as
+the Rust source checker, including marked types outside function bodies.
+The owner explicitly authorized the same author to update both for this
+change; the exception is recorded in `issues/m1-erasure-and-c-choices.md`.
+Elaboration preserves the approved linkage and published alias targets.
+An explicit source guard also exposed a missing proof-search implication:
+`not(eq(x, y))` now discharges `ne(x, y)` in the model and both Rust
+checkers. The guard itself remains programmer-written.
+
+Final integration against main at `ad7f674` passes 99 litmus programs and
+20,000 random programs: 13,920 accepted, 6,080 rejected, no accepted program
+stuck, and no disagreement with either Rust core checker. Native comparison
+compiles 140 of 200 random programs with sanitizers, with no disagreement.
+All 45 accepted core fixtures also match at both `-O0` and `-O2`.
+
+Frontend comparison finds no disagreement: resolution compares 287 of 288
+programs (the existing C-header import exclusion remains); typing compares
+all 288 programs, with its existing unsupported function-form exclusions.
+Eleven boundary and integration mutations are caught, including disabling
+either frontend's admission, dropping linkage during elaboration, and
+removing the negated-equality deduction. Mutated sources were restored and
+the full workspace, model, frontend comparisons and performance gate rerun.
+These checks provide regression evidence, not a proof of erasure soundness.
