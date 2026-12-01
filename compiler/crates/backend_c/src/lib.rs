@@ -4,73 +4,15 @@ mod emit;
 mod foreign;
 pub use foreign::{header, namespace_types};
 use proverb_erase::*;
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-#[derive(Clone, Debug)]
-pub enum Binding {
-    AllocU32,
-    InitU32,
-    ReadU32,
-    TakeU32,
-    FreeU32,
-    /// The supplied implementation must satisfy the original core contract.
-    External(String),
-}
-#[derive(Clone, Debug, Default)]
-pub struct Options {
-    pub bindings: BTreeMap<String, Binding>,
-    pub threads: usize,
-}
-impl Options {
-    pub fn model_memory() -> Self {
-        Self {
-            bindings: [
-                ("alloc", Binding::AllocU32),
-                ("init", Binding::InitU32),
-                ("read", Binding::ReadU32),
-                ("take", Binding::TakeU32),
-                ("free", Binding::FreeU32),
-            ]
-            .into_iter()
-            .map(|(n, b)| (n.to_string(), b))
-            .collect(),
-            threads: 0,
-        }
-    }
-}
-pub type Result<T> = std::result::Result<T, String>;
+pub use proverb_codegen::{Binding, Options, Prepared, Result};
 
 pub fn c_type(ty: TypeId) -> String {
     format!("pv_t{}", ty.0)
 }
 pub fn c_function(id: usize) -> String {
     format!("pv_f{id}")
-}
-
-fn calls(f: &Function, id: StmtId, out: &mut BTreeSet<usize>) {
-    let s = &f.statements[id.0];
-    match s {
-        Stmt::Assign(_, Value::Call(id, _)) => {
-            out.insert(*id);
-        }
-        Stmt::Block(ss) => {
-            for s in ss {
-                calls(f, *s, out);
-            }
-        }
-        Stmt::If(_, a, b) => {
-            calls(f, *a, out);
-            calls(f, *b, out);
-        }
-        Stmt::Case(_, arms) => {
-            for a in arms {
-                calls(f, a.body, out);
-            }
-        }
-        Stmt::Loop(_, b) => calls(f, *b, out),
-        _ => (),
-    }
 }
 
 fn representation(p: &Program, ty: TypeId) -> String {
@@ -164,38 +106,8 @@ pub(crate) fn prototype(f: &Function, name: &str) -> String {
 
 fn trusted(p: &Program, id: usize, binding: &Binding) -> Result<String> {
     let f = &p.functions[id];
-    let u32_ = |t: TypeId| p.types[t.0] == Type::U32;
-    let unit = |t: TypeId| p.types[t.0] == Type::Unit;
-    let ptr = |t: TypeId| matches!(p.types[t.0], Type::Pointer(t) if u32_(t));
-    let ts: Vec<_> = f.params.iter().map(|a| f.locals[a.local.0].ty).collect();
-    let valid = f.params.iter().all(|a| a.mode == Mode::Value)
-        && match binding {
-            Binding::AllocU32 => ts.is_empty() && ptr(f.result),
-            Binding::InitU32 => ts.len() == 2 && ptr(ts[0]) && u32_(ts[1]) && unit(f.result),
-            Binding::ReadU32 | Binding::TakeU32 => ts.len() == 1 && ptr(ts[0]) && u32_(f.result),
-            Binding::FreeU32 => ts.len() == 1 && ptr(ts[0]) && unit(f.result),
-            Binding::External(_) => true,
-        };
-    if !valid && !matches!(binding, Binding::External(_)) {
-        return Err(format!(
-            "{}: trusted binding does not match its erased signature",
-            f.name
-        ));
-    }
     let mut out = String::new();
     if let Binding::External(symbol) = binding {
-        if symbol.starts_with("pv_")
-            || symbol.is_empty()
-            || !symbol
-                .bytes()
-                .enumerate()
-                .all(|(i, b)| b == b'_' || b.is_ascii_alphabetic() || (i > 0 && b.is_ascii_digit()))
-        {
-            return Err(format!(
-                "{}: external binding must be a C identifier outside the pv_ namespace",
-                f.name
-            ));
-        }
         writeln!(out, "extern {};", prototype(f, symbol)).unwrap();
     }
     writeln!(out, "static inline {} {{", prototype(f, &c_function(id))).unwrap();
@@ -214,7 +126,14 @@ fn trusted(p: &Program, id: usize, binding: &Binding) -> Result<String> {
 /// Emit a translation unit from valid erased IR, without choosing a host
 /// entry point. The caller supplies any external bindings used by the program.
 pub fn emit(p: &Program, options: &Options) -> Result<String> {
-    foreign::validate_interface(p)?;
+    let prepared = Prepared::new(p, options)?;
+    emit_prepared(&prepared)
+}
+
+/// Generate C after shared verification/preparation, timed separately by drivers.
+pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
+    let p = prepared.program();
+    let options = prepared.options();
     let mut out = String::from(RUNTIME);
     for i in 0..p.structs.len() {
         writeln!(out, "typedef struct pv_s{i} pv_s{i};").unwrap();
@@ -237,12 +156,7 @@ pub fn emit(p: &Program, options: &Options) -> Result<String> {
     }
     foreign::type_aliases(p, &mut out);
     foreign::published_aliases(p, &mut out);
-    let mut called = BTreeSet::new();
-    for f in &p.functions {
-        if let Some(b) = &f.body {
-            calls(f, *b, &mut called);
-        }
-    }
+    let called = prepared.called();
     for (id, f) in p.functions.iter().enumerate() {
         if f.body.is_some() || called.contains(&id) {
             writeln!(out, "static inline {};", prototype(f, &c_function(id))).unwrap();

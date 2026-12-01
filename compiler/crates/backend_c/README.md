@@ -1,6 +1,8 @@
 # C11 backend
 
-`emit` accepts the typed IR produced by `proverb-erase`. It emits one C11
+`emit` accepts the typed IR produced by `proverb-erase` and verifies it through
+`proverb-codegen`. `emit_prepared` reuses a `Prepared` value so drivers can time
+shared preparation independently of C generation. It emits one C11
 translation unit, with dense generated names, declarations before bodies,
 and bodies generated independently in parallel. Only validated foreign names and extern field names are inserted into
 C syntax. The output is deterministic across thread counts.

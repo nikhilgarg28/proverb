@@ -27,9 +27,17 @@ dependencies = [
 name = "proverb-backend-c"
 version = "0.0.0"
 dependencies = [
+ "proverb-codegen",
  "proverb-core",
  "proverb-erase",
  "serde_json",
+]
+
+[[package]]
+name = "proverb-codegen"
+version = "0.0.0"
+dependencies = [
+ "proverb-erase",
 ]
 
 [[package]]
@@ -185,6 +193,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "proverb-backend-c",
+ "proverb-codegen",
  "proverb-core",
  "proverb-elab",
  "proverb-erase",

@@ -1,0 +1,9 @@
+[package]
+name = "proverb-codegen"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+proverb-erase = { path = "../erase" }
+
