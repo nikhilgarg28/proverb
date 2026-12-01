@@ -14,13 +14,16 @@ backends, and runs as the model's interpreter says.
 
 ## Required behavior
 
-- The model and the compiler's core check a tagged trusted lifetime
-  declaration against a table of approved ones, and take its runtime
-  behaviour and layout from the tag, never from a name. A declaration
-  that differs in a mode, an index, a `needs`, a `gives` or a type
-  property is rejected.
+- The model and the compiler's core admit a function with no body only as
+  a tagged entry of a table of approved declarations, equal to its entry,
+  or as a C import that mentions nothing the table defines. Runtime
+  behaviour and layout come from the tag, never from a name. Rejected: a
+  declaration that differs in a mode, an index, a `needs`, a `gives` or a
+  type property; a missing tag; an unknown tag; a helper with no body that
+  duplicates a token; an import that gives an `Alive`.
 - A scope's `exit` is a checked function over the trusted `end`. A
-  `RefMut` is read and written through without being consumed.
+  `RefMut` is read and written through without being consumed, by a
+  binding that the source rule decided in E9 allows.
 - The model's tests lend a struct with fields and a field place, plant
   mistakes with `lend_mut` and with a `using` in a loop, and have a litmus
   program rejected only by each of: releasing a hold that another hold

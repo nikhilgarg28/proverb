@@ -220,25 +220,58 @@ Two ways to say what runs:
 B is recommended, now: this is the point where the convention would
 otherwise become an interface.
 
-A tag selects behaviour; it checks nothing. So the core checker gains an
-admission check at the boundary of trusted declarations, which leaves its
-statement rules knowing nothing of lifetimes:
+A tag selects behaviour; it checks nothing. And checking the tagged
+declarations is not enough either. A function with no body, no tag and no
+runtime parameters, with the contract `needs(&Alive(k)) gives(Alive(k))`,
+borrows a scope's pinned token, which `core.check.enter.token` allows, and
+hands back a second one. The program passes the first to `exit`, releases
+the hold, and reads through a reference with the second. Every lifetime
+declaration in it is the approved one, and erasure never asks what the
+helper does, because nothing of it runs. Any assumption a program can
+state freely undoes the lifetime rules.
 
-- The checker holds a table of the approved lifetime declarations: for
-  each entry, as a function of its type arguments, the parameters with
-  their modes and types, the logical parameters and results, the `needs`
-  and `gives`, the result's type and mode; and for each type, whether it
-  is `Copy`, plain or linear, and its layout.
-- A tagged function or type must equal its entry instantiated at the
-  types given, exactly. One that differs is rejected before any body is
-  checked.
-- Only a tagged, admitted declaration gets a runtime behaviour from the
-  table. `scopes` may name as an `enter` only an admitted `enter`, paired
-  with the `exit` instance for the same type.
-- The table is written in the Lean model from `life.types`, `life.rules`
-  and `life.lend`, and again in the compiler's core crate. `diff-core`
-  compares verdicts on declarations mutated one field at a time: a mode,
-  an index, a dropped `needs`, a `Copy` flag.
+So the core checker gains an admission check on every function with no
+body, at the boundary of declarations; its statement rules still know
+nothing of lifetimes. A function with no body is exactly one of two
+things, and is otherwise rejected:
+
+1. **A table entry.** It carries a tag, the tag names an entry of the
+   checker's table, and the declaration equals that entry instantiated at
+   the types given: the parameters with their modes and types, the
+   logical parameters and results, the `needs` and `gives`, the result's
+   type and mode. A tagged type likewise: `Copy`, plain or linear, and its
+   layout. A missing tag, an unknown tag and a declaration that differs
+   are all rejected, before any body is checked.
+2. **An import.** It has C linkage, and is believed under
+   `assumed.c-contracts` as now. Its signature and contract mention no
+   type and no permission or proposition family that the table defines,
+   so an import cannot give, take or duplicate an `Alive`.
+
+Only an admitted table entry gets a runtime behaviour from the table.
+`scopes` may name as an `enter` only an admitted `enter`, paired with the
+`exit` instance for the same type.
+
+What the table holds in this slice:
+
+- the lifetime declarations the slice uses, from `life.types`,
+  `life.rules` and `life.lend`;
+- the memory primitives the model already declares for its one-cell
+  blocks (`alloc`, `init`, `read`, `take`, `free`), with the contracts
+  they have today. Nothing about them changes but the tag. They keep
+  their present runtime treatment; a general table for memory, ranges,
+  fractions and the token rules comes when those declarations move to
+  `std`.
+
+The model's litmus and random programs declare a few other functions with
+no body as test assumptions (`mint`, `redeem`, `consume`, `spend` and the
+like). Each is given a body, or the program is rewritten without it; one
+that cannot be is a question for the owner, not a third class.
+
+The table is written in the Lean model and again in the compiler's core
+crate. `diff-core` compares verdicts on: declarations mutated one field at
+a time (a mode, an index, a dropped `needs`, a `Copy` flag); a tag
+removed; an unknown tag; the token-duplicating helper above; an import
+that gives an `Alive`.
 
 | Entry | At run time |
 |---|---|
@@ -252,11 +285,9 @@ statement rules knowing nothing of lifetimes:
 This is a rule of the core, proposed below as `core.check.trusted`. The
 trust does not move to elaboration: what is trusted is the eleven rules,
 as now, and that the checker's table states them, which is part of
-`trusted.core-checker` and `trusted.model`. The memory and token
-primitives are trusted declarations with the same gap and no table; that
-is recorded as
-[a soundness issue](../issues/trusted-declaration-not-checked-against-its-rule.md)
-and is not fixed here.
+`trusted.core-checker` and `trusted.model`. The gap this closes is
+recorded as
+[a soundness issue](../issues/trusted-declaration-not-checked-against-its-rule.md).
 
 ### Access through a `RefMut`
 
@@ -278,6 +309,33 @@ a use after a move. Two ways:
   new.
 
 A is recommended. The model's declaration changes in the model first.
+
+A borrows `r` by `&mut`, and a local is borrowed by `&mut` only if it is
+declared `mut` (`values.local`). `using r = n.lend_mut();` binds `r`
+without `mut`, in the decided example
+`life-lend/using-lend-mut.accept` among others, and then writes `*r += 1`.
+Elaboration cannot simply skip the check: the source rule has to say which
+is right.
+
+- **A1. The binding is declared `mut`.** A name bound by `using` follows
+  `values.local`: `using mut r = n.lend_mut();` to write through `r`,
+  plain `using r` to pass it on by value or read through it. The pattern
+  already parses. It is the rule every other local follows, and it is not
+  only a formality: a write through `r` changes what `r` stands for in a
+  proof, since `&mut r` gives `r` a new snapshot. Cost: `mut` on a name
+  whose pointer never changes, at every exclusive scope that is written
+  through directly; and the decided example changes to `using mut r`,
+  with its plain form becoming a rejected example.
+- **A2. `deref_mut` may borrow a binding that is not `mut`.** A source
+  rule that `*r` written through, for a type that implements `DerefMut`,
+  borrows `r` by `&mut` whatever its declaration. Cost: it holds for every
+  such type, so a write through an owning pointer bound without `mut`
+  would be accepted too; narrowing it to `RefMut` makes the language know
+  a type of the library, which it does not.
+
+A1 is recommended. Passing `r` by value, as `bump(r)` in `life.lend` and
+`r.iter_mut()` in `ops.for.lend` do, needs no `mut`, so those rules'
+programs stand as written.
 
 ### Type checking
 
@@ -337,8 +395,8 @@ declaration the trust model lists; the reasons are printed in a build's
 trust report beside the C ones. It cannot be confused with a body still to
 be written.
 
-No trusted rule is added. `core.check.trusted` narrows what
-`trusted.lifetimes` leaves to belief.
+No trusted rule is added. `core.check.trusted` narrows what the trusted
+rules leave to belief.
 
 ### Errors
 
@@ -423,7 +481,7 @@ of each line:
 | Shared hold | The place read and passed by `&` in the block | Assigned; moved; passed by `&mut` |
 | Exclusive hold | – | A `Copy` place read; the place passed by `&` |
 | A field held | The sibling field written | The field written; the whole struct moved |
-| Writing through | `*r += 1` twice, the place read after the block | – |
+| Writing through | `using mut r`, `*r += 1` twice, the place read after the block; plain `using r` passed by value to a function that writes | `*r += 1` with plain `using r` |
 | Names | A program that declares `struct Ref_u32` and `struct Lending_u32` and lends a `u32` | – |
 
 ### Order of work
@@ -435,7 +493,7 @@ before a program runs from source.
 
 | | Work | Depends on |
 |---|---|---|
-| 1 | Model: the format's tags, the table of approved lifetime declarations and the admission check; `exit` as a checked instance over a trusted `end`; `RefMut`'s accessors by borrow; the new names; lending a struct with fields and a field place; random programs with `lend_mut`, a `using` in a loop and mutated declarations; litmus programs for the three rules no program rejects alone (an outer hold released while an inner one keeps it, a scope exited by another implementation's `exit`, a `case` on a `bool` with an arm missing) | – |
+| 1 | Model: the format's tags, the table of approved declarations and the admission check on every function with no body, with the test assumptions given bodies; `exit` as a checked instance over a trusted `end`; `RefMut`'s accessors by borrow; the new names; lending a struct with fields and a field place; random programs with `lend_mut`, a `using` in a loop and mutated declarations; litmus programs for the three rules no program rejects alone (an outer hold released while an inner one keeps it, a scope exited by another implementation's `exit`, a `case` on a `bool` with an arm missing) | – |
 | 2 | Compiler core: the same format, table and admission check in the checker; the eraser reading tags; both backends; `diff-core` on the mutated declarations | 1 |
 | 3 | `std::lifetime` written; its names leave `PLANNED` | The trusted-declaration decision |
 | 4 | Type check: permission types, lifetime parameters, `using`, `Deref`, the key's scope; the Lean reference for types kept in step | 3 |
@@ -466,8 +524,8 @@ an issue of its own.
 | E5 | Where a use of a held place is rejected | A: in elaboration, by mode and overlap as tabled; the core's check stays the authority |
 | E6 | The first slice | As listed. Several independent scopes in one statement are in; several places under one key are out |
 | E7 | The order of work | Six stacked build pull requests, model first, tests in each, tests from source with elaboration; the merge gate on a checker that covers holds and scopes |
-| E8 | Whether the core checks that a trusted lifetime declaration is the approved one | Yes: `core.check.trusted`, a table in the model and the checker, at the declaration boundary |
-| E9 | How a `RefMut` is read and written through | A: `deref(&self)` and `deref_mut(&mut self)`; the reference is kept |
+| E8 | What the core admits as a function with no body | `core.check.trusted`: a tagged entry of a table in the model and the checker, equal to its entry, or a C import that mentions nothing the table defines. Anything else is rejected |
+| E9 | How a `RefMut` is read and written through, and whether its binding is `mut` | A and A1: `deref(&self)` and `deref_mut(&mut self)`, the reference kept; `using mut r` to write through it, by `values.local`. The decided example `using-lend-mut` changes to `using mut r` |
 
 ## Rules
 
@@ -475,11 +533,18 @@ To be added to the specification if this record is accepted.
 
 | Rule | Says |
 |---|---|
-| `core.check.trusted` | A function or type of a core program tagged as a trusted lifetime declaration equals the checker's entry for it, instantiated at the types given; only such a declaration has the entry's runtime behaviour; a scope's `enter` is one |
+| `core.check.trusted` | A function with no body is a tagged entry of the checker's table of trusted declarations, equal to the entry instantiated at the types given, or an import that mentions no type or family the table defines. Only an entry has the entry's runtime behaviour; a scope's `enter` is one |
 | `life.types` (extended) | `RefMut` has `deref(&self) -> &T` and `deref_mut(&mut self) -> &mut T`, each needing `&Alive(k)` |
+| `ops.using` (extended) | The names a `using` binds are locals under `values.local`: immutable unless the pattern says `mut` |
 
-On acceptance, `trusted.lifetimes` in the trust model names the admission
-check as what detects a declaration that differs from its rule. The rest
+One decided example changes with E9: `life-lend/using-lend-mut.accept`
+binds `using mut r`. Its present text becomes a rejected example of
+`values.local`. That is an expectation change, made only if the owner
+accepts A1.
+
+On acceptance, `trusted.lifetimes` and `trusted.memory` in the trust model
+name the admission check as what detects a declaration that differs from
+its rule. The rest
 of the work implements `ops.using` and its sub-rules, `elab.hold`,
 `life.types`, `life.alive-explicit`, `life.lend`, `life.lend.final`,
 `ops.deref`, `ops.deref.dot` and `mod.std.trusted`, against

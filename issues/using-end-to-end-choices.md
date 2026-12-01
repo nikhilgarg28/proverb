@@ -20,8 +20,8 @@ of the same name; the record's recommendation is given here.
 | E5 | Where is a use of a held place rejected with a message of its own? | A: in elaboration, by mode and overlap. B: left to the core, reported as P0301 | A |
 | E6 | Is the first slice the one listed? | The record's list, or another | As listed |
 | E7 | Is the order of work, and the gate on a checker that covers holds and scopes, as listed? | The record's six steps, or another | As listed |
-| E8 | Does the core check a trusted lifetime declaration against an approved table (`core.check.trusted`)? | Yes, at the declaration boundary. No: trust the instances elaboration writes, as a new entry of the trust model | Yes |
-| E9 | How is a `RefMut` read and written through? | A: `deref(&self)`, `deref_mut(&mut self)`. B: by value, a new reference given back | A |
+| E8 | What does the core admit as a function with no body (`core.check.trusted`)? | Only a tagged entry of an approved table, equal to its entry, or a C import that mentions nothing the table defines. Or: check tagged lifetime declarations only. Or: trust what elaboration writes, as a new entry of the trust model | The first |
+| E9 | How is a `RefMut` read and written through, and must its binding be `mut`? | A: `deref(&self)`, `deref_mut(&mut self)`; with A1, `using mut r` by `values.local`, changing the decided example `life-lend/using-lend-mut.accept`; or A2, a rule letting `deref_mut` borrow a binding that is not `mut`. B: by value, a new reference given back | A with A1 |
 
 E4, how `std` writes a trusted declaration, is
 [std-trusted-declarations](std-trusted-declarations.md).
@@ -44,4 +44,14 @@ claim to be limited to concrete scopes, for E5 to cover exclusive holds
 and overlap, for E6 to tell independent scopes from places under one key,
 and for E7 to carry tests in every step and a gate on the checker. The
 record was revised to match, and E8 and E9 were added. The review was
+recommendations; none of these is decided.
+
+### 2026-12-01, second review of PR #35
+
+The review supported E1 to E7 as revised and left two points. E8: checking
+only tagged declarations leaves a function with no body and no tag free to
+duplicate a token; the record now rejects every function with no body that
+is neither a table entry nor an import. E9: `deref_mut(&mut self)` on a
+plain `using r` conflicts with `values.local`; the record now offers A1
+and A2 and recommends A1, which changes one decided example. Still
 recommendations; none of these is decided.
