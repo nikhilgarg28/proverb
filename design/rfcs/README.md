@@ -91,7 +91,7 @@ acceptance, before they become immutable history.
 ## Migration
 
 [legacy-rules.txt](legacy-rules.txt) freezes the rule IDs present at
-`80e91fb`, immediately before adoption. Their existing authority and open
+`c6592da`, immediately before adoption. Their existing authority and open
 decision issues are unchanged. This is an inventory, not a retroactive
 acceptance and not a list to append to. `pr-check` rejects edits to it once
 it exists on the base branch. Every later rule requires an RFC, and every

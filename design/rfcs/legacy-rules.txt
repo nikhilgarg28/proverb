@@ -1,4 +1,4 @@
-# Frozen rule IDs at 80e91fb6be5b43565d584ca92c5d5f159ff5ab25 before RFC adoption.
+# Frozen rule IDs at c6592da6df722c15eb8eea93094e82e73febae75 before RFC adoption.
 # Existing authority and open decisions are unchanged; do not append.
 compile.c
 compile.modules
@@ -120,9 +120,11 @@ fn.contract.only
 fn.contract.optional
 fn.contract.ordinary
 fn.contract.return
+fn.contract.scope
 fn.decl
 fn.method
 fn.method.receiver
+fn.param.scope
 fn.pointer
 fn.pointer.call
 fn.pointer.closure
@@ -154,9 +156,11 @@ gen.interface.default.contract
 gen.interface.default.override
 gen.interface.laws
 gen.interface.logical
+gen.interface.members
 gen.interface.perm
 gen.interface.super
 gen.no-dyn
+gen.param.scope
 gen.std
 gen.std.iter
 gen.std.logical
@@ -251,17 +255,28 @@ mod.check
 mod.coherence
 mod.cycles
 mod.declaration.complete
+mod.impl.package
 mod.import
 mod.import.c
 mod.import.clash
 mod.import.file
 mod.import.forms
+mod.import.namespaces
 mod.method.clash
 mod.method.outside
 mod.method.own
 mod.module
+mod.names.binders
+mod.names.block
+mod.names.collision
+mod.names.lookup
+mod.names.module
+mod.names.namespace
+mod.names.pattern
+mod.names.struct
 mod.no-declaration
 mod.package
+mod.package.name
 mod.prelude
 mod.signature
 mod.std
@@ -271,7 +286,9 @@ mod.std.trusted
 mod.vis
 mod.vis.default
 mod.vis.fields
+mod.vis.interface
 mod.vis.local
+mod.vis.method
 mod.vis.signature
 ops.abort
 ops.assert
@@ -452,6 +469,7 @@ values.exclusive.elements
 values.exclusive.extent
 values.exclusive.fields
 values.local
+values.local.scope
 values.match.assign
 values.match.modes
 values.match.move
