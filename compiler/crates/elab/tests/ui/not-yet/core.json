@@ -1,0 +1,51 @@
+{
+  "structs": [
+    {
+      "name": "Pair",
+      "fields": [
+        [
+          "a",
+          {
+            "Int": 32
+          }
+        ],
+        [
+          "b",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": false,
+      "plain": true
+    }
+  ],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "fine",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Nat": 1
+              },
+              []
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -8,13 +8,16 @@
 
 mod check;
 pub mod codes;
-mod items;
-mod ty;
+pub mod items;
+pub mod ty;
 
-use items::{AdtKind, AdtSig, FnId, Reader, Sigs};
+pub use check::{Body, BodyLocal};
+pub use items::{AdtKind, AdtSig, FnId, FnSig, ImplId, ImplSig, Mode, Sigs};
+pub use ty::{IntTy, Kind, List, Std, Ty, View};
+
+use items::Reader;
 use proverb_resolve::{FileId, Resolved, in_parallel};
 use proverb_syntax::{Diagnostic, Source, Span};
-use ty::{Kind, Std, Ty};
 
 /// What type checking found in one file.
 #[derive(Default)]
@@ -29,6 +32,11 @@ pub struct FileTypes {
 pub struct Checked {
     /// one per file of the resolved world
     pub files: Vec<FileTypes>,
+    /// the signatures every body was checked against
+    pub sigs: Sigs,
+    /// one per function of `sigs`: the types found in its body, if they
+    /// were kept and it has a body that was checked
+    pub bodies: Vec<Option<Body>>,
 }
 
 /// Check the bodies of every function of the packages on `threads` threads
@@ -37,7 +45,8 @@ pub fn check(resolved: &Resolved, threads: usize) -> Checked {
     run(resolved, threads, false)
 }
 
-/// `check`, keeping the type found for each local, for `Checked::dump`.
+/// `check`, keeping the type found for each expression and local: for
+/// `Checked::dump` and for elaboration.
 pub fn check_with_locals(resolved: &Resolved, threads: usize) -> Checked {
     run(resolved, threads, true)
 }
@@ -68,11 +77,13 @@ fn run(resolved: &Resolved, threads: usize, locals: bool) -> Checked {
     {
         files[file.0 as usize].diags.push(d);
     }
+    let mut bodies = Vec::with_capacity(results.len());
     for (f, r) in sigs.fns.iter().zip(results) {
         for (file, d) in r.diags {
             files[file.0 as usize].diags.push(d);
         }
         files[f.file.0 as usize].locals.extend(r.locals);
+        bodies.push(r.body);
     }
     for f in &mut files {
         f.diags.sort_by_key(|d| d.primary.span.start);
@@ -80,7 +91,11 @@ fn run(resolved: &Resolved, threads: usize, locals: bool) -> Checked {
         f.diags.dedup();
         f.locals.sort_by_key(|(s, _, _)| s.start);
     }
-    Checked { files }
+    Checked {
+        files,
+        sigs,
+        bodies,
+    }
 }
 
 impl Checked {
@@ -268,7 +283,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ));
                 out.push((adt.file, d));
             }
-            (Some(_), true, Some(i)) => {
+            (_, true, Some(i)) => {
                 let imp = &sigs.impls[i.0 as usize];
                 let at = reader.tree(imp.file).node(imp.node).span();
                 let d = Diagnostic::new(
@@ -277,7 +292,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                     adt.class_span,
                     "declared `!Discard` here",
                 )
-                .note("a type with a linear field does one of the two: it is linear itself, or its `Drop` consumes the field");
+                .note("a value of a type declared `!Discard` never goes out of scope implicitly, so its `drop` would never run (`values.drop.discharges`)");
                 let d = if imp.file == adt.file {
                     d.also(at, "and `Drop` is implemented here")
                 } else {

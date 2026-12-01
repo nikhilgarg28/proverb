@@ -1,0 +1,46 @@
+error[P0300]: the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+ --> app/main.prvb:5:12
+  |
+5 | fn wide(x: i64) -> i64 { x }
+  |            ^^^ of this type
+  |
+  = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops and `assert`
+  = the function is left out of the core program; the rest is still checked
+
+error[P0300]: the compiler cannot translate a generic function to the core yet
+ --> app/main.prvb:7:4
+  |
+7 | fn generic<T>(x: T) -> T { x }
+  |    ^^^^^^^ a generic function
+  |
+  = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops and `assert`
+  = the function is left out of the core program; the rest is still checked
+
+error[P0300]: the compiler cannot translate an alias, `let x = &p;` to the core yet
+  --> app/main.prvb:10:5
+   |
+10 |     let a = &p;
+   |     ^^^^^^^^^^^ here
+   |
+   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops and `assert`
+   = the function is left out of the core program; the rest is still checked
+
+error[P0300]: the compiler cannot translate an assignment to anything but a local to the core yet
+  --> app/main.prvb:16:5
+   |
+16 |     q.a = 1;
+   |     ^^^ here
+   |
+   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops and `assert`
+   = the function is left out of the core program; the rest is still checked
+
+error[P0300]: the compiler cannot translate a `match` on a value other than an enum to the core yet
+  --> app/main.prvb:21:11
+   |
+21 |     match n { _ => 1 }
+   |           ^ here
+   |
+   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops and `assert`
+   = the function is left out of the core program; the rest is still checked
+
+the core checker accepts the program

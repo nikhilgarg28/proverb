@@ -4,6 +4,6 @@
 fn f() -> u32 {
     let x;
     x = 1u32;
-    x = 2u32;                   //~ error: `x` is assigned twice and is not declared `mut`
+    x = 2u32;                   //~ error[P0302]: `x` is assigned twice and is not declared `mut`
     x
 }

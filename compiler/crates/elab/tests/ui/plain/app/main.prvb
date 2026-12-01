@@ -1,0 +1,29 @@
+struct Point: Copy { x: u32, y: u32 }
+
+enum Shape { Dot(Point), Line(Point, Point), Empty }
+
+fn sum(p: Point) -> u32 { p.x + p.y }
+
+fn bump(n: &mut u32) { n = n + 1; }
+
+fn size(s: Shape) -> u32 {
+    match s {
+        Shape::Dot(p) => sum(p),
+        Shape::Line(a, b) => sum(a) + sum(b),
+        _ => 0,
+    }
+}
+
+fn main() -> u32 {
+    let mut i = 0u32;
+    let mut total = 0u32;
+    while i < 3 {
+        total += i;
+        i = i + 1;
+    }
+    let p = Point { x: 1, y: 2 };
+    let big = if total > 2 { sum(p) } else { 0 };
+    assert(big <= 10);
+    let s = Shape::Line(p, p);
+    size(s) + big
+}

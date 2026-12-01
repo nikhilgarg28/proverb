@@ -1,0 +1,468 @@
+{
+  "structs": [
+    {
+      "name": "Counter",
+      "fields": [
+        [
+          "n",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": false,
+      "plain": true
+    }
+  ],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "Counter::new",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Named": "Counter"
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Named": "Counter"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Struct": [
+                  "Counter",
+                  [
+                    [
+                      "n",
+                      {
+                        "Nat": 0
+                      }
+                    ]
+                  ]
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Counter::get",
+      "params": [
+        {
+          "name": "self",
+          "mode": "Shr",
+          "ty": {
+            "Named": "Counter"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Field": [
+                    "self",
+                    "n"
+                  ]
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Counter::bump",
+      "params": [
+        {
+          "name": "self",
+          "mode": "Mut",
+          "ty": {
+            "Named": "Counter"
+          }
+        },
+        {
+          "name": "by",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Prim": [
+                  "add",
+                  {
+                    "Copy": {
+                      "Loc": "by"
+                    }
+                  },
+                  {
+                    "Nat": 1
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Counter::done",
+      "params": [
+        {
+          "name": "self",
+          "mode": "Val",
+          "ty": {
+            "Named": "Counter"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Field": [
+                    "self",
+                    "n"
+                  ]
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "main",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "c",
+              {
+                "Named": "Counter"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "c"
+              },
+              {
+                "Call": [
+                  "Counter::new",
+                  [],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "k",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "k"
+              },
+              {
+                "Call": [
+                  "Counter::bump",
+                  [
+                    {
+                      "Mut": {
+                        "Loc": "c"
+                      }
+                    },
+                    {
+                      "Val": {
+                        "Nat": 2
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "g",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "g"
+              },
+              {
+                "Call": [
+                  "Counter::get",
+                  [
+                    {
+                      "Shr": {
+                        "Loc": "c"
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "later",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t0",
+              "Bool"
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Prim": [
+                  "eq",
+                  {
+                    "Copy": {
+                      "Loc": "g"
+                    }
+                  },
+                  {
+                    "Nat": 0
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ite": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              {
+                "Block": [
+                  {
+                    "Assign": [
+                      {
+                        "Loc": "later"
+                      },
+                      {
+                        "Use": {
+                          "Copy": {
+                            "Loc": "k"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "Block": [
+                  {
+                    "Assign": [
+                      {
+                        "Loc": "later"
+                      },
+                      {
+                        "Use": {
+                          "Nat": 0
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t1",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t2",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t2"
+              },
+              {
+                "Call": [
+                  "Counter::done",
+                  [
+                    {
+                      "Val": {
+                        "Move": {
+                          "Loc": "c"
+                        }
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t1"
+              },
+              {
+                "Prim": [
+                  "add",
+                  {
+                    "Copy": {
+                      "Loc": "later"
+                    }
+                  },
+                  {
+                    "Move": {
+                      "Loc": "_t2"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t1"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

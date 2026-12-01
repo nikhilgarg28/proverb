@@ -1,0 +1,13 @@
+[package]
+name = "proverb-elab"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "Elaboration: a checked surface program to the core"
+
+[dependencies]
+proverb-syntax = { path = "../syntax" }
+proverb-resolve = { path = "../resolve" }
+proverb-types = { path = "../types" }
+proverb-core = { path = "../core" }
+serde_json = "1"

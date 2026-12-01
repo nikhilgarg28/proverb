@@ -1,0 +1,30 @@
+error[P0302]: `x` is assigned twice and is not declared `mut`
+  --> app/main.prvb:18:5
+   |
+17 |     if flag { x = 1u32; }
+   |               -------- given one here first
+18 |     x = 2u32;
+   |     ^^^^^^^^ given one again here
+   |
+   = a local declared with no value is given one once, on every path, unless it is declared `mut`
+help: declare it `let mut x;`, or give it its value where it is declared
+
+error[P0302]: `x` is assigned twice and is not declared `mut`
+  --> app/main.prvb:26:9
+   |
+26 |         x = i;
+   |         ^^^^^ given one on each pass of the loop
+   |
+   = a local declared with no value is given one once, on every path, unless it is declared `mut`
+help: declare it `let mut x;`, or give it its value where it is declared
+
+error[P0303]: `x` is read before it is assigned on every path
+  --> app/main.prvb:35:5
+   |
+34 |     if flag { x = 1u32; }
+   |               -------- given one here, but not on every path to the read
+35 |     x
+   |     ^ read here
+help: give it a value on every path before it is read
+
+the core checker accepts the program

@@ -39,5 +39,5 @@ error[P0216]: `Both` is declared `!Discard` and also implements `Drop`
 12 | impl Drop for Both { fn drop(&mut self) { } }
    | --------------------------------------------- and `Drop` is implemented here
    |
-   = a type with a linear field does one of the two: it is linear itself, or its `Drop` consumes the field
+   = a value of a type declared `!Discard` never goes out of scope implicitly, so its `drop` would never run (`values.drop.discharges`)
 

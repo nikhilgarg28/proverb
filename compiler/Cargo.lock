@@ -35,9 +35,22 @@ dependencies = [
 name = "proverb-driver"
 version = "0.0.0"
 dependencies = [
+ "proverb-elab",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-types",
+ "serde_json",
+]
+
+[[package]]
+name = "proverb-elab"
+version = "0.0.0"
+dependencies = [
+ "proverb-core",
+ "proverb-resolve",
+ "proverb-syntax",
+ "proverb-types",
+ "serde_json",
 ]
 
 [[package]]
@@ -133,6 +146,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "proverb-core",
+ "proverb-elab",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-types",

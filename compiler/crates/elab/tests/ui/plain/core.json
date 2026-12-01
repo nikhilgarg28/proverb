@@ -1,0 +1,1051 @@
+{
+  "structs": [
+    {
+      "name": "Point",
+      "fields": [
+        [
+          "x",
+          {
+            "Int": 32
+          }
+        ],
+        [
+          "y",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": true,
+      "plain": true
+    }
+  ],
+  "enums": [
+    {
+      "name": "Shape",
+      "variants": [
+        [
+          "Dot",
+          [
+            {
+              "Named": "Point"
+            }
+          ]
+        ],
+        [
+          "Line",
+          [
+            {
+              "Named": "Point"
+            },
+            {
+              "Named": "Point"
+            }
+          ]
+        ],
+        [
+          "Empty",
+          []
+        ]
+      ],
+      "copy": false,
+      "plain": true
+    }
+  ],
+  "perms": [],
+  "fns": [
+    {
+      "name": "sum",
+      "params": [
+        {
+          "name": "p",
+          "mode": "Val",
+          "ty": {
+            "Named": "Point"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Prim": [
+                  "add",
+                  {
+                    "Copy": {
+                      "Field": [
+                        "p",
+                        "x"
+                      ]
+                    }
+                  },
+                  {
+                    "Copy": {
+                      "Field": [
+                        "p",
+                        "y"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "bump",
+      "params": [
+        {
+          "name": "n",
+          "mode": "Mut",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": "Unit",
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Prim": [
+                  "add",
+                  {
+                    "Copy": {
+                      "Loc": "n"
+                    }
+                  },
+                  {
+                    "Nat": 1
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t1",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t1"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "n"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "n"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "_t0"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Ret": [
+              "Unit",
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "size",
+      "params": [
+        {
+          "name": "s",
+          "mode": "Val",
+          "ty": {
+            "Named": "Shape"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "CaseE": [
+              {
+                "Move": {
+                  "Loc": "s"
+                }
+              },
+              [
+                {
+                  "variant": "Dot",
+                  "binds": [
+                    "p"
+                  ],
+                  "body": {
+                    "Block": [
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t0"
+                          },
+                          {
+                            "Call": [
+                              "sum",
+                              [
+                                {
+                                  "Val": {
+                                    "Copy": {
+                                      "Loc": "p"
+                                    }
+                                  }
+                                }
+                              ],
+                              [],
+                              []
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "End": "p"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "variant": "Line",
+                  "binds": [
+                    "a",
+                    "b"
+                  ],
+                  "body": {
+                    "Block": [
+                      {
+                        "Var": [
+                          "_t1",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t1"
+                          },
+                          {
+                            "Call": [
+                              "sum",
+                              [
+                                {
+                                  "Val": {
+                                    "Copy": {
+                                      "Loc": "a"
+                                    }
+                                  }
+                                }
+                              ],
+                              [],
+                              []
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "Var": [
+                          "_t2",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t2"
+                          },
+                          {
+                            "Call": [
+                              "sum",
+                              [
+                                {
+                                  "Val": {
+                                    "Copy": {
+                                      "Loc": "b"
+                                    }
+                                  }
+                                }
+                              ],
+                              [],
+                              []
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t0"
+                          },
+                          {
+                            "Prim": [
+                              "add",
+                              {
+                                "Move": {
+                                  "Loc": "_t1"
+                                }
+                              },
+                              {
+                                "Move": {
+                                  "Loc": "_t2"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "End": "_t2"
+                      },
+                      {
+                        "End": "_t1"
+                      },
+                      {
+                        "End": "b"
+                      },
+                      {
+                        "End": "a"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "variant": "Empty",
+                  "binds": [],
+                  "body": {
+                    "Block": [
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t0"
+                          },
+                          {
+                            "Use": {
+                              "Nat": 0
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "main",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "i",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "i"
+              },
+              {
+                "Use": {
+                  "Nat": 0
+                }
+              }
+            ]
+          },
+          {
+            "Var": [
+              "total",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "total"
+              },
+              {
+                "Use": {
+                  "Nat": 0
+                }
+              }
+            ]
+          },
+          {
+            "Loop": [
+              "L0",
+              {
+                "Block": [
+                  {
+                    "Var": [
+                      "_t0",
+                      "Bool"
+                    ]
+                  },
+                  {
+                    "Assign": [
+                      {
+                        "Loc": "_t0"
+                      },
+                      {
+                        "Prim": [
+                          "lt",
+                          {
+                            "Copy": {
+                              "Loc": "i"
+                            }
+                          },
+                          {
+                            "Nat": 3
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "Ite": [
+                      {
+                        "Move": {
+                          "Loc": "_t0"
+                        }
+                      },
+                      {
+                        "Block": [
+                          {
+                            "End": "_t0"
+                          }
+                        ]
+                      },
+                      {
+                        "Block": [
+                          {
+                            "End": "_t0"
+                          },
+                          {
+                            "Brk": "L0"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "Block": [
+                      {
+                        "Var": [
+                          "_t1",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t1"
+                          },
+                          {
+                            "Prim": [
+                              "add",
+                              {
+                                "Copy": {
+                                  "Loc": "total"
+                                }
+                              },
+                              {
+                                "Copy": {
+                                  "Loc": "i"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "Var": [
+                          "_t2",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t2"
+                          },
+                          {
+                            "Use": {
+                              "Move": {
+                                "Loc": "total"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "total"
+                          },
+                          {
+                            "Use": {
+                              "Move": {
+                                "Loc": "_t1"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "Var": [
+                          "_t3",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t3"
+                          },
+                          {
+                            "Prim": [
+                              "add",
+                              {
+                                "Copy": {
+                                  "Loc": "i"
+                                }
+                              },
+                              {
+                                "Nat": 1
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "Var": [
+                          "_t4",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t4"
+                          },
+                          {
+                            "Use": {
+                              "Move": {
+                                "Loc": "i"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "i"
+                          },
+                          {
+                            "Use": {
+                              "Move": {
+                                "Loc": "_t3"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "End": "_t4"
+                      },
+                      {
+                        "End": "_t3"
+                      },
+                      {
+                        "End": "_t2"
+                      },
+                      {
+                        "End": "_t1"
+                      }
+                    ]
+                  },
+                  {
+                    "Cont": "L0"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "p",
+              {
+                "Named": "Point"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "p"
+              },
+              {
+                "Struct": [
+                  "Point",
+                  [
+                    [
+                      "x",
+                      {
+                        "Nat": 1
+                      }
+                    ],
+                    [
+                      "y",
+                      {
+                        "Nat": 2
+                      }
+                    ]
+                  ]
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "big",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t5",
+              "Bool"
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t5"
+              },
+              {
+                "Prim": [
+                  "lt",
+                  {
+                    "Nat": 2
+                  },
+                  {
+                    "Copy": {
+                      "Loc": "total"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ite": [
+              {
+                "Move": {
+                  "Loc": "_t5"
+                }
+              },
+              {
+                "Block": [
+                  {
+                    "Block": [
+                      {
+                        "Var": [
+                          "_t6",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t6"
+                          },
+                          {
+                            "Call": [
+                              "sum",
+                              [
+                                {
+                                  "Val": {
+                                    "Copy": {
+                                      "Loc": "p"
+                                    }
+                                  }
+                                }
+                              ],
+                              [],
+                              []
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "big"
+                          },
+                          {
+                            "Use": {
+                              "Move": {
+                                "Loc": "_t6"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "End": "_t6"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "Block": [
+                  {
+                    "Block": [
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "big"
+                          },
+                          {
+                            "Use": {
+                              "Nat": 0
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t7",
+              "Bool"
+            ]
+          },
+          {
+            "Var": [
+              "_t8",
+              "Bool"
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t8"
+              },
+              {
+                "Prim": [
+                  "lt",
+                  {
+                    "Nat": 10
+                  },
+                  {
+                    "Copy": {
+                      "Loc": "big"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t9",
+              "Bool"
+            ]
+          },
+          {
+            "Ite": [
+              {
+                "Move": {
+                  "Loc": "_t8"
+                }
+              },
+              {
+                "Assign": [
+                  {
+                    "Loc": "_t9"
+                  },
+                  {
+                    "Use": {
+                      "Bool": false
+                    }
+                  }
+                ]
+              },
+              {
+                "Assign": [
+                  {
+                    "Loc": "_t9"
+                  },
+                  {
+                    "Use": {
+                      "Bool": true
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t7"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "_t9"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Assert": {
+              "Move": {
+                "Loc": "_t7"
+              }
+            }
+          },
+          {
+            "Var": [
+              "s",
+              {
+                "Named": "Shape"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "s"
+              },
+              {
+                "Enum": [
+                  "Shape",
+                  "Line",
+                  [
+                    {
+                      "Copy": {
+                        "Loc": "p"
+                      }
+                    },
+                    {
+                      "Copy": {
+                        "Loc": "p"
+                      }
+                    }
+                  ]
+                ]
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t10",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t11",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t11"
+              },
+              {
+                "Call": [
+                  "size",
+                  [
+                    {
+                      "Val": {
+                        "Move": {
+                          "Loc": "s"
+                        }
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t10"
+              },
+              {
+                "Prim": [
+                  "add",
+                  {
+                    "Move": {
+                      "Loc": "_t11"
+                    }
+                  },
+                  {
+                    "Copy": {
+                      "Loc": "big"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t10"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

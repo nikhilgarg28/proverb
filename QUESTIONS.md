@@ -154,9 +154,15 @@ Type checking checks the runtime code of each body. Where the specification does
 
 **Raised:** 2026-11-30, type checking
 
-## Soundness problems (2)
+## Soundness problems (3)
 
 Programs accepted that should not be, or holes in the trust model. Each needs a decision on its fix.
+
+### [The core checker types `ne` as its operands, and the interpreter gives a `bool`](issues/core-ne-result-type.md)
+
+The core checker types the result of a primitive as `bool` for `eq` and `lt` only, and as the type of its operands otherwise (`lean/Proverb/Check.lean`, and `compiler/crates/core/src/check.rs`, which agrees with it).
+
+**Raised:** 2026-11-30, elaboration
 
 ### [A lifetime's key must be new at every entry](issues/lifetime-key-fresh.md)
 

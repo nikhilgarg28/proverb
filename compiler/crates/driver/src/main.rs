@@ -18,6 +18,8 @@ usage: proverb <command>
                                      --names prints what each name refers to
   check [--types] <path>..           check the names and types of packages, read as for `resolve`
                                      --types prints the type of each local
+  elab [--core] <path>..             translate packages to the core and check it there
+                                     --core prints the core program as JSON
   explain <code>                     what an error code means and how to fix it
 ";
 
@@ -30,6 +32,7 @@ fn main() -> ExitCode {
         Some("parse") => parse_files(&args[1..]),
         Some("resolve") => resolve(&args[1..]),
         Some("check") => check(&args[1..]),
+        Some("elab") => elab(&args[1..]),
         Some("explain") => explain(args.get(1)),
         _ => {
             eprint!("{USAGE}");
@@ -172,6 +175,42 @@ fn check(args: &[String]) -> ExitCode {
     eprint!("{}", resolved.render());
     eprint!("{}", checked.render(&resolved));
     errors(resolved.errors() + checked.errors())
+}
+
+fn elab(args: &[String]) -> ExitCode {
+    let core = args.iter().any(|a| a == "--core");
+    let sources = match packages(args) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let resolved = proverb_resolve::resolve(sources);
+    let checked = proverb_types::check_with_locals(&resolved, 0);
+    eprint!("{}", resolved.render());
+    eprint!("{}", checked.render(&resolved));
+    let errors = resolved.errors() + checked.errors();
+    if errors > 0 {
+        return self::errors(errors);
+    }
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 0);
+    if core {
+        match serde_json::to_string_pretty(&elaborated.program) {
+            Ok(json) => println!("{json}"),
+            Err(e) => eprintln!("error: {e}"),
+        }
+    }
+    eprint!("{}", elaborated.render(&resolved));
+    let mut n = elaborated.diags.len();
+    if n == 0
+        && let Some((file, d)) = proverb_elab::check_core(&resolved, &elaborated)
+    {
+        let f = resolved.world.file(file);
+        eprintln!(
+            "{}",
+            proverb_syntax::render_text(&Source::new(&f.path, &f.text), &d)
+        );
+        n += 1;
+    }
+    self::errors(n)
 }
 
 fn explain(code: Option<&String>) -> ExitCode {

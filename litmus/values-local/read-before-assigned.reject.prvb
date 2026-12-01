@@ -4,5 +4,5 @@
 fn f(flag: bool) -> u32 {
     let x: u32;
     if flag { x = 1u32; }
-    x                           //~ error: `x` is read before it is assigned on every path
+    x                           //~ error[P0303]: `x` is read before it is assigned on every path
 }
