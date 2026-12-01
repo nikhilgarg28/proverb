@@ -5,7 +5,7 @@ error[P0103]: there is no package `collections`
   |        ^^^^^^^^^^^ not a package
   |
   = a path in an import begins with the name of a package; the package a file belongs to is named like any other
-  = the packages here are `app`
+  = the packages here are `app`, `std`
 
 error[P0103]: the module `app` has no module `utils` inside it
  --> app/main.prvb:2:13

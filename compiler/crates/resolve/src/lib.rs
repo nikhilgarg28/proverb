@@ -75,13 +75,45 @@ pub fn in_parallel<T: Send>(n: usize, threads: usize, work: impl Fn(usize) -> T 
         .collect()
 }
 
-/// Parse every file of the packages, in the order of the sources.
+/// Parse every file of the packages, in the order of the sources. The
+/// standard library the compiler was built with is parsed once in a
+/// process, and copied after that.
 pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
+    let built_in = |p: &PackageSource| {
+        p.standard
+            && p.files.len() == proverb_std::FILES.len()
+            && p.files
+                .iter()
+                .zip(proverb_std::FILES)
+                .all(|((a, x), (b, y))| a == b && x == y)
+    };
     let texts: Vec<&str> = sources
         .iter()
+        .filter(|p| !built_in(p))
         .flat_map(|p| p.files.iter().map(|(_, text)| text.as_str()))
         .collect();
-    in_parallel(texts.len(), threads, |i| proverb_syntax::parse(texts[i]))
+    let mut parsed =
+        in_parallel(texts.len(), threads, |i| proverb_syntax::parse(texts[i])).into_iter();
+    let mut out = Vec::new();
+    for p in sources {
+        if built_in(p) {
+            out.extend(std_parsed().iter().cloned());
+        } else {
+            out.extend(parsed.by_ref().take(p.files.len()));
+        }
+    }
+    out
+}
+
+/// The parse of the standard library the compiler was built with.
+fn std_parsed() -> &'static [Parsed] {
+    static PARSED: std::sync::OnceLock<Vec<Parsed>> = std::sync::OnceLock::new();
+    PARSED.get_or_init(|| {
+        proverb_std::FILES
+            .iter()
+            .map(|(_, text)| proverb_syntax::parse(text))
+            .collect()
+    })
 }
 
 /// Resolve packages whose files `parse_all` has parsed.
@@ -105,8 +137,32 @@ pub fn resolve_parsed(
     Resolved { world, files }
 }
 
-/// Parse and resolve packages on every thread the machine has.
+/// The standard library the compiler was built with (`mod.std`).
+pub fn standard() -> PackageSource {
+    PackageSource {
+        name: "std".to_string(),
+        standard: true,
+        shown_under: "std".to_string(),
+        files: proverb_std::FILES
+            .iter()
+            .map(|(path, text)| (path.to_string(), text.to_string()))
+            .collect(),
+    }
+}
+
+/// Packages, with the standard library after them unless one of them is
+/// it: every package is resolved against `std`.
+pub fn with_std(mut sources: Vec<PackageSource>) -> Vec<PackageSource> {
+    if !sources.iter().any(|s| s.standard) {
+        sources.push(standard());
+    }
+    sources
+}
+
+/// Parse and resolve packages, with the standard library, on every thread
+/// the machine has.
 pub fn resolve(sources: Vec<PackageSource>) -> Resolved {
+    let sources = with_std(sources);
     let parsed = parse_all(&sources, 0);
     resolve_parsed(sources, parsed, 0)
 }
@@ -133,7 +189,10 @@ impl Resolved {
     /// `proverb resolve --names`.
     pub fn dump(&self) -> String {
         let mut out = String::new();
-        for (names, file) in self.files.iter().zip(&self.world.files) {
+        for (i, (names, file)) in self.files.iter().zip(&self.world.files).enumerate() {
+            if self.world.beside_std(FileId(i as u32)) {
+                continue;
+            }
             let source = Source::new(&file.path, &file.text);
             out.push_str(&format!("{}:\n", file.path));
             for u in &names.uses {
@@ -175,9 +234,15 @@ impl Resolved {
                 let (line, col) = source.line_col(file.parsed.tree.node(l.decl).span().start);
                 format!("{} at {line}:{col}", l.kind.noun())
             }
-            Def::Builtin(i) => format!("built-in {}", names::BUILTIN[i as usize].0),
+            Def::Builtin(i) => {
+                let (name, module, _) = names::BUILTIN[i as usize];
+                format!("built-in std::{module}::{name}")
+            }
             Def::SelfType => "the type `Self`".to_string(),
-            Def::Prelude(i) => format!("standard {}", names::PRELUDE[i as usize].0),
+            Def::Planned(i) => {
+                let (name, module, _) = names::PLANNED[i as usize];
+                format!("planned std::{module}::{name}")
+            }
             Def::Member => "a member, for type checking to find".to_string(),
             Def::Unresolved => "?".to_string(),
         }

@@ -1,6 +1,9 @@
 //~ question: Is this rejected: deinit nonempty?
 //~ spec: mem.containers
 
+import std::alloc::{Allocator, AllocId};
+import std::vec::{VecIn};
+
 struct Ticket: !Discard { id: u32 }
 
 fn f<a: AllocId, A: Allocator<a>>(alloc: &mut A, t: Ticket) {

@@ -19,6 +19,7 @@ pub struct Elem {
     pub(crate) next: u32,
 }
 
+#[derive(Clone)]
 pub struct Tree {
     pub(crate) elems: Vec<Elem>,
 }

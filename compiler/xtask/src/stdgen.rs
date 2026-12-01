@@ -135,3 +135,55 @@ pub fn stale(root: &Path) -> Vec<String> {
         Err(e) => vec![e],
     }
 }
+
+/// Where the compiler's table of the prelude and the specification's
+/// (`mod.prelude`) differ: a name each has that the other has not, or has
+/// in another module.
+pub fn prelude_differs(root: &Path) -> Vec<String> {
+    let spec = fs::read_to_string(root.join("spec/16-modules.md")).unwrap_or_default();
+    let mut lines = spec.lines().skip_while(|l| l.trim() != "r[mod.prelude]");
+    let mut written = std::collections::BTreeSet::new();
+    let mut in_table = false;
+    for line in lines.by_ref().skip(1) {
+        let line = line.trim();
+        if !line.starts_with('|') {
+            if in_table {
+                break;
+            }
+            continue;
+        }
+        in_table = true;
+        let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
+        let [names, module] = cells.as_slice() else {
+            continue;
+        };
+        let Some(module) = module
+            .strip_prefix("`std::")
+            .and_then(|m| m.strip_suffix('`'))
+        else {
+            continue;
+        };
+        for name in names.split(',').map(|n| n.trim().trim_matches('`')) {
+            written.insert((name.to_string(), module.to_string()));
+        }
+    }
+    let compiler: std::collections::BTreeSet<(String, String)> = proverb_resolve::names::PRELUDE
+        .iter()
+        .map(|(n, m)| (n.to_string(), m.to_string()))
+        .collect();
+    let mut out = Vec::new();
+    if written.is_empty() {
+        out.push("the table of `mod.prelude` was not found".to_string());
+    }
+    for (n, m) in written.difference(&compiler) {
+        out.push(format!(
+            "`mod.prelude` has `{n}` in `std::{m}`, and the compiler's prelude (compiler/crates/resolve/src/names.rs) does not"
+        ));
+    }
+    for (n, m) in compiler.difference(&written) {
+        out.push(format!(
+            "the compiler's prelude has `{n}` in `std::{m}`, and `mod.prelude` does not"
+        ));
+    }
+    out
+}

@@ -3,7 +3,9 @@
 
 fn find(xs: &[u32], key: u32) -> (found: bool, i: Nat)
     gives(@(found ==> i < xs.len() && xs[i] === key))
-{ .. }
+{
+    (false, 0)                                  // found nothing: the fact holds as it is
+}
 
 fn user(xs: &[u32]) {
     let (found, i) = find(&xs, 7);

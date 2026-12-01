@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (24)
+## Decisions (25)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -135,6 +135,12 @@ Name resolution implements chapter 16. Where the chapter does not say, it chose.
 Work that builds on an unmerged pull request is opened as a branch on top of it. When a pull request is merged with "Rebase and merge" or "Squash and merge", its commits reach `main` as new commits, and the branches stacked on it then conflict with `main`.
 
 **Raised:** 2026-11-30, PR #6
+
+### [How the compiler reads the standard library](issues/std-loading-choices.md)
+
+The compiler now reads `std` with every program and takes the prelude from it. Doing so needed three choices that no rule or record makes.
+
+**Raised:** 2026-11-30, the compiler reads the prelude from `std`
 
 ### [The invariant on tokens needs a base case](issues/token-invariant-base-case.md)
 

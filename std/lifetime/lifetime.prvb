@@ -1,0 +1,5 @@
+// Lifetimes (chapter 10 of the specification).
+//
+// Still to be written here: `Lifetime`, `Ref`, `RefMut`, `Lent`, `Scope`,
+// `Alive` and `Dead`, and the rules of `life.rules`. Until then the compiler
+// finds these names here with no declaration (`issues/compiler-reads-std.md`).

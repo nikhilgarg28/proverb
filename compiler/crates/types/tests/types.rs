@@ -166,34 +166,44 @@ fn damaged_programs_are_checked() {
             texts.extend(source.files.into_iter().map(|(_, t)| t));
         }
     }
+    let mut damaged = Vec::new();
     for text in texts {
         for _ in 0..12 {
             let mut cut = below(text.len());
             while !text.is_char_boundary(cut) {
                 cut -= 1;
             }
-            for damaged in [
-                text[..cut].to_string(),
-                format!("{}{}", &text[cut..], &text[..cut]),
-            ] {
-                let resolved = resolve(vec![PackageSource {
-                    name: "p".to_string(),
-                    shown_under: String::new(),
-                    files: vec![("f.prvb".to_string(), damaged)],
-                }]);
-                let checked = check(&resolved, 1);
-                let _ = checked.render(&resolved);
-                let _ = checked.dump(&resolved);
-            }
+            damaged.push(text[..cut].to_string());
+            damaged.push(format!("{}{}", &text[cut..], &text[..cut]));
         }
     }
+    // a package for each, many at a time beside one standard library
+    for batch in damaged.chunks(200) {
+        let resolved = resolve(packages_of(batch));
+        let checked = check(&resolved, 1);
+        let _ = checked.render(&resolved);
+        let _ = checked.dump(&resolved);
+    }
+}
+
+/// A package of one file for each text.
+fn packages_of(texts: &[String]) -> Vec<PackageSource> {
+    texts
+        .iter()
+        .enumerate()
+        .map(|(i, text)| PackageSource {
+            name: format!("p{i}"),
+            standard: false,
+            shown_under: String::new(),
+            files: vec![("f.prvb".to_string(), text.clone())],
+        })
+        .collect()
 }
 
 /// The standard library parses, resolves and type checks with no error.
 #[test]
 fn the_standard_library_checks() {
-    let std = PackageSource::read(&here().join("../../../std")).unwrap();
-    assert_eq!(std.name, "std");
+    let std = proverb_resolve::standard();
     assert!(std.files.len() >= 10, "std has {} files", std.files.len());
     let resolved = resolve(vec![std]);
     let checked = check(&resolved, 0);

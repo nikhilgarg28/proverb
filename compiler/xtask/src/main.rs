@@ -423,6 +423,11 @@ fn check(root: &Path) -> bool {
         );
     }
 
+    // The compiler's prelude is the specification's.
+    for e in stdgen::prelude_differs(root) {
+        r.error("spec/16-modules.md", e);
+    }
+
     // The list of open questions is what the issues say.
     let questions = fs::read_to_string(root.join("QUESTIONS.md")).unwrap_or_default();
     if questions != questions::render(root) {

@@ -21,6 +21,9 @@ usage: proverb <command>
   elab [--core] <path>..             translate packages to the core and check it there
                                      --core prints the core program as JSON
   explain <code>                     what an error code means and how to fix it
+
+  resolve, check and elab read the standard library they were built with;
+  --std <dir> reads the one in <dir> instead, and with no <path> checks it alone
 ";
 
 /// The pages of `diagnostics/`, by code.
@@ -114,23 +117,38 @@ fn parse_file(file: &str, tree: bool, json: bool) -> (String, usize) {
     (out, parsed.diags.len())
 }
 
-/// The packages named on the command line, or why there are none.
+/// The packages named on the command line, with the standard library, or
+/// why there are none.
 fn packages(args: &[String]) -> Result<Vec<proverb_resolve::PackageSource>, ExitCode> {
+    let read = |path: &str| {
+        proverb_resolve::PackageSource::read(std::path::Path::new(path)).map_err(|e| {
+            eprintln!("error: cannot read {path}: {e}");
+            ExitCode::FAILURE
+        })
+    };
     let mut sources = Vec::new();
-    for path in args.iter().filter(|a| !a.starts_with("--")) {
-        match proverb_resolve::PackageSource::read(std::path::Path::new(path)) {
-            Ok(source) => sources.push(source),
-            Err(e) => {
-                eprintln!("error: cannot read {path}: {e}");
-                return Err(ExitCode::FAILURE);
-            }
+    let mut std = None;
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        if a == "--std" {
+            let Some(dir) = args.next() else {
+                eprint!("{USAGE}");
+                return Err(ExitCode::from(2));
+            };
+            let mut source = read(dir)?;
+            source.name = "std".to_string();
+            source.standard = true;
+            std = Some(source);
+        } else if !a.starts_with("--") {
+            sources.push(read(a)?);
         }
     }
-    if sources.is_empty() {
+    if sources.is_empty() && std.is_none() {
         eprint!("{USAGE}");
         return Err(ExitCode::from(2));
     }
-    Ok(sources)
+    sources.extend(std);
+    Ok(proverb_resolve::with_std(sources))
 }
 
 fn errors(n: usize) -> ExitCode {

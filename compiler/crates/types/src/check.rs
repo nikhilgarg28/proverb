@@ -8,10 +8,11 @@
 
 use crate::codes;
 use crate::items::{
-    AdtKind, AdtSig, FnId, FnSig, GenericKind, Lower, Mode, Reader, Sigs, segments,
+    AdtKind, AdtSig, FnId, FnSig, GenericKind, Lower, Mode, Reader, Sigs, last_segment, segments,
+    std_name,
 };
 use crate::ty::{FastMap, IntTy, Interner, Kind, List, Std, Store, Ty, Types};
-use proverb_resolve::names::PRELUDE;
+use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
@@ -1161,7 +1162,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if callee.kind() != K::PathExpr {
             return None;
         }
-        let last = segments(callee).last().copied()?;
+        let last = last_segment(callee)?;
         match self.cx.reader.def(self.file, last.index())? {
             Def::Item(id) => {
                 let sigs = self.cx.sigs;
@@ -1630,8 +1631,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The type of what a path names, used as a value.
     fn path_value(&mut self, n: Node<'r>) -> Ty {
-        let names = segments(n);
-        let Some(last) = names.last().copied() else {
+        let Some(last) = last_segment(n) else {
             return self.unknown();
         };
         let name = last.text(self.text);
@@ -1679,22 +1679,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 None => self.unknown(),
             },
-            Some(Def::Prelude(i)) => match PRELUDE[i as usize].0 {
-                "None" => {
-                    let v = self.fresh(VarKind::Any);
-                    let l = self.tys.mk_list(&[v]);
-                    self.mk(Kind::Std(Std::Option, l))
-                }
-                "Some" | "Ok" | "Err" => {
-                    self.not_a_value(
-                        last,
-                        format!("the variant `{name}` holds a payload, and is written with it: `{name}(..)`"),
-                    );
-                    self.error_ty()
-                }
-                _ => self.unknown(),
-            },
-            Some(Def::Builtin(_)) | Some(Def::SelfType) => {
+            Some(Def::Builtin(_)) | Some(Def::Planned(_))
+                if !matches!(
+                    std_name(self.cx.reader.def(self.file, last.index())),
+                    Some((_, Standing::Type, _))
+                ) =>
+            {
+                self.unknown()
+            }
+            Some(Def::Builtin(_)) | Some(Def::Planned(_)) | Some(Def::SelfType) => {
                 self.not_a_value(last, format!("`{name}` is a type, where a value is needed"));
                 self.error_ty()
             }
@@ -1790,21 +1783,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.payload_args(n, &args, &payload, &what, decl);
                 let l = self.tys.mk_list(&targs);
                 self.mk(Kind::Adt(id, l))
-            }
-            Some(Def::Prelude(i)) => {
-                let pname = PRELUDE[i as usize].0;
-                let (std, slot) = match pname {
-                    "Some" => (Std::Option, 0),
-                    "Ok" => (Std::Result, 0),
-                    "Err" => (Std::Result, 1),
-                    _ => return self.unchecked_args(&args),
-                };
-                let targs = self.fresh_args(std.params());
-                let payload = [targs[slot]];
-                let what = format!("the variant `{pname}`");
-                self.payload_args(n, &args, &payload, &what, None);
-                let l = self.tys.mk_list(&targs);
-                self.mk(Kind::Std(std, l))
             }
             Some(Def::Member) => {
                 // `Type::f(..)`: an associated function of a type of the program
@@ -2464,9 +2442,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Bool | Kind::Str => !ordered,
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) | Kind::Param(_) => true,
             Kind::Std(Std::Ptr, _) => !ordered,
-            Kind::Std(_, l) => {
-                !ordered && self.tys.list(l).iter().all(|t| self.comparable(*t, false))
-            }
             Kind::Tuple(l) => self
                 .tys
                 .list(l)
@@ -3134,13 +3109,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.expect(name, t, Some(&exp));
                         }
                     }
-                    Some(Def::Prelude(_)) => {
-                        let v = self.fresh(VarKind::Any);
-                        let l = self.tys.mk_list(&[v]);
-                        let none = self.mk(Kind::Std(Std::Option, l));
-                        let exp = Exp { ty, why: None };
-                        self.expect(name, none, Some(&exp));
-                    }
+                    // a variant with no payload, named alone: `None`
+                    Some(Def::Variant(..)) => self.variant_pattern(p, ty, mode),
                     _ => self.bind(name, ty, p.child(K::Mut).is_some(), mode),
                 }
             }
@@ -3258,26 +3228,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let l = self.tys.mk_list(&args);
                 let what = format!("`{}::{}`", adt.name, adt.variants[i as usize].name);
                 (self.mk(Kind::Adt(id, l)), payload, what)
-            }
-            Some(Def::Prelude(i)) => {
-                let name = PRELUDE[i as usize].0;
-                let (std, slot) = match name {
-                    "Some" => (Std::Option, Some(0)),
-                    "None" => (Std::Option, None),
-                    "Ok" => (Std::Result, Some(0)),
-                    "Err" => (Std::Result, Some(1)),
-                    _ => {
-                        for s in subs {
-                            let u = self.unknown();
-                            self.pattern(s, u, mode);
-                        }
-                        return;
-                    }
-                };
-                let args = self.fresh_args(std.params());
-                let payload = slot.map(|s| vec![args[s]]).unwrap_or_default();
-                let l = self.tys.mk_list(&args);
-                (self.mk(Kind::Std(std, l)), payload, format!("`{name}`"))
             }
             Some(Def::Item(id)) => {
                 if let Some(&t) = self.cx.sigs.values.get(&id) {
@@ -3449,7 +3399,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 p.child(K::Ident).is_some_and(|n| {
                     !matches!(
                         self.cx.reader.def(self.file, n.index()),
-                        Some(Def::Item(_)) | Some(Def::Prelude(_))
+                        Some(Def::Item(_)) | Some(Def::Variant(..))
                     )
                 })
             }
@@ -3513,9 +3463,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 _ => Vec::new(),
             },
-            Kind::Std(s, _) if s != Std::Ptr => {
-                s.variants().iter().map(|(v, _)| v.to_string()).collect()
-            }
             Kind::Bool => vec!["true".to_string(), "false".to_string()],
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) | Kind::Param(_) => return,
             _ => Vec::new(),

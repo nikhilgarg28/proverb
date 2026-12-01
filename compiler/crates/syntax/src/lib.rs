@@ -19,6 +19,7 @@ pub use diag::{Code, Diagnostic, Related, Source, Span, render_json, render_text
 pub use kind::Kind;
 pub use tree::{Node, Tree};
 
+#[derive(Clone)]
 pub struct Parsed {
     pub tree: Tree,
     /// in the order of the source

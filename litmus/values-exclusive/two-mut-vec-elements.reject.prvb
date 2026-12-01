@@ -1,6 +1,8 @@
 //~ question: Is this rejected: two mut vec elements?
 //~ spec: values.exclusive.elements
 
+import std::mem::{swap};
+
 fn swap_two(v: &mut Vec<u32>, i: usize, j: usize)
     needs(@(i < v.len() && j < v.len() && i != j))
 {

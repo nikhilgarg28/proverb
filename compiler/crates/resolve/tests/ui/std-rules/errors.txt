@@ -1,0 +1,28 @@
+error[P0111]: a body to come is written only in `std`
+  --> app/main.prvb:11:25
+   |
+11 | fn later(n: u32) -> u32 { .. }
+   |                         ^^^^^^ a body written `{ .. }`
+   |
+   = only the standard library declares a function whose body is still to be written
+help: write the function's body
+
+error[P0100]: nothing named `swap` is in scope
+  --> app/main.prvb:16:5
+   |
+16 |     swap(a, b);
+   |     ^^^^ not found
+help: the module `std::mem` declares a function `swap`: import it
+   |
+ 1 | import std::mem::{swap};
+   | import std::mem::{PointsTo};
+
+error[P0110]: only the standard library is the package `std`
+ --> std/lib.prvb:1:8
+  |
+1 | pub fn helper() -> u32 { 1u32 }
+  |        ^^^^^^ in a package named `std`
+  |
+  = every package may use the standard library, as `std`; a package of the program with the same name could not be told apart from it
+help: give the package another name
+

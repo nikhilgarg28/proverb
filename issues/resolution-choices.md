@@ -40,3 +40,11 @@ with a test that fails today.
 ### 2026-11-30, name resolution
 
 Raised with the resolver, which had to choose.
+
+### 2026-11-30, the compiler reads the prelude from `std`
+
+On 3, `mod.std.builtin` now answers for the primitive types: an `impl`
+block with no interface for one is written only in `std::prim`, reported
+as P0109. For any other type the choice stands. On 4, `None` is now the
+variant of the standard library's `Option` that the prelude names; the
+choice is unchanged.

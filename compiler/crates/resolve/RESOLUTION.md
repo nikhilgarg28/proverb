@@ -10,7 +10,8 @@ silent the crate had to choose, and each such choice is listed under
 
 The input is the source of one or more packages. A package is a directory:
 each directory under it is a module (`mod.module`, `mod.package`). Until
-there is a manifest, a package is named after its directory.
+there is a manifest, a package is named after its directory. The standard
+library is always one of them (see [The standard library](#the-standard-library)).
 
 The output says, for every name used, what it refers to:
 
@@ -20,8 +21,8 @@ The output says, for every name used, what it refers to:
 | a variant | of an enum or union, or a constructor of a proposition, named through its type |
 | a module | in an import or as the first part of a path |
 | a local | a `let`, a parameter, a generic parameter, an earlier field in a later field's type, a permission or proof named in a contract or by a call, a named result, an associated name of the interface or `impl` around it, a declaration inside a block, `self` |
-| a built-in type | the primitive types of `types.primitive` |
-| a standard name | from a provisional list; see [Standard names](#standard-names) |
+| a name of `std` declared by rule | the primitive types, and the other names `mod.std.builtin` declares in `std::mem`, `std::class` and `std::logical` |
+| a name of `std` still to be written | provisional; see [The standard library](#the-standard-library) |
 | a member | any later part of a path whose meaning depends on types: a field, a method, an associated item. Type checking finds it |
 
 `proverb resolve --names <dir>` prints this for every name.
@@ -33,8 +34,9 @@ The first name of a path is looked for, in order:
 1. the locals in scope, the innermost first;
 2. what the file imports;
 3. the declarations of the file's module that the file can see;
-4. the built-in types;
-5. the standard names.
+4. the primitive types;
+5. the names of the prelude (`mod.prelude`), as the standard library
+   declares them.
 
 A later name of a path is a member of what the name before it refers to:
 a declaration of a module, a variant of an enum, or a member for type
@@ -53,7 +55,9 @@ checking.
 | a field is no more visible than its struct (`mod.vis.fields`) | P0106 |
 | packages do not use each other (`mod.cycles`) | P0107 |
 | a module is not used as a value or a type | P0108 |
-| an implementation of an interface is written beside the interface or the type (`mod.coherence`) | P0109 |
+| an implementation of an interface is written beside the interface or the type (`mod.coherence`); an `impl` block with no interface for a primitive type is written only in `std::prim` (`mod.std.builtin`) | P0109 |
+| no package but the standard library is named `std` (`mod.std`) | P0110 |
+| a body to come, `{ .. }`, is written only in `std` (`mod.std.pending`) | P0111 |
 
 Not checked here, because they need types: which method a call means
 (`mod.method.own`, `mod.method.outside`, `mod.method.clash`), whether a
@@ -72,14 +76,33 @@ to import a module that declares the name, if one does; otherwise it
 suggests a name in scope one or two slips away (an edit, or two
 neighbouring letters swapped), for names of four letters or more.
 
-## Standard names
+## The standard library
 
-The specification says a fixed set of names needs no import
-(`mod.prelude`) and does not say which. Until it does, and until there is
-a standard library to declare them, `src/names.rs` lists the names the
-litmus programs use with no declaration and the specification declares or
-uses as standard. A name joins the list only on both grounds. The list is
-the subject of [issues/prelude-contents.md](../../../issues/prelude-contents.md).
+Every package is resolved against the standard library (`mod.std`). The
+compiler carries the source it was built with: `proverb-std` embeds every
+file under `std/`, and `with_std` adds it to the packages given, unless
+one of them is it (`proverb --std <dir>` gives another). It is parsed once
+in a process and copied after that. A package of the program named `std`
+is an error, and an import or path that begins with `std` names the
+standard library whatever else is so named.
+
+A name of `std` is one of three kinds:
+
+| | |
+|---|---|
+| declared in its source | `Option` in `std::option`, `Drop` in `std::class`: a declaration like any other |
+| declared by rule (`mod.std.builtin`) | `BUILTIN` in `src/names.rs`: the primitive types in `std::prim`, `Ptr`, `size_of` and `align_of` in `std::mem`, and so on. No source can declare them |
+| still to be written | `PLANNED` in `src/names.rs`: a name the design of the library places in a module whose source does not declare it yet, such as `PointsTo` in `std::mem`. Type checking knows nothing of it. An entry goes when the source declares the name |
+
+The last two are found as members of their modules, so
+`import std::mem::{PointsTo};` and `std::mem::size_of` work as for a
+declaration. The prelude is `PRELUDE` in `src/names.rs`, the table of
+`mod.prelude`; each of its names is found in its module once, when the
+packages are read. `cargo xtask check` fails if the table differs from the
+specification's, and a test fails if a name of the prelude is not found, or
+if the source declares a name the compiler also knows with no declaration.
+[issues/compiler-reads-std.md](../../../issues/compiler-reads-std.md)
+tracks the names still to be written.
 
 ## Choices
 
@@ -91,10 +114,10 @@ the subject of [issues/prelude-contents.md](../../../issues/prelude-contents.md)
 3. **A `let` may hide an earlier local of the same name.** The parameters
    of one function, the generic parameters of one declaration, and the
    names of one pattern may not repeat.
-4. **In a pattern, a bare name that is a constant, a static or the
-   standard `None` is matched against**; any other bare name is bound. A
-   variant of the program's own enum is written with its enum:
-   `Shape::Square(n)`.
+4. **In a pattern, a bare name that is a constant, a static or a variant
+   with no payload named by the prelude (`None`) is matched against**; any
+   other bare name is bound. A variant of the program's own enum is
+   written with its enum: `Shape::Square(n)`.
 5. **A declaration inside a block is in scope throughout the block**,
    before it as well as after.
 6. **Generic parameters are all in scope in each other's bounds.** A
@@ -112,6 +135,8 @@ the subject of [issues/prelude-contents.md](../../../issues/prelude-contents.md)
    specification says a signature mentions only *types*, and does not say
    how visible a method of an interface or `impl` is when nothing is
    written.
-10. **An `impl` block with no interface may be written in any module.** The
-    coherence rule speaks only of implementations of interfaces.
+10. **An `impl` block with no interface may be written in any module**,
+    except for a primitive type, which only `std::prim` gives methods of
+    its own (`mod.std.builtin`). The coherence rule speaks only of
+    implementations of interfaces.
 11. **A package is named after its directory.** There is no manifest yet.

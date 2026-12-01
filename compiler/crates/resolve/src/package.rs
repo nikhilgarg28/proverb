@@ -5,6 +5,8 @@
 //! `mod.package`). This is built once from the parsed files and then only
 //! read, so files can be resolved against it on any number of threads.
 
+use crate::names;
+use crate::resolve::Def;
 use proverb_syntax::{Kind, Node, Parsed, Span};
 use std::collections::HashMap;
 
@@ -157,6 +159,9 @@ pub struct Package {
 #[derive(Clone)]
 pub struct PackageSource {
     pub name: String,
+    /// whether this is the standard library, which only the compiler
+    /// loads (`mod.std`)
+    pub standard: bool,
     /// what to put before a file's path in a message, so that it is a
     /// path the reader can open; empty for none
     pub shown_under: String,
@@ -200,6 +205,7 @@ impl PackageSource {
                 None => {
                     packages.push(PackageSource {
                         name: package.to_string(),
+                        standard: false,
                         shown_under: package.to_string(),
                         files: Vec::new(),
                     });
@@ -233,6 +239,7 @@ impl PackageSource {
                 .map_or_else(String::new, |d| d.to_string_lossy().to_string());
             return Ok(PackageSource {
                 name: stem(path),
+                standard: false,
                 shown_under: dir,
                 files: vec![(name, std::fs::read_to_string(path)?)],
             });
@@ -260,6 +267,7 @@ impl PackageSource {
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         Ok(PackageSource {
             name: stem(&canonical),
+            standard: false,
             shown_under: path.to_string_lossy().trim_end_matches('/').to_string(),
             files,
         })
@@ -275,6 +283,10 @@ pub struct World {
     /// every item of every module, by name: for the help that says which
     /// module declares a name that was not found
     pub by_name: HashMap<String, Vec<ItemId>>,
+    /// the package the compiler loaded as the standard library (`mod.std`)
+    pub std: Option<PackageId>,
+    /// `mod.prelude`: what each name of the table refers to in `std`
+    pub prelude: HashMap<&'static str, Def>,
 }
 
 impl World {
@@ -287,7 +299,14 @@ impl World {
     pub fn item(&self, id: ItemId) -> &Item {
         &self.items[id.0 as usize]
     }
+    /// The package a path begins with. `std` is the standard library,
+    /// whatever else is named so (`mod.std`).
     pub fn package_named(&self, name: &str) -> Option<PackageId> {
+        if name == "std"
+            && let Some(std) = self.std
+        {
+            return Some(std);
+        }
         self.packages
             .iter()
             .position(|p| p.name == name)
@@ -334,6 +353,9 @@ impl World {
         for source in sources {
             let package = PackageId(world.packages.len() as u32);
             let root = world.add_module(package, vec![source.name.clone()]);
+            if source.standard && world.std.is_none() {
+                world.std = Some(package);
+            }
             world.packages.push(Package {
                 name: source.name,
                 root,
@@ -359,7 +381,102 @@ impl World {
                 world.declare(id);
             }
         }
+        world.prelude = world.find_prelude();
         world
+    }
+
+    /// Whether a file is of the standard library, loaded beside the
+    /// packages being compiled: what is printed of them leaves it out.
+    pub fn beside_std(&self, file: FileId) -> bool {
+        self.in_std(self.file(file).module) && self.packages.len() > 1
+    }
+
+    /// Whether a module is of the standard library.
+    pub fn in_std(&self, module: ModuleId) -> bool {
+        self.std == Some(self.module(module).package)
+    }
+
+    /// The module `std::<name>`, if the standard library is loaded and has it.
+    pub fn std_module(&self, name: &str) -> Option<ModuleId> {
+        let root = self.packages[self.std?.0 as usize].root;
+        self.module(root).children.get(name).copied()
+    }
+
+    /// Whether an item is the one `std::<module>` declares as `name`.
+    pub fn is_std_item(&self, id: ItemId, module: &str, name: &str) -> bool {
+        let item = self.item(id);
+        item.name == name && self.std_module(module) == Some(item.module)
+    }
+
+    /// The module of `std` a module of the standard library is, by name:
+    /// `mem` for `std::mem`.
+    pub fn std_module_name(&self, module: ModuleId) -> Option<&str> {
+        if !self.in_std(module) {
+            return None;
+        }
+        match self.module(module).path.as_slice() {
+            [_, name] => Some(name),
+            _ => None,
+        }
+    }
+
+    /// A name of a module of `std` that is declared with no source: by
+    /// rule (`mod.std.builtin`), or provisionally.
+    pub fn std_by_rule(&self, module: ModuleId, name: &str) -> Option<Def> {
+        let m = self.std_module_name(module)?;
+        if let Some(i) = names::find_in(names::BUILTIN, m, name) {
+            return Some(Def::Builtin(i as u16));
+        }
+        names::find_in(names::PLANNED, m, name).map(|i| Def::Planned(i as u16))
+    }
+
+    /// What each name of the prelude refers to: a declaration of its
+    /// module's source, a variant of one, or a name declared with no
+    /// source. A name the standard library does not have is left out, and
+    /// is not found.
+    fn find_prelude(&self) -> HashMap<&'static str, Def> {
+        let mut found = HashMap::new();
+        for &(name, module) in names::PRELUDE {
+            let Some(m) = self.std_module(module) else {
+                continue;
+            };
+            let declared = self.module(m).names.get(name).and_then(|ids| ids.first());
+            let def = match declared {
+                Some(&id) => Some(Def::Item(id)),
+                None => self
+                    .module(m)
+                    .names
+                    .values()
+                    .flatten()
+                    .find_map(|&id| {
+                        let item = self.item(id);
+                        item.variants
+                            .iter()
+                            .position(|(v, _)| v == name)
+                            .filter(|_| item.kind == ItemKind::Enum)
+                            .map(|i| Def::Variant(id, i as u32))
+                    })
+                    .or_else(|| self.std_by_rule(m, name)),
+            };
+            if let Some(def) = def {
+                found.insert(name, def);
+            }
+        }
+        found
+    }
+
+    /// Whether a variant of an enum holds no payload.
+    pub fn unit_variant(&self, id: ItemId, i: u32) -> bool {
+        let item = self.item(id);
+        let file = self.file(item.file);
+        let decl = file.parsed.tree.node(item.node);
+        decl.child(Kind::VariantList)
+            .and_then(|l| {
+                l.children()
+                    .filter(|v| v.kind() == Kind::Variant)
+                    .nth(i as usize)
+            })
+            .is_some_and(|v| v.child(Kind::TupleType).is_none())
     }
 
     /// Enter the declarations of a file into its module.

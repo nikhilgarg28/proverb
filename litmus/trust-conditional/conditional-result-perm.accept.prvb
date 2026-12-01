@@ -1,6 +1,9 @@
 //~ question: Is this accepted: conditional result perm?
 //~ spec: trust.conditional
 
+import std::alloc::{aligned_alloc, Block, Raw, SYS};
+import std::mem::{UninitRange};
+
 fn grab(size: usize) -> Option<Raw<SYS>>
     needs(@(size > 0))
 {

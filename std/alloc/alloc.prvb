@@ -1,0 +1,5 @@
+// Allocation (`mem.alloc`).
+//
+// Still to be written here: `Allocator`, `AllocId`, `System`, `SYS`, `Block`,
+// `Raw` and `aligned_alloc`. Until then the compiler finds these names here
+// with no declaration (`issues/compiler-reads-std.md`).

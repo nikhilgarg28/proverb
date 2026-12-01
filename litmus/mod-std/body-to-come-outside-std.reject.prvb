@@ -1,4 +1,4 @@
 //~ question: Is a body to come rejected outside std?
 //~ spec: mod.std.pending
 
-fn later(n: u32) -> u32 { .. }              //~ error: a body to come is written only in `std`
+fn later(n: u32) -> u32 { .. }              //~ error[P0111]: a body to come is written only in `std`

@@ -1,6 +1,8 @@
 //~ question: Is this rejected: static mut initial value?
 //~ spec: static.mut.acquire
 
+import std::mem::{cell_ref};
+
 static mut COUNT: u32 = 0;
 
 fn bad() -> Option<()> {

@@ -3,7 +3,10 @@ fn-closure/for-filter-captures-ref.accept.prvb: User Id
 mem-cell/nested-ownership.accept.prvb: halves whole
 mod-method/method-clash.reject.prvb: P0103 P0103 geo
 mod-method/method-outside-not-imported.reject.prvb: geo P0103
+mod-prelude/memory-primitive-needs-import.reject.prvb: PointsTo
+mod-std/body-to-come-outside-std.reject.prvb: P0111
 mod-std/impl-on-primitive-outside-std.reject.prvb: P0109
+mod-std/package-named-std.reject.prvb: P0110
 mod-vis/field-other-file.reject.prvb: P0102
 mod-vis/signature-leaks-private.reject.prvb: P0105
 ops-deref/deref-argument.reject.prvb: add_one

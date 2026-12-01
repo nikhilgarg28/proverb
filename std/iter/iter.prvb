@@ -1,0 +1,5 @@
+// Iteration (`gen.std`, `ops.for`).
+//
+// Still to be written here: `Iterator`, `Iterate`, `IterateMut` and
+// `Consume`. Until then the compiler finds these names here with no
+// declaration (`issues/compiler-reads-std.md`).

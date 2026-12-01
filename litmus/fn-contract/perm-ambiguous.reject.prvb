@@ -1,9 +1,13 @@
 //~ question: Is this rejected: perm ambiguous?
 //~ spec: fn.contract.discharge
 
+import std::mem::{PointsTo};
+
 fn read_one(p: Ptr<u8>) -> u8
     needs(&PointsTo<u8>(p.addr, f))
-{ .. }
+{
+    0
+}
 
 fn f(p: Ptr<u8>)
     needs(a: PointsTo<u8>(p.addr, 1/2), b: PointsTo<u8>(p.addr, 1/2))
