@@ -524,7 +524,7 @@ impl Lower<'_, '_> {
 }
 pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) -> Result<()> {
     let id = match job.kind {
-        Kind::Core(id) | Kind::Trusted(id) | Kind::Export(id) => id,
+        Kind::Core(id) | Kind::Trusted(id) | Kind::Export(id) | Kind::Entry(id) => id,
     };
     let f = &shared.p.functions[id];
     let mut context = FunctionBuilderContext::new();
@@ -554,9 +554,11 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             })
             .collect(),
     };
-    for l in &f.locals {
-        let ptr = lower.stack(l.ty)?;
-        lower.locals.push(ptr);
+    if !matches!(job.kind, Kind::Entry(_)) {
+        for l in &f.locals {
+            let ptr = lower.stack(l.ty)?;
+            lower.locals.push(ptr);
+        }
     }
     let mut next = usize::from(job.decl.abi.sret);
     for (a, pass) in f.params.iter().zip(&job.decl.abi.args) {
@@ -601,6 +603,16 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             }
         }
         Kind::Trusted(id) => lower.trusted(id)?,
+        Kind::Entry(id) => {
+            let value = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &[])?;
+            let status = if shared.p.types[f.result.0] == Type::Unit {
+                lower.b.ins().iconst(types::I32, 0)
+            } else {
+                let mask = lower.b.ins().iconst(types::I32, 255);
+                lower.b.ins().band(value.value, mask)
+            };
+            lower.b.ins().return_(&[status]);
+        }
         Kind::Export(id) => {
             let args = lower.arguments();
             let value = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &args)?;

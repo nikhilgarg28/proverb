@@ -1,0 +1,82 @@
+# Proverb command
+
+`build`, `check` and `run` accept one or more source paths. Each directory is
+a package; a file is a package of one file. The first package supplies the
+executable entry. Source flows through parsing, resolution, typing,
+elaboration, core checking, erasure and runtime IR verification. Unsupported
+source constructs fail with their existing diagnostic; this CLI does not
+extend the elaborator's fragment. `--core` instead reads one raw core JSON
+program or exported fixture and checks it independently of the fixture label.
+
+```sh
+proverb check app/ --executable
+proverb build app/ --profile dev --backend cranelift -o target/app
+proverb run app/ --profile release
+proverb build app/ --emit obj -o library.o
+proverb build app/ --emit header -o library.h
+proverb build app/ --emit c -o library.c
+proverb build app/ --emit clif -o library.clif
+proverb build --core program.json --timings --timings-json target/timings.json
+```
+
+`check` verifies a library without requiring an entry or runtime binding
+implementations; `--executable` additionally validates the original `main`
+signature. `--types` prints local types. `typecheck` retains the earlier
+name/type-only command. The developer commands `parse`, `resolve`, `elab`,
+`erase`, `emit-c`, `emit-header` and `explain` remain available.
+
+## Artifacts and profiles
+
+`build` defaults to `--emit exe`. Other artifacts (`obj`, `c`, `header`,
+`clif`) are libraries and do not include a host launcher. Library artifacts
+need no `main`. Object files are PIC; use the system linker to make shared
+libraries. Headers use the same extern admission/publication policy for both
+backends. Only approved pub extern definitions have public foreign names.
+Ordinary function layouts and calling conventions remain internal details.
+
+`--profile dev` defaults to Cranelift on Linux x86-64 and C elsewhere.
+`--profile release` defaults to C. Explicit `--backend c|cranelift` overrides
+that choice. C uses `-O0`/`-O2`; Cranelift uses no optimization/speed
+optimization. Both preserve overflow checks, assertions and explicit aborts.
+`--emit c` implies C, and `--emit clif` implies Cranelift; conflicting explicit
+backends are errors. Native objects use the host ISA, without source debug or
+unwind information. There is no target selection or incremental cache yet.
+
+The default path is `target/<profile>/<first-input-name>` with `.o`, `.c`,
+`.h` or `.clif` for non-executable artifacts. `-o` overrides it. `run` always
+builds an executable at the default path and forwards its status. Program
+arguments and build manifests are not supported. On Unix, a signal is
+reported as `128 + signal`; ordinary nonzero program statuses are not compiler
+errors. Build failures return 1, usage errors 2. A `u32` entry supplies its low
+eight bits as POSIX status; a unit entry returns success.
+
+## Tools, errors and timing
+
+`CC` names a compiler/linker-driver executable, default `cc`; it is not a
+shell command. C builds invoke compilation and linking separately. Cranelift
+emits objects in process and uses CC only for final linking. C text, headers,
+Cranelift IR and native object emission need no external compiler. `check`
+uses neither compiler nor linker. This prototype supplies only the five
+model memory primitives, not arbitrary trusted FFI imports or test bindings.
+
+Inputs cannot be artifact/report destinations. A successful build atomically
+replaces the output on its filesystem; a failed compile/link leaves the old
+artifact intact and retains intermediates at a printed directory. Concurrent
+builds use distinct temporary directories. `--json` writes one diagnostic
+object per line to stdout; progress and timings use stderr. Core rejection of
+elaborated source is reported as a compiler bug with saved core when possible.
+P0902 explains entry admission; P0903 explains file/tool failures.
+
+`--timings` prints stage wall times. `--timings-json <path>` saves schema 1
+with command, backend, profile, artifact kind/path, requested worker count,
+host, compiler version, success, total milliseconds and named stage samples.
+It reports failed stages as well as successful ones. Times include reading,
+parsing, resolution, typing, elaboration, core check/declaration preparation,
+erasure, backend preparation, C text/native code generation, native object
+assembly, artifact writes, C compilation and linking as applicable. Native
+C compilation is explicitly zero. Samples do not overlap; total also includes
+setup, diagnostics and small gaps. Timing-report serialization and program
+execution are excluded. `--threads N` selects workers, with 0 meaning all
+available cores. C compiler and linker processes use their default workers.
+For reproducible synthetic measurements with tool versions and repeated
+samples, use `cargo xtask bench-backends --record`.

@@ -1,6 +1,11 @@
-//! The `proverb` command. So far it reads source and says what is wrong with
-//! its syntax, its names and its types; each later stage of the compiler
-//! adds a command that prints what that stage makes.
+mod build;
+mod build_options;
+mod pipeline;
+mod timings;
+
+// The `proverb` command. So far it reads source and says what is wrong with
+// its syntax, its names and its types; each later stage of the compiler
+// adds a command that prints what that stage makes.
 
 use proverb_syntax::{Source, parse, render_json, render_text};
 use std::process::ExitCode;
@@ -16,13 +21,14 @@ usage: proverb <command>
   resolve [--names] <path>..         say what is wrong with the names of packages:
                                      a directory is a package, a file a package of one file
                                      --names prints what each name refers to
-  check [--types] <path>..           check the names and types of packages, read as for `resolve`
+  typecheck [--types] <path>..       check the names and types of packages, read as for `resolve`
                                      --types prints the type of each local
   elab [--core] <path>..             translate packages to the core and check it there
                                      --core prints the core program as JSON
+  build / check / run               compile, check through core, or build and execute; use --help
   explain <code>                     what an error code means and how to fix it
 
-  resolve, check and elab read the standard library they were built with;
+  resolve, typecheck and elab read the standard library they were built with;
   --std <dir> reads the one in <dir> instead, and with no <path> checks it alone
   erase [--threads N] [--json] <file>  check core JSON and print erased runtime IR
   emit-c [--threads N] [--json] <file> check core JSON and print C11 code
@@ -38,7 +44,18 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("parse") => parse_files(&args[1..]),
         Some("resolve") => resolve(&args[1..]),
-        Some("check") => check(&args[1..]),
+        Some("check") => build::command(build_options::Mode::Check, &args[1..]),
+        Some("build") => build::command(build_options::Mode::Build, &args[1..]),
+        Some("run") => build::command(build_options::Mode::Run, &args[1..]),
+        Some("typecheck") => check(&args[1..]),
+        Some("--help" | "-h") => {
+            print!("{USAGE}\n{}", build_options::HELP);
+            ExitCode::SUCCESS
+        }
+        Some("--version") => {
+            println!("proverb {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
         Some("elab") => elab(&args[1..]),
         Some("explain") => explain(args.get(1)),
         Some("erase") => core_output(&args[1..], "erase"),

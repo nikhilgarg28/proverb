@@ -28,9 +28,12 @@ abort, overflow and allocation failure terminate via C `abort`, without
 unwinding. Runtime messages identify the failed operation; core v0 contains
 no source locations to report.
 
-Generated code contains no host `main`, printing, or process-return policy.
-The test harness calls the core entry function and observes its result.
-This avoids assigning a surface entry-point convention to the core format.
+Library emission contains no host `main` or process-return policy.
+`emit_executable_prepared` additionally requires a sealed entry selected from
+checked original core and appends the host launcher. The ordinary Proverb
+entry stays static. `header_prepared` reuses an `Interface` without repeating
+verification. The test harness can still observe core return values directly,
+independently of the executable process-status conversion.
 
 Foreign entry classification is checked on the original core, before
 logical arguments or fields disappear. Optional declaration `linkage` is

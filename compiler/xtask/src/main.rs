@@ -355,6 +355,7 @@ fn check(root: &Path) -> bool {
         }
         if !text.contains(&format!("proverb reject {page}"))
             && !text.contains(&format!("core reject {page}"))
+            && !text.contains(&format!("cli reject {page}"))
             && !text.contains("- **Status:** retired")
         {
             r.error(
@@ -443,7 +444,15 @@ fn check(root: &Path) -> bool {
         .chain(proverb_resolve::codes::ALL)
         .chain(proverb_types::codes::ALL)
         .chain(proverb_elab::codes::ALL)
-        .chain([proverb_syntax::Code(900), proverb_syntax::Code(901)].iter())
+        .chain(
+            [
+                proverb_syntax::Code(900),
+                proverb_syntax::Code(901),
+                proverb_syntax::Code(902),
+                proverb_syntax::Code(903),
+            ]
+            .iter(),
+        )
         .copied()
         .collect();
     for code in &reported {

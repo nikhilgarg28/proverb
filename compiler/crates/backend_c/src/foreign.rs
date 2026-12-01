@@ -147,7 +147,10 @@ pub fn namespace_types(p: &Program, text: &str) -> String {
 /// A standalone C header: named functions, published type aliases, and their
 /// complete layout dependencies. No bodies or private function declarations.
 pub fn header(p: &Program) -> Result<String> {
-    proverb_codegen::verify_interface(p)?;
+    header_prepared(proverb_codegen::Interface::new(p, 0)?)
+}
+pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<String> {
+    let p = interface.program();
     let mut used = vec![false; p.types.len()];
     for (s, d) in p.structs.iter().enumerate() {
         if matches!(d.linkage, Linkage::Export(_)) {

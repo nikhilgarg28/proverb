@@ -355,6 +355,7 @@ dependencies = [
 name = "proverb-codegen"
 version = "0.0.0"
 dependencies = [
+ "proverb-core",
  "proverb-erase",
 ]
 
@@ -371,6 +372,8 @@ name = "proverb-driver"
 version = "0.0.0"
 dependencies = [
  "proverb-backend-c",
+ "proverb-backend-cranelift",
+ "proverb-codegen",
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
