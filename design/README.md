@@ -1,5 +1,10 @@
 # Design records
 
+New language changes use [numbered RFCs](rfcs/README.md), their template,
+rule/example tables and automated provenance checks. The records below
+predate that process; their paths, statuses and existing decisions remain
+valid. A substantive revision proceeds through an RFC linking the record.
+
 A design record states a proposal and the reasons for the decision made on
 it. The specification says what the language is; the record says why.
 

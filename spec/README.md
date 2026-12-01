@@ -2,7 +2,16 @@
 
 The specification states the language as rules. Questions that are not
 settled, and rules that are provisional, are tracked in `issues/` at the
-top of the repository and not in the chapters.
+top of the repository. New proposals follow the [RFC process](../design/rfcs/README.md).
+A new rule listed by a draft/proposed RFC is proposed, not implemented or
+accepted, even when its text is staged here for review. Proposed sections
+are marked prominently. `cargo xtask context` shows RFC provenance and
+status. Existing rules retain their authority and existing open issues.
+
+Every new rule and later change to an existing rule is listed in the
+responsible RFC's Rules table with boundary examples. Acceptance is an
+explicit owner decision. The frozen legacy inventory records rules that
+predate numbered RFCs without changing their status.
 
 ## Reading order
 

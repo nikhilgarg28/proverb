@@ -29,9 +29,14 @@ jobs:
         working-directory: compiler
         run: cargo xtask check
       - name: Pull request guards
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'expectation-change'))
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
         working-directory: compiler
-        run: cargo xtask pr-check --base origin/${{ github.base_ref || 'main' }}
+        env:
+          ALLOW_EXPECTATION_CHANGES: ${{ contains(github.event.pull_request.labels.*.name, 'expectation-change') }}
+        run: |
+          args=()
+          if [ "$ALLOW_EXPECTATION_CHANGES" = true ]; then args+=(--allow-expectation-changes); fi
+          cargo xtask pr-check --base origin/${{ github.base_ref || 'main' }} "${args[@]}"
 
   model:
     runs-on: ubuntu-latest
