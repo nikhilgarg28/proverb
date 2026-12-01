@@ -58,6 +58,9 @@ pub struct FuzzCase {
     pub seed: u64,
     pub verdict: String,
     pub error: Option<String>,
+    /// Added for native execution comparisons; older exports omit it.
+    #[serde(default)]
+    pub outcome: Option<String>,
     pub program: Program,
 }
 

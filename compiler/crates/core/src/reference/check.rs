@@ -296,7 +296,12 @@ fn overlaps(p: &Place, q: &Place) -> bool {
 
 fn eval_op(env: &Env, s: Sym, o: &Operand) -> Chk<(Term, Ty, Sym)> {
     match o {
-        Operand::Nat(n) => Ok((Term::Nat(*n), Ty::Int(32), s)),
+        Operand::Nat(n) => {
+            if *n > u64::from(u32::MAX) {
+                return Err("runtime integer literal is outside u32".to_string());
+            }
+            Ok((Term::Nat(*n), Ty::Int(32), s))
+        }
         Operand::Bool(b) => Ok((Term::Bool(*b), Ty::Bool, s)),
         Operand::Unit => Ok((Term::Const("()".to_string()), Ty::Unit, s)),
         Operand::Copy(p) => {
@@ -542,15 +547,15 @@ fn eval_r(env: &Env, s: Sym, a: Aux, r: &RVal) -> Chk<(Term, Ty, Sym, Aux)> {
             if tyx != tyy {
                 return Err(format!("{op}: operands differ in type"));
             }
+            let res = match (op.as_str(), &tyx) {
+                ("add" | "sub" | "mul" | "div", Ty::Int(32)) => Ty::Int(32),
+                ("eq", Ty::Int(32) | Ty::Bool) | ("lt" | "ne", Ty::Int(32)) => Ty::Bool,
+                _ => return Err(format!("{op}: unsupported primitive or operand type")),
+            };
             // a proved operation: the obligation is discharged here
             if op == "div" && !provable(&s2.facts, &Term::mk2("ne", ty_.clone(), Term::Nat(0))) {
                 return Err("division: the divisor is not known to be non-zero".to_string());
             }
-            let res = if op == "eq" || op == "lt" {
-                Ty::Bool
-            } else {
-                tyx
-            };
             Ok((Term::mk2(op, tx, ty_), res, s2, a))
         }
         RVal::Call(f, args, largs, binds) => check_call(env, s, a, f, args, largs, binds),
