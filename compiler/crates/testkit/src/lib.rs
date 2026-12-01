@@ -1,4 +1,6 @@
 //! Native execution harness for comparison with the Lean interpreter.
+mod native;
+pub use native::run_cranelift;
 use proverb_backend_c::{Binding, Options, c_function, c_type};
 use proverb_erase::{Checked, Program, Type, erase};
 use std::fs;
@@ -133,6 +135,15 @@ pub fn run_bounded(
 }
 
 pub fn run_c(source: &str, optimized: bool, sanitize: bool) -> Result<String> {
+    run_c_with_objects(source, &[], optimized, sanitize)
+}
+
+pub fn run_c_with_objects(
+    source: &str,
+    objects: &[&[u8]],
+    optimized: bool,
+    sanitize: bool,
+) -> Result<String> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/runs")
         .join(format!(
@@ -163,7 +174,13 @@ pub fn run_c(source: &str, optimized: bool, sanitize: bool) -> Result<String> {
                 "-no-pie",
             ]);
         }
-        compiler.arg(&code).arg("-o").arg(&bin);
+        compiler.arg(&code);
+        for (i, bytes) in objects.iter().enumerate() {
+            let path = dir.join(format!("native-{i}.o"));
+            fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            compiler.arg(path);
+        }
+        compiler.arg("-o").arg(&bin);
         let built = run_bounded(&mut compiler, 60, &dir, "compile")?;
         if !built.status.success() {
             return Err(format!(

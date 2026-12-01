@@ -308,6 +308,22 @@ fn generate(spec: &Spec) -> Program {
     prog
 }
 
+/// The same workloads, with public scalar roots so C compilation must retain
+/// each generated function rather than discard an unused translation unit.
+pub(super) fn backend_program(functions: usize, units: usize) -> Program {
+    let mut p = generate(&Spec {
+        name: "backend",
+        fns: functions,
+        units,
+        scoped: true,
+    });
+    let base = p.fns.len() - functions;
+    for (i, f) in p.fns[base..].iter_mut().enumerate() {
+        f.linkage = proverb_core::Linkage::Export(format!("bench_function_{i}"));
+    }
+    p
+}
+
 /// Statements, not counting blocks and `skip`.
 fn count(s: &Stmt) -> usize {
     match s {

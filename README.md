@@ -5,7 +5,7 @@ specification, the design record behind it, and a corpus of small programs
 that the specification must accept or reject.
 
 The compiler parses, resolves and type checks source, and compiles the
-modelled core fragment to C11. The source elaborator and backend support a limited fragment;
+modelled core fragment to C11 or Linux x86-64 objects through the Cranelift prototype. The source elaborator and backend support a limited fragment;
 the programs in `examples/` and `litmus/` are written against the
 specification. The Lean model in `lean/` checks and runs core programs;
 native executions are compared with it. The plan for the compiler is in
@@ -55,8 +55,11 @@ All check the input first and accept raw programs or exported fixtures.
 Only `pub extern` definitions publish foreign names; type qualification is
 validated before erasure. The C output has no host entry-point convention. See
 `compiler/crates/backend_c/README.md` for bindings and representation.
-`cargo xtask diff-run --fuzz 200` compares native execution with Lean
-(requires `cd lean && lake build export` and a C compiler with sanitizers).
+`cargo xtask diff-run --fuzz 200` compares C and Cranelift execution with Lean
+(requires `cd lean && lake build export` and a C compiler with sanitizers; Cranelift memory operations are not sanitizer-instrumented).
+`cargo xtask bench-backends --record` measures erasure, shared verification,
+both code generators, external C compilation and linking. See
+`compiler/crates/backend_cranelift/README.md` for the native prototype’s scope.
 
 ## Name
 

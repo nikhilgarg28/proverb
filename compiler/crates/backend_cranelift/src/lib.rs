@@ -1,0 +1,279 @@
+//! Native object generation for the current core fragment on Linux x86-64.
+mod abi;
+mod layout;
+mod lower;
+
+use abi::Abi;
+use cranelift_codegen::{
+    Context, ir,
+    settings::{self, Configurable},
+};
+use cranelift_module::{
+    DataDescription, DataId, FuncId, Linkage as NativeLinkage, Module, ModuleReloc,
+};
+use cranelift_object::{ObjectBuilder, ObjectModule};
+use layout::Layout;
+use proverb_codegen::{Binding, Options, Prepared, Result};
+use proverb_erase::{Linkage, Program, Type, TypeId, map_items};
+use std::collections::{BTreeMap, HashMap};
+use std::time::Instant;
+
+#[derive(Clone, Debug, Default)]
+pub struct NativeOptions {
+    pub optimize: bool,
+    /// Retain textual Cranelift IR for diagnostics/profiling; off by default.
+    pub retain_ir: bool,
+}
+pub struct Output {
+    pub object: Vec<u8>,
+    pub ir: Option<String>,
+    pub target: String,
+    /// Nonoverlapping wall-clock stages; the per-function work is parallel.
+    pub lower_compile_ms: f64,
+    pub object_ms: f64,
+}
+#[derive(Clone)]
+struct Decl {
+    id: FuncId,
+    abi: Abi,
+    local: bool,
+}
+#[derive(Clone, Copy)]
+enum Kind {
+    Core(usize),
+    Trusted(usize),
+    Export(usize),
+}
+struct Job {
+    decl: Decl,
+    kind: Kind,
+}
+struct Imports {
+    fputs: Decl,
+    abort: Decl,
+    malloc: Decl,
+    free: Decl,
+    external: BTreeMap<usize, Decl>,
+}
+struct Shared<'a> {
+    p: &'a Program,
+    type_ids: HashMap<&'a Type, TypeId>,
+    layouts: &'a [Layout],
+    functions: &'a [Option<Decl>],
+    imports: &'a Imports,
+    messages: &'a [(DataId, usize)],
+    stderr: DataId,
+    bindings: &'a BTreeMap<String, Binding>,
+    target: cranelift_codegen::isa::TargetFrontendConfig,
+}
+const MESSAGES: &[&str] = &[
+    "proverb: integer addition overflow\n",
+    "proverb: integer subtraction overflow\n",
+    "proverb: integer multiplication overflow\n",
+    "proverb: assertion failed\n",
+    "proverb: explicit abort\n",
+    "proverb: allocation failed\n",
+    "proverb: invalid enum tag\n",
+    "proverb: core function reached its end\n",
+];
+
+pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Output> {
+    emit_prepared(&Prepared::new(p, options)?, native)
+}
+pub fn emit_prepared(prepared: &Prepared<'_>, native: &NativeOptions) -> Result<Output> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
+    }
+    let started = Instant::now();
+    let p = prepared.program();
+    let layouts = layout::layouts(p)?;
+    let mut flags = settings::builder();
+    for (name, value) in [
+        ("opt_level", if native.optimize { "speed" } else { "none" }),
+        ("is_pic", "true"),
+        ("enable_verifier", "true"),
+        ("preserve_frame_pointers", "true"),
+        ("unwind_info", "false"),
+    ] {
+        flags.set(name, value).map_err(|e| e.to_string())?;
+    }
+    let isa = cranelift_native::builder()
+        .map_err(str::to_string)?
+        .finish(settings::Flags::new(flags))
+        .map_err(|e| e.to_string())?;
+    let target = isa.triple().to_string();
+    let mut module = ObjectModule::new(
+        ObjectBuilder::new(isa, "proverb", cranelift_module::default_libcall_names())
+            .map_err(|e| e.to_string())?,
+    );
+    let declare =
+        |m: &mut ObjectModule, name: &str, abi: Abi, linkage: NativeLinkage| -> Result<Decl> {
+            let id = m
+                .declare_function(name, linkage, &abi.sig)
+                .map_err(|e| e.to_string())?;
+            Ok(Decl {
+                id,
+                abi,
+                local: linkage == NativeLinkage::Local,
+            })
+        };
+    let mut functions = Vec::new();
+    let mut jobs = Vec::new();
+    for (id, f) in p.functions.iter().enumerate() {
+        if f.body.is_none() && !prepared.called().contains(&id) {
+            functions.push(None);
+            continue;
+        }
+        let decl = declare(
+            &mut module,
+            &format!("pv_f{id}"),
+            Abi::internal(p, f),
+            NativeLinkage::Local,
+        )?;
+        jobs.push(Job {
+            decl: decl.clone(),
+            kind: if f.body.is_some() {
+                Kind::Core(id)
+            } else {
+                Kind::Trusted(id)
+            },
+        });
+        functions.push(Some(decl));
+    }
+    for (id, f) in p.functions.iter().enumerate() {
+        if f.body.is_some() && !f.linkage.is_internal() {
+            let (name, linkage) = match &f.linkage {
+                Linkage::Export(name) => (name.clone(), NativeLinkage::Export),
+                _ => (format!("pv_c{id}"), NativeLinkage::Local),
+            };
+            let decl = declare(&mut module, &name, Abi::c(p, f, &layouts, true)?, linkage)?;
+            jobs.push(Job {
+                decl,
+                kind: Kind::Export(id),
+            });
+        }
+    }
+    let mut imported = |name: &str, args: &[ir::Type], result: Option<ir::Type>| -> Result<Decl> {
+        let mut sig = module.make_signature();
+        sig.params
+            .extend(args.iter().copied().map(ir::AbiParam::new));
+        sig.returns.extend(result.map(ir::AbiParam::new));
+        let abi = Abi {
+            sig,
+            args: args.iter().copied().map(abi::Pass::Scalar).collect(),
+            result: result.map_or(abi::Pass::Void, abi::Pass::Scalar),
+            sret: false,
+        };
+        declare(&mut module, name, abi, NativeLinkage::Import)
+    };
+    use ir::types::{I32, I64};
+    let mut imports = Imports {
+        fputs: imported("fputs", &[I64, I64], Some(I32))?,
+        abort: imported("abort", &[], None)?,
+        malloc: imported("malloc", &[I64], Some(I64))?,
+        free: imported("free", &[I64], None)?,
+        external: BTreeMap::new(),
+    };
+    for &id in prepared.called() {
+        let f = &p.functions[id];
+        if f.body.is_none()
+            && let Some(Binding::External(name)) = prepared.options().bindings.get(&f.name)
+        {
+            imports.external.insert(
+                id,
+                declare(
+                    &mut module,
+                    name,
+                    Abi::c(p, f, &layouts, false)?,
+                    NativeLinkage::Import,
+                )?,
+            );
+        }
+    }
+    let stderr = module
+        .declare_data("stderr", NativeLinkage::Import, false, false)
+        .map_err(|e| e.to_string())?;
+    let mut messages = Vec::new();
+    for message in MESSAGES {
+        let id = module
+            .declare_anonymous_data(false, false)
+            .map_err(|e| e.to_string())?;
+        let mut data = DataDescription::new();
+        data.define(
+            message
+                .bytes()
+                .chain([0])
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        );
+        module.define_data(id, &data).map_err(|e| e.to_string())?;
+        messages.push((id, message.len()));
+    }
+    let shared = Shared {
+        p,
+        type_ids: p
+            .types
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t, TypeId(i)))
+            .collect(),
+        layouts: &layouts,
+        functions: &functions,
+        imports: &imports,
+        messages: &messages,
+        stderr,
+        bindings: &prepared.options().bindings,
+        target: module.target_config(),
+    };
+    let results = map_items(
+        jobs.len(),
+        prepared.options().threads,
+        |index| -> Result<_> {
+            let job = &jobs[index];
+            let mut context = Context::new();
+            context.func = ir::Function::with_name_signature(
+                ir::UserFuncName::user(0, job.decl.id.as_u32()),
+                job.decl.abi.sig.clone(),
+            );
+            lower::function(&mut context.func, &shared, job)?;
+            let text = native.retain_ir.then(|| context.func.display().to_string());
+            context
+                .compile(module.isa(), &mut Default::default())
+                .map_err(|e| format!("Cranelift compilation failed: {e:?}"))?;
+            let code = context.compiled_code().unwrap();
+            let relocations = code
+                .buffer
+                .relocs()
+                .iter()
+                .map(|r| ModuleReloc::from_mach_reloc(r, &context.func, job.decl.id))
+                .collect::<Vec<_>>();
+            Ok((
+                code.buffer.min_alignment as u64,
+                code.buffer.data().to_vec(),
+                relocations,
+                text,
+            ))
+        },
+    );
+    let lower_compile_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let started = Instant::now();
+    let mut texts = String::new();
+    for (job, result) in jobs.iter().zip(results) {
+        let (alignment, bytes, relocs, text) = result?;
+        module
+            .define_function_bytes(job.decl.id, alignment, &bytes, &relocs)
+            .map_err(|e| e.to_string())?;
+        if let Some(text) = text {
+            texts.push_str(&text);
+            texts.push('\n');
+        }
+    }
+    let object = module.finish().emit().map_err(|e| e.to_string())?;
+    Ok(Output {
+        object,
+        ir: native.retain_ir.then_some(texts),
+        target,
+        lower_compile_ms,
+        object_ms: started.elapsed().as_secs_f64() * 1000.0,
+    })
+}

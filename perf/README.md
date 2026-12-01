@@ -60,3 +60,40 @@ to the Lean checker; a normal build will pass the core between stages in
 memory. About two fifths of the instructions the checker executes are
 spent turning the names of a function body from text into numbers, which
 is also work a stage that hands over a body in memory will not repeat.
+
+## Backend pipelines, including C compilation
+
+`cargo xtask bench-backends --record --note "<what changed>"` records
+`backends.jsonl`. `--functions`, `--units`, `--threads` and `--runs` control
+the workload (defaults: 100 functions, seven units, all workers, three runs).
+It uses the core workloads above, with public scalar entry wrappers for every
+generated function so the external C compiler must process their bodies.
+Each sample compiles a fresh PIC object and links a shared library with all
+symbols resolved. There is no incremental cache; OS caches are not flushed.
+
+Each backend/profile sample records these nonoverlapping wall-clock stages:
+
+| Field | Work |
+|---|---|
+| `check_prepare_ms` | Core checking and immutable erasure declarations |
+| `erase_ms` | Function erasure |
+| `backend_prepare_ms` | Runtime IR verification, publication and runtime bindings |
+| `codegen_ms` | C text emission, or native layout, ABI preparation, lowering and parallel machine-code generation |
+| `object_ms` | Native relocation/object assembly and serialization; zero for C |
+| `c_compile_ms` | External C compilation, including process startup; zero for native codegen |
+| `write_ms` | Writing generated C or native object bytes |
+| `link_ms` | System linker driver, including process startup |
+| `total_ms` | Entire sample, including unclassified driver overhead |
+
+The log includes compiler versions, host target, machine, thread count,
+profile, every run (not just the best), and source/object/artifact sizes.
+Core input generation is outside each sample; this is a backend measurement,
+not a source parsing benchmark. C compilation uses `-O0`/`-O2`; Cranelift uses
+`none`/`speed`. These names do not imply equal optimization quality or runtime
+performance. Overflow checks remain present in every configuration.
+
+The generated corpus uses the test-only `mint`/`redeem` bindings. Their tiny
+C implementation is compiled **once**, shared across all samples, and recorded
+as `fixture_bindings_compile_ms`. It is excluded from sample totals. Production
+native memory primitives do not require this fixture C compilation. Set `CC`
+to the C compiler/linker-driver executable to measure another toolchain.

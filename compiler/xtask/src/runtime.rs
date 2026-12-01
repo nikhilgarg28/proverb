@@ -2,7 +2,11 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-pub fn compare(root: &Path, count: usize) -> bool {
+pub fn compare(root: &Path, count: usize, backend: &str) -> bool {
+    if !matches!(backend, "all" | "c" | "cranelift") {
+        eprintln!("error: --backend must be all, c, or cranelift");
+        return false;
+    }
     let exporter = root.join("lean/.lake/build/bin/export");
     let path = root.join("compiler/target/fuzz-runtime.jsonl");
     if !exporter.is_file() {
@@ -50,23 +54,41 @@ pub fn compare(root: &Path, count: usize) -> bool {
             eprintln!("error: exporter has no runtime outcomes; rebuild it");
             return false;
         };
-        let got = proverb_testkit::run_program(&case.program, true, true);
-        if got.as_deref() != Ok(want) {
-            let saved = root.join(format!("compiler/target/runtime-seed-{}.json", case.seed));
-            let _ = fs::write(&saved, line);
-            eprintln!(
-                "seed {}: Lean {want}, C {got:?}; input: {}",
-                case.seed,
-                saved.display()
-            );
-            bad += 1;
-            if bad >= 5 {
-                break;
+        let mut results = Vec::new();
+        if backend != "cranelift" {
+            results.push((
+                "C (sanitized, optimized)",
+                proverb_testkit::run_program(&case.program, true, true),
+            ));
+        }
+        if backend != "c" {
+            results.push((
+                "Cranelift dev",
+                proverb_testkit::run_cranelift(&case.program, false),
+            ));
+            results.push((
+                "Cranelift optimized",
+                proverb_testkit::run_cranelift(&case.program, true),
+            ));
+        }
+        for (name, got) in results {
+            if got.as_deref() != Ok(want) {
+                let saved = root.join(format!("compiler/target/runtime-seed-{}.json", case.seed));
+                let _ = fs::write(&saved, line);
+                eprintln!(
+                    "seed {}: Lean {want}, {name} {got:?}; input: {}",
+                    case.seed,
+                    saved.display()
+                );
+                bad += 1;
             }
+        }
+        if bad >= 5 {
+            break;
         }
     }
     println!(
-        "runtime: {n} random programs checked, {accepted} compiled with sanitizers, {bad} disagreements"
+        "runtime: {n} random programs checked, {accepted} executed (backend={backend}; C uses sanitizers, Cranelift does not), {bad} disagreements"
     );
     bad == 0 && n == count
 }
