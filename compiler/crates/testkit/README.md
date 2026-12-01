@@ -1,7 +1,7 @@
 # Runtime comparison support
 
 This crate is test tooling, not linked into generated programs or the
-compiler driver. It checks core, erases it, emits C with explicit test
+compiler driver. It checks core, erases it, emits C or a Cranelift native object with explicit test
 bindings for `mint` and `redeem`, adds a harness, compiles, and observes the
 result. The harness observes scalar and unit returns, which cover the
 current litmus and random entry functions; it never equates host pointer
@@ -21,3 +21,11 @@ host call. Separate C translation-unit tests compile generated headers and
 callers, check shared-library exports with `nm`, and require linking to an
 internal function to fail. Standalone types, aliases, nested layouts and
 void results are covered.
+
+`run_cranelift` checks the original test entry before creating a private test
+copy with an approved scalar/void export for its separate C observer. Native
+objects are not sanitizer-instrumented. The C path stays sanitized independently.
+`cargo xtask diff-run --fuzz 200` compares optimized sanitized C and both native
+profiles with Lean; `--backend c` or `--backend cranelift` narrows that selection.
+The native tests cover aggregate register/stack boundaries, large memory results,
+trusted C aggregate returns, shared-library visibility and deterministic output.

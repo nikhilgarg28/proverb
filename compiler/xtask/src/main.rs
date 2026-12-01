@@ -1,5 +1,6 @@
 //! Repository checks for Proverb. See `AGENTS.md` for when to run each.
 
+mod backend_bench;
 mod bench;
 mod questions;
 mod reference;
@@ -49,11 +50,14 @@ fn main() -> ExitCode {
             flag(&args, "--fuzz")
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(200),
+            &flag(&args, "--backend").unwrap_or_else(|| "all".into()),
         ),
         Some("check-core") => match args.get(1) {
             Some(file) => check_core(file),
             None => usage(),
         },
+        Some("bench-backends") => backend_bench::launch(&root, &args[1..]),
+        Some("bench-backends-run") => backend_bench::run(&root, &args[1..]),
         Some("bench") => bench::launch(&root, &args[1..]),
         Some("bench-run") => bench::run(
             &root,
@@ -96,12 +100,14 @@ fn usage() -> bool {
          \x20 std                       write std/prim's integer files from int.template\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
-         \x20 diff-run [--fuzz <n>]     sanitized C execution against the Lean interpreter\n\
+         \x20 diff-run [--fuzz <n>] [--backend all|c|cranelift]  execution against Lean\n\
          \x20 check-core <file>         both core checkers on one serialized program\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
          \x20                           a stage against its Lean reference (resolve)\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\
          \x20                           time the core checker; --record adds to perf/log.jsonl\n\
+         \x20 bench-backends [--functions N] [--units N] [--threads N] [--runs N] [--record] [--note TEXT]\n\
+         \x20                           erasure, preparation, C/Cranelift codegen, C compilation and linking\n\
          \x20 bench-gate [--base <ref>] [--limit <percent>]\n\
          \x20                           instructions executed by the core checker, against a base"
     );

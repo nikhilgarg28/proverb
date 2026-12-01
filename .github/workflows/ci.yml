@@ -60,7 +60,7 @@ jobs:
           cd compiler
           cargo xtask lean-compare resolve
           cargo xtask lean-compare types
-      - name: Native C execution against the model, with sanitizers
+      - name: C (sanitized) and Cranelift execution against the model
         working-directory: compiler
         run: cargo xtask diff-run --fuzz 200
 

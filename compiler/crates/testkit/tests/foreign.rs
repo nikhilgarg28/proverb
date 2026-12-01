@@ -83,6 +83,14 @@ impl Build {
         );
         ir
     }
+    fn native_library(&self, p: &Program) -> proverb_erase::ir::Program {
+        let ir = erase(&Checked::new(p).unwrap(), 1).unwrap();
+        let native =
+            proverb_backend_cranelift::emit(&ir, &test_options(), &Default::default()).unwrap();
+        fs::write(self.0.join("library.o"), native.object).unwrap();
+        self.write("library.h", &proverb_backend_c::header(&ir).unwrap());
+        ir
+    }
     fn caller(&self, source: &str) {
         self.write("caller.c", source);
         self.cc(
@@ -114,6 +122,10 @@ impl Drop for Build {
 
 #[test]
 fn separate_c_caller_and_shared_library_see_only_named_exports() {
+    check_named_exports(false);
+    check_named_exports(true);
+}
+fn check_named_exports(native: bool) {
     let mut p = fixture("an extern scalar struct by value");
     let exported = p
         .fns
@@ -126,7 +138,11 @@ fn separate_c_caller_and_shared_library_see_only_named_exports() {
     callback.linkage = Linkage::C;
     p.fns.push(callback);
     let build = Build::new();
-    let ir = build.library(&p);
+    let ir = if native {
+        build.native_library(&p)
+    } else {
+        build.library(&p)
+    };
     build.caller("#include \"library.h\"\n#include \"library.h\"\nint main(void) { ProverbPair p = { .value = 42, .flag = true }; return proverb_identity(p) == 42 ? 0 : 1; }\n");
     // Check the same interface on a shared object, without a C entry main.
     build.cc(
@@ -208,11 +224,25 @@ fn original_contract_is_checked_before_building_the_test_entry() {
             .unwrap_err()
             .contains("logical requirements")
     );
+    assert!(
+        proverb_testkit::run_cranelift(&p, false)
+            .unwrap_err()
+            .contains("logical requirements")
+    );
 }
 
 #[test]
 fn public_names_are_validated_before_insertion_in_c() {
-    for name in ["x); abort();", "malloc", "pv_f0", "_Reserved", "bool"] {
+    for name in [
+        "x); abort();",
+        "malloc",
+        "memcpy",
+        "memmove",
+        "memset",
+        "pv_f0",
+        "_Reserved",
+        "bool",
+    ] {
         let mut p = fixture("a named scalar foreign export");
         p.fns
             .iter_mut()
@@ -226,6 +256,9 @@ fn public_names_are_validated_before_insertion_in_c() {
                 .contains("C identifier")
         );
         assert!(proverb_backend_c::header(&ir).is_err());
+        assert!(
+            proverb_backend_cranelift::emit(&ir, &test_options(), &Default::default()).is_err()
+        );
     }
 }
 
@@ -258,16 +291,22 @@ fn source_qualifications_survive_elaboration_to_the_separate_c_interface() {
         serde_json::to_string(p).unwrap(),
         serde_json::to_string(&proverb_elab::elaborate(&resolved, &checked, 8).program).unwrap()
     );
-    let build = Build::new();
-    build.library(p);
-    build.caller("#include \"library.h\"\nint main(void) { PairAlias p = { .value = 42, .flag = true }; Count n = first(p); nothing(); return n == 42 && guarded(42, 0) == 0 && guarded(42, 2) == 21 && with_fact(9) == 9 ? 0 : 1; }\n");
-    let header = fs::read_to_string(build.0.join("library.h")).unwrap();
-    assert!(
-        !header.contains("callback")
-            && !header.contains("Ordinary")
-            && !header.contains("ordinary_public")
-            && !header.contains("divide")
-    );
+    for native in [false, true] {
+        let build = Build::new();
+        if native {
+            build.native_library(p);
+        } else {
+            build.library(p);
+        }
+        build.caller("#include \"library.h\"\nint main(void) { PairAlias p = { .value = 42, .flag = true }; Count n = first(p); nothing(); return n == 42 && guarded(42, 0) == 0 && guarded(42, 2) == 21 && with_fact(9) == 9 ? 0 : 1; }\n");
+        let header = fs::read_to_string(build.0.join("library.h")).unwrap();
+        assert!(
+            !header.contains("callback")
+                && !header.contains("Ordinary")
+                && !header.contains("ordinary_public")
+                && !header.contains("divide")
+        );
+    }
 }
 
 #[test]
@@ -324,6 +363,10 @@ fn assert_backend_rejects_publication(p: &Program) {
     assert!(
         proverb_backend_c::header(&ir).is_err(),
         "publication reached a C header"
+    );
+    assert!(
+        proverb_backend_cranelift::emit(&ir, &test_options(), &Default::default()).is_err(),
+        "publication reached native generation"
     );
 }
 

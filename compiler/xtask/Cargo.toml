@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+proverb-backend-cranelift = { path = "../crates/backend_cranelift" }
 proverb-codegen = { path = "../crates/codegen" }
 proverb-core = { path = "../crates/core" }
 proverb-syntax = { path = "../crates/syntax" }

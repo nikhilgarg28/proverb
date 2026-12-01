@@ -24,3 +24,7 @@ covers all definitions, even ones unused by the selected entry point.
 Foreign publication and the five model memory bindings are shared backend
 policy. C spelling and header rendering stay in `proverb-backend-c`. No wrapper
 synthesizes proofs or performs automatic runtime contract checks.
+
+Names used by the runtime and bulk-copy libcalls (`memcpy`, `memmove`,
+`memset`) are reserved at publication. An exported definition must not
+interpose on a helper that generated code relies upon.
