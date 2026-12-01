@@ -12,7 +12,7 @@
 //!   buffers its thread reuses, so functions are checked in parallel.
 
 use crate::decls::{Decls, Sig, StructD};
-use crate::intern::{ALIVE, DIV, EQ, HOLE, LT, NE, Name, RESULT, Scope, UNIT};
+use crate::intern::{ADD, ALIVE, DIV, EQ, HOLE, LT, MUL, NE, Name, RESULT, SUB, Scope, UNIT};
 use crate::ir::{IArg, IArm, IOperand, IPlace, IRVal, IStmt, Lists, Lower};
 use crate::search::Search;
 use crate::store::{Binds, G, Node, Store, TermId, TyId, TyNode, find};
@@ -405,7 +405,12 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     fn eval_op(&mut self, s: &mut Sym, o: IOperand) -> Chk<(TermId, TyId)> {
         match o {
-            IOperand::Nat(n) => Ok((self.st.nat(n), self.st.ty(TyNode::Int(32)))),
+            IOperand::Nat(n) => {
+                if n > u64::from(u32::MAX) {
+                    return Err("runtime integer literal is outside u32".to_string());
+                }
+                Ok((self.st.nat(n), self.st.ty(TyNode::Int(32))))
+            }
             IOperand::Bool(b) => Ok((self.st.boolean(b), self.st.ty(TyNode::Bool))),
             IOperand::Unit => Ok((self.st.konst(UNIT), self.st.ty(TyNode::Unit))),
             IOperand::Copy(p) => {
@@ -667,6 +672,18 @@ impl<'a, 'p> Cx<'a, 'p> {
                 if tyx != tyy {
                     return Err(format!("{}: operands differ in type", self.n(*op)));
                 }
+                let res = match (*op, self.st.ty_node(tyx)) {
+                    (ADD | SUB | MUL | DIV, TyNode::Int(32)) => tyx,
+                    (EQ, TyNode::Int(32) | TyNode::Bool) | (LT | NE, TyNode::Int(32)) => {
+                        self.st.ty(TyNode::Bool)
+                    }
+                    _ => {
+                        return Err(format!(
+                            "{}: unsupported primitive or operand type",
+                            self.n(*op)
+                        ));
+                    }
+                };
                 // a proved operation: the obligation is discharged here
                 if *op == DIV {
                     let zero = self.st.nat(0);
@@ -675,11 +692,6 @@ impl<'a, 'p> Cx<'a, 'p> {
                         return Err("division: the divisor is not known to be non-zero".to_string());
                     }
                 }
-                let res = if *op == EQ || *op == LT {
-                    self.st.ty(TyNode::Bool)
-                } else {
-                    tyx
-                };
                 Ok((self.st.mk2(*op, tx, ty_), res))
             }
             IRVal::Call {

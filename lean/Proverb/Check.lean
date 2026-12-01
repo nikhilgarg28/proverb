@@ -205,7 +205,8 @@ def Place.overlaps : Place → Place → Bool
 
 /-- core.check.move and core.check.copy. Returns the value's term and type. -/
 def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
-  | .nat n => pure (.nat n, .int 32, s)
+  | .nat n => if n < 4294967296 then pure (.nat n, .int 32, s)
+      else err "runtime integer literal is outside u32"
   | .bool b => pure (.bool b, .bool, s)
   | .unit => pure (.const "()", .unit, s)
   | .copy p => do
@@ -330,10 +331,13 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       let (tx, tyx, s1) ← evalOp env s x
       let (ty_, tyy, s2) ← evalOp env s1 y
       if tyx != tyy then err s!"{op}: operands differ in type" else
+      let res ← match op, tyx with
+        | "add", .int 32 | "sub", .int 32 | "mul", .int 32 | "div", .int 32 => pure (.int 32)
+        | "eq", .int 32 | "eq", .bool | "lt", .int 32 | "ne", .int 32 => pure Ty.bool
+        | _, _ => err s!"{op}: unsupported primitive or operand type"
       -- a proved operation (ops.split): the obligation is discharged here
       if op == "div" && !Term.provable s2.facts (Term.mk2 "ne" ty_ (.nat 0)) then
         err "division: the divisor is not known to be non-zero" else
-      let res := if op == "eq" || op == "lt" then Ty.bool else tyx
       pure (.app (.app (.const op) tx) ty_, res, s2, a)
   | .call f args largs binds => checkCall env s a f args largs binds
   | .struct n fields => do

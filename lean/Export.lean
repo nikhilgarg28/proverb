@@ -182,7 +182,8 @@ def fixture (t : Litmus.Test) : String :=
 def fuzzLine (seed : Nat) : String :=
   let p := Fuzz.genProgram seed
   let (v, e) := verdict (checkProgram p)
-  jobj [("seed", toString seed), ("verdict", jstr v), ("error", jopt (e.map jstr)), ("program", program p)]
+  jobj [("seed", toString seed), ("verdict", jstr v), ("error", jopt (e.map jstr)),
+    ("outcome", jstr (outcome (runMain p))), ("program", program p)]
 
 end Export
 

@@ -35,7 +35,10 @@ field names there.
   the model said about it (`lean.verdict`, `lean.error`, `lean.outcome`) and
   what its author required (`expect`, `run`).
 - The exporter's `fuzz` command writes one random program per line, with
-  the seed and the model's verdict.
+  the seed and the model's verdict. Its optional `outcome` field records
+  the interpreter's result for native execution comparisons. Older readers
+  ignore this metadata and older exports omit it; the program format is
+  unchanged.
 
 ## Changing the format
 

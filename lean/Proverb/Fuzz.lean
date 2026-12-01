@@ -213,7 +213,23 @@ def Gen.cleanup (g : Gen) (slip : Nat) : Gen :=
         letv r u32 (call "take" [.val (cp p)] [.own k] [u]),
         letv (r ++ "f") .unit (call "free" [.val (cp p)] [.own u])]) g
 
+/-- Primitive names, operand types and boundary literals are independent:
+the checker must reject combinations the interpreter cannot execute. -/
+def genPrimitive (seed : Nat) : Program :=
+  let g : Gen := { seed := seed * 7919 + 17 }
+  let (op, g) := g.rand 8
+  let (kind, g) := g.rand 3
+  let (x, g) := g.rand 6
+  let (y, _) := g.rand 6
+  let name := pick ["add", "sub", "mul", "div", "eq", "lt", "ne", "mystery"] op
+  let numbers := [0, 1, 65535, 65536, 4294967295, 4294967296]
+  let a := if kind == 0 then Operand.bool (x % 2 == 0) else .nat (pick numbers x)
+  let b := if kind == 0 then Operand.bool (y % 2 == 0) else if kind == 1 then .nat (pick numbers y) else .bool true
+  let t := if name == "eq" || name == "lt" || name == "ne" || kind == 0 then Ty.bool else u32
+  prog t [letv "value" t (.prim name a b), .ret (cp "value") []]
+
 def genProgram (seed : Nat) : Program :=
+  if seed % 11 == 0 then genPrimitive seed else
   let g : Gen := { seed := seed * 7919 + 17 }
   let (n, g) := g.rand 14
   let g := (g.steps 9 (n + 2)).cleanup 6
