@@ -13,10 +13,12 @@ fn alias(p: Pair) -> u32 {
     a.a
 }
 
-fn field_write(p: Pair) -> u32 {
-    let mut q = p;
-    q.a = 1;
-    q.b
+struct Outer { inner: Pair }
+
+fn nested_write(o: Outer) -> u32 {
+    let mut q = o;
+    q.inner.a = 1;
+    q.inner.b
 }
 
 fn guard(n: u32) -> u32 {

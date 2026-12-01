@@ -1,0 +1,45 @@
+// a place left open where it must be whole
+struct Ticket: !Discard { id: u32 }
+
+struct Wrap: !Discard { t: Ticket, n: u32 }
+
+fn redeem(t: Ticket) -> u32 {
+    let Ticket { id } = t;
+    id
+}
+
+fn give(w: Wrap) -> u32 {
+    let Wrap { t, n } = w;
+    redeem(t) + n
+}
+
+fn whole_while_moved(w: Wrap) -> u32 {
+    let t = w.t;
+    redeem(t) + give(w)
+}
+
+fn one_path(w: Wrap, c: bool) -> u32 {
+    if c {
+        let t = w.t;
+        redeem(t);
+    }
+    0
+}
+
+fn not_refilled(w: &mut Wrap) -> Ticket {
+    let old = w.t;
+    old
+}
+
+fn refilled(w: &mut Wrap, t: Ticket) -> Ticket {
+    let old = w.t;
+    w.t = t;
+    old
+}
+
+fn each_time(w: Wrap) -> u32 {
+    loop {
+        let t = w.t;
+        redeem(t);
+    }
+}

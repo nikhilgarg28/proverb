@@ -28,6 +28,10 @@ functions are declared with their bodies still to be written
 | A place in value position | `copy p` if its type is `Copy`, else `move p`. A place is a local or a field of a local |
 | A value with no place | A temporary `_tN`, declared where it is computed, ended with its block |
 | `x = e;`, `x += e;` | The new value computed first; the old one moved into a temporary, so that the core assigns to a moved-out place; then `x := ..` |
+| `p.f = e;`, `p.f += e;`, on a local or a parameter | The new value computed first; `unpack p` if `p` is whole; the old value moved into a temporary unless the field is moved out; then `p.f := ..` |
+| A field moved out, `let y = p.f;` | `unpack p` if `p` is whole, then `move p.f` |
+| `let S { f, g: y, .. } = e;` | `e`'s place, or a temporary holding `e`, unpacked; each field named moved or copied into a local of its own. A linear struct is consumed this way: its place is never packed again |
+| A place used as a whole, by passing, borrowing, returning or replacing it, or read in a proposition | `pack p` first if it is open |
 | `a + b`, `-`, `*`, `/`, `==`, `<` | `add`, `sub`, `mul`, `div`, `eq`, `lt` |
 | `a > b`, `a <= b`, `a >= b`, `a != b` | `lt` with the operands swapped, or `lt` or `eq` and a negation |
 | `!c`, `a && b`, `a \|\| b` | A `case` on the operand; the right operand of `&&` and `\|\|` only in the branch that needs it |
@@ -41,7 +45,19 @@ functions are declared with their bodies still to be written
 | `needs(@(p))`, `gives(@(p))` | The function's `needs_p` and `gives_p`, one term for each part of `p` joined by `&&`. A named result is `result` |
 | `prove(p)`, `prove(p) by _` | `prove` for each part of `p`; the core's search stands in for the hole |
 | In a proposition: a literal, a parameter, a local, the result; `+ - * /`; `==` and `===`, `!=`, `<`, `>`, `<=`, `>=`; `!` | `Nat`, `Bool`, `Var`; `add`, `sub`, `mul`, `div`; `eq`, `ne`, `lt`, and `lt` swapped or negated; `not` |
+| `p.f` in a proposition; `final(p)` of a `&mut` parameter | `.f` applied to `p`'s term; `final p` |
 | The end of a block | `end x` for each local declared in it, newest first |
+
+### Open places
+
+Elaboration follows, on each path, which struct places are open and which
+of their fields are moved out (`values.open`). A place is opened where a
+field of it is first moved out or changed, and closed where it is next used
+as a whole. Where paths meet, after an `if` or a `match`, at a loop's head
+and after it, every open place whose fields all hold values is closed, so
+the places still open there are those with a field moved out, and they must
+be the same on every path. Before a return, the same is done, and a `&mut`
+parameter must be whole.
 
 ## What is checked here
 
@@ -49,6 +65,9 @@ functions are declared with their bodies still to be written
 |---|---|
 | a local declared with no value is assigned once, and not in a loop, unless `mut` (`values.local`) | P0302 |
 | it is read only where every path has assigned it (`values.local`) | P0303 |
+| a place is used as a whole only when no field of it is moved out (`values.open.close`) | P0304 |
+| where paths meet, the same fields are moved out on each (`values.open.join`) | P0305 |
+| a place held by `&mut` is whole when the function returns (`values.open.borrowed`) | P0306 |
 
 Whether a value is used after it is moved, and whether a linear value is
 used, are not checked by the front end yet: the core checker finds them,
@@ -68,10 +87,12 @@ Reported as P0300, the function or declaration left out:
   proposition beyond those above (`||`, `==>`, quantifiers, `match`,
   calls of logic fns, `final`); logic fns and the rest of logical code;
   constants, statics, interfaces and their implementations;
-- aliases, `let x = &p;`; patterns in `let`; nested patterns, guards, a
-  `match` on a borrow or on anything but an enum;
-- assignment to a field, which needs `unpack` and `pack`; a field of a
-  field;
+- aliases, `let x = &p;`; patterns in `let` other than a name and a
+  struct's fields; nested patterns, guards, a `match` on a borrow or on
+  anything but an enum;
+- a field of a field; a proposition about a place with a field moved out;
+- a `Drop` type's fields dropped one by one when it goes out of scope open
+  (`values.open.owned`), and every other drop of a value that is not plain;
 - `let mut x;` with no value; `break` with a value; closures and `for`.
 
 A `match` by value moves the scrutinee in every arm. `values.match.move`
