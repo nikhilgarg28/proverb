@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (15)
+## Decisions (18)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -27,6 +27,24 @@ The first files of `std` are written: `Option`, `Result`, `Drop`, the comparison
 A function of `std` may be a trusted declaration: no body, and a contract that is assumed (`mod.std.trusted`). How is one written, so that it is told apart from a function whose body is still to be written (`{ .. }`, `mod.std.pending`) and from an ordinary function?
 
 **Blocks:** declaring the token rules, the memory primitives and the lifetime rules in `std` · **Raised:** 2026-12-01, core revision
+
+### [Admit the concurrent ownership and invariant boundary](issues/threading-concurrent-admission.md)
+
+Which semantic interpretation and trust assumptions admit the proposed threading model? Its contracts must account for multiple threads, ownership in transit, real synchronization, shared invariants, and retirement.
+
+**Blocks:** trusted thread and atomic primitives, shared locks/counts, and fiber integration · **Raised:** 2026-12-01, threading proposal
+
+### [An erased heterogeneous ledger of memory permissions](issues/threading-erased-ledger.md)
+
+Can checked library code represent a recursive logical collection whose linear entries hide different payload types and value indices while owning their real memory permissions?
+
+**Blocks:** implementing Access(d) and non-atomic shared ownership without a new trusted pool rule · **Raised:** 2026-12-01, threading proposal
+
+### [A state-dependent precondition for Scope exit](issues/threading-scope-exit-condition.md)
+
+Should Scope expose an associated logic predicate that every generated exit must establish for its token's current state?
+
+**Blocks:** using-based scoped thread sharing with outstanding-share accounting · **Raised:** 2026-12-01, threading proposal
 
 ### [Cleanup on early exit](issues/cleanup-on-early-exit.md)
 
@@ -116,7 +134,7 @@ Programs accepted that should not be, or holes in the trust model. Each needs a 
 
 **Raised:** 2026-11-30, restructure
 
-## Design work with questions in it (4)
+## Design work with questions in it (5)
 
 Pieces of design not yet done; the questions each must answer are listed in it.
 
@@ -143,3 +161,9 @@ Iteration, what is left: what `next` states about an item, iterators that own a 
 The specification has no chapter on syntax: no lexical rules, no grammar, no table of precedence. The programs in `litmus/` and the examples in `spec/` use a syntax consistently, and the parser was written to accept all of them.
 
 **Raised:** 2026-11-30, the parser
+
+### [Native threads](issues/threads.md)
+
+Native threads with explicit ownership handoff, synchronized sharing, and local-fiber integration. The proposed model separates allocator identity from erased access authority and uses runtime owner checks for fiber resume.
+
+**Raised:** 2026-11-30, restructure

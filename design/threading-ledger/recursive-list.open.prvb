@@ -1,0 +1,21 @@
+//~ question: Can a recursive logical list retain each dependent memory permission through structural recursion?
+//~ issue: threading-erased-ledger
+
+import std::mem::{PointsTo};
+
+struct Entry: Logical + !Discard {
+    pointer: Snap<Ptr<u8>>,
+    cell: PointsTo<u8>(pointer.addr, 1),
+}
+
+enum Entries: Logical + !Discard {
+    Nil,
+    Cons(Entry, Entries),
+}
+
+logic fn rebuild(entries: Entries) -> Entries {
+    match entries {
+        Entries::Nil => Entries::Nil,
+        Entries::Cons(head, tail) => Entries::Cons(head, rebuild(tail)),
+    }
+}

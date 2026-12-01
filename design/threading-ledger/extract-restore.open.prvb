@@ -1,0 +1,16 @@
+//~ question: Can a resource step extract a logical ledger entry through a mutable borrow and restore it before returning?
+//~ issue: threading-erased-ledger
+
+import std::mem::{PointsTo};
+
+struct Entry: Logical + !Discard {
+    pointer: Snap<Ptr<u8>>,
+    cell: PointsTo<u8>(pointer.addr, 1),
+}
+
+struct Ledger: Logical + !Discard { entry: Entry }
+
+logic fn restore(ledger: &mut Ledger) {
+    let entry = ledger.entry;
+    ledger.entry = entry;
+}
