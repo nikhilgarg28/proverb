@@ -1,0 +1,14 @@
+//~ question: Does a write through an alias of an alias reach the outer place when both end?
+//~ spec: core.check.release, core.check.hold
+
+struct Inner { n: u32 }
+struct Outer { inner: Inner, m: u32 }
+
+fn bump_n(o: &mut Outer)
+    needs(@(o.inner.n < 100))
+    gives(@(final(o).inner.n === o.inner.n + 1), @(final(o).m === o.m))
+{
+    let i = &mut o.inner;
+    let n = &mut i.n;
+    n += 1;
+}

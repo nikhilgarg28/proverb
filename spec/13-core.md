@@ -389,8 +389,13 @@ A part of a whole place `r` is a field `r.f`, an element `r[o; t]`, a range
 leaves `r` whole. Afterwards the content of `r` is its old content with the
 part replaced by the fresh variable `v`: `t{f := v}` for a field,
 `t.update(i, v)` for an element at `i`, `t.splice(lo, hi, v)` for a range,
-composed along the path. A field that a sibling field's type mentions is
-not passed so: the struct is opened first ([values.open.dependent](03-values-and-places.md)).
+composed along the path. Where, at any level of the path, the field the
+path goes through is mentioned by the type of a sibling field at that
+level, the part is not passed so: the struct at that level is opened first
+([values.open.dependent](03-values-and-places.md)). Facts stated before the
+call keep their meaning: they mention the old content, which is the version
+they are about ([core.ctx.read](#contexts)), and nothing about the new
+content follows from them.
 
 r[core.check.apart]
 Two places overlap when one's path is a prefix of the other's, or when
@@ -478,7 +483,9 @@ implementation of the interface `Scope` ([ops.using](06-operations.md))
 names for `enter`, for the type of `x`. `x` must be a name bound by a hold
 of mode `&`, and the hold must not have been entered before. `v` is bound to
 the runtime result, and `ys` to the key and the token, as for a call. A
-function that implements `Scope::enter` is called only by `enter`.
+function that implements `Scope::enter` is called only by `enter`. That the
+key is new on every entry is a promise of the implementation's contract
+([life.rules](10-lifetimes.md) for lending), not of the names `ys`.
 
 r[core.check.enter.token]
 The token that `enter` gives is *pinned* to the hold `x`. It may be passed
@@ -487,6 +494,12 @@ implementation names for `exit`, called with `&x`, and that is the only way
 a function implementing `Scope::exit` is called. It is never an argument of
 a `jump`, `continue`, `break`, `return` or `step`, and it is never put in a
 place. `release x` requires that it has been passed to `exit`.
+
+The rule is stricter than "the token is back before the scope ends". A
+helper that takes the token by value and gives it back is rejected; a
+helper that borrows it is accepted. That is deliberate: the checker never
+follows the token through calls, fields or other values, and `exit` is the
+only function that can consume it.
 
 r[core.check.case]
 
@@ -747,7 +760,9 @@ permission at most once at a time; and each trusted declaration of the
 lifetime library ([life.rules](10-lifetimes.md)) satisfies its contract in
 a model of lifetimes over the ledger, given that a hold lasts until its
 `release` and that the token a scope's `enter` gives is passed to its
-`exit` before then ([core.check.enter.token](#checking-statements)).
+`exit` before then ([core.check.enter.token](#checking-statements)). Among
+those contracts, *New* and the lending scopes' `enter` must give a lifetime
+distinct from every existing one on each run of the call.
 
 r[core.sound.kernel]
 Soundness depends on the kernel only through `L |- t : A`. Holes,

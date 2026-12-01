@@ -93,6 +93,13 @@ So one form serves aliases, accessor calls and scopes, and the core checks
 what elaboration used to be trusted to check: that nothing overlapping a
 held place is used while it is held.
 
+The token rule is deliberately conservative. A helper may borrow the token;
+nothing but `exit` may take it by value, not even a helper that gives it
+back. "The token is back before the scope ends" would admit more programs,
+but the checker would then have to follow the token through calls, fields
+and other values. That can be relaxed later without changing what any
+accepted program means.
+
 ### What moves to the library
 
 `Lifetime`, `Alive`, `Dead`, `Ref`, `RefMut`, `Lent`, `Lending` and
@@ -102,6 +109,11 @@ The core has no rule that mentions them. The trust does not shrink; it
 moves from checker rules to declared contracts, which is where the memory
 primitives' trust already is, and the soundness argument shows each
 contract holds given the core's rule for holds.
+
+A lifetime is new on every entry because the rule *New* says so, for each
+run of the call, including each pass round a loop. The core's fresh names
+for a call's logical results are only names: two of them may stand for
+equal values. Distinctness is part of what `trusted.lifetimes` assumes.
 
 How `std` writes a trusted declaration is not settled
 ([std-trusted-declarations](../issues/std-trusted-declarations.md)). Until
@@ -169,8 +181,16 @@ Assigning to an element is `replace` and a drop of the old value.
 One rule gives the content of the whole after a part is passed by `&mut`:
 the part's new content is put into the whole's (`t{f := v}`,
 `t.update(i, v)`, `t.splice(lo, hi, v)`). It is the rule for a field of a
-whole struct as much as for an element, and needs no opening, except for a
-field that a sibling's type mentions.
+whole struct as much as for an element. Changing `p.x` of a `Point` does
+not open the `Point`. A struct whose sibling field's type mentions the
+field a path goes through, at any level of the path, is still opened
+first: changing `r.buf.len` opens `r` when `r.inv` speaks of `r.buf`, so
+the stale proof is caught where the struct closes. Facts stated before the
+change keep speaking of the old content, which is the version they were
+proved of.
+
+Before this rule, the model opened the struct for every `&mut` of a field.
+The rule keeps that only where a sibling depends on the field.
 
 Two arguments of one call that are parts of one place overlap unless they
 are different fields, or the call carries a proof that their indices or
@@ -197,7 +217,7 @@ permission of each `static mut` is with the static.
 | C5 | Function pointer types, the address of a function and a call through a pointer are in the core | Yes |
 | C6 | Interfaces are abstract in the core; dictionaries and specialization come after checking (I1) | I1 |
 | C7 | `[T]` and `str` in the core; element and range places carry their bound; elements are never moved out | Yes |
-| C8 | `&mut` of a part of a whole place updates the whole's content; overlapping parts need a proof that they are apart | Yes |
+| C8 | `&mut` of a part of a whole place updates the whole's content, except where a sibling's type depends on the field at some level of the path; overlapping parts need a proof that they are apart | Yes |
 | C9 | Statics and `static mut` in the core | Yes |
 
 ## Rules

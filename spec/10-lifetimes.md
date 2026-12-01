@@ -48,6 +48,13 @@ function with an assumed contract and no checked body. The core has no rule
 for any of them; a call of one is checked against its declaration as any
 call is.
 
+"Fresh" in the rule *New*, and in the `enter` functions that rest on it,
+means a lifetime different from every lifetime that exists, each time the
+call runs: an `enter` reached again, as on every pass round a loop, makes a
+new lifetime. This is a promise of the trusted rule. The core gives each
+call's logical results new names, and two names may stand for equal
+values, so the names prove nothing about distinctness.
+
 | Rule | Statement |
 |---|---|
 | New | From nothing, a fresh lifetime `k` and `Alive(k)` |
