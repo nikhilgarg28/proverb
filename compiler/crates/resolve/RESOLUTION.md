@@ -20,12 +20,19 @@ The output says, for every name used, what it refers to:
 | a declaration of a module | a function, struct, enum, union, interface, type, constant, static, proposition or permission |
 | a variant | of an enum or union, or a constructor of a proposition, named through its type |
 | a module | in an import or as the first part of a path |
-| a local | a `let`, a parameter, a generic parameter, an earlier field in a later field's type, a permission or proof named in a contract or by a call, a named result, an associated name of the interface or `impl` around it, a declaration inside a block, `self` |
+| a local | a name bound by a `let` or another pattern, or by a closure or a quantifier; a parameter; a generic parameter, an earlier field in a later field's type, a permission or proof named in a contract or by a call, a named result, an associated name of the interface or `impl` around it, a declaration inside a block, `self` |
 | a name of `std` declared by rule | the primitive types, and the other names `mod.std.builtin` declares in `std::mem`, `std::class` and `std::logical` |
 | a name of `std` still to be written | provisional; see [The standard library](#the-standard-library) |
 | a member | any later part of a path whose meaning depends on types: a field, a method, an associated item. Type checking finds it |
 
 `proverb resolve --names <dir>` prints this for every name.
+
+`cargo xtask lean-compare resolve` compares this with a second
+implementation, written in Lean from chapter 16 and the choices below
+(`lean/Reference/Resolve.lean`, `design/lean-references.md`), on the
+litmus programs, the test cases of the stages and the examples of the
+diagnostic pages: what every name refers to, and the errors of the codes
+the reference covers. CI runs it.
 
 ## How a name is found
 
@@ -75,6 +82,8 @@ that name that has gone out of scope, if there is one; otherwise it offers
 to import a module that declares the name, if one does; otherwise it
 suggests a name in scope one or two slips away (an edit, or two
 neighbouring letters swapped), for names of four letters or more.
+`Self` outside an interface or an implementation, and `self` outside a
+method, are reported at each use.
 
 ## The standard library
 
@@ -117,7 +126,8 @@ tracks the names still to be written.
 4. **In a pattern, a bare name that is a constant, a static or a variant
    with no payload named by the prelude (`None`) is matched against**; any
    other bare name is bound. A variant of the program's own enum is
-   written with its enum: `Shape::Square(n)`.
+   written with its enum: `Shape::Square(n)`. A local of the name hides
+   the constant as anywhere else (choice 1), so the name is bound.
 5. **A declaration inside a block is in scope throughout the block**,
    before it as well as after.
 6. **Generic parameters are all in scope in each other's bounds.** A
@@ -140,3 +150,7 @@ tracks the names still to be written.
     its own (`mod.std.builtin`). The coherence rule speaks only of
     implementations of interfaces.
 11. **A package is named after its directory.** There is no manifest yet.
+12. **An import clashes only with a declaration of the module that the
+    file can see** (`mod.import.clash` says "already declared in the
+    module"), and not with the declaration it imports. An import that
+    clashes is reported and does not bring its name in.

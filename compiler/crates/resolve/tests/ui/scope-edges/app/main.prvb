@@ -1,0 +1,55 @@
+import geo;
+import geo::{area};
+import app::{own};
+
+const LIMIT: u32 = 3;
+
+enum Light { Off, On }
+
+fn patterns(x: u32, l: Light) -> u32 {
+    let LIMIT = 5;
+    let a = match x { LIMIT => 1, _ => 0 };
+    let b = match l { Off => 0, _ => 1 };
+    let (p, p) = (1, 2);
+    a + b + LIMIT + area()
+}
+
+fn selfless() -> u32 {
+    Self::zero();
+    Self::one()
+}
+
+fn later(a: [u8; n], n: usize) {}
+
+fn bounds<A: PartialEq<B>, B>(a: A, b: B) {}
+
+fn own() -> u32 {
+    let y = y;
+    inner() + 0;
+    fn inner() -> u32 { 1 }
+    for i in 0..3 {}
+    match 1 { k => k };
+    i + k + inner()
+}
+
+fn contracts(n: u32) -> (r: u32)
+    needs(k: Budget(n))
+    gives(g: Budget(r))
+{
+    k;
+    g;
+    n
+}
+
+fn paths() -> usize {
+    geo::area();
+    app::own();
+    std::mem::size_of<u32>()
+}
+
+perm Budget(n: u32);
+
+fn shadow(LIMIT: u32, x: u32) -> u32 {
+    let m = match x { LIMIT => 1, _ => 0 };
+    m + LIMIT
+}

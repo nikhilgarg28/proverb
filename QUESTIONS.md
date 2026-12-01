@@ -132,7 +132,7 @@ Each rule below was written to make the specification complete and was not decid
 
 ### [Choices name resolution made where the specification is silent](issues/resolution-choices.md)
 
-Name resolution implements chapter 16. Where the chapter does not say, it chose. [compiler/crates/resolve/RESOLUTION.md](../compiler/crates/resolve/RESOLUTION.md) lists eleven choices.
+Name resolution implements chapter 16. Where the chapter does not say, it chose. [compiler/crates/resolve/RESOLUTION.md](../compiler/crates/resolve/RESOLUTION.md) lists twelve choices.
 
 **Raised:** 2026-11-30, name resolution
 

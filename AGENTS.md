@@ -154,6 +154,7 @@ cargo xtask std                   # rewrite std/prim's integer files from int.te
 cargo xtask pr-check --base origin/main
 cargo xtask diff-core             # both core checkers against the Lean checker (needs `lake build export`)
 cargo xtask check-core <file>     # both core checkers on one serialized program
+cargo xtask lean-compare resolve  # name resolution against its Lean reference (needs `lake build reference`); --only <text>, --verbose
 cargo run -p proverb-driver -- parse <file>..   # `proverb parse`: syntax errors; --tree prints the tree, --json the errors
 cargo run -p proverb-driver -- resolve <dir>..  # `proverb resolve`: name errors in packages; --names prints what each name refers to
 cargo run -p proverb-driver -- check <dir>..    # `proverb check`: name and type errors in packages; --types prints each local's type

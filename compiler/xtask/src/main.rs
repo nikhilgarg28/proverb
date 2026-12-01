@@ -2,6 +2,7 @@
 
 mod bench;
 mod questions;
+mod reference;
 pub(crate) mod repo;
 mod stdgen;
 
@@ -27,6 +28,15 @@ fn main() -> ExitCode {
             let base = flag(&args, "--base").unwrap_or_else(|| "origin/main".to_string());
             pr_check(&root, &base)
         }
+        Some("lean-compare") => match args.get(1) {
+            Some(stage) => reference::compare(
+                &root,
+                stage,
+                flag(&args, "--only").as_deref(),
+                args.iter().any(|a| a == "--verbose"),
+            ),
+            None => usage(),
+        },
         Some("diff-core") => {
             let fuzz = flag(&args, "--fuzz")
                 .and_then(|n| n.parse().ok())
@@ -80,6 +90,8 @@ fn usage() -> bool {
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 check-core <file>         both core checkers on one serialized program\n\
+         \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
+         \x20                           a stage against its Lean reference (resolve)\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\
          \x20                           time the core checker; --record adds to perf/log.jsonl\n\
          \x20 bench-gate [--base <ref>] [--limit <percent>]\n\
