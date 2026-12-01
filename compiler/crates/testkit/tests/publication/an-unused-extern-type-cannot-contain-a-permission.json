@@ -1,0 +1,47 @@
+{
+  "structs": [
+    {
+      "name": "Hidden",
+      "fields": [
+        [
+          "own",
+          {
+            "Perm": [
+              "K",
+              {
+                "Nat": 0
+              }
+            ]
+          }
+        ]
+      ],
+      "copy": true,
+      "plain": true,
+      "linkage": "C"
+    }
+  ],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "main",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Ret": [
+          {
+            "Nat": 7
+          },
+          []
+        ]
+      }
+    }
+  ]
+}

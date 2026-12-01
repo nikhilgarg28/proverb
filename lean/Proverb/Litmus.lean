@@ -207,24 +207,10 @@ def foreignTests : List Test := [
     prog := { (prog u32 [.ret (.nat 7) []]) with
       structs := base.structs ++ [{ name := "Pair", linkage := .exported "ProverbPair", copy := true, plain := true, fields := [("value", u32), ("flag", .bool)] }],
       typeExports := [("ProverbCount", u32), ("ProverbAlias", .named "Pair")] } },
-  { name := "a published alias cannot qualify its target", rule := "trust.abi", accept := false,
-    prog := { (prog u32 [.ret (.nat 7) []]) with
-      structs := base.structs ++ [{ name := "Pair", copy := true, plain := true, fields := [("value", u32)] }],
-      typeExports := [("ProverbPair", .named "Pair")] } },
-  { name := "nested extern type opt in is required", rule := "trust.abi", accept := false,
-    prog := { (prog u32 [.ret (.nat 7) []]) with structs := base.structs ++ [
-      { name := "Inner", copy := true, plain := true, fields := [("value", u32)] },
-      { name := "Outer", linkage := .c, copy := true, plain := true, fields := [("inner", .named "Inner")] }] } },
   { name := "nested extern types qualify recursively", rule := "trust.abi", accept := true,
     prog := { (externProgram { externIdentity with params := [⟨"x", .val, .named "Outer"⟩], ret := .named "Outer", body := some (.ret (cp "x") []) }) with structs := base.structs ++ [
       { name := "Inner", linkage := .c, copy := true, plain := true, fields := [("value", u32)] },
       { name := "Outer", linkage := .exported "ProverbOuter", copy := true, plain := true, fields := [("inner", .named "Inner")] }] } },
-  { name := "an unused extern enum has no admitted representation", rule := "trust.abi", accept := false,
-    prog := { (prog u32 [.ret (.nat 7) []]) with enums := [
-      { name := "Choice", linkage := .c, copy := true, plain := true, variants := [("A", []), ("B", [])] }] } },
-  { name := "an unused extern type cannot contain a permission", rule := "trust.abi", accept := false,
-    prog := { (prog u32 [.ret (.nat 7) []]) with structs := base.structs ++ [
-      { name := "Hidden", linkage := .c, copy := true, plain := true, fields := [("own", .perm "K" (.nat 0))] }] } },
   { name := "a scalar struct still needs extern opt in", rule := "trust.abi", accept := false,
     prog := { (externProgram { externIdentity with params := [⟨"x", .val, .named "Pair"⟩], body := some (.ret (.copy (.field "x" "value")) []) }) with
       structs := base.structs ++ [{ name := "Pair", copy := true, plain := true, fields := [("value", u32)] }] } },
@@ -264,9 +250,7 @@ def foreignTests : List Test := [
     prog := { (externProgram { externIdentity with params := [⟨"x", .val, .named "Pair"⟩], body := some (.ret (.copy (.field "x" "value")) []) }) with
       structs := base.structs ++ [{ name := "Pair", linkage := .exported "ProverbPair", copy := true, plain := true, fields := [("value", u32), ("flag", .bool)] }] } },
   { name := "a named export requires a body", rule := "trust.abi", accept := false,
-    prog := externProgram { externIdentity with body := none } },
-  { name := "duplicate foreign export names", rule := "trust.abi.export", accept := false,
-    prog := withFns [externIdentity, { externIdentity with name := "other" }, mainFn .unit [retU]] } ]
+    prog := externProgram { externIdentity with body := none } } ]
 
 def tests : List Test := primitiveTests ++ loweringTests ++ foreignTests ++ [
   { name := "plain values", rule := "core.check.copy", accept := true, run := some (.returned "3"),

@@ -175,3 +175,23 @@ error[P0221]: `borrow` cannot have an extern interface
    = the rule applies to every defined extern function; no validation checks are inserted
 help: use admitted extern input and result types, and establish required facts inside the boundary function
 
+error[P0221]: `elided_needs` cannot have an extern interface
+  --> rejected/main.prvb:22:43
+   |
+22 | pub extern fn elided_needs(x: u32) -> u32 needs(..) { x }
+   |     ------ C ABI requested here
+   |                                           ^^^^^^^^^ extern contracts cannot contain `..`
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: use admitted extern input and result types, and establish required facts inside the boundary function
+
+error[P0221]: `elided_gives` cannot have an extern interface
+  --> rejected/main.prvb:23:43
+   |
+23 | pub extern fn elided_gives(x: u32) -> u32 gives(..) { x }
+   |     ------ C ABI requested here
+   |                                           ^^^^^^^^^ extern contracts cannot contain `..`
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: use admitted extern input and result types, and establish required facts inside the boundary function
+

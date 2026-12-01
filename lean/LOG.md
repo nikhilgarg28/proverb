@@ -306,3 +306,27 @@ either frontend's admission, dropping linkage during elaboration, and
 removing the negated-equality deduction. Mutated sources were restored and
 the full workspace, model, frontend comparisons and performance gate rerun.
 These checks provide regression evidence, not a proof of erasure soundness.
+
+## Publication review corrections, 2026-12-01
+
+The core checker now validates only foreign function entry obligations;
+publication names, alias targets and unused extern type requests are checked
+by the backend. Five publication programs moved from the core litmus corpus
+to backend fixtures. Both Rust core checkers accept them; C implementation
+and header generation reject them. Entry tests for nested permission fields,
+linear values and empty aggregates still reject before erasure.
+
+The revised model passes 94 litmus programs and 20,000 random programs:
+14,037 accepted, 5,963 rejected, no accepted stuck program. Both Rust core
+checkers agree with every verdict. Native comparison compiles 140 of 200
+random programs with sanitizers, with no disagreement. Frontend comparison
+finds no disagreements across 291 resolution programs and 292 typing
+programs, with the existing reference exclusions unchanged.
+
+Eleven review-specific mutations were caught: admitting removed logical
+fields, alias targets, duplicate names or unused non-Copy/Discard types in
+the backend; dropping either source type restriction; treating proof fields
+as non-Copy; permitting contract elisions in Rust or Lean; publishing private
+symbols; and publishing private header types. The corrected linear and
+logical-field source examples become accepted when only their respective
+restriction is weakened. Sources were restored after each mutation.

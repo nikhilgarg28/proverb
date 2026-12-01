@@ -54,6 +54,8 @@ pub struct FieldSig {
     pub span: Span,
     /// a proof, a permission or another logical value: no runtime data
     pub logical: bool,
+    /// Proofs may be duplicated freely (`logic.prop`); permissions may not.
+    pub proof: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -768,6 +770,7 @@ fn collect_file(
                             vis: Vis::of(f, text),
                             span: name.span(),
                             logical,
+                            proof: tnode.kind() == K::ProofType,
                         });
                     }
                 }

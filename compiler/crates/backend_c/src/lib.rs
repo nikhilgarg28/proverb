@@ -214,7 +214,7 @@ fn trusted(p: &Program, id: usize, binding: &Binding) -> Result<String> {
 /// Emit a translation unit from valid erased IR, without choosing a host
 /// entry point. The caller supplies any external bindings used by the program.
 pub fn emit(p: &Program, options: &Options) -> Result<String> {
-    foreign::validate_names(p)?;
+    foreign::validate_interface(p)?;
     let mut out = String::from(RUNTIME);
     for i in 0..p.structs.len() {
         writeln!(out, "typedef struct pv_s{i} pv_s{i};").unwrap();

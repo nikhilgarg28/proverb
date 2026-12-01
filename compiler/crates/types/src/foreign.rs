@@ -113,6 +113,16 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
     let decl = reader.tree(f.file).node(f.node);
     let keyword = decl.child(K::Extern)?;
     let result: Result<(), (Span, String)> = (|| {
+        for kind in [K::Needs, K::Gives] {
+            if let Some(contract) = decl.child(kind)
+                && contract.child(K::Elided).is_some()
+            {
+                return Err((
+                    contract.span(),
+                    "extern contracts cannot contain `..`".into(),
+                ));
+            }
+        }
         if f.logic {
             return Err((
                 keyword.span(),

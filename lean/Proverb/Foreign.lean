@@ -28,26 +28,4 @@ def checkForeign (p : Program) (f : FnDecl) : Except String Unit := do
   if f.ret != .unit && !foreignValue p (p.structs.length + 1) f.ret then
     throw "extern result is not a conservative C value type"
 
-/-- Publication is explicit and names cannot alias another approved entry. -/
-def checkExportNames (p : Program) : Except String Unit := do
-  let mut seen : List String := []
-  for d in p.structs do
-    if d.linkage != .internal && !foreignValue p (p.structs.length + 1) (.named d.name) then
-      throw s!"{d.name}: extern type is not a conservative C value type"
-    if let .exported name := d.linkage then
-      if name.isEmpty || seen.contains name then throw s!"{d.name}: foreign export name is empty or duplicated"
-      seen := name :: seen
-  for d in p.enums do
-    if d.linkage != .internal then throw s!"{d.name}: extern enum representation is not supported"
-  for (name, ty) in p.typeExports do
-    if !foreignValue p (p.structs.length + 1) ty then
-      throw s!"{name}: published alias target is not a conservative C value type"
-    if name.isEmpty || seen.contains name then throw s!"{name}: foreign export name is empty or duplicated"
-    seen := name :: seen
-  for f in p.fns do
-    if let .exported name := f.linkage then
-      if name.isEmpty || seen.contains name then
-        throw s!"{f.name}: foreign export name is empty or duplicated"
-      seen := name :: seen
-
 end Proverb

@@ -217,7 +217,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         let parts: Vec<(&str, Span, Ty, bool)> = adt
             .fields
             .iter()
-            .map(|f| (f.name.as_str(), f.span, f.ty, f.logical))
+            .map(|f| (f.name.as_str(), f.span, f.ty, f.logical && !f.proof))
             .chain(adt.variants.iter().flat_map(|v| {
                 v.payload
                     .iter()
@@ -228,7 +228,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         if adt.copy {
             for (name, span, ty, logical) in &parts {
                 let bad = if *logical {
-                    Some("holds a proof or a permission, which is never `Copy`".to_string())
+                    Some("holds a non-copyable logical value or permission".to_string())
                 } else if copy(sigs, adt, *ty) == Some(false) {
                     Some(format!("is `{}`, which is not `Copy`", shown(*ty)))
                 } else {

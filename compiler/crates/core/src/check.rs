@@ -1560,7 +1560,7 @@ fn weight(f: &FnDecl) -> usize {
 /// machine has. The answer does not depend on the number: if functions are
 /// rejected, the error is that of the first in the program's order.
 pub fn check_program_on(prog: &Program, threads: usize) -> Chk<()> {
-    let foreign = crate::foreign::check_export_names(prog)?;
+    let foreign = crate::foreign::Interface::new(prog);
     let d = Decls::new(prog);
     let n = prog.fns.len();
     let work: usize = prog.fns.iter().map(weight).sum();

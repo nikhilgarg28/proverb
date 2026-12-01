@@ -115,3 +115,30 @@ fn foreign_headers_and_rejections_are_reported_before_erasure() {
         assert!(json.stderr.is_empty());
     }
 }
+
+#[test]
+fn publication_errors_belong_to_the_backend() {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../testkit/tests/publication/duplicate-foreign-export-names.json")
+        .display()
+        .to_string();
+    assert!(run(&["erase", &file]).status.success());
+    for command in ["emit-c", "emit-header"] {
+        let expected = "proverb_identity: foreign export name is duplicated";
+        let out = run(&[command, &file]);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            format!(
+                "error[P0901]: {expected}\n  --> {file}\nhelp: Check the supported core fragment and trusted runtime bindings; use `proverb explain P0901`.\n"
+            )
+        );
+        let out = run(&[command, "--json", &file]);
+        assert!(!out.status.success());
+        assert!(out.stderr.is_empty());
+        let e: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(e["code"], "P0901");
+        assert_eq!(e["message"], expected);
+    }
+}

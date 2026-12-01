@@ -1,0 +1,49 @@
+{
+  "structs": [
+    {
+      "name": "Pair",
+      "fields": [
+        [
+          "value",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": true,
+      "plain": true
+    }
+  ],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "main",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Ret": [
+          {
+            "Nat": 7
+          },
+          []
+        ]
+      }
+    }
+  ],
+  "type_exports": [
+    [
+      "ProverbPair",
+      {
+        "Named": "Pair"
+      }
+    ]
+  ]
+}

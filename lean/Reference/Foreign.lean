@@ -39,6 +39,9 @@ def externFunctionError (w : World) (s : FnSig) : Option Nat := Id.run do
   let some kw := f.child s.node "Extern" | return none
   if !f.has s.node "Block" then return none
   if s.logic || !s.generics.isEmpty then return some kw
+  for kind in ["Needs", "Gives"] do
+    if let some contract := f.child s.node kind then
+      if f.has contract "Elided" then return some contract
   if let some needs := f.child s.node "Needs" then
     if (f.nodes needs).any (fun n => f.kind n == "ContractItem") then return some needs
   if let some gives := f.child s.node "Gives" then

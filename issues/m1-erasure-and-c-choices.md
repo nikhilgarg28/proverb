@@ -124,3 +124,16 @@ The model and both Rust searches now recognize that implication. The
 programmer-written guard remains the only runtime validation; the zero
 branch is still rejected if it attempts division. New accepted/rejected
 core examples and separate C callers exercise both cases.
+
+### 2026-12-01, review corrections
+
+Publication validation moved out of the Lean/core checkers into the C
+backend. Five publication fixtures moved from the model corpus to backend
+regressions, which require both Rust core checkers and erasure to accept
+before C/header generation rejects. Runtime IR preserves Copy/Discard
+properties and the presence of erased fields for this decision. Entry
+signature checks still inspect complete core types. Source and Lean
+frontend checks now reject elided extern contracts. Negative separate-C
+callers exercise unpublished function/type names. Function-pointer
+lowering remains outside core v0; the corrected callback source examples
+are syntax/type-reference inputs, not native callback execution tests.

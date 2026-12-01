@@ -1,11 +1,13 @@
 conservative-extern/alias-target.reject.prvb: P0222
 conservative-extern/borrow.reject.prvb: P0221
+conservative-extern/elided-gives.reject.prvb: P0221
+conservative-extern/elided-needs.reject.prvb: P0221
 conservative-extern/extern-enum.reject.prvb: P0222
 conservative-extern/extern-union.reject.prvb: P0222
 conservative-extern/input-proof.reject.prvb: P0221
-conservative-extern/linear-value.reject.prvb: P0221
+conservative-extern/linear-value.reject.prvb: P0222
 conservative-extern/needs-proof.reject.prvb: P0221
-conservative-extern/nested-logical.reject.prvb: P0221
+conservative-extern/nested-logical.reject.prvb: P0222
 conservative-extern/nested-opt-in.reject.prvb: P0222
 conservative-extern/ordinary-type.reject.prvb: P0221
 mod-vis/field-other-file.reject.prvb: P0204
