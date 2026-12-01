@@ -164,7 +164,8 @@ cargo run -p proverb-driver -- elab <dir>..     # `proverb elab`: translate pack
 cargo run -p proverb-driver -- check --std ../std   # the standard library on disk, alone; with <dir>.. it replaces the built-in one
 cargo run -p proverb-driver -- explain P0014    # `proverb explain`: the page of an error code
 cargo run -p proverb-driver -- erase <core.json>  # checked core to runtime IR, printed as JSON
-cargo run -p proverb-driver -- emit-c <core.json> # checked core to internal C11; no host entry convention
+cargo run -p proverb-driver -- emit-c <core.json> # checked core to C11 with approved foreign entries
+cargo run -p proverb-driver -- emit-header <core.json> # approved public C interface
 BLESS=1 cargo test -p proverb-syntax            # re-record tests/ui/*.stderr; read the difference before committing it
 BLESS=1 cargo test -p proverb-resolve           # re-record tests/ui/*/errors.txt, names.txt and tests/litmus.txt; likewise
 BLESS=1 cargo test -p proverb-types             # re-record tests/ui/*/errors.txt, types.txt and tests/litmus.txt; likewise

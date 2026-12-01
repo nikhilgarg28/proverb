@@ -2,8 +2,8 @@
 
 `emit` accepts the typed IR produced by `proverb-erase`. It emits one C11
 translation unit, with dense generated names, declarations before bodies,
-and bodies generated independently in parallel. No source identifier is
-inserted into C syntax. The output is deterministic across thread counts.
+and bodies generated independently in parallel. Only validated foreign names and extern field names are inserted into
+C syntax. The output is deterministic across thread counts.
 
 The internal representation is C structs in runtime field order, enums
 with a `uint32_t` tag and payload union, and pointers for references and
@@ -29,5 +29,31 @@ no source locations to report.
 Generated code contains no host `main`, printing, or process-return policy.
 The test harness calls the core entry function and observes its result.
 This avoids assigning a surface entry-point convention to the core format.
-Foreign exports, imported-header validation and public symbol mangling wait
-for a core format that carries those declarations.
+
+Foreign entry classification is checked on the original core, before
+logical arguments or fields disappear. Optional declaration `linkage` is
+`Internal` (the default), `C` (private extern), or `{"Export":"name"}`
+(named publication). Only defined externs with no logical requirements,
+by-value u32/bool or admitted extern struct inputs/results, and optional
+unit results pass. Structs must explicitly qualify, recursively, and be
+nonempty, Copy and Discard. Marked enums are rejected even if unused.
+Published aliases use `type_exports: [["Name", resolved_type]]`.
+
+`header` (CLI `emit-header`) emits named prototypes and public extern types,
+including standalone type declarations and the complete private layouts
+they require. Namespaced private type names keep generated headers from
+unrelated libraries independent. Type publication creates declarations,
+not binary symbols. Extern fields retain their source names.
+
+Generated implementation functions have internal linkage. Exported
+wrappers perform only ABI adaptation (notably internal unit to C void),
+without validating inputs or synthesizing proofs. Private extern wrappers
+also have internal linkage; future function-address lowering can select
+those wrappers for callbacks. Core format 0 has no function pointer values.
+Compile generated implementation files separately from foreign source;
+do not include or edit them to create extra unchecked entries. Ordinary
+function and type representations are internal details, even though this
+backend implements them using C.
+
+Imported-header validation and source-to-core elaboration remain separate
+work. `emit-c` and `emit-header` currently consume checked core JSON.

@@ -123,7 +123,12 @@ end
 
 def param (p : Param) : String := jobj [("name", jstr p.name), ("mode", mode p.mode), ("ty", ty p.ty)]
 
-def fnDecl (f : FnDecl) : String := jobj [
+def linkage : Linkage → String
+  | .internal => jstr "Internal"
+  | .c => jstr "C"
+  | .exported name => jobj [("Export", jstr name)]
+
+def fnDecl (f : FnDecl) : String := jobj ([
   ("name", jstr f.name),
   ("params", jarr (f.params.map param)),
   ("lparams", strs f.lparams),
@@ -132,19 +137,24 @@ def fnDecl (f : FnDecl) : String := jobj [
   ("ret", ty f.ret),
   ("gives", jarr (f.gives.map fun (k, t) => jarr [jstr k, ty t])),
   ("gives_p", jarr (f.givesP.map term)),
-  ("body", jopt (f.body.map stmt))]
+  ("body", jopt (f.body.map stmt))] ++
+  (if f.linkage == .internal then [] else [("linkage", linkage f.linkage)]))
 
-def program (p : Program) : String := jobj [
-  ("structs", jarr (p.structs.map fun d => jobj [
+def program (p : Program) : String := jobj ([
+  ("structs", jarr (p.structs.map fun d => jobj ([
     ("name", jstr d.name),
     ("fields", jarr (d.fields.map fun (f, t) => jarr [jstr f, ty t])),
-    ("copy", jbool d.copy), ("plain", jbool d.plain)])),
-  ("enums", jarr (p.enums.map fun d => jobj [
+    ("copy", jbool d.copy), ("plain", jbool d.plain)] ++
+    (if d.linkage == .internal then [] else [("linkage", linkage d.linkage)])))),
+  ("enums", jarr (p.enums.map fun d => jobj ([
     ("name", jstr d.name),
     ("variants", jarr (d.variants.map fun (v, ts) => jarr [jstr v, jarr (ts.map ty)])),
-    ("copy", jbool d.copy), ("plain", jbool d.plain)])),
+    ("copy", jbool d.copy), ("plain", jbool d.plain)] ++
+    (if d.linkage == .internal then [] else [("linkage", linkage d.linkage)])))),
   ("perms", jarr (p.perms.map fun (k, l) => jarr [jstr k, jbool l])),
-  ("fns", jarr (p.fns.map fnDecl))]
+  ("fns", jarr (p.fns.map fnDecl))] ++
+  (if p.typeExports.isEmpty then [] else
+    [("type_exports", jarr (p.typeExports.map fun (n, t) => jarr [jstr n, ty t]))]))
 
 def outcome : Outcome → String
   | .returned v => s!"returns {v}"

@@ -229,6 +229,7 @@ def genPrimitive (seed : Nat) : Program :=
   prog t [letv "value" t (.prim name a b), .ret (cp "value") []]
 
 def genProgram (seed : Nat) : Program :=
+  if seed % 13 == 0 then pick (foreignTests.map (·.prog)) (seed / 13) else
   if seed % 11 == 0 then genPrimitive seed else
   let g : Gen := { seed := seed * 7919 + 17 }
   let (n, g) := g.rand 14

@@ -99,6 +99,7 @@ impl<'p> Checked<'p> {
             }
             c.program.structs.push(Struct {
                 name: d.name.clone(),
+                linkage: d.linkage.clone(),
                 fields,
             });
         }
@@ -119,6 +120,12 @@ impl<'p> Checked<'p> {
                 name: d.name.clone(),
                 variants,
             });
+        }
+        for (name, ty) in &source.type_exports {
+            let ty = c
+                .add_type(ty)?
+                .ok_or_else(|| Error::new("published alias has no runtime type"))?;
+            c.program.type_exports.push((name.clone(), ty));
         }
         for f in &source.fns {
             for p in &f.params {

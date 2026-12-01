@@ -461,6 +461,7 @@ pub(super) fn function<'p>(
     Ok((
         Function {
             name: f.name.clone(),
+            linkage: f.linkage.clone(),
             params,
             result,
             locals: l.locals,

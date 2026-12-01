@@ -138,6 +138,14 @@ impl P<'_> {
             }
             self.close(v, Vis);
         }
+        // extern qualifies any type declaration; representation eligibility
+        // belongs to type checking, not syntax recovery.
+        if self.at(Extern)
+            && (matches!(self.nth(1), Struct | Enum | Union | Type | Prop)
+                || self.at_word(1, "perm"))
+        {
+            self.bump();
+        }
         let kind = match self.nth(0) {
             Import => self.import(),
             Trusted | Logic | Extern | Fn => self.function(),

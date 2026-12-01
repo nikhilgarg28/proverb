@@ -194,6 +194,7 @@ pub struct BodyLocal {
 }
 
 pub(crate) struct Cx<'r> {
+    pub foreign: &'r crate::foreign::Values<'r>,
     pub reader: Reader<'r>,
     pub sigs: &'r Sigs,
     /// keep the types found: of each local, to be shown, and of each
@@ -327,9 +328,6 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let Some(body) = decl.child(K::Block) else {
         return FnResult::default();
     };
-    if f.logic || elided(body) {
-        return FnResult::default();
-    }
     // where the syntax is wrong, the tree may be the parser's guess
     let file = cx.reader.resolved.world.file(f.file);
     let span = decl.span();
@@ -341,6 +339,15 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
                 .iter()
                 .any(|d| (span.start..=span.end).contains(&d.primary.span.start)))
     {
+        return FnResult::default();
+    }
+    if let Some(diagnostic) = crate::foreign::function(&cx.reader, cx.foreign, f) {
+        return FnResult {
+            diags: vec![(f.file, diagnostic)],
+            locals: Vec::new(),
+        };
+    }
+    if f.logic || elided(body) {
         return FnResult::default();
     }
     let mut fcx = Fcx {

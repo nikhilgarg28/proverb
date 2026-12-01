@@ -82,3 +82,36 @@ fn unbound_trusted_code_is_reported_in_both_renderings() {
     );
     assert!(!run(&["erase", "--threads", "bad", &file]).status.success());
 }
+
+#[test]
+fn foreign_headers_and_rejections_are_reported_before_erasure() {
+    let good = fixture("a-standalone-published-struct-and-aliases.accept.json");
+    let out = run(&["emit-header", &good]);
+    assert!(out.status.success());
+    let header = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        header.contains("ProverbPair")
+            && header.contains("ProverbAlias")
+            && header.contains("ProverbCount")
+    );
+    assert!(!header.contains("pv_f"));
+    let bad = fixture("an-extern-with-a-true-needs-proposition.reject.json");
+    for command in ["erase", "emit-c", "emit-header"] {
+        let text = run(&[command, &bad]);
+        assert!(!text.status.success());
+        assert!(text.stdout.is_empty());
+        let expected = "core rejected the program: foreign_identity: defined extern functions cannot have a nonempty needs block";
+        assert_eq!(
+            String::from_utf8(text.stderr).unwrap(),
+            format!(
+                "error[P0900]: {expected}\n  --> {bad}\nhelp: If this core was produced from source, this is a compiler bug; include the input file in a report.\n"
+            )
+        );
+        let json = run(&[command, "--json", &bad]);
+        assert!(!json.status.success());
+        let e: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+        assert_eq!(e["code"], "P0900");
+        assert_eq!(e["message"], expected);
+        assert!(json.stderr.is_empty());
+    }
+}

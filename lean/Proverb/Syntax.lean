@@ -235,8 +235,17 @@ def blk : List Stmt → Stmt
   | [s] => s
   | s :: ss => .seq s (blk ss)
 
+/-- ABI classification retained through erasure; restricted source visibilities
+all lower to `c`, and only unrestricted pub extern lowers to `exported`. -/
+inductive Linkage where
+  | internal
+  | c
+  | exported (name : String)
+  deriving Repr, BEq, Inhabited
+
 structure StructDecl where
   name : String
+  linkage : Linkage := .internal
   fields : List (String × Ty)
   copy : Bool := false
   plain : Bool := false
@@ -244,6 +253,7 @@ structure StructDecl where
 
 structure EnumDecl where
   name : String
+  linkage : Linkage := .internal
   variants : List (String × List Ty)
   copy : Bool := false
   plain : Bool := false
@@ -262,6 +272,7 @@ for a parameter `x` taken by `&mut`, `final x`. `body = none` is a trusted
 primitive. -/
 structure FnDecl where
   name : String
+  linkage : Linkage := .internal
   params : List Param := []
   /-- logical parameters, found by matching the permission arguments -/
   lparams : List String := []
@@ -274,6 +285,8 @@ structure FnDecl where
   deriving Inhabited
 
 structure Program where
+  /-- Published aliases; targets are already resolved, not new nominal types. -/
+  typeExports : List (String × Ty) := []
   structs : List StructDecl := []
   enums : List EnumDecl := []
   /-- Permission type names, with whether each is linear. -/

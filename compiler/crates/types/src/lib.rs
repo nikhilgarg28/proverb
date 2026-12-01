@@ -8,6 +8,7 @@
 
 mod check;
 pub mod codes;
+mod foreign;
 pub mod items;
 pub mod ty;
 
@@ -54,7 +55,9 @@ pub fn check_with_locals(resolved: &Resolved, threads: usize) -> Checked {
 fn run(resolved: &Resolved, threads: usize, locals: bool) -> Checked {
     let sigs = items::collect(resolved, threads);
     let reader = Reader { resolved };
+    let foreign = foreign::Values::new(&sigs);
     let cx = check::Cx {
+        foreign: &foreign,
         reader,
         sigs: &sigs,
         locals,
@@ -74,6 +77,7 @@ fn run(resolved: &Resolved, threads: usize, locals: bool) -> Checked {
     for (file, d) in classes(&cx.reader, &sigs)
         .into_iter()
         .chain(own_clashes(&cx.reader, &sigs))
+        .chain(foreign::types(&cx.reader, &foreign))
     {
         files[file.0 as usize].diags.push(d);
     }

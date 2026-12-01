@@ -1,6 +1,8 @@
 //! C11 generation from erased core. See README.md for the internal ABI.
 
 mod emit;
+mod foreign;
+pub use foreign::{header, namespace_types};
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -103,7 +105,7 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
                 out.push_str("  unsigned char empty;\n");
             }
             for (i, f) in d.fields.iter().enumerate() {
-                writeln!(out, "  {} f{i};", c_type(f.ty)).unwrap();
+                writeln!(out, "  {} {};", c_type(f.ty), field_name(p, id, i)).unwrap();
             }
             out.push_str("};\n");
         }
@@ -212,6 +214,7 @@ fn trusted(p: &Program, id: usize, binding: &Binding) -> Result<String> {
 /// Emit a translation unit from valid erased IR, without choosing a host
 /// entry point. The caller supplies any external bindings used by the program.
 pub fn emit(p: &Program, options: &Options) -> Result<String> {
+    foreign::validate_names(p)?;
     let mut out = String::from(RUNTIME);
     for i in 0..p.structs.len() {
         writeln!(out, "typedef struct pv_s{i} pv_s{i};").unwrap();
@@ -232,6 +235,8 @@ pub fn emit(p: &Program, options: &Options) -> Result<String> {
     for i in 0..p.types.len() {
         declaration(p, TypeId(i), &mut state, &mut out)?;
     }
+    foreign::type_aliases(p, &mut out);
+    foreign::published_aliases(p, &mut out);
     let mut called = BTreeSet::new();
     for f in &p.functions {
         if let Some(b) = &f.body {
@@ -260,7 +265,17 @@ pub fn emit(p: &Program, options: &Options) -> Result<String> {
     for body in bodies {
         out.push_str(&body?);
     }
-    Ok(out)
+    foreign::definitions(p, &mut out);
+    Ok(namespace_types(p, &out))
+}
+
+pub(crate) fn field_name(p: &Program, id: usize, field: usize) -> String {
+    let d = &p.structs[id];
+    if d.linkage.is_internal() {
+        format!("f{field}")
+    } else {
+        d.fields[field].name.clone()
+    }
 }
 
 const RUNTIME: &str = r#"/* Generated from checked Proverb core. Internal C11 representation. */
