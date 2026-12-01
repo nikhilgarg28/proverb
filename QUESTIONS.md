@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (26)
+## Decisions (27)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -15,6 +15,12 @@ Questions only you can answer. Each issue has the options and what each costs.
 A constant operand `c` of the core (`o ::= copy p | move p | c`) that is a number is given the type `int(32)`, in the Lean model (`lean/Proverb/Check.lean`, `| .nat n => pure (.nat n, .int 32, s)`) and in both of the compiler's checkers.
 
 **Blocks:** elaborating any integer type but `u32` · **Raised:** 2026-11-30, elaborating contracts
+
+### [Public layout of empty runtime types](issues/empty-runtime-layout.md)
+
+What are the size, alignment and embedding rules for unit and runtime structs with no runtime fields? Logical fields occupy no space, but standard C11 has no empty struct.
+
+**Blocks:** public layout queries and foreign ABI support for empty runtime types · **Raised:** 2026-11-30, M1 owner conversation
 
 ### [Which kernel checks proof terms](issues/kernel-choice.md)
 

@@ -4,6 +4,7 @@ mod bench;
 mod questions;
 mod reference;
 pub(crate) mod repo;
+mod runtime;
 mod stdgen;
 
 use repo::{Example, Outcome};
@@ -43,6 +44,12 @@ fn main() -> ExitCode {
                 .unwrap_or(20000);
             diff_core(&root, fuzz)
         }
+        Some("diff-run") => runtime::compare(
+            &root,
+            flag(&args, "--fuzz")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(200),
+        ),
         Some("check-core") => match args.get(1) {
             Some(file) => check_core(file),
             None => usage(),
@@ -89,6 +96,7 @@ fn usage() -> bool {
          \x20 std                       write std/prim's integer files from int.template\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
+         \x20 diff-run [--fuzz <n>]     sanitized C execution against the Lean interpreter\n\
          \x20 check-core <file>         both core checkers on one serialized program\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
          \x20                           a stage against its Lean reference (resolve)\n\
@@ -126,10 +134,14 @@ fn valid_name(name: &str) -> bool {
 /// The examples of a diagnostics page: what follows `proverb ` on the line
 /// that opens the fence (`reject Pnnnn` or `check`), and the program.
 fn page_examples(text: &str) -> Vec<(&str, &str)> {
+    fenced_examples(text, "```proverb ")
+}
+
+fn fenced_examples<'a>(text: &'a str, prefix: &str) -> Vec<(&'a str, &'a str)> {
     let mut out = Vec::new();
     let mut rest = text;
-    while let Some(at) = rest.find("```proverb ") {
-        let after = &rest[at + "```proverb ".len()..];
+    while let Some(at) = rest.find(prefix) {
+        let after = &rest[at + prefix.len()..];
         let Some((kind, body)) = after.split_once('\n') else {
             break;
         };
@@ -336,6 +348,7 @@ fn check(root: &Path) -> bool {
             r.error(&at, format!("the title is `# {page}: <meaning>`"));
         }
         if !text.contains(&format!("proverb reject {page}"))
+            && !text.contains(&format!("core reject {page}"))
             && !text.contains("- **Status:** retired")
         {
             r.error(
@@ -348,6 +361,26 @@ fn check(root: &Path) -> bool {
         // are P0100 to P0199, type checking, whose codes are P0200 to
         // P0299, and elaboration, whose codes are P0300 to P0399.
         let number = page[1..].parse::<u16>().unwrap_or(u16::MAX);
+        for (kind, code) in fenced_examples(&text, "```core ") {
+            let result = (|| -> Result<(), &'static str> {
+                let p: proverb_core::Program = serde_json::from_str(code).map_err(|_| "P0900")?;
+                let checked = proverb_erase::Checked::new(&p).map_err(|e| {
+                    if e.kind == proverb_erase::ErrorKind::Rejected {
+                        "P0900"
+                    } else {
+                        "P0901"
+                    }
+                })?;
+                let ir = proverb_erase::erase(&checked, 1).map_err(|_| "P0901")?;
+                proverb_backend_c::emit(&ir, &proverb_backend_c::Options::model_memory())
+                    .map_err(|_| "P0901")?;
+                Ok(())
+            })();
+            let expected = kind.strip_prefix("reject ");
+            if expected.is_some_and(|want| want != page) || result.err() != expected {
+                r.error(&at, format!("core example expected {kind}, got {result:?}"));
+            }
+        }
         for (kind, code) in page_examples(&text) {
             let codes_of = |diags: &[proverb_syntax::Diagnostic]| {
                 let mut found: Vec<String> = diags.iter().map(|d| d.code.to_string()).collect();
@@ -404,6 +437,7 @@ fn check(root: &Path) -> bool {
         .chain(proverb_resolve::codes::ALL)
         .chain(proverb_types::codes::ALL)
         .chain(proverb_elab::codes::ALL)
+        .chain([proverb_syntax::Code(900), proverb_syntax::Code(901)].iter())
         .copied()
         .collect();
     for code in &reported {

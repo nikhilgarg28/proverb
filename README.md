@@ -4,10 +4,11 @@ Proverb is a small systems language with proofs. This repository holds its
 specification, the design record behind it, and a corpus of small programs
 that the specification must accept or reject.
 
-There is no compiler yet. The programs in `examples/` and `litmus/` are
-written against the specification and have not been run. A model of part
-of the core, in Lean, is in `lean/`; it checks and runs programs written
-directly in the core. The plan for the compiler is in
+The compiler parses, resolves and type checks source, and compiles the
+modelled core fragment to C11. Source-to-executable elaboration is not connected yet;
+the programs in `examples/` and `litmus/` are written against the
+specification. The Lean model in `lean/` checks and runs core programs;
+native executions are compared with it. The plan for the compiler is in
 [design/compiler.md](design/compiler.md), and what its errors must look
 like in [design/diagnostics.md](design/diagnostics.md).
 
@@ -46,6 +47,14 @@ Two rules shape the design:
 Anyone changing the repository starts with [AGENTS.md](AGENTS.md).
 
 Start with `spec/README.md` for conventions, then `spec/01-overview.md`.
+
+From `compiler/`, `cargo run -p proverb-driver -- erase <core.json>` prints
+the runtime IR, and `emit-c <core.json>` prints its internal C11 translation
+unit. Both check the input first and accept raw programs or exported
+fixtures. The C output has no host entry-point convention. See
+`compiler/crates/backend_c/README.md` for bindings and representation.
+`cargo xtask diff-run --fuzz 200` compares native execution with Lean
+(requires `cd lean && lake build export` and a C compiler with sanitizers).
 
 ## Name
 

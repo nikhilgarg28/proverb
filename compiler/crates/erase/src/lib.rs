@@ -1,0 +1,280 @@
+//! Checked core → typed runtime IR. Nothing here knows about C.
+
+pub mod ir;
+mod lower;
+
+pub use ir::*;
+use proverb_core::{self as core, intern::FxMap};
+use serde::Serialize;
+use std::fmt;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub enum ErrorKind {
+    Rejected,
+    Unsupported,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Error {
+    pub kind: ErrorKind,
+    pub function: Option<String>,
+    pub message: String,
+}
+
+impl Error {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::Unsupported,
+            function: None,
+            message: message.into(),
+        }
+    }
+}
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(name) = &self.function {
+            write!(f, "{name}: ")?;
+        }
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for Error {}
+type Result<T> = std::result::Result<T, Error>;
+
+/// The constructor is the checking boundary. The immutable source cannot
+/// change while this value exists. Preparation never trusts fixture metadata.
+pub struct Checked<'p> {
+    source: &'p core::Program,
+    pub(crate) program: Program,
+    pub(crate) types: FxMap<Type, TypeId>,
+    pub(crate) structs: FxMap<&'p str, usize>,
+    pub(crate) enums: FxMap<&'p str, usize>,
+    pub(crate) functions: FxMap<&'p str, usize>,
+}
+
+impl<'p> Checked<'p> {
+    pub fn new(source: &'p core::Program) -> Result<Self> {
+        core::check_program(source).map_err(|e| Error {
+            kind: ErrorKind::Rejected,
+            function: None,
+            message: format!("core rejected the program: {e}"),
+        })?;
+        let mut c = Self {
+            source,
+            program: Program::default(),
+            types: FxMap::default(),
+            structs: FxMap::default(),
+            enums: FxMap::default(),
+            functions: FxMap::default(),
+        };
+        for (i, d) in source.structs.iter().enumerate() {
+            if c.structs.insert(&d.name, i).is_some() {
+                return Err(Error::new("duplicate struct declaration"));
+            }
+        }
+        for (i, d) in source.enums.iter().enumerate() {
+            if c.enums.insert(&d.name, i).is_some() || c.structs.contains_key(d.name.as_str()) {
+                return Err(Error::new("duplicate type declaration"));
+            }
+        }
+        for (i, d) in source.fns.iter().enumerate() {
+            if c.functions.insert(&d.name, i).is_some() {
+                return Err(Error::new("duplicate function declaration"));
+            }
+        }
+        c.intern(Type::U32);
+        c.intern(Type::Bool);
+        c.intern(Type::Unit);
+        for (i, d) in source.structs.iter().enumerate() {
+            c.intern(Type::Struct(i));
+            let mut fields = Vec::new();
+            for (name, ty) in &d.fields {
+                if let Some(ty) = c.add_type(ty)? {
+                    fields.push(Field {
+                        name: name.clone(),
+                        ty,
+                    });
+                }
+            }
+            c.program.structs.push(Struct {
+                name: d.name.clone(),
+                fields,
+            });
+        }
+        for (i, d) in source.enums.iter().enumerate() {
+            c.intern(Type::Enum(i));
+            let mut variants = Vec::new();
+            for (name, fields) in &d.variants {
+                let fields = fields
+                    .iter()
+                    .map(|t| c.add_type(t))
+                    .collect::<Result<Vec<_>>>()?;
+                variants.push(Variant {
+                    name: name.clone(),
+                    fields: fields.into_iter().flatten().collect(),
+                });
+            }
+            c.program.enums.push(Enum {
+                name: d.name.clone(),
+                variants,
+            });
+        }
+        for f in &source.fns {
+            for p in &f.params {
+                c.add_type(&p.ty)?;
+            }
+            c.add_type(&f.ret)?;
+            if let Some(b) = &f.body {
+                c.collect(b)?;
+            }
+        }
+        Ok(c)
+    }
+
+    fn intern(&mut self, ty: Type) -> TypeId {
+        if let Some(id) = self.types.get(&ty) {
+            return *id;
+        }
+        let id = TypeId(self.program.types.len());
+        self.program.types.push(ty.clone());
+        self.types.insert(ty, id);
+        id
+    }
+    fn type_node(&self, t: &core::Ty) -> Result<Option<Type>> {
+        Ok(Some(match t {
+            core::Ty::Int(32) => Type::U32,
+            core::Ty::Bool => Type::Bool,
+            core::Ty::Unit => Type::Unit,
+            core::Ty::Perm(..) => return Ok(None),
+            core::Ty::Named(n) => {
+                if let Some(i) = self.structs.get(n.as_str()) {
+                    Type::Struct(*i)
+                } else if let Some(i) = self.enums.get(n.as_str()) {
+                    Type::Enum(*i)
+                } else {
+                    return Err(Error::new(format!("unsupported runtime type {n}")));
+                }
+            }
+            core::Ty::Ptr(t) | core::Ty::Ref(_, _, t) => {
+                Type::Pointer(self.ty(t)?.ok_or_else(|| {
+                    Error::new(
+                        "a pointer to a logical type is outside core format 0's runtime fragment",
+                    )
+                })?)
+            }
+            core::Ty::Int(w) => {
+                return Err(Error::new(format!(
+                    "runtime integer width {w} is not implemented; core format 0 runs u32"
+                )));
+            }
+        }))
+    }
+    fn add_type(&mut self, t: &core::Ty) -> Result<Option<TypeId>> {
+        if let core::Ty::Ptr(t) | core::Ty::Ref(_, _, t) = t {
+            self.add_type(t)?;
+        }
+        let node = self.type_node(t)?;
+        Ok(node.map(|n| self.intern(n)))
+    }
+    pub(crate) fn ty(&self, t: &core::Ty) -> Result<Option<TypeId>> {
+        self.type_node(t)?
+            .map(|n| {
+                self.types
+                    .get(&n)
+                    .copied()
+                    .ok_or_else(|| Error::new("runtime type was not prepared"))
+            })
+            .transpose()
+    }
+    fn collect(&mut self, s: &core::Stmt) -> Result<()> {
+        match s {
+            core::Stmt::Var(_, core::Ty::Named(n)) if n == "_" => (),
+            core::Stmt::Var(_, t) => {
+                self.add_type(t)?;
+            }
+            core::Stmt::Block(ss) => {
+                for s in ss {
+                    self.collect(s)?;
+                }
+            }
+            core::Stmt::Ite(_, a, b) => {
+                self.collect(a)?;
+                self.collect(b)?;
+            }
+            core::Stmt::CaseE(_, arms) => {
+                for a in arms {
+                    self.collect(&a.body)?;
+                }
+            }
+            core::Stmt::Loop(_, b) => self.collect(b)?,
+            _ => (),
+        }
+        Ok(())
+    }
+}
+
+/// Deterministic parallel mapping shared by erasure and code generation.
+/// Each item owns its result. Locks are held only to publish completed work.
+pub fn map_items<T: Send>(count: usize, threads: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let out: Vec<_> = (0..count).map(|_| Mutex::new(None)).collect();
+    let worker = || loop {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        if i >= count {
+            break;
+        }
+        let value = f(i);
+        *out[i].lock().unwrap() = Some(value);
+    };
+    let n = if threads == 0 {
+        std::thread::available_parallelism().map_or(1, usize::from)
+    } else {
+        threads
+    };
+    std::thread::scope(|s| {
+        for _ in 1..n.min(count) {
+            s.spawn(worker);
+        }
+        worker();
+    });
+    out.into_iter()
+        .map(|x| x.into_inner().unwrap().unwrap())
+        .collect()
+}
+
+pub fn erase(checked: &Checked<'_>, threads: usize) -> Result<Program> {
+    let results = map_items(checked.source.fns.len(), threads, |i| {
+        lower::function(checked, &checked.source.fns[i]).map_err(|mut e| {
+            e.function = Some(checked.source.fns[i].name.clone());
+            e
+        })
+    });
+    let mut program = checked.program.clone();
+    let base = program.types.len();
+    let mut types = checked.types.clone();
+    for result in results {
+        let (mut function, extra) = result?;
+        let mut mapped: Vec<TypeId> = Vec::new();
+        for mut ty in extra {
+            if let Type::Pointer(t) = &mut ty
+                && t.0 >= base
+            {
+                *t = mapped[t.0 - base];
+            }
+            let id = *types.entry(ty.clone()).or_insert_with(|| {
+                let id = TypeId(program.types.len());
+                program.types.push(ty);
+                id
+            });
+            mapped.push(id);
+        }
+        for local in &mut function.locals {
+            if local.ty.0 >= base {
+                local.ty = mapped[local.ty.0 - base];
+            }
+        }
+        program.functions.push(function);
+    }
+    Ok(program)
+}

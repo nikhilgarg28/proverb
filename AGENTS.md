@@ -153,6 +153,7 @@ cargo xtask questions             # rewrite QUESTIONS.md from the open issues; c
 cargo xtask std                   # rewrite std/prim's integer files from int.template; check fails if they are stale
 cargo xtask pr-check --base origin/main
 cargo xtask diff-core             # both core checkers against the Lean checker (needs `lake build export`)
+cargo xtask diff-run --fuzz 200    # generated C against Lean, with sanitizers (needs exporter and a C compiler)
 cargo xtask check-core <file>     # both core checkers on one serialized program
 cargo xtask lean-compare resolve  # name resolution against its Lean reference (needs `lake build reference`); --only <text>, --verbose
 cargo xtask lean-compare types    # type checking against its Lean reference, likewise
@@ -162,6 +163,8 @@ cargo run -p proverb-driver -- check <dir>..    # `proverb check`: name and type
 cargo run -p proverb-driver -- elab <dir>..     # `proverb elab`: translate packages to the core and check it; --core prints the core
 cargo run -p proverb-driver -- check --std ../std   # the standard library on disk, alone; with <dir>.. it replaces the built-in one
 cargo run -p proverb-driver -- explain P0014    # `proverb explain`: the page of an error code
+cargo run -p proverb-driver -- erase <core.json>  # checked core to runtime IR, printed as JSON
+cargo run -p proverb-driver -- emit-c <core.json> # checked core to internal C11; no host entry convention
 BLESS=1 cargo test -p proverb-syntax            # re-record tests/ui/*.stderr; read the difference before committing it
 BLESS=1 cargo test -p proverb-resolve           # re-record tests/ui/*/errors.txt, names.txt and tests/litmus.txt; likewise
 BLESS=1 cargo test -p proverb-types             # re-record tests/ui/*/errors.txt, types.txt and tests/litmus.txt; likewise
