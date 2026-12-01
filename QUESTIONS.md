@@ -6,9 +6,15 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (27)
+## Decisions (26)
 
 Questions only you can answer. Each issue has the options and what each costs.
+
+### [How the core checks an implementation's member against its interface](issues/core-impl-member-signature.md)
+
+An implementation's member must satisfy the interface's contract (`gen.interface.contract`). An implementation may say more: `impl Ord for u32` may give facts that `Ord::cmp` does not promise, and a caller that knows the type is `u32` may use them.
+
+**Blocks:** implementations whose own contract is stronger than the interface's · **Raised:** 2026-12-01, core revision
 
 ### [The core gives every integer literal the type `int(32)`](issues/core-literal-width.md)
 
@@ -34,6 +40,12 @@ The first files of `std` are written: `Option`, `Result`, `Drop`, the comparison
 
 **Blocks:** `std::mem`, `std::alloc`, `std::vec`, `std::iter`, `std::lifetime`, and the contracts the integer methods leave out · **Raised:** 2026-11-30, the standard library's first files
 
+### [How `std` marks a trusted declaration](issues/std-trusted-declarations.md)
+
+A function of `std` may be a trusted declaration: no body, and a contract that is assumed (`mod.std.trusted`). How is one written, so that it is told apart from a function whose body is still to be written (`{ .. }`, `mod.std.pending`) and from an ordinary function?
+
+**Blocks:** declaring the token rules, the memory primitives and the lifetime rules in `std` · **Raised:** 2026-12-01, core revision
+
 ### [Cleanup on early exit](issues/cleanup-on-early-exit.md)
 
 Cleanup on early exit: `?` is refused while a linear value is live, so fallible code over linear containers nests `match`.
@@ -52,18 +64,6 @@ Functions callable in a constant, and whether one function can serve as both a r
 
 **Raised:** 2026-11-30, restructure
 
-### [A key has no name in the surface language but needs one in the core](issues/core-key-is-a-logical-variable.md)
-
-In the surface, `ops.using.key` leaves the key unnamed. In the core every logical value is an explicit variable, so `var r2: Ref<k, T>` can be written there.
-
-**Raised:** 2026-11-30, restructure
-
-### [`&mut` of a field of a whole struct](issues/core-mut-borrow-of-field.md)
-
-`core.check.call` needs the place passed by `&mut` to be whole and afterwards gives it a fresh content. For `&mut v.len` with `v` whole, the content of `v` cannot be updated without opening it.
-
-**Raised:** 2026-11-30, restructure
-
 ### [An open struct with plain fields left in it](issues/core-open-struct-with-plain-fields.md)
 
 `core.check.end` and `core.check.return` need a local to be moved-out or of plain type, and `core.check.drop-def` adds that an open place with every field moved-out is moved-out.
@@ -79,12 +79,6 @@ In the surface, `ops.using.key` leaves the key unnamed. In the core every logica
 ### [`put` into a field checks a type that is not yet fixed](issues/core-put-into-field.md)
 
 `core.check.put` requires the permission's type to equal the place's type. For a field, that type mentions sibling fields, which may be unset or may change before `pack`, and `pack` checks the equality again.
-
-**Raised:** 2026-11-30, restructure
-
-### [The core chapter has no rules for `using`](issues/core-rules-for-using.md)
-
-Chapter 6 defines it, and chapter 13 was not extended. The model adds two statements: `lend`, which makes a fresh lifetime, binds a reference to a local, puts the token `Alive(k)` in `L`, and marks the local as lent; and `unlend`, which consumes the token and releases the local.
 
 **Raised:** 2026-11-30, restructure
 
@@ -172,15 +166,9 @@ Type checking checks the runtime code of each body. Where the specification does
 
 **Raised:** 2026-11-30, type checking
 
-## Soundness problems (2)
+## Soundness problems (1)
 
 Programs accepted that should not be, or holes in the trust model. Each needs a decision on its fix.
-
-### [A lifetime's key must be new at every entry](issues/lifetime-key-fresh.md)
-
-`ops.using.key` says the key is local to the block. It must also differ from every key made before, including by an earlier pass through the same statement in a loop.
-
-**Raised:** 2026-11-30, restructure
 
 ### [Soundness says nothing about a linear type that holds no permission](issues/soundness-of-permission-free-linear-types.md)
 

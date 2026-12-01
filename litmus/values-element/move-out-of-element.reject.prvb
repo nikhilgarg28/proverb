@@ -1,0 +1,9 @@
+//~ question: Is moving an element out of a built-in array rejected?
+//~ spec: values.element.move
+
+struct Name { id: u32 }
+
+fn first(names: [Name; 2]) -> Name {
+    names[0] //~ error: cannot move out of an element of an array
+}
+//~ if-run: names[0] would be moved out and still be part of names, with no flag to say so

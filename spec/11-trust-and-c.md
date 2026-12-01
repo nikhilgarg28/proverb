@@ -13,8 +13,8 @@ trusted C declarations the program imports.
 
 r[trust.no-assume]
 There is no `assume`, and no way to assert an unproved fact in Proverb code.
-The only place a programmer states something unchecked is the declaration
-of an imported C function.
+Outside `std`, the only place a programmer states something unchecked is
+the declaration of an imported C function.
 
 ## Importing C
 

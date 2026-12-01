@@ -2,8 +2,8 @@
 
 The surface language of chapters 2 to 11 is defined by elaboration
 (chapter 14) into the core calculus of this chapter. The core has no
-implicit behaviour: every move, copy, drop, proof, permission, opening and
-closing of a place is written out. Soundness is stated for the core.
+implicit behaviour: every move, copy, drop, proof, permission, hold,
+opening and closing of a place is written out. Soundness is stated for the core.
 
 ## Design of the core
 
@@ -25,25 +25,38 @@ places, in which every logical value is an explicit term.
 - **Control flow that merges goes through join points.** A join point and a
   loop head declare logical parameters. A fact that survives a merge or an
   iteration is one of those parameters.
+- **Borrows are holds.** A place is borrowed for longer than one call only
+  by a hold, which begins at `hold` and ends at `release`. Aliases,
+  accessor calls and scopes are holds. There are no references in the
+  core.
 
 ## Syntax
 
 r[core.syntax.types]
 
 ```
-T ::= int(w, sign) | bool | float(w)          primitive
+T ::= int(w, sign) | bool | char | float(w)   primitive; w is 8, 16, 32, 64 or size
     | Ptr T                                   non-null pointer
     | [T; n]                                  array; n a literal or const parameter
+    | [T] | str                               slice, text: unsized (core.ctx.unsized)
     | (T, ..)                                 tuple
     | S<T..; t..>                             struct, enum or union applied to types and logical indices
+    | fn(M T, ..) -> T                        a function pointer
+    | extern fn(T, ..) -> T                   a pointer to a function with the C ABI
+    | I::N<T..>                               an associated type of interface I
     | !                                       empty
     | a                                       type parameter
     | A                                       a logical type (in a field or parameter position)
 
 A ::= Int | Prop | @P | Snap T | K<T..>(t..)  | ..     the logic's types; K ranges over permission types
+    | N<T..>(t..)                             a logical type declared in D, opaque ones included
 
 M ::= val | & | &mut                          modes
 ```
+
+`int(size, sign)` is `usize` or `isize`. `char` is a Unicode scalar value
+whose snapshot is a `Nat`. `Lifetime`, `Loc` and `Addr` are logical types
+declared in `D` like any other.
 
 r[core.syntax.terms]
 Logical terms `t`, propositions `P` and proof terms are those of the logic
@@ -61,13 +74,15 @@ step is checked by the rule `core.check.step`, not by the kernel.
 r[core.syntax.places]
 
 ```
-p ::= x                                       a local
+p ::= x                                       a local, or a name bound by `hold`
+    | static X                                a static
     | p.f                                     a field
-    | p[o]                                    an element of an array; o an operand
+    | p[o; t]                                 an element of an array or slice; t proves o is in bounds
+    | p[o..o; t]                              a range of an array or slice, itself a slice; t proves it is in bounds
     | p@V                                     the payload of variant V (valid where the variant is known)
-    | g<T..; t..>(arg..; t..)                 the place yielded by an accessor call
 
 o ::= copy p | move p | c                     operands; c a constant
+    | fn g<T..; t..>                          the address of a function
 
 arg ::= o | &p | &mut p                     arguments
 
@@ -98,33 +113,65 @@ s ::= var x: T; s                             declare a place, uninitialized
     | return (o..; t..)
     | abort
     | end x; s                                the local x leaves scope; it must be moved-out or plain
+    | hold x = M p apart (t..); s             hold the place p by mode M; x names it until released
+    | hold x = f(arg..; a..) -> (y..) apart (t..); s
+                                              hold the place an accessor call yields; y.. are its facts on entry
+    | release x -> (z..); s                   end the hold x; z.. are the `final` facts of a `&mut` accessor
+    | enter v := f(&x) -> (y..); s            enter the scope of the held place x (core.check.enter)
 
 r ::= o                                       a moved or copied value, or a constant
     | op(o..; t..)                            a primitive operation; t.. are its proof arguments
-    | f<T..; t..>(arg..; t..) -> (x..)        a call; logical results are bound to x..
+    | f(arg..; a..) -> (x..) apart (t..)      a call; logical results are bound to x..; t.. prove its parts apart
+    | call o(arg..)                           a call through a function pointer
     | S { f = o, .. ; f = t, .. }             a struct value; runtime and logical fields
     | S::V(o..; t..)                          an enum or union value
+    | (o, ..)                                 a tuple value
+    | [o, ..] | [o; n]                        an array value: its elements, or n copies of one
     | |x: M T, ..; y: A, ..| s                a closure
+
+f ::= g<T..; t..>                             a declared function
+    | I::m<T..; t..>                          a member of interface I, for the type arguments given
 ```
 
 A call statement binds its logical results; its runtime result is the value
 assigned. A function with no runtime result is called as `() := f(..) -> (x..)`.
+`apart ()` is written as nothing, and so is `-> ()` after `release`.
 
 r[core.syntax.functions]
 
 ```
-fn f<a.., y: A..>(x: M T, ..; z: A, ..) -> (M T; w: A, ..) { s }
+fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (M T; w: A, ..) { s }
 ```
 
-The first logical group `y: A` is generic (it may appear in types). The
+The first logical group `y: A` is generic (it may appear in types). A type
+parameter lists the interfaces that bound it. The
 group after the semicolon is the `needs` block; a permission there has a
 mode. The result's logical group is the `gives` block, whose types may
-mention the parameters, the result, and `final x` for each `&mut x`.
+mention the parameters, the result, and `final x` for each `&mut x`. A
+function with no body is a trusted declaration: its contract is assumed,
+and the trust model lists it ([design/TRUST.md](../design/TRUST.md)).
+
+r[core.syntax.decls]
+`D` holds the declarations of a program: structs, enums and unions;
+functions and trusted declarations; logic functions and logical types;
+interfaces, each with its members' declarations; implementations, each
+naming the interface, the type and the function or term for each member;
+and statics.
+
+```
+interface I<a..>: I' + .. { type N; fn m..; logic fn l..; }
+impl<a..> I<T..> for T { type N = U; m = f<..>; l = h<..>; }
+static X: T = t;                              t a constant term
+static mut X: T = t;
+```
 
 r[core.syntax.none]
-The core has no methods, no interfaces, no operators with implicit
+The core has no methods, no interface values, no operators with implicit
 obligations, no holes, no implicit drop, no `while` or `for`, no `?`, no
 implicit search for permissions, and no assignment to an initialized place.
+It knows no lifetime, reference or lending, and no `assert`: those are
+declarations of `std` ([life.rules](10-lifetimes.md), [ops.assert](06-operations.md)),
+checked against their contracts as any function is.
 
 ## Contexts
 
@@ -133,8 +180,8 @@ Checking uses four contexts.
 
 | Context | Maps | Notes |
 |---|---|---|
-| `D` | Names to global declarations | Types, functions with signatures, logic declarations |
-| `G` | Locals to a type and a *content* | The symbolic store |
+| `D` | Names to global declarations | Types, functions with signatures, logic declarations, interfaces, implementations, statics |
+| `G` | Locals and held names to a type and a *content*; the holds in force | The symbolic store |
 | `L` | Logical variables to logical types | With usage: a permission variable is used at most once, a linear one exactly once |
 | `J` | Join points and loops to their signatures | |
 
@@ -148,11 +195,15 @@ c ::= t                 whole: t is a term of type Snap T describing the value
     | lent(M)           a parameter place held by & or &mut, with its own content beneath
 ```
 
+`G` also records each hold in force: its name, the place or the accessor
+arguments it holds, and the mode ([core.check.hold](#checking-statements)).
+
 A place is *whole* when its content is a term.
 
 r[core.ctx.own]
-A permission is always in exactly one of three homes: a variable in `L`, a
-whole place in `G`, or an initialized cell of the heap. A whole place of
+A permission is always in exactly one of four homes: a variable in `L`, a
+whole place in `G`, an initialized cell of the heap, or a `static mut` that
+has its permission ([core.check.static-mut](#checking-statements)). A whole place of
 type `T` is the home of everything `Held<T>` lists
 ([types.logical.held](02-types.md)), and so is an initialized cell that
 stores a `T`. Its content term
@@ -177,8 +228,8 @@ cell's holdings to the cell it is copied to. The place that `cell_ref`,
 `cell_mut`, `range_at` or `range_at_mut` yields is the cell.
 
 A type is *plain* when a
-value of it may be discarded with no action: a primitive, a pointer, or a
-struct, enum, tuple or array of plain types that is not declared `!Discard`,
+value of it may be discarded with no action: a primitive, a pointer, a
+function pointer, or a struct, enum, tuple or array of plain types that is not declared `!Discard`,
 does not implement `Drop`, and contains no permission. A union is plain
 only if every payload is. A type parameter is never plain.
 
@@ -187,7 +238,9 @@ r[core.ctx.drop]
 type `T` that is `Discard` and not plain: for a type that implements
 `Drop` it is the call elaboration describes
 ([elab.table](14-elaboration.md)), and for a type parameter not marked
-`?Discard` it is a call of the drop function passed for that parameter. No
+`?Discard` it is a call of the drop that the parameter's class provides,
+resolved when the program is compiled as any interface member is
+([elab.dict](14-elaboration.md)). No
 `drop` exists for a type declared `!Discard`, for a type that is linear at
 this instantiation ([types.class.discard.param](02-types.md)), or for a
 parameter marked `?Discard`. A value of such a type leaves a function only
@@ -197,6 +250,16 @@ r[core.ctx.read]
 The surface notion "the model or snapshot of `x` at this point" is the
 content term of `x` in `G`. A proposition mentions content terms, never
 places, so it is unaffected by later writes.
+
+r[core.ctx.unsized]
+A place of type `[T]` or `str` is never declared by `var`, is never the
+operand of `move` or `copy`, the target of `:=`, a field, or an argument
+by value. It is a parameter held by `&` or `&mut`, a name bound by a hold,
+or a range `p[o1..o2; t]` of an array or slice place. Its content is a
+sequence whose length is the same in every version of it
+([types.slice](02-types.md)). A `str` place has no element or range
+places: its bytes are reached through library functions that keep the text
+valid ([text.mut](15-text.md)).
 
 ## Checking statements
 
@@ -212,7 +275,9 @@ G(p) = t        T not Copy
 move p  has value t, and leaves  G[p -> _|_]
 ```
 
-Moving a field of a whole struct place requires `unpack` first.
+Moving a field of a whole struct place requires `unpack` first. An element
+or range place and a static are never moved ([core.check.element](#checking-statements),
+[core.check.static](#checking-statements)).
 
 r[core.check.copy]
 
@@ -289,13 +354,20 @@ packing leaves exactly the permissions there were at the start.
 a `pack` whose equalities have no proof.
 
 r[core.check.call]
-For a call `p0 := f<..>(args; ts) -> (xs)`:
+For a call `p0 := f(args; ts) -> (xs) apart (us)`:
 
+- `f` is a declared function or an interface member
+  ([core.check.interface](#checking-statements)); its declaration gives the
+  signature, with type and logical parameters replaced by the arguments.
 - Each `val` argument is a move or copy as above.
 - Each `&p` argument needs `G(p)` whole, with term `t`. `G` is unchanged.
 - Each `&mut p` argument needs `G(p)` whole, with term `t`. After the call,
-  `G(p)` is a fresh logical variable `v` of type `Snap T`.
-- No two arguments overlap unless both are `&`.
+  `G(p)` is a fresh logical variable `v` of type `Snap T`
+  ([core.check.call.part](#checking-statements) when `p` is a part of a
+  whole place).
+- No two arguments overlap unless both are `&` or `us` proves them apart
+  ([core.check.apart](#checking-statements)), and no argument is used
+  against a hold in force ([core.check.hold](#checking-statements)).
 - Each proof in the `needs` arguments is a term, checked by the kernel
   against the declared type with parameters replaced by argument terms.
 - Each permission in the `needs` arguments is checked as in
@@ -307,32 +379,114 @@ For a call `p0 := f<..>(args; ts) -> (xs)`:
   parameters replaced by argument terms, each `final x` replaced by the
   fresh variable for that argument, and the result replaced by the new
   content of `p0`.
+- A function that implements `Scope::enter` or `Scope::exit` is not called
+  this way, except as [core.check.enter.token](#checking-statements) allows
+  for `exit`.
+
+r[core.check.call.part]
+A part of a whole place `r` is a field `r.f`, an element `r[o; t]`, a range
+`r[o1..o2; t]`, or a part of one of these. Passing a part `q` by `&mut`
+leaves `r` whole. Afterwards the content of `r` is its old content with the
+part replaced by the fresh variable `v`: `t{f := v}` for a field,
+`t.update(i, v)` for an element at `i`, `t.splice(lo, hi, v)` for a range,
+composed along the path. A field that a sibling field's type mentions is
+not passed so: the struct is opened first ([values.open.dependent](03-values-and-places.md)).
+
+r[core.check.apart]
+Two places overlap when one's path is a prefix of the other's, or when
+their paths first differ at an element or range of one array or slice.
+They do not overlap when their paths first differ at two fields. Where two
+arguments of a call, or a new hold and a hold in force, overlap and are
+not both `&`, the call or hold carries in `apart` a proof for that pair, in
+the order of the pairs: `@(i !== j)` for elements at `i` and `j`,
+`@(i < lo || hi <= i)` for an element and a range, and
+`@(hi1 <= lo2 || hi2 <= lo1)` for two ranges. A place and its own part are
+never apart.
+
+r[core.check.element]
+An element place `p[o; t]` needs `p` of type `[T; n]` or `[T]` and
+`t : @(o < len)`, where `len` is `n` for an array and the length of `p`'s
+content for a slice. Its content is the element of `p`'s content at `o`. A
+range place `p[o1..o2; t]` needs `t : @(o1 <= o2 && o2 <= len)`; its type is
+`[T]` and its content is the subsequence from `o1` to `o2`. An element or
+range place is copied, passed or held by `&` or `&mut`, or branched on by
+`case &` or `case &mut`. It is never the operand of `move`, the target of
+`:=`, opened by `unpack`, or the place of a `take` or `put`. Its whole
+changes only by [core.check.call.part](#checking-statements).
+
+r[core.check.len]
+`len(&p)` is a primitive for `p` of type `[T]` or `str`, and its result's
+content is the length of `p`'s content. The length of an array is its type's
+`n`.
+
+r[core.check.hold]
+`hold x = M p apart (us)` needs `p` whole and not used against a hold in
+force. It binds `x` as a name for `p`, of `p`'s type and mode `M`, with
+`p`'s content, and records the hold. While it is in force, a place that
+overlaps `p` is not used except through `x` if `M` is `&mut`, and is only
+read (copied, passed or held by `&`, branched on by `case &`) if `M` is `&`.
+A use that this forbids is a use *against* the hold. Through a hold of mode `&`, `x` is only read; through one of mode `&mut`,
+`x` is used as a parameter held by `&mut` is, and its content changes as
+that parameter's would. A path `p` is fixed at the hold: each index in it is
+an operand evaluated there.
 
 r[core.check.accessor]
-An accessor call in place position, `g(args; ts)`, is checked as a call. The
-place it yields has the accessor's result type and a fresh content variable
-constrained by the accessor's `gives`. The arguments stay borrowed until
-the access ends: at the end of the enclosing statement, or, where the place
-is bound by an alias, at the end of the alias's block and at each earlier
-exit from it. If the result mode is `&mut`, then at that point each
-`final e` in the `gives` block is the yielded place's content.
-
-r[core.check.accessor.pass]
-An exit that returns the yielded place as the result of the enclosing
-accessor does not end the access. The place's final content is not its
-content at the exit: it is the enclosing result's `final`, which the
-enclosing function's `gives` block is checked against symbolically. The
-obligation to settle it passes to the caller, where the access ends by the
-rule above.
+`hold x = f(args; ts) -> (ys) apart (us)` calls the accessor `f` as
+[core.check.call](#checking-statements) does, except that its arguments
+stay held, each by its mode, until `release x`. `x` names the place the
+accessor yields, of its result type and mode, with a fresh content
+variable `e`. The entries of the accessor's `gives` block that do not
+mention `final` are bound to `ys`, with the result replaced by `e`.
 
 r[core.check.alias]
-An alias of a place that is not an accessor call is a path fixed at the
-binding: each index in it is an immutable temporary that elaboration
-evaluated there, so a later change to the variables the index was computed
-from does not change the place. `G` is unchanged and the name stands for
-that path. The surface rules that the
-overlapping places are unused while it lasts are checked by elaboration and
-are not needed for the soundness of the core.
+An alias of a place, `let x = &p;` or `let x = &mut p;`, is a hold of the
+path `p` from the binding to the end of the alias's block; an alias of an
+accessor's result is a hold of the accessor call. Each index in the path is
+an immutable temporary that elaboration evaluated at the binding, so a
+later change to the variables the index was computed from does not change
+the place.
+
+r[core.check.release]
+`release x -> (zs)` ends the hold `x`; afterwards `x` is not used. If its
+mode is `&mut`, `x` must be whole. For a hold of a path `p` of mode
+`&mut`, `p`'s content becomes `x`'s, by [core.check.call.part](#checking-statements)
+when `p` is a part. For a hold of an accessor call whose result has mode
+`&mut`, each argument passed by `&mut` gets a fresh content variable, and
+the entries of the accessor's `gives` block that mention `final` are bound
+to `zs`, with `final e` replaced by `x`'s content and `final a` for each
+such argument `a` by its fresh variable. No permission pinned to `x`
+remains in `L` ([core.check.enter.token](#checking-statements)).
+
+r[core.check.hold.exit]
+At a `return`, no hold is in force, except as
+[core.check.accessor.pass](#checking-statements) allows. The holds in force
+are part of the state that must agree across the jumps to one join point
+and the `continue`s of one loop ([core.check.join](#checking-statements)):
+a hold may span a merge or an iteration, and is released on every path.
+
+r[core.check.accessor.pass]
+A `return` whose result is the place a hold names, in an accessor whose
+result has that mode, does not release the hold. The place's final content
+is not its content at the return: it is the enclosing result's `final`,
+which the enclosing function's `gives` block is checked against
+symbolically. The hold passes to the caller, which releases it by
+[core.check.release](#checking-statements).
+
+r[core.check.enter]
+`enter v := f(&x) -> (ys)` calls `f`, which must be the function an
+implementation of the interface `Scope` ([ops.using](06-operations.md))
+names for `enter`, for the type of `x`. `x` must be a name bound by a hold
+of mode `&`, and the hold must not have been entered before. `v` is bound to
+the runtime result, and `ys` to the key and the token, as for a call. A
+function that implements `Scope::enter` is called only by `enter`.
+
+r[core.check.enter.token]
+The token that `enter` gives is *pinned* to the hold `x`. It may be passed
+by `&` or `&mut`. It is passed by value only to the function the same
+implementation names for `exit`, called with `&x`, and that is the only way
+a function implementing `Scope::exit` is called. It is never an argument of
+a `jump`, `continue`, `break`, `return` or `step`, and it is never put in a
+place. `release x` requires that it has been passed to `exit`.
 
 r[core.check.case]
 
@@ -396,16 +550,19 @@ and two steps are never identified.
 r[core.check.accessor-def]
 In the definition of a function whose result has mode `&` or `&mut`, the
 returned place must be rooted as [fn.accessor.origin](04-functions.md)
-requires: in a parameter held by `&` or `&mut`, in the result of an accessor
-call so rooted, or in storage reached through a permission held by `&` or
-`&mut`. A `&mut` result needs a `&mut` root. A local, including a by-value
-parameter, is not a root.
+requires: in a parameter held by `&` or `&mut`, in a static, in a name
+bound by a hold of a place or an accessor call so rooted, or in storage
+reached through a permission held by `&` or `&mut`. A `&mut` result needs a
+`&mut` root, and a static is never one. A local, including a by-value
+parameter, is not a root. A trusted declaration has no body, and this rule
+does not apply to it.
 
 r[core.check.return]
 `return (o; t..)` requires every `&mut` parameter place to be whole, every
 local, including each parameter taken by value, to be moved-out or plain,
 every linear variable
-in `L` to be used, and `t..` to check against the `gives` block with each
+in `L` to be used, no hold to be in force ([core.check.hold.exit](#checking-statements)),
+and `t..` to check against the `gives` block with each
 `final x` replaced by the current content of `x`.
 
 r[core.check.drop-def]
@@ -418,7 +575,8 @@ to `self` here. An open place whose every field is moved-out is
 moved-out.
 
 r[core.check.end]
-`end x` requires `G(x)` to be moved-out, or `x` to be plain.
+`end x` requires `G(x)` to be moved-out, or `x` to be plain, and no hold in
+force on `x` or a part of it.
 
 r[core.check.prim]
 Each primitive operation has a signature in `D` like a function. A proved
@@ -444,18 +602,66 @@ may mention enclosing places; each one it mentions is treated as an
 argument of the call the closure is passed to, with the mode of its use. A
 closure value may only be an argument of a call or be called.
 
+r[core.check.fn-address]
+`fn g<T..; t..>` is the address of the function `g`. `g` has no `needs` and
+no `gives` block, returns a value, and has every type, const and logical
+parameter given ([fn.pointer.from](04-functions.md)). Its type is
+`fn(M T, ..) -> T`, read off `g`'s declaration, or `extern fn(T, ..) -> T`
+for an `extern fn` or an imported C function. A function pointer is `Copy`
+and plain. Its content grants nothing and no proposition can examine it
+([fn.pointer.limits](04-functions.md)).
+
+r[core.check.call-pointer]
+`call o(args)` needs `o : fn(M1 T1, .., Mn Tn) -> R`. Each argument is
+checked against `Mi Ti` as for a call, and no two overlap unless both are
+`&`. Nothing is passed in a `needs` block and nothing is given: the result's
+content is a fresh variable about which nothing is known
+([fn.pointer.call](04-functions.md)). There is no call through a value of
+an `extern fn` type ([trust.abi.call](11-trust-and-c.md)).
+
+r[core.check.interface]
+A call of `I::m<T, U..; t..>` is checked against the declaration of `m` in
+the interface `I`, with `Self` replaced by `T`. If `T` is a type parameter,
+one of its bounds is `I` or an interface built on `I`. Otherwise `D` holds
+exactly one implementation of `I` for `T` ([gen.impl.coherence](07-generics.md)),
+and the call means the function that implementation names for `m`. A type
+argument for a parameter bounded by `I` is a type parameter so bounded or
+a type with an implementation of `I`. Each function an implementation names
+has the member's declaration, with `Self` replaced, as its signature, and
+its body is checked against it. A logic member or law `I::l<T>(..)` is a
+term: the kernel types it from the declaration, and for a type parameter it
+stands for the member that the bound provides.
+
+r[core.check.static]
+`static X` is a place of the static's type whose content is the term of its
+initializer. It may be copied, passed or held by `&`, branched on by
+`case &`, and be the root of an accessor's result. It is never the operand
+of `move`, the target of `:=`, opened, passed or held by `&mut`, the place
+of a `take` or `put`, or ended. A static holds no permission
+([static.class](03-values-and-places.md)).
+
+r[core.check.static-mut]
+A `static mut X: T` declares in `D` the logical constant `X.addr : Addr`
+and two trusted declarations, `X::acquire` and `X::release`, with the
+contracts of [static.mut](03-values-and-places.md). It is not a place. The
+permission `PointsTo<T>(X.addr, 1)` is with the static until `acquire`
+gives it out, and again once `release` has taken it back.
+
 ## Run-time semantics
 
 r[core.dyn.state]
 A machine state is a heap, a stack of frames, and a statement. The heap maps
 block identifiers to blocks; a block is a sequence of cells; a cell holds a
 primitive value, a pointer (a block identifier and an offset), or nothing.
-A local is a block. A frame maps locals to block identifiers.
+A local is a block, and so is a static. A frame maps locals and the names
+bound by holds to block identifiers and offsets.
 
 r[core.dyn.erasure]
 Logical terms, logical fields, `let` of logical values, `unpack`, `pack`,
-`select`, and the logical parameters of join points, loops, calls and
-returns have no run-time effect. The erased program is the program run.
+`select`, `release`, the bounds of type parameters, the proofs in element
+and range places and in `apart`, and the logical parameters of join points,
+loops, calls and returns have no run-time effect. The erased program is the
+program run.
 
 r[core.dyn.steps]
 The remaining forms step as follows.
@@ -468,7 +674,15 @@ The remaining forms step as follows.
 | `case` | Read the tag cell and continue with the matching arm |
 | `jump`, `continue`, `break` | Transfer control |
 | A call | Push a frame; bind `val` parameters to fresh blocks holding the argument values and `&`/`&mut` parameters to the argument places' addresses |
-| An accessor call | As a call; the result is an address |
+| `hold x = M p` | Bind `x` to the address of `p` |
+| `hold x = f(..)` | Call the accessor; bind `x` to the address it returns |
+| `enter v := f(&x)` | A call |
+| `p[o; t]`, `p[o1..o2; t]` | The address of `p` plus `o` (or `o1`) times the size of the element; a range also has the length `o2 - o1` |
+| `&p` or `&mut p` of a place of type `[T]` or `str` | Pass its address and its length |
+| `len(&p)` | The length passed with `p` |
+| `fn g` | The address of `g` |
+| `call o(..)` | Call the function whose address `o` holds |
+| `[o, ..]`, `[o; n]`, `(o, ..)` | Evaluate the operands; store their cells in order |
 | `return` | Pop the frame; deliver the result |
 | `end x` | Free the block of `x` |
 | A checked primitive | Compute; on overflow, go to the abort state |
@@ -480,6 +694,12 @@ entry function nor the abort state. Reading an empty cell, addressing
 outside a block, using a freed block, and branching on a value that is not
 a tag are stuck. Stuck states are Proverb's undefined behaviour.
 
+r[core.dyn.static]
+At the start of a run the heap holds a block for each static and each
+`static mut`, holding its initializer's value, and no other block. The
+ledger is valid and agrees with the heap, and the permission of each
+`static mut` is with the static.
+
 ## Ghost state
 
 r[core.ghost]
@@ -490,8 +710,8 @@ not part of the run-time state.
 
 r[core.ghost.homes]
 The tokens that exist are exactly those in the homes of
-[core.ctx.own](#contexts), over all frames and all initialized cells, each
-counted once. The ledger's heap value records, for each initialized cell,
+[core.ctx.own](#contexts), over all frames, all initialized cells and all
+`static mut`s, each counted once. The ledger's heap value records, for each initialized cell,
 what its stored value holds. Checking
 preserves this: `unpack`, `pack`, `take` and `put` move tokens between
 homes without creating or losing any.
@@ -506,8 +726,8 @@ heap agree on every allocated cell.
 
 r[core.sound.statement]
 **Soundness.** Suppose every function in `D` checks, and every trusted
-primitive and trusted C declaration satisfies its contract in the extended
-semantics. Then, from a state in which the ledger is valid and agrees with
+declaration and trusted C declaration satisfies its contract in the
+extended semantics. Then, from a state in which the ledger is valid and agrees with
 the heap:
 
 1. *No undefined behaviour.* Execution never reaches a stuck state. It
@@ -522,12 +742,16 @@ r[core.sound.trusted]
 The proof obligations for the trusted parts are separate and finite: each
 of the token rules preserves validity; each memory primitive of
 [mem.trusted](09-memory.md) preserves heap agreement and satisfies its
-contract; each lifetime rule of [life.rules](10-lifetimes.md) is derivable
-in a model of lifetimes over the ledger.
+contract; `acquire` and `release` of each `static mut` give out its
+permission at most once at a time; and each trusted declaration of the
+lifetime library ([life.rules](10-lifetimes.md)) satisfies its contract in
+a model of lifetimes over the ledger, given that a hold lasts until its
+`release` and that the token a scope's `enter` gives is passed to its
+`exit` before then ([core.check.enter.token](#checking-statements)).
 
 r[core.sound.kernel]
 Soundness depends on the kernel only through `L |- t : A`. Holes,
 procedures and stored proofs produce terms that the kernel checks; none is
 trusted. Resource steps are checked by `core.check.step`, and the only
 steps whose effect is assumed are the token rules and the trusted
-primitives.
+declarations.

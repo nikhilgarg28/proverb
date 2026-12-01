@@ -72,6 +72,8 @@ r[ops.assert]
 `fn assert(c: bool) gives(@c)` is a library function that aborts when `c` is
 false. It turns a run-time test into a fact. There are no checked variants
 of proved operations; `assert` before the operation is the checked form.
+Its body is ordinary checked code that branches on `c` and calls `abort`,
+so it adds nothing to what is trusted.
 
 r[ops.checked.option]
 The library provides `Option`-returning arithmetic (`checked_add` and so on)

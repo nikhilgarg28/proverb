@@ -1,0 +1,9 @@
+//~ question: Is writing to a static rejected?
+//~ spec: static.read, core.check.static
+
+static LIMITS: [u32; 2] = [10, 20];
+
+fn raise() {
+    LIMITS[0] = 11; //~ error: a static is never written
+}
+//~ if-run: writes to storage that may be read-only and that every reader assumes is constant
