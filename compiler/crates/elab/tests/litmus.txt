@@ -107,11 +107,17 @@ types-primitive/number-fixed-by-use.accept.prvb: core accepts
 types-primitive/unfixed-number-is-i32.accept.prvb: 1 left out
 values-alias/alias-as-accessor-result.accept.prvb: 3 left out
 values-alias/alias-index-frozen.accept.prvb: 1 left out
+values-alias/alias-left-moved-out.reject.prvb: P0309
 values-alias/alias-read-keeps-root-readable.accept.prvb: 1 left out
+values-alias/alias-restored.accept.prvb: core accepts
 values-alias/alias-returned-final.accept.prvb: 2 left out
+values-alias/alias-root-after-block.accept.prvb: core accepts
 values-alias/alias-root-read-in-proof.reject.prvb: 1 left out
 values-alias/alias-root-used.reject.prvb: 1 left out
+values-alias/alias-shared-moved-out.reject.prvb: P0308
+values-alias/alias-shared-root-changed.reject.prvb: P0307
 values-alias/alias-slice.accept.prvb: 1 left out
+values-alias/alias-twice.reject.prvb: P0307
 values-drop/drop-wraps-linear.accept.prvb: 1 left out
 values-element/assign-element.accept.prvb: 1 left out
 values-element/assign-linear-element.reject.prvb: 1 left out
@@ -121,12 +127,13 @@ values-element/move-out-of-element.reject.prvb: 1 left out
 values-element/part-updates-whole.accept.prvb: core accepts
 values-element/replace-element.accept.prvb: 1 left out
 values-exclusive/access-ends-with-expression.accept.prvb: 1 left out
+values-exclusive/alias-disjoint-fields.accept.prvb: core accepts
 values-exclusive/two-mut-one-place.reject.prvb: 2 left out
 values-exclusive/two-mut-slice-elements.accept.prvb: 1 left out
 values-exclusive/two-mut-slice-same-element.reject.prvb: 1 left out
 values-exclusive/two-mut-vec-elements.reject.prvb: 1 left out
 values-hold/nested-alias-outer-used.reject.prvb: 1 left out
-values-hold/nested-alias-writes-through.accept.prvb: 1 left out
+values-hold/nested-alias-writes-through.accept.prvb: core accepts
 values-local/assigned-later.accept.prvb: core accepts
 values-local/assigned-twice.reject.prvb: P0302
 values-local/read-before-assigned.reject.prvb: P0303

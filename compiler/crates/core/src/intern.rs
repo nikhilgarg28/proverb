@@ -126,12 +126,29 @@ known! {
     HOLE = 9 "_",
     ALIVE = 10 "Alive",
     RESULT = 11 "result",
+    LE = 12 "le",
+    INDEX = 13 "index",
+    UPDATE = 14 "update",
+    SLICE = 15 "slice",
+    SPLICE = 16 "splice",
+    LEN = 17 "len",
+    ARR = 18 "arr",
+    NEG = 19 "neg",
+    FN = 20 "fn",
+    TRUE = 21 "true",
+    FALSE = 22 "false",
+    // the head of the term for a permission or place state that was never
+    // set; the model writes such a term `#token:k` or `#place:p`
+    STATE = 23 "#state",
+    FINAL_RESULT = 24 "final result",
 }
 
 /// The names of a program's declarations.
 pub struct Names<'p> {
     map: FxMap<Cow<'p, str>, u32>,
     text: Vec<Cow<'p, str>>,
+    /// where a name made of two pieces is put together
+    scratch: String,
 }
 
 impl<'p> Default for Names<'p> {
@@ -139,6 +156,7 @@ impl<'p> Default for Names<'p> {
         let mut names = Names {
             map: FxMap::default(),
             text: Vec::new(),
+            scratch: String::new(),
         };
         for (i, k) in KNOWN.iter().enumerate() {
             let n = names.intern(k);
@@ -156,6 +174,30 @@ impl<'p> Names<'p> {
     /// A name the program does not spell in one piece, such as `final x`.
     pub fn intern_owned(&mut self, s: String) -> Name {
         self.intern_cow(Cow::Owned(s))
+    }
+
+    /// The name `prefix` followed by `s`, such as `final x`; a string is
+    /// made only for a name not seen before.
+    pub fn intern_joined(&mut self, prefix: &str, s: &str) -> Name {
+        let mut joined = std::mem::take(&mut self.scratch);
+        joined.clear();
+        joined.push_str(prefix);
+        joined.push_str(s);
+        let n = match fresh_form(&joined) {
+            Some(n) => Name(FRESH | n),
+            None => match self.map.get(joined.as_str()) {
+                Some(&i) => Name(i),
+                None => self.intern_cow(Cow::Owned(joined.clone())),
+            },
+        };
+        self.scratch = joined;
+        n
+    }
+
+    /// Room for `n` more names.
+    pub fn reserve(&mut self, n: usize) {
+        self.map.reserve(n);
+        self.text.reserve(n);
     }
 
     fn intern_cow(&mut self, s: Cow<'p, str>) -> Name {

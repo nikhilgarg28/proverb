@@ -19,7 +19,7 @@ program and configuration.
 | `files`, `errors` | for `resolve`, `types` and `elab`, whose program is `package`: every litmus program in a module of its own, the whole in 200 directories. `errors` counts what is reported, since some litmus programs use names nothing declares and some are meant to be rejected. What comes before the stage measured is done first and not measured |
 | `stmts` | statements in function bodies, not counting blocks and `skip` |
 | `bytes` | size of the serialized program |
-| `checker` | `reference` is the checker that mirrors the Lean model line for line; any other name is a checker the compiler uses |
+| `checker` | `interned` is the checker the compiler uses; `reference`, in older lines, is a checker that mirrored the Lean model line for line and is no longer built |
 | `threads` | threads the checker was allowed; 0 means all the machine has |
 | `parse_ms` | time to read the serialized program into memory |
 | `check_ms` | best time of up to five runs of the checker alone |

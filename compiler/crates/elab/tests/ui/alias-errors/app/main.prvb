@@ -1,0 +1,72 @@
+// The rules of aliases broken (`values.alias`), one in each function.
+
+struct Pair { x: u32, y: u32 }
+struct Ticket: !Discard { id: u32 }
+struct Holder: !Discard { t: Ticket, n: u32 }
+
+// a second alias of a place a `&mut` alias names (P0307)
+fn twice(p: &mut Pair) {
+    let a = &mut p.x;
+    let b = &mut p.x;
+    a = 1;
+    b = 2;
+}
+
+// the place read, not through its `&mut` alias (P0307)
+fn root_read(p: &mut Pair) -> u32 {
+    let a = &mut p.x;
+    a = 1;
+    p.x
+}
+
+// ... and in a proposition (P0307)
+fn in_proof(p: &mut Pair) {
+    let a = &mut p.x;
+    a = 7;
+    prove(p.x == 7);
+}
+
+// the place changed while an alias by `&` lasts (P0307)
+fn shared_changed(p: &mut Pair) -> u32 {
+    let a = &p.x;
+    p.x = 2;
+    a
+}
+
+// moved out through an alias by `&` (P0308)
+fn moved_shared(h: &mut Holder) -> Ticket {
+    let r = &h.t;
+    r
+}
+
+// moved out of a parameter taken by `&` (P0308)
+fn moved_param(h: &Holder) -> Ticket {
+    h.t
+}
+
+// moved out through a `&mut` alias where control leaves its block (P0309)
+fn left_moved(h: &mut Holder) -> Ticket {
+    let r = &mut h.t;
+    let old = r;
+    return old;
+}
+
+// ... and where its block ends (P0309)
+fn block_ends(h: &mut Holder, t: Ticket) -> Ticket {
+    let old = {
+        let r = &mut h.t;
+        r
+    };
+    h.t = t;
+    old
+}
+
+// read through an alias after its value is moved out, before it is given
+// one again (P0310)
+fn read_moved(h: &mut Holder, t: Ticket) -> Ticket {
+    let r = &mut h.t;
+    let old = r;
+    let n = r.id;
+    r = t;
+    old
+}

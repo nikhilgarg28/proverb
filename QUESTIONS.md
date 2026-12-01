@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (18)
+## Decisions (17)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -105,12 +105,6 @@ Work that builds on an unmerged pull request is opened as a branch on top of it.
 The compiler now reads `std` with every program and takes the prelude from it. Doing so needed three choices that no rule or record makes.
 
 **Raised:** 2026-11-30, the compiler reads the prelude from `std`
-
-### [The compiler has two core checkers](issues/two-core-checkers-in-the-compiler.md)
-
-The core checker written for M0 mirrors the Lean model function for function. The rewrite for speed did not replace it: it is kept as `proverb_core::reference`, and `cargo xtask diff-core` compares the model, the reference and the checker the compiler uses.
-
-**Raised:** 2026-11-30, the core checker rewrite
 
 ### [Choices type checking made where the specification is silent](issues/type-checking-choices.md)
 

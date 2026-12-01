@@ -1,0 +1,11 @@
+//~ question: Is a place changed while an alias of it by `&` lasts rejected?
+//~ spec: values.alias.exclusive
+
+struct Pair { x: u32, y: u32 }
+
+fn f(p: &mut Pair) -> u32 {
+    let a = &p.x;
+    p.y = 1;                    // a disjoint field may change
+    p.x = 2;                    //~ error[P0307]: a holds p.x by &, so p.x is read and not changed
+    a
+}

@@ -1,0 +1,104 @@
+error[P0307]: `p.x` is changed while `a`, an alias of `p.x`, lasts
+  --> app/main.prvb:10:18
+   |
+ 9 |     let a = &mut p.x;
+   |             -------- `a` lasts from here to the end of its block
+10 |     let b = &mut p.x;
+   |                  ^^^ changed here
+   |
+   = while an alias by `&mut` lasts, what it names is used only through it, as an argument by `&mut` is held for a call
+help: use it through `a`, or put `a` in a block of its own that ends before this
+
+error[P0307]: `p.x` is used while `a`, an alias of `p.x`, lasts
+  --> app/main.prvb:19:5
+   |
+17 |     let a = &mut p.x;
+   |             -------- `a` lasts from here to the end of its block
+...
+19 |     p.x
+   |     ^^^ used here
+   |
+   = while an alias by `&mut` lasts, what it names is used only through it, as an argument by `&mut` is held for a call
+help: use it through `a`, or put `a` in a block of its own that ends before this
+
+error[P0307]: `p.x` is used while `a`, an alias of `p.x`, lasts
+  --> app/main.prvb:26:11
+   |
+24 |     let a = &mut p.x;
+   |             -------- `a` lasts from here to the end of its block
+...
+26 |     prove(p.x == 7);
+   |           ^^^ used here
+   |
+   = while an alias by `&mut` lasts, what it names is used only through it, as an argument by `&mut` is held for a call
+help: use it through `a`, or put `a` in a block of its own that ends before this
+
+error[P0307]: `p.x` is changed while `a`, an alias of `p.x` by `&`, lasts
+  --> app/main.prvb:32:5
+   |
+31 |     let a = &p.x;
+   |             ---- `a` lasts from here to the end of its block
+32 |     p.x = 2;
+   |     ^^^ changed here
+   |
+   = while an alias by `&` lasts, what it names may be read and not changed, as an argument by `&` is held for a call
+help: change `p.x` after the block of `a` ends, or put `a` in a block of its own
+
+error[P0308]: `r` is moved out of a place held by `&`
+  --> app/main.prvb:39:5
+   |
+38 |     let r = &h.t;
+   |             ---- borrowed by `&` here
+39 |     r
+   |     ^ moved out here
+   |
+   = it is reached through `r`, an alias by `&`; what is held by `&` is given back as it was, so nothing is moved out of it
+help: copy the value if its type is `Copy`, pass it on by `&`, or hold the place by `&mut`
+
+error[P0308]: `h.t` is moved out of a place held by `&`
+  --> app/main.prvb:44:5
+   |
+44 |     h.t
+   |     ^^^ moved out here
+   |
+   = it is reached through `h`, a parameter taken by `&`; what is held by `&` is given back as it was, so nothing is moved out of it
+help: copy the value if its type is `Copy`, pass it on by `&`, or hold the place by `&mut`
+
+error[P0309]: `r` is moved out where control leaves the block of `r`, an alias of `h.t`
+  --> app/main.prvb:51:5
+   |
+49 |     let r = &mut h.t;
+   |             -------- `r` holds `h.t` by `&mut` from here
+50 |     let old = r;
+   |               - `r` is moved out here
+51 |     return old;
+   |     ^^^^^^^^^^ control leaves the block here
+   |
+   = a place held by `&mut` holds a value again before the borrow ends, as an argument by `&mut` does when the call returns
+help: give `r` a value before the block of `r` ends or is left
+
+error[P0309]: `r` is moved out where `r`, an alias of `h.t`, ends
+  --> app/main.prvb:59:5
+   |
+57 |         let r = &mut h.t;
+   |                 -------- `r` holds `h.t` by `&mut` from here
+58 |         r
+   |         - `r` is moved out here
+59 |     };
+   |     ^ the alias's block ends here
+   |
+   = a place held by `&mut` holds a value again before the borrow ends, as an argument by `&mut` does when the call returns
+help: give `r` a value before the block of `r` ends or is left
+
+error[P0310]: `r` is used after its value is moved out
+  --> app/main.prvb:69:13
+   |
+68 |     let old = r;
+   |               - moved out here
+69 |     let n = r.id;
+   |             ^^^^ used here
+   |
+   = a place whose value is moved out holds nothing until it is given one again
+help: give `r` a value before this use, or copy the value if its type is `Copy`
+
+the core checker accepts the program

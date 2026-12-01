@@ -6,8 +6,8 @@
 //! against this from any number of threads.
 
 use crate::intern::{NONE, Name, Names};
-use crate::store::{G, Store, TermId, TyId, TyNode};
-use crate::syntax::{Mode, Program};
+use crate::store::{G, Ops, Store, TermId, TyId, TyNode};
+use crate::syntax::{FnDecl, Linkage, Mode, Program, Term, Ty};
 
 pub struct StructD {
     pub name: Name,
@@ -16,6 +16,17 @@ pub struct StructD {
     pub plain: bool,
     /// whether a field has a permission type
     pub holds_perm: bool,
+    /// an obligation of its own, whatever its fields
+    pub linear: bool,
+    /// the propositions of its proof fields, in the names of its fields
+    pub invariants: Vec<G<TermId>>,
+}
+
+pub struct StaticD {
+    pub name: Name,
+    pub ty: G<TyId>,
+    pub init: G<TermId>,
+    pub is_mut: bool,
 }
 
 pub struct EnumD {
@@ -37,8 +48,15 @@ pub struct ParamD {
 
 pub struct NeedD {
     pub name: Name,
+    /// `#k`: the term for the permission's value on entry
+    pub entry: Name,
+    /// `final k`: how a contract names its value at the end, for `&mut`
+    pub fin: Name,
     pub mode: Mode,
     pub ty: G<TyId>,
+    /// whether the contract can name the permission's value: the name
+    /// occurs in it, or is also a logical parameter
+    pub named: bool,
 }
 
 /// A function's signature and contract.
@@ -51,8 +69,68 @@ pub struct Sig {
     pub ret: G<TyId>,
     pub gives: Vec<(Name, G<TyId>)>,
     pub gives_p: Vec<G<TermId>>,
+    /// for each of `gives_p`, whether it mentions a `final` value
+    pub gives_p_final: Vec<bool>,
     /// whether a runtime parameter has a permission type
     pub perm_param: bool,
+    pub lresults: Vec<Name>,
+    /// `&` or `&mut` for an accessor
+    pub ret_mode: Mode,
+    pub internal: bool,
+    /// for an implementation of `Scope::enter`, the `exit` it is paired with
+    pub exit: Option<Name>,
+    /// whether it implements `Scope::exit`
+    pub is_exit: bool,
+}
+
+impl Sig {
+    /// Whether the function has a contract or logical parameters, which a
+    /// function pointer cannot carry.
+    pub fn has_contract(&self) -> bool {
+        !self.needs.is_empty()
+            || !self.needs_p.is_empty()
+            || !self.gives.is_empty()
+            || !self.gives_p.is_empty()
+            || !self.lparams.is_empty()
+            || !self.lresults.is_empty()
+            || self.ret_mode != Mode::Val
+    }
+}
+
+fn term_mentions(t: &Term, x: &str) -> bool {
+    match t {
+        Term::Var(y) => x == y,
+        Term::App(f, a) => term_mentions(f, x) || term_mentions(a, x),
+        _ => false,
+    }
+}
+
+fn ty_mentions(t: &Ty, x: &str) -> bool {
+    match t {
+        Ty::Perm(_, i) | Ty::Ref(i, _, _) => term_mentions(i, x),
+        Ty::Indexed(_, is) => is.iter().any(|i| term_mentions(i, x)),
+        _ => false,
+    }
+}
+
+/// Whether a function's contract or types mention a name.
+fn contract_mentions(f: &FnDecl, x: &str) -> bool {
+    f.lparams.iter().any(|p| p == x)
+        || f.needs_p
+            .iter()
+            .chain(&f.gives_p)
+            .any(|t| term_mentions(t, x))
+        || f.needs.iter().any(|p| ty_mentions(&p.ty, x))
+        || f.gives.iter().any(|(_, t)| ty_mentions(t, x))
+        || ty_mentions(&f.ret, x)
+}
+
+fn has_final(t: &Term) -> bool {
+    match t {
+        Term::Var(x) => x.starts_with("final "),
+        Term::App(f, a) => has_final(f) || has_final(a),
+        _ => false,
+    }
 }
 
 pub struct Decls<'p> {
@@ -62,13 +140,21 @@ pub struct Decls<'p> {
     pub enums: Vec<EnumD>,
     /// one per function of the program, in its order
     pub fns: Vec<Sig>,
+    pub statics: Vec<StaticD>,
+    /// which constants are projections and updates of fields
+    pub ops: Ops,
+    /// whether a struct is linear
+    pub any_linear: bool,
     struct_at: Table,
+    static_at: Table,
     enum_at: Table,
     fn_at: Table,
     /// by permission type: 1 if linear, 0 if it may be dropped
     perm_at: Table,
     /// by field name: the name of its projection, `.f`
     proj_at: Table,
+    /// by field name: the name of its update, `set.f`
+    set_at: Table,
 }
 
 /// A table from names to numbers. The first entry for a name wins, as a
@@ -115,8 +201,26 @@ impl Table {
 impl<'p> Decls<'p> {
     pub fn new(prog: &'p Program) -> Decls<'p> {
         let mut names = Names::default();
+        // about how many names the declarations have: each field and
+        // parameter brings two or three
+        names.reserve(
+            prog.structs
+                .iter()
+                .map(|d| 1 + 3 * d.fields.len())
+                .sum::<usize>()
+                + prog
+                    .enums
+                    .iter()
+                    .map(|d| 1 + d.variants.len())
+                    .sum::<usize>()
+                + prog
+                    .fns
+                    .iter()
+                    .map(|f| 1 + 3 * (f.params.len() + f.needs.len()))
+                    .sum::<usize>(),
+        );
         let mut store = Store::default();
-        let mut projs: Vec<(Name, Name)> = Vec::new();
+        let mut projs: Vec<(Name, Name, Name)> = Vec::new();
 
         let structs: Vec<StructD> = prog
             .structs
@@ -127,7 +231,9 @@ impl<'p> Decls<'p> {
                     .iter()
                     .map(|(f, t)| {
                         let field = names.intern(f);
-                        projs.push((field, names.intern_owned(format!(".{f}"))));
+                        let proj = names.intern_joined(".", f);
+                        let set = names.intern_joined("set.", f);
+                        projs.push((field, proj, set));
                         (field, G(store.lower_ty(t, &mut |s| names.intern(s))))
                     })
                     .collect();
@@ -137,6 +243,12 @@ impl<'p> Decls<'p> {
                     fields,
                     copy: d.copy,
                     plain: d.plain,
+                    linear: d.linear,
+                    invariants: d
+                        .invariants
+                        .iter()
+                        .map(|t| G(store.lower_term(t, &mut |s| names.intern(s))))
+                        .collect(),
                 }
             })
             .collect();
@@ -178,12 +290,17 @@ impl<'p> Decls<'p> {
                     .iter()
                     .map(|p| ParamD {
                         name: names.intern(&p.name),
-                        entry: names.intern_owned(format!("#{}", p.name)),
-                        fin: names.intern_owned(format!("final {}", p.name)),
+                        entry: names.intern_joined("#", &p.name),
+                        fin: names.intern_joined("final ", &p.name),
                         mode: p.mode,
                         ty: G(store.lower_ty(&p.ty, &mut |s| names.intern(s))),
                     })
                     .collect();
+                let exit = prog
+                    .scopes
+                    .iter()
+                    .find(|(e, _)| *e == f.name)
+                    .map(|(_, x)| names.intern(x));
                 Sig {
                     name: names.intern(&f.name),
                     perm_param: params.iter().any(|p| store.is_perm(p.ty.0)),
@@ -194,8 +311,11 @@ impl<'p> Decls<'p> {
                         .iter()
                         .map(|p| NeedD {
                             name: names.intern(&p.name),
+                            entry: names.intern_joined("#", &p.name),
+                            fin: names.intern_joined("final ", &p.name),
                             mode: p.mode,
                             ty: G(store.lower_ty(&p.ty, &mut |s| names.intern(s))),
+                            named: contract_mentions(f, &p.name),
                         })
                         .collect(),
                     needs_p: f
@@ -219,12 +339,34 @@ impl<'p> Decls<'p> {
                         .iter()
                         .map(|t| G(store.lower_term(t, &mut |s| names.intern(s))))
                         .collect(),
+                    gives_p_final: f.gives_p.iter().map(has_final).collect(),
+                    lresults: f.lresults.iter().map(|x| names.intern(x)).collect(),
+                    ret_mode: f.ret_mode,
+                    internal: f.linkage == Linkage::Internal,
+                    exit,
+                    is_exit: prog.is_exit(&f.name),
                 }
             })
             .collect();
 
+        let statics: Vec<StaticD> = prog
+            .statics
+            .iter()
+            .map(|d| StaticD {
+                name: names.intern(&d.name),
+                ty: G(store.lower_ty(&d.ty, &mut |s| names.intern(s))),
+                init: G(store.lower_term(&d.init, &mut |s| names.intern(s))),
+                is_mut: d.is_mut,
+            })
+            .collect();
+
+        let any_linear = structs.iter().any(|d| d.linear);
         // every name is numbered; the tables can be sized
         let len = names.len();
+        let mut ops = Ops::new(len);
+        for (f, proj, set) in &projs {
+            ops.add(*f, *proj, *set);
+        }
         let numbered = |all: &mut dyn Iterator<Item = Name>| {
             Table::new(len, all.enumerate().map(|(i, n)| (n, i as u32)))
         };
@@ -232,16 +374,21 @@ impl<'p> Decls<'p> {
             struct_at: numbered(&mut structs.iter().map(|d| d.name)),
             enum_at: numbered(&mut enums.iter().map(|d| d.name)),
             fn_at: numbered(&mut fns.iter().map(|d| d.name)),
+            static_at: numbered(&mut statics.iter().map(|d| d.name)),
             perm_at: Table::new(
                 len,
                 perms.iter().map(|(k, linear)| (*k, u32::from(*linear))),
             ),
-            proj_at: Table::new(len, projs.iter().map(|(f, p)| (*f, p.0))),
+            proj_at: Table::new(len, projs.iter().map(|(f, p, _)| (*f, p.0))),
+            set_at: Table::new(len, projs.iter().map(|(f, _, s)| (*f, s.0))),
             names,
             store,
             structs,
             enums,
             fns,
+            statics,
+            ops,
+            any_linear,
         }
     }
 
@@ -268,6 +415,15 @@ impl<'p> Decls<'p> {
         self.proj_at.get(field).map(Name)
     }
 
+    /// The name of the update of a declared field.
+    pub fn set(&self, field: Name) -> Option<Name> {
+        self.set_at.get(field).map(Name)
+    }
+
+    pub fn static_(&self, n: Name) -> Option<&StaticD> {
+        self.static_at.get(n).map(|i| &self.statics[i as usize])
+    }
+
     /// The copy and plain marks of a named type: a struct of that name if
     /// there is one, else an enum.
     fn marks(&self, n: Name) -> Option<(bool, bool)> {
@@ -278,20 +434,39 @@ impl<'p> Decls<'p> {
         }
     }
 
-    pub fn is_copy(&self, ty: TyNode) -> bool {
-        match ty {
-            TyNode::Int(_) | TyNode::Bool | TyNode::Unit | TyNode::Ptr(_) => true,
-            TyNode::Named(n) => self.marks(n).is_some_and(|(copy, _)| copy),
-            TyNode::Perm(..) => false,
+    /// Whether values of a type, in the store `st`, are copied.
+    pub fn is_copy(&self, st: &Store, t: TyId) -> bool {
+        match st.ty_node(t) {
+            TyNode::Int(_)
+            | TyNode::SInt(_)
+            | TyNode::Bool
+            | TyNode::Unit
+            | TyNode::Ptr(_)
+            | TyNode::FnPtr(..)
+            | TyNode::ExternFn(..) => true,
+            TyNode::Named(n) | TyNode::Indexed(n, _) => self.marks(n).is_some_and(|(copy, _)| copy),
+            TyNode::Array(u, _) => self.is_copy(st, u),
+            TyNode::Perm(..) | TyNode::Slice(_) => false,
             TyNode::Ref(_, exclusive, _) => !exclusive,
         }
     }
 
-    pub fn is_plain(&self, ty: TyNode) -> bool {
-        match ty {
-            TyNode::Int(_) | TyNode::Bool | TyNode::Unit | TyNode::Ptr(_) => true,
-            TyNode::Named(n) => self.marks(n).is_some_and(|(_, plain)| plain),
-            TyNode::Perm(..) => false,
+    /// Whether values of a type, in the store `st`, may be discarded with
+    /// no action.
+    pub fn is_plain(&self, st: &Store, t: TyId) -> bool {
+        match st.ty_node(t) {
+            TyNode::Int(_)
+            | TyNode::SInt(_)
+            | TyNode::Bool
+            | TyNode::Unit
+            | TyNode::Ptr(_)
+            | TyNode::FnPtr(..)
+            | TyNode::ExternFn(..) => true,
+            TyNode::Named(n) | TyNode::Indexed(n, _) => {
+                self.marks(n).is_some_and(|(_, plain)| plain)
+            }
+            TyNode::Array(u, _) => self.is_plain(st, u),
+            TyNode::Perm(..) | TyNode::Slice(_) => false,
             TyNode::Ref(..) => true,
         }
     }

@@ -1,8 +1,11 @@
 //~ question: Is this rejected: alias left moved out?
 //~ spec: values.alias.whole
 
-fn f(holder: &mut Holder) -> String {
+struct Name { len: u32 }
+struct Holder { name: Name, id: u32 }
+
+fn f(holder: &mut Holder) -> Name {
     let r = &mut holder.name;
-    let old = r;                // moves the String out through the alias
-    return old;                 // the place is moved-out at this exit
+    let old = r;                // moves the name out through the alias
+    return old;                 //~ error[P0309]: the place is moved-out at this exit
 }

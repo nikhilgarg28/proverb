@@ -3,7 +3,8 @@
 //! The search is that of `provable` in `lean/Proverb/Syntax.lean`: a goal
 //! holds if, after rewriting three times with the known equalities and
 //! evaluating, it is `true`, or is a known fact so rewritten, or is `t != 0`
-//! where a fact `n < t` is known; inequality from a negated equality; or if
+//! where a fact `n < t` is known; inequality from a negated equality, either
+//! way round, or from a known `y != x`; `a <= b` from a known `a < b`; or if
 //! the goal as written is a known fact.
 //!
 //! Done as written, each obligation rewrites every known fact with every
@@ -26,8 +27,8 @@
 //! This is scaffolding in the same sense the search is: when proofs arrive
 //! as terms from the elaborator, the checker will check them and not search.
 
-use crate::intern::{EQ, LT, NE, NONE};
-use crate::store::{Node, Store, TermId};
+use crate::intern::{EQ, LE, LT, NE, NONE};
+use crate::store::{Node, Ops, Store, TermId};
 
 enum Undo {
     /// A fact was added; `eq` if it was also added to the equalities.
@@ -87,25 +88,36 @@ impl Search {
     }
 
     /// Whether `p` follows from `facts`.
-    pub fn provable(&mut self, st: &mut Store, facts: &[TermId], p: TermId) -> bool {
-        self.sync(st, facts);
-        let q = self.norm(st, p);
+    pub fn provable(&mut self, st: &mut Store, ops: &Ops, facts: &[TermId], p: TermId) -> bool {
+        self.sync(st, ops, facts);
+        let q = self.norm(st, ops, p);
         if st.node(q) == Node::Bool(true) || facts.contains(&p) || self.form.contains(&q) {
             return true;
         }
-        if let Some((NE, x, y)) = st.as_binary(q) {
-            if st.node(y) == Node::Nat(0) && self.bound.contains(&x.0) {
-                return true;
+        match st.as_binary(q) {
+            Some((NE, x, y)) => {
+                if st.node(y) == Node::Nat(0) && self.bound.contains(&x.0) {
+                    return true;
+                }
+                let equal = st.mk2(EQ, x, y);
+                let unequal = st.negated(equal);
+                let flipped = st.mk2(EQ, y, x);
+                let flipped = st.negated(flipped);
+                let other = st.mk2(NE, y, x);
+                self.form.contains(&unequal)
+                    || self.form.contains(&flipped)
+                    || self.form.contains(&other)
             }
-            let equal = st.mk2(EQ, x, y);
-            let unequal = st.negated(equal);
-            return self.form.contains(&unequal);
+            Some((LE, x, y)) => {
+                let lt = st.mk2(LT, x, y);
+                x == y || self.form.contains(&lt)
+            }
+            _ => false,
         }
-        false
     }
 
     /// Make `seen` equal to `facts`.
-    fn sync(&mut self, st: &mut Store, facts: &[TermId]) {
+    fn sync(&mut self, st: &mut Store, ops: &Ops, facts: &[TermId]) {
         let shared = self
             .seen
             .iter()
@@ -116,11 +128,11 @@ impl Search {
             self.undo_fact();
         }
         for &f in &facts[shared..] {
-            self.add(st, f);
+            self.add(st, ops, f);
         }
     }
 
-    fn add(&mut self, st: &mut Store, f: TermId) {
+    fn add(&mut self, st: &mut Store, ops: &Ops, f: TermId) {
         let eq = match st.as_binary(f) {
             Some((EQ, l, r)) if !matches!(st.node(l), Node::Nat(_) | Node::Bool(_)) => Some((l, r)),
             _ => None,
@@ -147,13 +159,13 @@ impl Search {
                     form: self.form[fact as usize],
                     bound: self.bound[fact as usize],
                 });
-                self.reform(st, fact);
+                self.reform(st, ops, fact);
             }
         }
         self.seen.push(f);
         self.form.push(f);
         self.bound.push(NONE);
-        self.reform(st, self.seen.len() as u32 - 1);
+        self.reform(st, ops, self.seen.len() as u32 - 1);
         self.trail.push(Undo::Fact { eq: eq.is_some() });
     }
 
@@ -189,7 +201,7 @@ impl Search {
 
     /// Compute the form of a fact from the equalities as they now stand, and
     /// index the terms its passes produce.
-    fn reform(&mut self, st: &mut Store, fact: u32) {
+    fn reform(&mut self, st: &mut Store, ops: &Ops, fact: u32) {
         let f = self.seen[fact as usize];
         let t1 = self.rewrite(st, f);
         self.index(st, t1, fact);
@@ -203,7 +215,7 @@ impl Search {
                 self.index(st, t3, fact);
             }
         }
-        let n = st.eval(t3);
+        let n = st.eval(t3, ops);
         self.form[fact as usize] = n;
         self.bound[fact as usize] = match st.as_binary(n) {
             Some((LT, lo, t)) if matches!(st.node(lo), Node::Nat(_)) => t.0,
@@ -260,11 +272,11 @@ impl Search {
         t
     }
 
-    fn norm(&self, st: &mut Store, t: TermId) -> TermId {
+    fn norm(&self, st: &mut Store, ops: &Ops, t: TermId) -> TermId {
         let t1 = self.rewrite(st, t);
         let t2 = self.rewrite(st, t1);
         let t3 = if t2 == t1 { t2 } else { self.rewrite(st, t2) };
-        st.eval(t3)
+        st.eval(t3, ops)
     }
 }
 
@@ -273,9 +285,10 @@ mod tests {
     use super::*;
     use crate::intern::{ADD, Names};
 
-    /// The search as the reference writes it: every fact rewritten with
-    /// every equality at every question.
+    /// The search as the model writes it: every fact rewritten with every
+    /// equality at every question.
     fn slow(st: &mut Store, facts: &[TermId], p: TermId) -> bool {
+        let ops = Ops::default();
         fn pass(st: &mut Store, facts: &[TermId], mut t: TermId) -> TermId {
             for &f in facts {
                 if let Some((EQ, l, r)) = st.as_binary(f)
@@ -286,28 +299,41 @@ mod tests {
             }
             t
         }
-        fn norm(st: &mut Store, facts: &[TermId], t: TermId) -> TermId {
+        fn norm(st: &mut Store, ops: &Ops, facts: &[TermId], t: TermId) -> TermId {
             let t = pass(st, facts, t);
             let t = pass(st, facts, t);
             let t = pass(st, facts, t);
-            st.eval(t)
+            st.eval(t, ops)
         }
-        let q = norm(st, facts, p);
+        let q = norm(st, &ops, facts, p);
         if st.node(q) == Node::Bool(true) || facts.contains(&p) {
             return true;
         }
-        let forms: Vec<TermId> = facts.iter().map(|&f| norm(st, facts, f)).collect();
-        if forms.contains(&q) {
+        let known: Vec<TermId> = facts.iter().map(|&f| norm(st, &ops, facts, f)).collect();
+        if known.contains(&q) {
             return true;
         }
-        if let Some((NE, t, zero)) = st.as_binary(q)
-            && st.node(zero) == Node::Nat(0)
-        {
-            return forms.iter().any(|&n| {
-                matches!(st.as_binary(n), Some((LT, lo, u)) if u == t && matches!(st.node(lo), Node::Nat(_)))
-            });
+        match st.as_binary(q) {
+            Some((NE, x, y)) => {
+                let a = st.mk2(EQ, x, y);
+                let a = st.negated(a);
+                let b = st.mk2(EQ, y, x);
+                let b = st.negated(b);
+                let c = st.mk2(NE, y, x);
+                known.contains(&a)
+                    || known.contains(&b)
+                    || known.contains(&c)
+                    || (st.node(y) == Node::Nat(0)
+                        && known.iter().any(|&n| {
+                            matches!(st.as_binary(n), Some((LT, lo, u)) if u == x && matches!(st.node(lo), Node::Nat(_)))
+                        }))
+            }
+            Some((LE, x, y)) => {
+                let lt = st.mk2(LT, x, y);
+                x == y || known.contains(&lt)
+            }
+            _ => false,
         }
-        false
     }
 
     /// A small deterministic generator.
@@ -327,7 +353,7 @@ mod tests {
             0 => vars[rng.next(vars.len() as u64) as usize],
             1 => st.nat(rng.next(4)),
             _ => {
-                let op = [ADD, EQ, LT, NE][rng.next(4) as usize];
+                let op = [ADD, EQ, LT, NE, LE][rng.next(5) as usize];
                 let a = term(st, rng, vars, depth - 1);
                 let b = term(st, rng, vars, depth - 1);
                 st.mk2(op, a, b)
@@ -370,7 +396,7 @@ mod tests {
                     }
                 }
                 let goal = term(&mut st, &mut rng, &vars, 2);
-                let fast = search.provable(&mut st, &facts, goal);
+                let fast = search.provable(&mut st, &Ops::default(), &facts, goal);
                 let want = slow(&mut st, &facts, goal);
                 assert_eq!(fast, want, "round {round}, step {step}");
                 proved += usize::from(want);
