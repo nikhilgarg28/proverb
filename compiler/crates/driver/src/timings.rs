@@ -1,0 +1,55 @@
+use serde_json::{Value, json};
+use std::time::Instant;
+
+pub struct Timings {
+    started: Instant,
+    pub stages: Vec<Value>,
+}
+impl Timings {
+    pub fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            stages: vec![],
+        }
+    }
+    pub fn measure<T>(&mut self, stage: &str, f: impl FnOnce() -> T) -> T {
+        let started = Instant::now();
+        let value = f();
+        self.add(stage, started.elapsed().as_secs_f64() * 1000.0);
+        value
+    }
+    pub fn add(&mut self, stage: &str, ms: f64) {
+        self.stages.push(json!({"stage":stage, "ms":ms}));
+    }
+    pub fn report(
+        &self,
+        options: &crate::build_options::Options,
+        success: bool,
+        artifact: Option<&std::path::Path>,
+    ) -> Value {
+        json!({"schema":1, "success":success, "command":format!("{:?}",options.mode).to_lowercase(),
+            "backend":options.backend.name(),"profile":options.profile(),"emit":(options.mode != crate::build_options::Mode::Check).then(||options.emit.name()),"threads":options.threads,
+            "host":format!("{}-{}",std::env::consts::ARCH,std::env::consts::OS), "compiler":env!("CARGO_PKG_VERSION"),
+            "artifact":artifact.map(|p|p.display().to_string()),"total_ms":self.started.elapsed().as_secs_f64()*1000.0,
+            "stages":self.stages})
+    }
+    pub fn print(report: &Value) {
+        eprintln!(
+            "compiler timings ({} / {}):",
+            report["backend"].as_str().unwrap(),
+            report["profile"].as_str().unwrap()
+        );
+        for stage in report["stages"].as_array().unwrap() {
+            eprintln!(
+                "  {:<26} {:>10.3} ms",
+                stage["stage"].as_str().unwrap(),
+                stage["ms"].as_f64().unwrap()
+            );
+        }
+        eprintln!(
+            "  {:<26} {:>10.3} ms",
+            "total",
+            report["total_ms"].as_f64().unwrap()
+        );
+    }
+}

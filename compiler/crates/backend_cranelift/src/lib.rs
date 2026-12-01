@@ -43,6 +43,7 @@ enum Kind {
     Core(usize),
     Trusted(usize),
     Export(usize),
+    Entry(usize),
 }
 struct Job {
     decl: Decl,
@@ -81,6 +82,21 @@ pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Ou
     emit_prepared(&Prepared::new(p, options)?, native)
 }
 pub fn emit_prepared(prepared: &Prepared<'_>, native: &NativeOptions) -> Result<Output> {
+    emit_impl(prepared, native, None)
+}
+pub fn emit_executable_prepared(
+    prepared: &Prepared<'_>,
+    native: &NativeOptions,
+    entry: proverb_codegen::Entry<'_>,
+) -> Result<Output> {
+    entry.check_program(prepared.program())?;
+    emit_impl(prepared, native, Some(entry.function()))
+}
+fn emit_impl(
+    prepared: &Prepared<'_>,
+    native: &NativeOptions,
+    entry: Option<usize>,
+) -> Result<Output> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
     }
@@ -152,6 +168,21 @@ pub fn emit_prepared(prepared: &Prepared<'_>, native: &NativeOptions) -> Result<
                 kind: Kind::Export(id),
             });
         }
+    }
+    if let Some(id) = entry {
+        let mut sig = module.make_signature();
+        sig.returns.push(ir::AbiParam::new(ir::types::I32));
+        let abi = Abi {
+            sig,
+            args: vec![],
+            result: abi::Pass::Scalar(ir::types::I32),
+            sret: false,
+        };
+        let decl = declare(&mut module, "main", abi, NativeLinkage::Export)?;
+        jobs.push(Job {
+            decl,
+            kind: Kind::Entry(id),
+        });
     }
     let mut imported = |name: &str, args: &[ir::Type], result: Option<ir::Type>| -> Result<Decl> {
         let mut sig = module.make_signature();

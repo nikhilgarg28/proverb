@@ -6,7 +6,8 @@ same page. What a diagnostic must contain is in
 [design/diagnostics.md](../design/diagnostics.md). Codes below P0100 are the
 parser's; P0100 to P0199 are name resolution's; P0200 to P0299 are type
 checking's; P0300 to P0399 are elaboration's.
-P0900 and P0901 are the serialized-core developer commands' diagnostics.
+P0900 and P0901 report core/backend failures. P0902 reports an ineligible
+executable entry, and P0903 reports build tool or filesystem failures.
 
 ## A page
 
@@ -49,3 +50,8 @@ and `core check` fences containing a core JSON program instead of source.
 A code is `P` and four digits. Codes are permanent and never reused; a code
 no longer reported keeps its page with a `- **Status:** retired` line.
 `cargo xtask check` requires a page for every code an example expects.
+
+CLI pages use `cli reject Pnnnn` and `cli check` fences containing JSON with
+`source` (written to `main.prvb`) and `args` (command arguments). Driver
+integration tests execute every example and check its status and diagnostic
+code. Run `cargo test -p proverb-driver` along with `cargo xtask check`.

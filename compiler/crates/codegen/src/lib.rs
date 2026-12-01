@@ -1,5 +1,7 @@
 //! Shared backend preparation. This is an invariant check, not a proof checker.
+mod entry;
 mod foreign;
+pub use entry::{Entry, EntrySource, Executable};
 mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,6 +41,22 @@ impl Options {
 }
 pub type Result<T> = std::result::Result<T, String>;
 
+/// Verified runtime declarations and publication, without runtime bindings.
+#[derive(Clone, Copy)]
+pub struct Interface<'p> {
+    program: &'p Program,
+}
+impl<'p> Interface<'p> {
+    pub fn new(program: &'p Program, threads: usize) -> Result<Self> {
+        verify(program, threads)?;
+        foreign::validate_interface(program)?;
+        Ok(Self { program })
+    }
+    pub fn program(&self) -> &'p Program {
+        self.program
+    }
+}
+
 /// Immutable, verified IR and signature-checked runtime bindings. The borrow
 /// prevents either from changing between preparation and code generation.
 pub struct Prepared<'p> {
@@ -48,8 +66,7 @@ pub struct Prepared<'p> {
 }
 impl<'p> Prepared<'p> {
     pub fn new(program: &'p Program, options: &'p Options) -> Result<Self> {
-        verify(program, options.threads)?;
-        foreign::validate_interface(program)?;
+        Interface::new(program, options.threads)?;
         let called: BTreeSet<_> = program
             .functions
             .iter()
@@ -83,6 +100,11 @@ impl<'p> Prepared<'p> {
     pub fn options(&self) -> &'p Options {
         self.options
     }
+    pub fn interface(&self) -> Interface<'p> {
+        Interface {
+            program: self.program,
+        }
+    }
     pub fn called(&self) -> &BTreeSet<usize> {
         &self.called
     }
@@ -91,8 +113,7 @@ impl<'p> Prepared<'p> {
 /// Headers need verified declarations and publication policy, but no runtime
 /// implementations: a header may be emitted before bindings are supplied.
 pub fn verify_interface(p: &Program) -> Result<()> {
-    verify(p, 0)?;
-    foreign::validate_interface(p)
+    Interface::new(p, 0).map(|_| ())
 }
 fn validate_binding(p: &Program, f: &Function, binding: &Binding) -> Result<()> {
     let u32_ = |t: TypeId| p.types[t.0] == Type::U32;

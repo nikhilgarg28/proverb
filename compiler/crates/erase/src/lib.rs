@@ -54,6 +54,11 @@ pub struct Checked<'p> {
 }
 
 impl<'p> Checked<'p> {
+    /// The immutable source whose core obligations were checked.
+    pub fn source(&self) -> &'p core::Program {
+        self.source
+    }
+
     pub fn new(source: &'p core::Program) -> Result<Self> {
         core::check_program(source).map_err(|e| Error {
             kind: ErrorKind::Rejected,

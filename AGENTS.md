@@ -159,9 +159,12 @@ cargo xtask lean-compare resolve  # name resolution against its Lean reference (
 cargo xtask lean-compare types    # type checking against its Lean reference, likewise
 cargo run -p proverb-driver -- parse <file>..   # `proverb parse`: syntax errors; --tree prints the tree, --json the errors
 cargo run -p proverb-driver -- resolve <dir>..  # `proverb resolve`: name errors in packages; --names prints what each name refers to
-cargo run -p proverb-driver -- check <dir>..    # `proverb check`: name and type errors in packages; --types prints each local's type
+cargo run -p proverb-driver -- check <dir>..    # check source through core/IR; --executable also validates main
+cargo run -p proverb-driver -- typecheck <dir>.. # name/type-only check; --types prints local types
+cargo run -p proverb-driver -- build <dir> --timings # dev executable; --profile release, --backend c|cranelift
+cargo run -p proverb-driver -- run <dir>        # build and execute; forward process status
 cargo run -p proverb-driver -- elab <dir>..     # `proverb elab`: translate packages to the core and check it; --core prints the core
-cargo run -p proverb-driver -- check --std ../std   # the standard library on disk, alone; with <dir>.. it replaces the built-in one
+cargo run -p proverb-driver -- typecheck --std ../std   # the standard library on disk, alone; with <dir>.. it replaces the built-in one
 cargo run -p proverb-driver -- explain P0014    # `proverb explain`: the page of an error code
 cargo run -p proverb-driver -- erase <core.json>  # checked core to runtime IR, printed as JSON
 cargo run -p proverb-driver -- emit-c <core.json> # checked core to C11 with approved foreign entries

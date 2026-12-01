@@ -2,7 +2,7 @@
 
 mod emit;
 mod foreign;
-pub use foreign::{header, namespace_types};
+pub use foreign::{header, header_prepared, namespace_types};
 use proverb_erase::*;
 use std::fmt::Write;
 
@@ -217,3 +217,24 @@ static inline uint32_t pv_mul(uint32_t a, uint32_t b) {
   return (uint32_t)r;
 }
 "#;
+
+/// Add a host launcher only for an entry selected before erasure. The ordinary
+/// Proverb main keeps internal linkage; this adapter has no caller obligations.
+pub fn emit_executable_prepared(
+    prepared: &Prepared<'_>,
+    entry: proverb_codegen::Entry<'_>,
+) -> Result<String> {
+    entry.check_program(prepared.program())?;
+    let mut out = emit_prepared(prepared)?;
+    let id = entry.function();
+    let f = &prepared.program().functions[id];
+    out.push_str("\nint main(void) {\n");
+    if prepared.program().types[f.result.0] == Type::Unit {
+        writeln!(out, "  (void){}();\n  return 0;", c_function(id)).unwrap();
+    } else {
+        // The initial host launcher exposes POSIX's low-eight-bit exit status.
+        writeln!(out, "  return (int)({}() & UINT32_C(255));", c_function(id)).unwrap();
+    }
+    out.push_str("}\n");
+    Ok(out)
+}

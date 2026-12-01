@@ -1,0 +1,409 @@
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Workspace(PathBuf);
+impl Workspace {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let p = std::env::temp_dir().join(format!(
+            "proverb-cli-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&p).unwrap();
+        Self(p)
+    }
+    fn write(&self, name: &str, contents: impl AsRef<[u8]>) {
+        fs::write(self.0.join(name), contents).unwrap();
+    }
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+    fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_proverb"));
+        c.current_dir(&self.0).args(args);
+        c
+    }
+}
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn success(out: Output) -> Output {
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out
+}
+fn text(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+fn backends() -> Vec<&'static str> {
+    if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+        vec!["c", "cranelift"]
+    } else {
+        vec!["c"]
+    }
+}
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+#[test]
+fn build_run_statuses_profiles_and_stage_timings() {
+    let w = Workspace::new();
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            for (result, code) in [
+                ("", 0),
+                ("-> u32 { 263u32 }", 7),
+                ("-> u32 { 4294967295u32 }", 255),
+            ] {
+                w.write(
+                    "main.prvb",
+                    if result.is_empty() {
+                        "fn main() {}".into()
+                    } else {
+                        format!("fn main() {result}")
+                    },
+                );
+                success(w.run(&[
+                    "build",
+                    "main.prvb",
+                    "--backend",
+                    backend,
+                    "--profile",
+                    profile,
+                    "-o",
+                    "app",
+                    "--timings-json",
+                    "time.json",
+                    "--timings",
+                    "--threads=2",
+                ]));
+                assert_eq!(
+                    Command::new(w.0.join("app")).status().unwrap().code(),
+                    Some(code)
+                );
+                let timing: Value =
+                    serde_json::from_slice(&fs::read(w.0.join("time.json")).unwrap()).unwrap();
+                assert_eq!(timing["success"], true);
+                assert_eq!(timing["backend"], backend);
+                assert_eq!(timing["profile"], profile);
+                let stages = timing["stages"].as_array().unwrap();
+                for name in ["erase", "backend-prepare", "c-compile", "link"] {
+                    assert!(stages.iter().any(|s| s["stage"] == name), "{timing}");
+                }
+                let compile = stages.iter().find(|s| s["stage"] == "c-compile").unwrap()["ms"]
+                    .as_f64()
+                    .unwrap();
+                assert_eq!(compile == 0.0, backend == "cranelift");
+                assert!(
+                    stages
+                        .iter()
+                        .map(|s| s["ms"].as_f64().unwrap())
+                        .sum::<f64>()
+                        <= timing["total_ms"].as_f64().unwrap()
+                );
+                let run = w.run(&[
+                    "run",
+                    "main.prvb",
+                    "--backend",
+                    backend,
+                    "--profile",
+                    profile,
+                ]);
+                assert_eq!(run.status.code(), Some(code), "{}", text(&run));
+            }
+        }
+    }
+}
+
+#[test]
+fn library_artifacts_and_check_need_no_executable_entry() {
+    let w = Workspace::new();
+    w.write("main.prvb", "pub extern fn answer() -> u32 { 42u32 }");
+    success(
+        w.command(&["check", "main.prvb", "--timings-json", "check.json"])
+            .env("CC", "/no/such/compiler")
+            .output()
+            .unwrap(),
+    );
+    let t: Value = serde_json::from_slice(&fs::read(w.0.join("check.json")).unwrap()).unwrap();
+    assert!(t["emit"].is_null());
+    assert!(t["artifact"].is_null());
+    assert!(!w.0.join("target").exists());
+    for artifact in ["c", "header"] {
+        success(
+            w.command(&["build", "main.prvb", "--emit", artifact, "-o", artifact])
+                .env("CC", "/no/such/compiler")
+                .output()
+                .unwrap(),
+        );
+    }
+    let header = fs::read_to_string(w.0.join("header")).unwrap();
+    assert!(header.contains("answer"));
+    let source = fs::read_to_string(w.0.join("c")).unwrap();
+    assert!(!source.contains("int main("));
+    for backend in backends() {
+        success(w.run(&[
+            "build",
+            "main.prvb",
+            "--backend",
+            backend,
+            "--emit=obj",
+            "-o",
+            "lib.o",
+        ]));
+        w.write(
+            "caller.c",
+            "#include \"header\"\nint main(void) { return answer() != 42; }\n",
+        );
+        success(
+            Command::new("cc")
+                .current_dir(&w.0)
+                .args(["caller.c", "lib.o", "-o", "caller"])
+                .output()
+                .unwrap(),
+        );
+        assert!(Command::new(w.0.join("caller")).status().unwrap().success());
+    }
+    if backends().contains(&"cranelift") {
+        success(
+            w.command(&[
+                "build",
+                "main.prvb",
+                "--emit=obj",
+                "--backend=cranelift",
+                "-o",
+                "native.o",
+            ])
+            .env("CC", "/no/such/compiler")
+            .output()
+            .unwrap(),
+        );
+        success(w.run(&["build", "main.prvb", "--emit=clif", "-o", "code.clif"]));
+        assert!(
+            fs::read_to_string(w.0.join("code.clif"))
+                .unwrap()
+                .contains("function")
+        );
+    }
+    let out = w.run(&["check", "--executable", "main.prvb"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("P0902"));
+}
+
+#[test]
+fn source_entry_rejects_obligations_and_unsupported_results() {
+    let w = Workspace::new();
+    for source in [
+        "fn main() needs(@(true)) {}",
+        "fn main() needs(..) {}",
+        "fn main() gives(..) {}",
+        "fn main(x: u32) {}",
+        "fn main<T>() {}",
+        "fn main() -> bool { true }",
+        "fn main() -> i32 { 0i32 }",
+        "extern fn main() {}",
+    ] {
+        w.write("main.prvb", source);
+        let out = w.run(&["check", "--executable", "--json", "main.prvb"]);
+        assert!(!out.status.success(), "{source}");
+        let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(d["code"], "P0902", "{source}: {d}");
+    }
+    w.write("main.prvb", "fn main() gives(@(true)) {}");
+    success(w.run(&["check", "--executable", "main.prvb"]));
+}
+
+#[test]
+fn rendered_entry_error_in_core_and_source() {
+    let w = Workspace::new();
+    w.write(
+        "program.json",
+        r#"{"structs":[],"enums":[],"perms":[],"fns":[]}"#,
+    );
+    let out = w.run(&["check", "--core", "--executable", "program.json"]);
+    assert_eq!(
+        text(&out),
+        "error[P0902]: an executable needs a defined main function at the package root\n  --> program.json\nhelp: Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations.\n"
+    );
+    let out = w.run(&["check", "--core", "--executable", "--json", "program.json"]);
+    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        d,
+        json!({"code":"P0902","file":"program.json","message":"an executable needs a defined main function at the package root","help":"Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."})
+    );
+    w.write("main.prvb", "fn main() needs(@(true)) {}\n");
+    let out = w.run(&["check", "--executable", "main.prvb"]);
+    assert!(text(&out).contains("main.prvb:1:11"), "{}", text(&out));
+    assert!(text(&out).contains("executable main must have no logical requirements"));
+}
+
+#[test]
+fn outputs_cannot_replace_inputs_or_each_other_even_on_failure() {
+    let w = Workspace::new();
+    let source = "fn main() {}";
+    w.write("main.prvb", source);
+    let expected = "error[P0903]: output main.prvb would overwrite an input\n  --> main.prvb\nhelp: Choose a different output path.\n";
+    let out = w.run(&["build", "main.prvb", "-o", "main.prvb"]);
+    assert_eq!(text(&out), expected);
+    let out = w.run(&["build", "main.prvb", "-o", "main.prvb", "--json"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+        json!({"code":"P0903","file":"main.prvb","message":"output main.prvb would overwrite an input","help":"Choose a different output path."})
+    );
+    let out = w.run(&["build", "main.prvb", "--timings-json", "main.prvb"]);
+    assert!(!out.status.success());
+    assert_eq!(fs::read_to_string(w.0.join("main.prvb")).unwrap(), source);
+    w.write("app", "old executable");
+    let out = w.run(&["build", "main.prvb", "-o", "app", "--timings-json", "./app"]);
+    assert!(!out.status.success());
+    assert_eq!(
+        fs::read_to_string(w.0.join("app")).unwrap(),
+        "old executable"
+    );
+    fs::create_dir(w.0.join("package")).unwrap();
+    w.write("package/main.prvb", "fn broken(");
+    let out = w.run(&["check", "package", "--timings-json", "package/main.prvb"]);
+    assert!(!out.status.success());
+    assert_eq!(
+        fs::read_to_string(w.0.join("package/main.prvb")).unwrap(),
+        "fn broken("
+    );
+    w.write("package/bad.prvb", [0xff]);
+    let out = w.run(&["check", "package", "--timings-json", "package/main.prvb"]);
+    assert!(!out.status.success());
+    assert_eq!(
+        fs::read_to_string(w.0.join("package/main.prvb")).unwrap(),
+        "fn broken("
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn tool_failure_keeps_previous_artifact_and_records_failed_stage() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = Workspace::new();
+    w.write("main.prvb", "fn main() {}");
+    w.write("app", "previous");
+    w.write(
+        "fake-cc",
+        "#!/bin/sh\necho deliberate compiler failure >&2\nexit 19\n",
+    );
+    fs::set_permissions(w.0.join("fake-cc"), fs::Permissions::from_mode(0o755)).unwrap();
+    for backend in backends() {
+        let out = w
+            .command(&[
+                "build",
+                "main.prvb",
+                "--backend",
+                backend,
+                "-o",
+                "app",
+                "--timings-json",
+                "failed.json",
+            ])
+            .env("CC", w.0.join("fake-cc"))
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(text(&out).contains("P0903"));
+        assert!(text(&out).contains("deliberate compiler failure"));
+        assert!(text(&out).contains("Build artifacts retained"));
+        assert_eq!(fs::read_to_string(w.0.join("app")).unwrap(), "previous");
+        let t: Value = serde_json::from_slice(&fs::read(w.0.join("failed.json")).unwrap()).unwrap();
+        assert_eq!(t["success"], false);
+        assert!(t["stages"].as_array().unwrap().iter().any(|s| s["stage"]
+            == if backend == "c" { "c-compile" } else { "link" }
+            && s["ms"].as_f64().unwrap() > 0.0));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn abort_and_overflow_remain_failures_in_every_profile() {
+    let w = Workspace::new();
+    // This fixture is accepted by the Lean checker and aborts at runtime.
+    let fixture = root().join("litmus-core/multiplication-overflow-aborts.accept.json");
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&[
+                "run",
+                "--core",
+                fixture.to_str().unwrap(),
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(out.status.code(), Some(134), "{}", text(&out));
+            assert!(text(&out).contains("overflow"), "{}", text(&out));
+        }
+    }
+}
+
+#[test]
+fn help_and_invalid_options() {
+    let w = Workspace::new();
+    for command in ["build", "check", "run"] {
+        success(w.run(&[command, "--help"]));
+    }
+    success(w.run(&["--help"]));
+    success(w.run(&["--version"]));
+    for args in [
+        vec!["build"],
+        vec!["build", "x", "--profile=fast"],
+        vec!["build", "x", "--emit=native"],
+        vec!["build", "x", "--backend=c", "--emit=clif"],
+        vec!["run", "x", "--emit=obj"],
+        vec!["run", "x", "--", "argument"],
+        vec!["build", "x", "--threads=bad"],
+    ] {
+        assert_eq!(w.run(&args).status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
+fn cli_diagnostic_pages_are_executable_examples() {
+    let w = Workspace::new();
+    for page in ["P0902", "P0903"] {
+        success(w.run(&["explain", page]));
+        let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
+        let mut examples = 0;
+        for rest in text.split("```cli ").skip(1) {
+            let (kind, rest) = rest.split_once('\n').unwrap();
+            let code = rest.split_once("```").unwrap().0;
+            let example: Value = serde_json::from_str(code).unwrap();
+            w.write("main.prvb", example["source"].as_str().unwrap());
+            let mut args: Vec<&str> = example["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            args.push("--json");
+            let out = w.run(&args);
+            if kind == "check" {
+                success(out);
+            } else {
+                assert_eq!(kind, format!("reject {page}"));
+                assert!(!out.status.success());
+                let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+                assert_eq!(d["code"], page, "{d}");
+            }
+            examples += 1;
+        }
+        assert!(examples >= 2);
+    }
+}

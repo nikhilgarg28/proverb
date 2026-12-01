@@ -1,0 +1,421 @@
+use crate::{
+    build_options::{Backend, Emit, HELP, Mode, Options},
+    pipeline::{self, Failure, Loaded, Result},
+    timings::Timings,
+};
+use std::{
+    fs,
+    path::{Component, Path, PathBuf},
+    process::{Command, ExitCode},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+fn backend_error(message: String) -> Failure {
+    if message.starts_with("invalid runtime IR:") || message.starts_with("compiler bug:") {
+        Failure::new(
+            900,
+            message,
+            "This is a compiler bug. Include the input and diagnostic in a report.",
+        )
+    } else {
+        Failure::new(
+            901,
+            message,
+            "Check this backend's supported fragment and runtime bindings; use `proverb explain P0901`.",
+        )
+    }
+}
+fn normalized(path: &Path) -> PathBuf {
+    if let Ok(path) = path.canonicalize() {
+        return path;
+    }
+    let absolute = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    let mut out = PathBuf::new();
+    for part in absolute.components() {
+        match part {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => (),
+            _ => out.push(part.as_os_str()),
+        }
+    }
+    if let (Some(parent), Some(name)) = (out.parent(), out.file_name())
+        && let Ok(parent) = parent.canonicalize()
+    {
+        return parent.join(name);
+    }
+    out
+}
+fn protect(path: &Path, inputs: &[PathBuf]) -> Result<()> {
+    let target = normalized(path);
+    if inputs.iter().any(|p| {
+        normalized(p) == target
+            || (p.is_dir()
+                && target.starts_with(normalized(p))
+                && target.extension().is_some_and(|e| e == "prvb"))
+    }) {
+        return Err(Failure::new(
+            903,
+            format!("output {} would overwrite an input", path.display()),
+            "Choose a different output path.",
+        ));
+    }
+    if path.is_dir() {
+        return Err(Failure::new(
+            903,
+            format!("output {} is a directory", path.display()),
+            "Choose an output file.",
+        ));
+    }
+    Ok(())
+}
+struct Scratch {
+    path: PathBuf,
+}
+impl Scratch {
+    fn new(output: &Path) -> Result<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let parent = output
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent).map_err(|e| Failure::io(parent, e))?;
+        loop {
+            let path = parent.join(format!(
+                ".proverb-build-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(Failure::io(&path, e)),
+            }
+        }
+    }
+    fn write(&self, name: &str, bytes: impl AsRef<[u8]>) -> Result<PathBuf> {
+        let path = self.path.join(name);
+        fs::write(&path, bytes).map_err(|e| Failure::io(&path, e))?;
+        Ok(path)
+    }
+}
+fn tool(command: &mut Command, stage: &str) -> Result<()> {
+    let output = command.output().map_err(|e| {
+        Failure::new(
+            903,
+            format!("cannot start {stage}: {e}"),
+            format!("Check CC and the installed toolchain. Command: {command:?}"),
+        )
+    })?;
+    if !output.status.success() {
+        return Err(Failure::new(
+            903,
+            format!("{stage} failed ({})", output.status),
+            format!(
+                "Command: {command:?}\n{}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        ));
+    }
+    if !output.stderr.is_empty() {
+        eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    }
+    Ok(())
+}
+fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Option<PathBuf>> {
+    let checked = timings.measure("core-check+erase-prepare",||proverb_erase::Checked::new(&loaded.program)).map_err(|e| {
+        if e.kind==proverb_erase::ErrorKind::Rejected {
+            let mut failure = Failure::new(900,e.to_string(),"The checked-core boundary rejected this program. If it came from source, report this compiler bug with the saved core.");
+            if !options.core {
+                let path = PathBuf::from("target/proverb-bugs").join(format!("core-{}.json",std::process::id()));
+                if fs::create_dir_all(path.parent().unwrap()).is_ok()
+                    && serde_json::to_vec_pretty(&loaded.program).is_ok_and(|bytes|fs::write(&path,bytes).is_ok()) {
+                    failure.help.push_str(&format!(" Saved core: {}",path.display()));
+                }
+            }
+            failure
+        } else { backend_error(e.to_string()) }
+    })?;
+    let executable;
+    let ordinary;
+    let (ir, entry) = if options.needs_entry() {
+        let source = timings.measure("entry-check",||proverb_codegen::EntrySource::new(&checked))
+            .map_err(|e|Failure::new(902,e,"Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."))?;
+        executable = timings
+            .measure("erase", || source.erase(options.threads))
+            .map_err(backend_error)?;
+        (executable.program(), Some(executable.entry()))
+    } else {
+        ordinary = timings
+            .measure("erase", || proverb_erase::erase(&checked, options.threads))
+            .map_err(|e| backend_error(e.to_string()))?;
+        (&ordinary, None)
+    };
+    if options.mode == Mode::Check {
+        timings
+            .measure("backend-prepare", || {
+                proverb_codegen::Interface::new(ir, options.threads)
+            })
+            .map_err(backend_error)?;
+        return Ok(None);
+    }
+    let output = options.artifact();
+    protect(&output, &loaded.inputs)?;
+    let scratch = Scratch::new(&output)?;
+    let result = (|| -> Result<()> {
+        let artifact = if options.emit == Emit::Header {
+            let interface = timings
+                .measure("backend-prepare", || {
+                    proverb_codegen::Interface::new(ir, options.threads)
+                })
+                .map_err(backend_error)?;
+            let header = timings
+                .measure("emit-header", || {
+                    proverb_backend_c::header_prepared(interface)
+                })
+                .map_err(backend_error)?;
+            timings.measure("write-artifact", || scratch.write("program.h", header))?
+        } else {
+            let mut bindings = proverb_codegen::Options::model_memory();
+            bindings.threads = options.threads;
+            let prepared = timings
+                .measure("backend-prepare", || {
+                    proverb_codegen::Prepared::new(ir, &bindings)
+                })
+                .map_err(backend_error)?;
+            let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+            let object = match options.backend {
+                Backend::C => {
+                    let source = timings
+                        .measure("codegen-c", || match entry {
+                            Some(entry) => {
+                                proverb_backend_c::emit_executable_prepared(&prepared, entry)
+                            }
+                            None => proverb_backend_c::emit_prepared(&prepared),
+                        })
+                        .map_err(backend_error)?;
+                    let source =
+                        timings.measure("write-c", || scratch.write("program.c", source))?;
+                    if options.emit == Emit::C {
+                        source
+                    } else {
+                        let object = scratch.path.join("program.o");
+                        timings.measure("c-compile", || {
+                            tool(
+                                Command::new(&cc)
+                                    .args([
+                                        "-std=c11",
+                                        if options.release { "-O2" } else { "-O0" },
+                                        "-fPIC",
+                                        "-c",
+                                    ])
+                                    .arg(&source)
+                                    .arg("-o")
+                                    .arg(&object),
+                                "C compilation",
+                            )
+                        })?;
+                        object
+                    }
+                }
+                Backend::Cranelift => {
+                    let native = proverb_backend_cranelift::NativeOptions {
+                        optimize: options.release,
+                        retain_ir: options.emit == Emit::Clif,
+                    };
+                    let started = std::time::Instant::now();
+                    let result = match entry {
+                        Some(entry) => proverb_backend_cranelift::emit_executable_prepared(
+                            &prepared, &native, entry,
+                        ),
+                        None => proverb_backend_cranelift::emit_prepared(&prepared, &native),
+                    }
+                    .map_err(|error| {
+                        timings.add(
+                            "codegen-cranelift",
+                            started.elapsed().as_secs_f64() * 1000.0,
+                        );
+                        backend_error(error)
+                    })?;
+                    timings.add("codegen-cranelift", result.lower_compile_ms);
+                    timings.add("native-object", result.object_ms);
+                    timings.add("c-compile", 0.0);
+                    if options.emit == Emit::Clif {
+                        timings.measure("write-artifact", || {
+                            scratch.write("program.clif", result.ir.unwrap())
+                        })?
+                    } else {
+                        timings.measure("write-artifact", || {
+                            scratch.write("program.o", result.object)
+                        })?
+                    }
+                }
+            };
+            if options.emit == Emit::Exe {
+                let exe = scratch.path.join("program");
+                timings.measure("link", || {
+                    tool(
+                        Command::new(&cc).arg(&object).arg("-o").arg(&exe),
+                        "linking",
+                    )
+                })?;
+                exe
+            } else {
+                object
+            }
+        };
+        // The previous artifact stays intact unless all compilation/linking
+        // steps succeed. Both paths are on the destination filesystem.
+        timings
+            .measure("publish-artifact", || fs::rename(&artifact, &output))
+            .map_err(|e| Failure::io(&output, e))?;
+        Ok(())
+    })();
+    if let Err(mut failure) = result {
+        failure.help.push_str(&format!(
+            "\nBuild artifacts retained at {}",
+            scratch.path.display()
+        ));
+        return Err(failure);
+    }
+    let _ = fs::remove_dir_all(&scratch.path);
+    Ok(Some(output))
+}
+fn save_timings(report: &serde_json::Value, path: &Path) -> Result<()> {
+    let scratch = Scratch::new(path)?;
+    let file = scratch.write(
+        "timings.json",
+        serde_json::to_vec_pretty(report).expect("timings are JSON data"),
+    )?;
+    fs::rename(&file, path).map_err(|e| Failure::io(path, e))?;
+    let _ = fs::remove_dir_all(&scratch.path);
+    Ok(())
+}
+pub fn command(mode: Mode, args: &[String]) -> ExitCode {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
+    let options = match Options::parse(mode, args) {
+        Ok(options) => options,
+        Err(e) => {
+            eprintln!("error: {e}\n\n{HELP}");
+            return ExitCode::from(2);
+        }
+    };
+    if mode != Mode::Check
+        && options
+            .timings_json
+            .as_ref()
+            .is_some_and(|report| normalized(report) == normalized(&options.artifact()))
+    {
+        pipeline::render_failure(
+            &Failure::new(
+                903,
+                "the timing report and build artifact have the same path",
+                "Choose distinct paths for --output and --timings-json.",
+            ),
+            &options,
+        );
+        return ExitCode::FAILURE;
+    }
+    let mut timings = Timings::new();
+    let mut inputs = options.paths.clone();
+    let loaded = pipeline::load(&options, &mut timings, &mut inputs);
+    // Even a failed source check must not replace a source file with its timing
+    // report. The loader records inputs before parsing or checking them.
+    let report_path = options
+        .timings_json
+        .as_ref()
+        .map(|path| protect(path, &inputs));
+    if let Some(Err(failure)) = report_path {
+        pipeline::render_failure(&failure, &options);
+        return ExitCode::FAILURE;
+    }
+    let result = match &loaded {
+        Ok(loaded) => build(loaded, &options, &mut timings),
+        Err(_) => Err(Failure {
+            code: 0,
+            message: String::new(),
+            help: String::new(),
+            file: None,
+            reported: true,
+        }),
+    };
+    if let Err(failure) = &loaded {
+        pipeline::render_failure(failure, &options);
+    }
+    if let Err(failure) = &result
+        && let Ok(loaded) = &loaded
+    {
+        loaded.render(failure, &options);
+    }
+    let artifact = result.as_ref().ok().and_then(|p| p.as_deref());
+    let report = timings.report(&options, result.is_ok(), artifact);
+    if options.timings {
+        Timings::print(&report);
+    }
+    if let Some(path) = &options.timings_json
+        && let Err(failure) = save_timings(&report, path)
+    {
+        pipeline::render_failure(&failure, &options);
+        return ExitCode::FAILURE;
+    }
+    let artifact = match result {
+        Ok(path) => path,
+        Err(_) => return ExitCode::FAILURE,
+    };
+    if mode == Mode::Check {
+        eprintln!("Checked {}", options.paths[0].display());
+        return ExitCode::SUCCESS;
+    }
+    let artifact = artifact.unwrap();
+    eprintln!(
+        "Built {} ({} / {})",
+        artifact.display(),
+        options.backend.name(),
+        options.profile()
+    );
+    if mode != Mode::Run {
+        return ExitCode::SUCCESS;
+    }
+    let path = match artifact.canonicalize() {
+        Ok(p) => p,
+        Err(e) => {
+            pipeline::render_failure(&Failure::io(&artifact, e), &options);
+            return ExitCode::FAILURE;
+        }
+    };
+    match Command::new(&path).status() {
+        Ok(status) => {
+            if let Some(code) = status.code() {
+                return ExitCode::from(code as u8);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                ExitCode::from((128 + status.signal().unwrap_or(1)) as u8)
+            }
+            #[cfg(not(unix))]
+            {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => {
+            pipeline::render_failure(
+                &Failure::new(
+                    903,
+                    format!("cannot run {}: {e}", path.display()),
+                    "Check the executable and host toolchain.",
+                ),
+                &options,
+            );
+            ExitCode::FAILURE
+        }
+    }
+}

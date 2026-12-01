@@ -48,3 +48,8 @@ of 1,725.56 ms through C and 161.66 ms through Cranelift (three samples).
 Those are compilation measurements for that synthetic workload, not claims
 about generated-program speed. One-time test binding compilation is reported
 separately. The release default can continue to use C for optimization quality.
+
+`emit_executable_prepared` accepts the sealed entry selected from checked
+original core and adds a public host `main`; the Proverb definition remains
+local. Library emission never selects an entry from an erased signature.
+The CLI supplies this adapter for `build --emit exe` and `run`.

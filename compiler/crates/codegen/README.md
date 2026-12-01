@@ -4,7 +4,9 @@
 `Prepared::new` additionally validates foreign publication and the signatures
 of called trusted bindings. Its immutable borrow lets a driver time preparation
 separately and reuse the result for backend emission. Header generation uses
-`verify_interface`, which needs no implementations of trusted declarations.
+`Interface::new` (also exposed as `verify_interface`), which needs no
+implementations of trusted declarations. Its immutable borrow lets header
+rendering reuse verification.
 Functions are verified independently in parallel, with deterministic errors.
 
 This is a compiler invariant check, not a replacement for core checking. Erased
@@ -28,3 +30,12 @@ synthesizes proofs or performs automatic runtime contract checks.
 Names used by the runtime and bulk-copy libcalls (`memcpy`, `memmove`,
 `memset`) are reserved at publication. An exported definition must not
 interpose on a helper that generated code relies upon.
+
+Executable emission takes an `Entry` token. `EntrySource::new` selects it
+from `Checked` original core before any obligations can disappear. Erasure
+returns an `Executable` owning immutable runtime IR and the selected index;
+its token cannot be constructed independently or reused with a clone of the
+IR. Both backends check this association before generating a launcher.
+The original signature must have no inputs, logical parameters, requirements
+or permission results, and must be an ordinary definition returning unit
+or u32. Pure postconditions remain checked. Library emission needs no entry.

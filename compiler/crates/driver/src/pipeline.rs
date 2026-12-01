@@ -1,0 +1,317 @@
+use crate::{build_options::Options, timings::Timings};
+use proverb_syntax::{Code, Diagnostic, Source, Span};
+use std::path::{Path, PathBuf};
+
+pub struct Failure {
+    pub code: u16,
+    pub message: String,
+    pub help: String,
+    pub file: Option<PathBuf>,
+    pub reported: bool,
+}
+impl Failure {
+    pub fn new(code: u16, message: impl Into<String>, help: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            help: help.into(),
+            file: None,
+            reported: false,
+        }
+    }
+    pub fn io(path: &Path, error: impl std::fmt::Display) -> Self {
+        let mut f = Self::new(
+            903,
+            format!("cannot access {}: {error}", path.display()),
+            "Check the path and filesystem permissions.",
+        );
+        f.file = Some(path.into());
+        f
+    }
+    fn reported() -> Self {
+        let mut f = Self::new(0, "", "");
+        f.reported = true;
+        f
+    }
+}
+pub type Result<T> = std::result::Result<T, Failure>;
+pub struct SourceFile {
+    pub path: String,
+    pub text: String,
+}
+pub struct Location {
+    pub name: String,
+    pub file: usize,
+    pub span: Span,
+}
+pub struct Loaded {
+    pub program: proverb_core::Program,
+    pub files: Vec<SourceFile>,
+    pub locations: Vec<Location>,
+    pub inputs: Vec<PathBuf>,
+}
+pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
+    let source = Source::new(&file.path, &file.text);
+    if json {
+        println!("{}", proverb_syntax::render_json(&source, d));
+    } else {
+        eprintln!("{}", proverb_syntax::render_text(&source, d));
+    }
+}
+fn report_source(resolved: &proverb_resolve::Resolved, file: usize, d: &Diagnostic, json: bool) {
+    let f = &resolved.world.files[file];
+    let source = Source::new(&f.path, &f.text);
+    if json {
+        println!("{}", proverb_syntax::render_json(&source, d));
+    } else {
+        eprintln!("{}", proverb_syntax::render_text(&source, d));
+    }
+}
+fn source_entry(
+    resolved: &proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+    options: &Options,
+) -> Result<()> {
+    if !options.needs_entry() {
+        return Ok(());
+    }
+    use proverb_syntax::Kind as K;
+    let root = resolved.world.packages[0].root;
+    let main = resolved.world.items.iter().enumerate().find(|(_, i)| {
+        i.module == root && i.name == "main" && i.kind == proverb_resolve::ItemKind::Fn
+    });
+    let Some((id, item)) = main else {
+        return Ok(());
+    }; // Core entry selection diagnoses absence.
+    let Some(&id) = checked
+        .sigs
+        .fn_of_item
+        .get(&proverb_resolve::ItemId(id as u32))
+    else {
+        return Ok(());
+    };
+    let f = &checked.sigs.fns[id.0 as usize];
+    let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+    let error = if f.logic || decl.child(K::Extern).is_some() {
+        Some((
+            f.name_span,
+            "executable main must be an ordinary function with a checked body",
+        ))
+    } else if !f.params.is_empty() || !f.generics.is_empty() {
+        Some((
+            f.name_span,
+            "executable main must have no arguments or generic parameters",
+        ))
+    } else if !match checked.sigs.interner.global_kind(f.ret) {
+        proverb_types::Kind::Int(proverb_types::IntTy::U32) => true,
+        proverb_types::Kind::Tuple(list) => checked.sigs.interner.global_list(list).is_empty(),
+        _ => false,
+    } {
+        Some((f.name_span, "executable main must return unit or u32"))
+    } else {
+        [K::Needs, K::Gives].into_iter().find_map(|k| {
+            decl.child(k).and_then(|c| {
+                if c.child(K::Elided).is_some() {
+                    Some((c.span(), "executable main contracts cannot contain `..`"))
+                } else if k == K::Needs && c.children().any(|n| n.kind() == K::ContractItem) {
+                    Some((
+                        c.span(),
+                        "executable main must have no logical requirements",
+                    ))
+                } else {
+                    None
+                }
+            })
+        })
+    };
+    if let Some((span, message)) = error {
+        let d = Diagnostic::new(Code(902),message,span,"the host calls this function without arguments or logical obligations")
+            .help("Use an ordinary main with an empty interface; acquire resources and establish facts inside its checked body.");
+        report_source(resolved, item.file.0 as usize, &d, options.json);
+        return Err(Failure::reported());
+    }
+    Ok(())
+}
+pub fn load(
+    options: &Options,
+    timings: &mut Timings,
+    protected: &mut Vec<PathBuf>,
+) -> Result<Loaded> {
+    if options.core {
+        let path = &options.paths[0];
+        let text = timings
+            .measure("read-input", || std::fs::read_to_string(path))
+            .map_err(|e| Failure::io(path, e))?;
+        let program = timings.measure("parse-core", || -> Result<_> {
+            let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+                Failure::new(
+                    900,
+                    format!("invalid core JSON: {e}"),
+                    "Supply a core program or exported fixture.",
+                )
+            })?;
+            serde_json::from_value(value.get("program").unwrap_or(&value).clone()).map_err(|e| {
+                Failure::new(
+                    900,
+                    format!("invalid core JSON: {e}"),
+                    "Supply a core program or exported fixture.",
+                )
+            })
+        })?;
+        return Ok(Loaded {
+            program,
+            files: vec![],
+            locations: vec![],
+            inputs: vec![path.clone()],
+        });
+    }
+    let sources = timings.measure("read-input", || -> Result<_> {
+        let mut sources = Vec::new();
+        let mut read = |path: &Path| -> Result<proverb_resolve::PackageSource> {
+            let p = proverb_resolve::PackageSource::read(path).map_err(|e| Failure::io(path, e))?;
+            protected.extend(
+                p.files
+                    .iter()
+                    .map(|(f, _)| PathBuf::from(&p.shown_under).join(f)),
+            );
+            Ok(p)
+        };
+        for path in &options.paths {
+            sources.push(read(path)?);
+        }
+        if let Some(path) = &options.standard {
+            let mut standard = read(path)?;
+            standard.name = "std".into();
+            standard.standard = true;
+            sources.push(standard);
+        }
+        Ok(proverb_resolve::with_std(sources))
+    })?;
+    let inputs = sources
+        .iter()
+        .filter(|p| !p.standard || options.standard.is_some())
+        .flat_map(|p| {
+            p.files
+                .iter()
+                .map(|(f, _)| PathBuf::from(&p.shown_under).join(f))
+        })
+        .collect();
+    let parsed = timings.measure("parse", || {
+        proverb_resolve::parse_all(&sources, options.threads)
+    });
+    let resolved = timings.measure("resolve", || {
+        proverb_resolve::resolve_parsed(sources, parsed, options.threads)
+    });
+    for (i, f) in resolved.files.iter().enumerate() {
+        for d in &f.diags {
+            report_source(&resolved, i, d, options.json);
+        }
+    }
+    if resolved.errors() > 0 {
+        return Err(Failure::reported());
+    }
+    let checked = timings.measure("typecheck", || {
+        proverb_types::check_with_locals(&resolved, options.threads)
+    });
+    if options.types {
+        print!("{}", checked.dump(&resolved));
+    }
+    for (i, f) in checked.files.iter().enumerate() {
+        for d in &f.diags {
+            report_source(&resolved, i, d, options.json);
+        }
+    }
+    if checked.errors() > 0 {
+        return Err(Failure::reported());
+    }
+    source_entry(&resolved, &checked, options)?;
+    let elaborated = timings.measure("elaborate", || {
+        proverb_elab::elaborate(&resolved, &checked, options.threads)
+    });
+    for (file, d) in &elaborated.diags {
+        report_source(&resolved, file.0 as usize, d, options.json);
+    }
+    if !elaborated.diags.is_empty() {
+        return Err(Failure::reported());
+    }
+    let locations = elaborated
+        .program
+        .fns
+        .iter()
+        .zip(
+            checked
+                .sigs
+                .fns
+                .iter()
+                .filter(|f| !resolved.world.in_std(resolved.world.file(f.file).module)),
+        )
+        .map(|(core, f)| Location {
+            name: core.name.clone(),
+            file: f.file.0 as usize,
+            span: f.name_span,
+        })
+        .collect();
+    let files = resolved
+        .world
+        .files
+        .into_iter()
+        .map(|f| SourceFile {
+            path: f.path,
+            text: f.text,
+        })
+        .collect();
+    Ok(Loaded {
+        program: elaborated.program,
+        files,
+        locations,
+        inputs,
+    })
+}
+impl Loaded {
+    pub fn render(&self, failure: &Failure, options: &Options) {
+        if failure.reported {
+            return;
+        }
+        let location = self
+            .locations
+            .iter()
+            .find(|l| failure.message.contains(&format!("{}:", l.name)))
+            .or_else(|| {
+                (failure.code == 902)
+                    .then(|| self.locations.iter().find(|l| l.name == "main"))
+                    .flatten()
+            });
+        if let Some(l) = location {
+            let d = Diagnostic::new(
+                Code(failure.code),
+                &failure.message,
+                l.span,
+                "in this declaration",
+            )
+            .help(&failure.help);
+            diagnostic(&self.files[l.file], &d, options.json);
+        } else {
+            render_failure(failure, options);
+        }
+    }
+}
+pub fn render_failure(f: &Failure, options: &Options) {
+    if f.reported {
+        return;
+    }
+    let path = f.file.as_ref().unwrap_or(&options.paths[0]);
+    if options.json {
+        println!(
+            "{}",
+            serde_json::json!({"code":format!("P{:04}",f.code),"file":path.display().to_string(),"message":f.message,"help":f.help})
+        );
+    } else {
+        eprintln!(
+            "error[P{:04}]: {}\n  --> {}\nhelp: {}",
+            f.code,
+            f.message,
+            path.display(),
+            f.help
+        );
+    }
+}
