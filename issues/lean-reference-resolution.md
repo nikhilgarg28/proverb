@@ -39,3 +39,16 @@ resolver weakened in turn makes the comparison fail.
 ### 2026-11-30, design/lean-references.md
 
 Raised with the record. First in the order.
+
+### 2026-11-30, the reference
+
+`lean/Reference/Resolve.lean`, compared by `cargo xtask lean-compare
+resolve` in CI on the litmus programs, the test cases of the stages after
+parsing, the examples of the diagnostic pages and the standard library:
+no disagreement. It reports P0100 to P0104, P0108, P0110 and P0111; P0105
+to P0107 and P0109 are not compared yet, and a program that imports a C
+header is not compared. Four rules of the resolver weakened in turn each
+made the comparison fail. It found one bug in the resolver and one choice
+it had not listed (choice 12 of RESOLUTION.md). Still to do: generated
+programs, the codes not covered, and every rule weakened. It was written
+by the author of parts of the resolver, not by someone else.
