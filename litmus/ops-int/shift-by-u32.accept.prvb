@@ -1,0 +1,6 @@
+//~ question: Is any integer shifted by a u32?
+//~ spec: ops.int.bits
+
+fn pack(hi: u64, lo: u8, n: u32) -> u64 needs(@(n < 56)) {
+    (hi << n) | ((lo as u64) >> 3)      // 3 is a u32
+}

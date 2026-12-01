@@ -13,7 +13,8 @@ checking's.
 # P0207: an integer literal that is not a value of its type
 
 The number written is outside the range of the type it has: the type its
-suffix gives it, or the one its place fixes. The message gives the range.
+suffix gives it, the one its uses fix, or `i32` if nothing fixes one. The
+message gives the range.
 
 ```proverb reject P0207
 fn f() -> u8 { 300u8 }

@@ -1,5 +1,6 @@
-fn-accessor/accessor-no-yield-fact.reject.prvb: P0202
-logic-prop/witness-as-logical-result.accept.prvb: P0202
 mod-vis/field-other-file.reject.prvb: P0204
+ops-int/shift-by-usize.reject.prvb: P0200
+ops-int/shift-on-bool.reject.prvb: P0206
 types-class/linear-field-undeclared.reject.prvb: P0216
+types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
 values-second-class/ref-not-storable.reject.prvb: P0217

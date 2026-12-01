@@ -40,7 +40,9 @@ every type too, so that one mistake is reported once.
 
 Inside a body, types are inferred: what an expression is expected to be
 is passed down, and what it is found to be is unified with that. A number
-without a suffix has the type its use gives it.
+without a suffix has the type its uses in the body give it, and is an
+`i32` or an `f64` if nothing fixes one (`types.primitive`). A number
+written directly under `as` takes the type it is converted to, as in Rust.
 
 ## What is checked
 
@@ -52,9 +54,8 @@ without a suffix has the type its use gives it.
 | a field or method exists on the type | P0203 |
 | a field or method is used where its visibility reaches (`mod.vis.fields`) | P0204 |
 | a struct is built with each runtime field once; a struct pattern names every field or ends with `..` | P0205 |
-| an operator is defined on its operands' type (`ops.int.bits`, `ops.int.convert`) | P0206 |
-| an integer literal is a value of its type | P0207 |
-| something fixes the type of every number | P0208 |
+| an operator is defined on its operands' type; a shift amount is a `u32` (`ops.int.bits`, `ops.int.convert`) | P0206, P0200 |
+| an integer literal is a value of its type (`types.primitive`) | P0207 |
 | a name used as a value is a value, and one used as a type is a type | P0209 |
 | a place is assigned or borrowed by `&mut` only through `mut` or `&mut` (`values.local`) | P0210 |
 | a borrow is not used as a value (`values.second-class`) | P0211 |
@@ -100,36 +101,33 @@ borrow.
 
 ## Choices
 
-1. **A number nothing fixes is an error**, P0208. No type is assumed for
-   it: Rust takes `i32` and `f64`.
-2. **Equality** is defined on the primitive types and `Ptr`, on tuples,
+1. **Equality** is defined on the primitive types and `Ptr`, on tuples,
    `Option` and `Result` whose parts have it, and on a type of the program
    that implements `PartialEq` or `Eq`. **Ordering** is defined on numbers
    and `char`, on tuples whose parts have it, and on a type of the program
    that implements `PartialOrd` or `Ord`. Neither is defined on arrays or
    slices until the library says so.
-3. **`&`, `|` and `^` are defined on integers only**, as `ops.int.bits`
-   says; not on `bool`, where Rust has them.
-4. **A shift amount has the type of the value shifted.** Rust takes any
-   integer.
-5. **`as` converts between integer types only**, as `ops.int.convert`
+2. **`as` converts between integer types only**, as `ops.int.convert`
    says: not between floats and integers, nor from `bool` or `char`.
-6. **Unary `-` on an unsigned type is an error**, a literal's included:
+3. **Unary `-` on an unsigned type is an error**, a literal's included:
    `-1u32`.
-7. **`let x;` with no value may be assigned once without `mut`.** The
-   specification has no such form; one litmus program uses it. Whether it
-   is assigned twice is for the stage that follows moves.
-8. **A struct is built without its logical fields**: a proof, a
+4. **A struct is built without its logical fields**: a proof, a
    permission or a logical value is the logic's to supply.
-9. **A method with no visibility keyword is visible only in its file**, as
+5. **A method with no visibility keyword is visible only in its file**, as
    any declaration with none is (`mod.vis.default`). Name resolution left
    this open (its choice 9).
-10. **A call is a place when the function returns by `&` or `&mut`**, or
-    when this stage does not know the function; a method call always is,
-    until the methods of the standard types are declared.
-11. **A named result of a logical type is a part of the result's tuple**,
-    of a type this stage does not know: `-> (found: bool, i: Nat)` returns
-    a pair.
-12. **`isize` and `usize` are 64 bits wide** for the range of a literal.
-13. **A `loop`, `while`, `for`, `if` or `match` written as a statement,
-    before the last, has the value `()`**, `;` or not.
+6. **A call is a place when the function returns by `&` or `&mut`**, or
+   when this stage does not know the function; a method call always is,
+   until the methods of the standard types are declared.
+7. **A named result of a logical type is a part of the result's tuple**,
+   of a type this stage does not know: `-> (found: bool, i: Nat)` returns
+   a pair.
+8. **`isize` and `usize` are 64 bits wide** for the range of a literal.
+9. **A `loop`, `while`, `for`, `if` or `match` written as a statement,
+   before the last, has the value `()`**, `;` or not.
+
+What the owner has decided is in the specification, not here: a number
+nothing fixes is an `i32` or an `f64`; `&`, `|` and `^` are defined on
+`bool`; a shift amount is a `u32`; and `let x;` declares a local with no
+value. This stage lets such a local be assigned without `mut`; holding it
+to one assignment is for the stage that tracks moves.

@@ -1,0 +1,8 @@
+//~ question: May a local declared with no value be given one on each path?
+//~ spec: values.local
+
+fn pick(flag: bool) -> u32 {
+    let x;
+    if flag { x = 1u32; } else { x = 2u32; }
+    x
+}

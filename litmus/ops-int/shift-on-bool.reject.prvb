@@ -1,0 +1,6 @@
+//~ question: Is a shift of a bool rejected?
+//~ spec: ops.int.bits
+
+fn f(a: bool) -> bool {
+    a << 1u32                   //~ error[P0206]: `<<` is not defined for `bool`
+}

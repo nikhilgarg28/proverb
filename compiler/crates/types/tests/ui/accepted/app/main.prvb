@@ -52,6 +52,23 @@ fn pick(flag: bool) -> Option<u8> {
     if flag { Some(small) } else { None }
 }
 
+// numbers nothing fixes, bit operators on `bool`, shifts by a `u32`,
+// and a local given its value later
+fn defaults(flag: bool, x: u64, n: u32) -> i64 {
+    let small = 5;
+    let ratio = 2.5;
+    let mut seen = flag & true;
+    seen |= flag ^ seen;
+    let packed = (x << n) | (x >> 3);
+    let mut acc = 1u32;
+    acc <<= 2;
+    let later;
+    if seen { later = 1u8; } else { later = 2u8; }
+    let big = 3000000000 as i64;
+    let _ = (ratio, packed, acc, later);
+    big + small as i64
+}
+
 fn use_all(s: &Stack<u8>) -> usize {
     let mut p = Point::origin();
     p.shift(2);

@@ -1,0 +1,8 @@
+//~ question: Is a local with no value rejected when it is read before it is assigned?
+//~ spec: values.local
+
+fn f(flag: bool) -> u32 {
+    let x: u32;
+    if flag { x = 1u32; }
+    x                           //~ error: `x` is read before it is assigned on every path
+}

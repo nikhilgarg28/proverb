@@ -1,7 +1,8 @@
 # Two litmus programs pass a borrowed parameter on without a mode
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the pull request that wrote the modes into the two programs
 - **Rules:** `values.modes.call-site`, `values.alias`
 
 ## Question
@@ -41,3 +42,9 @@ first, an accepted program, is listed in
 ### 2026-11-30, type checking
 
 Found when the type checker was run over the litmus programs.
+
+### 2026-11-30, owner, in conversation on #11
+
+The specification is right; the programs are wrong. Both now write the
+mode: `find(&xs, 7)`, and `let e = &mut slot(&mut v);` with `e` read as
+the value it names.
