@@ -125,7 +125,7 @@ error[P0222]: `BadAlias` cannot have an extern interface
   --> rejected/main.prvb:15:13
    |
 15 | extern type BadAlias = (u32, bool);
-   |             ^^^^^^^^ alias target has no admitted extern value representation
+   |             ^^^^^^^^ this type has no admitted extern value representation
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types

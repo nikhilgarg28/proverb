@@ -142,16 +142,19 @@ impl Term {
 }
 
 /// The proof search of this fragment: evaluation after rewriting with known
-/// equalities, a known fact, or `t != 0` from a known `k < t`.
+/// equalities, a known fact, negated equality, or `t != 0` from `k < t`.
 pub fn provable(facts: &[Term], p: &Term) -> bool {
     let q = p.norm(facts);
     if q == Term::Bool(true) || facts.contains(p) || facts.iter().any(|f| f.norm(facts) == q) {
         return true;
     }
-    if let Some(("ne", t, Term::Nat(0))) = q.as_binary() {
+    if let Some(("ne", x, y)) = q.as_binary() {
+        let unequal = Term::mk2("eq", x.clone(), y.clone()).negated();
         return facts.iter().any(|f| {
             let n = f.norm(facts);
-            matches!(n.as_binary(), Some(("lt", Term::Nat(_), u)) if u == t)
+            n == unequal
+                || (*y == Term::Nat(0)
+                    && matches!(n.as_binary(), Some(("lt", Term::Nat(_), u)) if u == x))
         });
     }
     false

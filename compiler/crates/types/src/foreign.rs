@@ -237,35 +237,10 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
             continue;
         }
         let item = reader.resolved.world.item(*id);
-        let mut interner = crate::ty::Interner::default();
-        let mut diags = Vec::new();
-        let mut lower = crate::items::Lower {
-            reader,
-            interner: &mut interner,
-            file: *file,
-            generics: &[],
-            self_ty: None,
-            diags: &mut diags,
-            aliases: &sigs.aliases,
-            expanding: Vec::new(),
-        };
-        // Resolve only this alias in a temporary interner. Nominal item IDs
-        // still refer to the shared signatures; no global state is copied.
-        let ty_node = decl.children().find(|n| {
-            matches!(
-                n.kind(),
-                K::PathType | K::ProofType | K::TupleType | K::ArrayType | K::FnType | K::RefType
-            )
-        });
         let why = if decl.child(K::Generics).is_some() {
             Some("extern aliases cannot be generic".to_string())
-        } else if let Some(n) = ty_node {
-            let t = lower.ty(n);
-            match interner.global_kind(t) {
-                Kind::Int(_) | Kind::Float(_) | Kind::Bool => None,
-                Kind::Adt(a, _) => values.cached_adt(a).err(),
-                _ => Some("alias target has no admitted extern value representation".into()),
-            }
+        } else if let Some(ty) = sigs.foreign_aliases.get(id) {
+            values.cached_value(*ty).err()
         } else {
             Some("alias target has no admitted extern value representation".into())
         };

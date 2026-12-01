@@ -9,3 +9,8 @@ proverb-core = { path = "../core" }
 proverb-erase = { path = "../erase" }
 proverb-backend-c = { path = "../backend_c" }
 serde_json = "1"
+
+[dev-dependencies]
+proverb-resolve = { path = "../resolve" }
+proverb-types = { path = "../types" }
+proverb-elab = { path = "../elab" }

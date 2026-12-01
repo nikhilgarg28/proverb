@@ -142,3 +142,19 @@ nothing fixes is an `i32` or an `f64`; `&`, `|` and `^` are defined on
 `bool`; a shift amount is a `u32`; and `let x;` declares a local with no
 value. This stage lets such a local be assigned without `mut`; holding it
 to one assignment is for the stage that tracks moves.
+
+## Defined extern interfaces
+
+`foreign` checks the conservative rule from `trust.abi`: every defined
+extern, including private and unused callbacks, uses admitted by-value
+inputs and results, with no generic or logical inputs, nonempty needs or
+permission outputs. A by-value receiver is checked like any other input.
+Unit may be a void result; pure gives propositions remain checked by later
+stages. Extern type declarations are checked even when unused, recursively
+from their complete fields. Arithmetic scalars qualify intrinsically;
+nonempty Copy/Discard structs require explicit qualification. Enums, unions,
+logical types and unadmitted representations produce P0222. Transparent
+aliases retain their target's qualification. No runtime checks are inserted.
+Nominal eligibility is computed once before parallel body checking; extern
+alias targets are resolved once and retained for elaboration/publication.
+The Lean type-checking reference compares P0221 and P0222 as well.

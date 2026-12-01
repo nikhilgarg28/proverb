@@ -1,3 +1,10 @@
+conservative-extern/explicit-guard.accept.prvb: core accepts
+conservative-extern/nested-extern.accept.prvb: core accepts
+conservative-extern/plain-public.accept.prvb: core accepts
+conservative-extern/plain-struct.accept.prvb: core accepts
+conservative-extern/private-callback.accept.prvb: core accepts
+conservative-extern/restricted-visibility.accept.prvb: core accepts
+conservative-extern/standalone-type.accept.prvb: core accepts
 fn-accessor/accessor-chooses-field.accept.prvb: 1 left out
 fn-accessor/accessor-no-yield-fact.reject.prvb: 2 left out
 fn-accessor/accessor-returns-local.reject.prvb: 1 left out
