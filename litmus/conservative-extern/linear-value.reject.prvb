@@ -1,5 +1,4 @@
-//~ question: Is a runtime-only linear value rejected as an extern argument?
+//~ question: Is a runtime-only linear extern type rejected at its declaration?
 //~ spec: trust.abi.values
 
-struct Ticket: !Discard { id: u32 }
-extern fn bad(t: Ticket) -> Ticket { t } //~ error: extern inputs must be Copy and Discard
+extern struct Ticket: Copy + !Discard { id: u32 } //~ error: extern structs must be Copy and Discard

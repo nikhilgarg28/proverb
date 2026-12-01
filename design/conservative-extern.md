@@ -39,7 +39,7 @@ facts; they are erased rather than demanded of foreign callers.
 | Type qualification | `extern` may annotate any type declaration; unsupported representations are errors |
 | Type publication | `pub extern` publishes a standalone declaration; headers also include required private dependencies |
 | Aliases | Transparent qualification; an extern alias validates its target and a public one publishes a typedef |
-| Ordinary layout and calling convention | Implementation-defined; only extern promises the C ABI |
+| Ordinary layout and calling convention | Implementation-defined except explicitly specified primitive representations, including nullable pointers; extern types/functions promise the C ABI |
 
 ## Alternatives
 
@@ -53,8 +53,12 @@ this rule.
 ## Compilation
 
 Eligibility is established while logical fields and contracts still exist.
-The checker records internal, private C, or named-export linkage in core.
-Erasure preserves it, and each backend enforces the final symbol boundary.
+The core checker validates function entry obligations against complete types.
+Erasure preserves entry classification and the type properties the backend
+needs to validate representation requests before publication. Export names,
+standalone type publication, alias targets and unused extern types are
+backend concerns; they do not enlarge the core checker. Each backend
+enforces the final symbol boundary.
 A C backend compiles generated implementation files separately from foreign
 source and exposes only the approved interface. Editing or including the
 implementation into unchecked code is outside this build contract.

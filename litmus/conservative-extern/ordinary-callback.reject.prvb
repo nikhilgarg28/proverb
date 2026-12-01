@@ -1,0 +1,7 @@
+//~ question: Can an ordinary function address be used as a C callback?
+//~ spec: trust.abi.callback
+
+fn ordinary(x: u32) -> u32 { x }
+trusted "invokes only the supplied C callback"
+fn invoke(cb: extern fn(u32) -> u32) -> u32 { cb(7) }
+fn bad() -> u32 { invoke(ordinary) } //~ error: an ordinary function is not an extern function pointer

@@ -427,16 +427,16 @@ checked operation has none and may abort (`add(o1, o2)`); its result's
 content is the mathematical result.
 
 r[core.check.foreign]
-A core function records whether it is internal, a private C-ABI definition,
-or a named foreign export. The core checker validates every defined
-C-ABI function against the conservative entry rules before erasure,
-including functions never called by the program. A named foreign export
-has a checked body and a unique export name. Imported trusted declarations
-are separate. Erasure preserves this classification; code generation
-exposes only named foreign exports. Core also retains type qualification
-and explicit type publication, including the resolved targets of published
-aliases. It validates these against the original complete types before
-logical fields disappear, even when no function uses the type.
+The core checker validates every defined C-ABI function against the
+conservative entry rules before erasure, including functions never called
+by the program. It checks complete input and result types, by-value modes,
+absence of logical parameters and nonempty `needs`, and that `gives`
+contains only pure propositions. A foreign entry has a checked body;
+imported trusted declarations are separate. Erasure preserves the entry
+classification. Header publication, published alias targets, export names
+and unused type representation requests are checked by the backend, not
+by the core checker. The backend has access to the complete type properties
+needed for these checks; erased fields cannot make a type eligible.
 
 r[core.check.closure]
 A closure is checked as a function body in the context where it appears. It

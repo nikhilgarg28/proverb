@@ -123,6 +123,7 @@ including padding and alignment. Ordinary user-defined types have
 implementation-defined layout and no promised C ABI. Imported types retain
 the explicit representations checked against their headers; primitive
 representations explicitly specified by the language are unchanged.
+`Option<Ptr<T>>` is represented as a nullable C pointer.
 
 r[trust.abi]
 A function declared `extern fn name(..) -> R { .. }` has the C ABI and
@@ -138,7 +139,7 @@ nested in a private field. The body is checked without caller-supplied
 proofs or permissions; it may establish logical facts and resources itself
 and call ordinary functions with contracts. Only pure propositions may
 occur in its `gives` block; permissions and other logical results may not
-cross this boundary.
+cross this boundary. Neither contract block may contain an elision (`..`).
 
 r[trust.abi.values]
 The conservative value types for defined extern signatures are C-compatible

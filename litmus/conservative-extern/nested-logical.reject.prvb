@@ -1,6 +1,4 @@
-//~ question: Is a logical field rejected through a nested runtime struct?
-//~ spec: trust.abi.definition, trust.abi.values
+//~ question: Is an explicitly extern type rejected for its logical field?
+//~ spec: trust.abi.values
 
-struct Inner { n: u32, proof: @(true) }
-struct Outer { inner: Inner }
-extern fn bad(x: Outer) -> u32 { 0 } //~ error: the input contains a logical field
+extern struct Inner: Copy { n: u32, proof: @(n > 0) } //~ error: field `proof` is logical

@@ -3,6 +3,18 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-01
+
+### Foreign-entry checking and publication
+
+- Preserve the existing nullable C pointer representation of `Option<Ptr<T>>`
+  when narrowing the general C-layout guarantee to extern types.
+- Limit `core.check.foreign` to function entry obligations. Previously it
+  also required core validation of unused extern types, published aliases
+  and export names; these publication checks belong to the backend.
+- Reject elided `needs(..)` and `gives(..)` on defined extern functions.
+  Previously the entry rule did not explicitly address contract elisions.
+
 ## 2026-11-30
 
 ### Operator precedence
