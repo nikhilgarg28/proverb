@@ -452,8 +452,9 @@ later change to the variables the index was computed from does not change
 the place.
 
 r[core.check.release]
-`release x -> (zs)` ends the hold `x`; afterwards `x` is not used. If its
-mode is `&mut`, `x` must be whole. For a hold of a path `p` of mode
+`release x -> (zs)` ends the hold `x`; afterwards `x` is not used. No
+other hold in force keeps `x` or a part of it: a hold made from `x` is
+released first. If its mode is `&mut`, `x` must be whole. For a hold of a path `p` of mode
 `&mut`, `p`'s content becomes `x`'s, by [core.check.call.part](#checking-statements)
 when `p` is a part. For a hold of an accessor call whose result has mode
 `&mut`, each argument passed by `&mut` gets a fresh content variable, and
