@@ -2,4 +2,4 @@
 //~ spec: mod.std
 
 // file: std/lib.prvb
-pub fn helper() -> u32 { 1u32 }             //~ error: only the standard library is the package `std`
+pub fn helper() -> u32 { 1u32 }             //~ error[P0110]: only the standard library is the package `std`

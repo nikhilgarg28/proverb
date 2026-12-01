@@ -1,0 +1,5 @@
+// Permissions (chapter 8 of the specification).
+//
+// Still to be written here: `Token`, the one primitive permission type, and
+// `Resource`. Until then the compiler finds these names here with no
+// declaration (`issues/compiler-reads-std.md`).

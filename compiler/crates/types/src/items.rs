@@ -5,7 +5,7 @@
 
 use crate::codes;
 use crate::ty::{FastMap, IntTy, Interner, Kind, Std, Store, Ty};
-use proverb_resolve::names::{BUILTIN, PRELUDE};
+use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, LocalKind, Resolved, Vis};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
@@ -165,11 +165,19 @@ const LOGICAL_STD: &[&str] = &[
     "Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Loc", "Bool",
 ];
 
-pub(crate) fn std_of(name: &str) -> Option<Std> {
-    match name {
-        "Option" => Some(Std::Option),
-        "Result" => Some(Std::Result),
-        "Ptr" => Some(Std::Ptr),
+/// The name of a name of `std` declared with no source, what it is, and
+/// whether it is declared by rule (`mod.std.builtin`) rather than still to
+/// be written.
+pub(crate) fn std_name(def: Option<Def>) -> Option<(&'static str, Standing, bool)> {
+    match def? {
+        Def::Builtin(i) => {
+            let (name, _, standing) = BUILTIN[i as usize];
+            Some((name, standing, true))
+        }
+        Def::Planned(i) => {
+            let (name, _, standing) = PLANNED[i as usize];
+            Some((name, standing, false))
+        }
         _ => None,
     }
 }
@@ -206,6 +214,16 @@ pub(crate) fn segments(path: Node<'_>) -> Vec<Node<'_>> {
                 .find(|c| matches!(c.kind(), K::Ident | K::SelfLower | K::SelfUpper))
         })
         .collect()
+}
+
+/// The name of the last segment of a path, found without collecting the
+/// others.
+pub(crate) fn last_segment(path: Node<'_>) -> Option<Node<'_>> {
+    path.children()
+        .filter(|c| c.kind() == K::PathSeg)
+        .last()?
+        .children()
+        .find(|c| matches!(c.kind(), K::Ident | K::SelfLower | K::SelfUpper))
 }
 
 /// The generic arguments written on the last segment of a path.
@@ -327,14 +345,13 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     fn path(&mut self, n: Node<'r>) -> Ty {
-        let names = segments(n);
-        let Some(last) = names.last().copied() else {
+        let Some(last) = last_segment(n) else {
             return self.unknown();
         };
         let def = self.reader.def(self.file, last.index());
         let text = self.reader.text(self.file);
         match def {
-            Some(Def::Builtin(i)) => {
+            Some(Def::Builtin(i)) if BUILTIN[i as usize].1 == "prim" => {
                 let name = BUILTIN[i as usize].0;
                 let k = match name {
                     "bool" => Kind::Bool,
@@ -349,21 +366,17 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 };
                 self.mk(k)
             }
-            Some(Def::Prelude(i)) => {
-                let name = PRELUDE[i as usize].0;
-                match std_of(name) {
-                    Some(s) => {
-                        let mut args = self.args(n);
-                        args.resize_with(s.params(), || self.interner.mk(Kind::Unknown));
-                        let l = self.interner.mk_list(&args);
-                        self.mk(Kind::Std(s, l))
-                    }
-                    None => {
-                        // walk the arguments for their errors
-                        self.args(n);
-                        self.unknown()
-                    }
-                }
+            Some(Def::Builtin(i)) if BUILTIN[i as usize].0 == "Ptr" => {
+                let s = Std::Ptr;
+                let mut args = self.args(n);
+                args.resize_with(s.params(), || self.interner.mk(Kind::Unknown));
+                let l = self.interner.mk_list(&args);
+                self.mk(Kind::Std(s, l))
+            }
+            Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
+                // walk the arguments for their errors
+                self.args(n);
+                self.unknown()
             }
             Some(Def::Item(id)) => {
                 let item = self.reader.resolved.world.item(id);
@@ -504,13 +517,14 @@ pub(crate) fn read_generics(
                 let Some(path) = bound.child(K::PathType) else {
                     continue;
                 };
-                let Some(last) = segments(path).last().copied() else {
+                let Some(last) = last_segment(path) else {
                     continue;
                 };
                 let name = last.text(text);
-                match reader.def(file, last.index()) {
-                    Some(Def::Prelude(i)) => {
-                        let std = PRELUDE[i as usize].0;
+                let def = reader.def(file, last.index());
+                match def {
+                    Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
+                        let std = std_name(def).map_or("", |(n, _, _)| n);
                         if LOGICAL_STD.contains(&std) {
                             generic.kind = GenericKind::Logical;
                         } else if std == "Discard" && question {
@@ -559,7 +573,7 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bo
         let Some(path) = bound.child(K::PathType) else {
             continue;
         };
-        match segments(path).last().map(|n| n.text(text)) {
+        match last_segment(path).map(|n| n.text(text)) {
             Some("Copy") => copy = true,
             Some("Discard") if bang => not_discard = true,
             Some("Logical") => logical = true,
@@ -605,17 +619,15 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
     match n.kind() {
         K::ProofType => true,
         K::PathType => {
-            let Some(last) = segments(n).last().copied() else {
+            let Some(last) = last_segment(n) else {
                 return false;
             };
-            match reader.def(file, last.index()) {
-                Some(Def::Prelude(i)) => {
-                    let name = PRELUDE[i as usize].0;
-                    LOGICAL_STD.contains(&name)
-                        || matches!(
-                            proverb_resolve::names::PRELUDE[i as usize].1,
-                            proverb_resolve::names::Standing::Family
-                        )
+            let def = reader.def(file, last.index());
+            match def {
+                Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
+                    std_name(def).is_some_and(|(name, standing, _)| {
+                        LOGICAL_STD.contains(&name) || standing == Standing::Family
+                    })
                 }
                 Some(Def::Item(id)) => {
                     let item = reader.resolved.world.item(id);
@@ -936,7 +948,7 @@ fn implementation(
         None => lower.interner.mk(Kind::Unknown),
     };
     let interface = iface.and_then(|i| {
-        let last = segments(i).last().copied()?;
+        let last = last_segment(i)?;
         Some((reader.def(file, last.index())?, last.text(text).to_string()))
     });
     let id = ImplId(sigs.impls.len() as u32);

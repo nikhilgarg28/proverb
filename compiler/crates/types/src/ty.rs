@@ -108,36 +108,21 @@ impl IntTy {
 /// specification, and so known without a declaration.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Std {
-    /// `enum Option<T: ?Discard> { Some(T), None }` (`types.class.discard.param`)
-    Option,
-    /// `enum Result<T: ?Discard, E: ?Discard> { Ok(T), Err(E) }`
-    Result,
-    /// `Ptr<T>`: non-null, `Copy`, grants nothing (`types.ptr`)
+    /// `Ptr<T>`: non-null, `Copy`, grants nothing (`types.ptr`), declared
+    /// by rule in `std::mem` (`mod.std.builtin`)
     Ptr,
 }
 
 impl Std {
     pub fn name(self) -> &'static str {
         match self {
-            Std::Option => "Option",
-            Std::Result => "Result",
             Std::Ptr => "Ptr",
         }
     }
 
     pub fn params(self) -> usize {
         match self {
-            Std::Option | Std::Ptr => 1,
-            Std::Result => 2,
-        }
-    }
-
-    /// The variants, with the parameter each one's payload is, if any.
-    pub fn variants(self) -> &'static [(&'static str, Option<usize>)] {
-        match self {
-            Std::Option => &[("Some", Some(0)), ("None", None)],
-            Std::Result => &[("Ok", Some(0)), ("Err", Some(1))],
-            Std::Ptr => &[],
+            Std::Ptr => 1,
         }
     }
 }

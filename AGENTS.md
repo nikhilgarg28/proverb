@@ -158,6 +158,7 @@ cargo run -p proverb-driver -- parse <file>..   # `proverb parse`: syntax errors
 cargo run -p proverb-driver -- resolve <dir>..  # `proverb resolve`: name errors in packages; --names prints what each name refers to
 cargo run -p proverb-driver -- check <dir>..    # `proverb check`: name and type errors in packages; --types prints each local's type
 cargo run -p proverb-driver -- elab <dir>..     # `proverb elab`: translate packages to the core and check it; --core prints the core
+cargo run -p proverb-driver -- check --std ../std   # the standard library on disk, alone; with <dir>.. it replaces the built-in one
 cargo run -p proverb-driver -- explain P0014    # `proverb explain`: the page of an error code
 BLESS=1 cargo test -p proverb-syntax            # re-record tests/ui/*.stderr; read the difference before committing it
 BLESS=1 cargo test -p proverb-resolve           # re-record tests/ui/*/errors.txt, names.txt and tests/litmus.txt; likewise

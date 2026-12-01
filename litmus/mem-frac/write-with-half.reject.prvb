@@ -1,6 +1,8 @@
 //~ question: Is this rejected: write with half?
 //~ spec: mem.frac
 
+import std::mem::{cell_mut, PointsTo};
+
 fn set(p: Ptr<u8>, x: u8)
     needs(half: &mut PointsTo<u8>(p.addr, 1/2))
 {

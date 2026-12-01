@@ -161,9 +161,8 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
     match i.global_kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Str => Some(false),
         Kind::Std(Std::Ptr, _) => Some(false),
-        // a tuple or an array is linear when a part is; the standard
-        // `Option` and `Result` mark their parameters `?Discard`
-        Kind::Tuple(l) | Kind::Std(_, l) => {
+        // a tuple or an array is linear when a part is
+        Kind::Tuple(l) => {
             let mut any = Some(false);
             for t in i.global_list(l) {
                 match linear(sigs, *t) {
@@ -175,7 +174,26 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
             any
         }
         Kind::Array(e, _) | Kind::Slice(e) => linear(sigs, e),
-        Kind::Adt(id, _) => sigs.adts.get(&id).map(|a| a.not_discard),
+        // linear when declared so, or when a `?Discard` parameter is given a
+        // linear type (`types.class.discard.param`)
+        Kind::Adt(id, l) => {
+            let a = sigs.adts.get(&id)?;
+            if a.not_discard {
+                return Some(true);
+            }
+            let mut any = Some(false);
+            for (g, t) in a.generics.iter().zip(i.global_list(l)) {
+                if !g.maybe_linear {
+                    continue;
+                }
+                match linear(sigs, *t) {
+                    Some(true) => return Some(true),
+                    None => any = None,
+                    Some(false) => {}
+                }
+            }
+            any
+        }
         // a `?Discard` parameter does not count (`types.class.discard.param`)
         Kind::Param(_) => Some(false),
         _ => None,

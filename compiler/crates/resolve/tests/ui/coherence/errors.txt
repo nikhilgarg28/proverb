@@ -22,7 +22,7 @@ error[P0109]: `Copy` is implemented for `Vec` in a module that declares neither
 8 | impl Copy for Vec<u32> {}
   |      ^^^^^^^^^^^^^^^^^ written here
   |
-  = both are declared in the standard library, and this module is `app::misc`
+  = the interface is declared in `std::class`, the type in `std::vec`, and this module is `app::misc`
   = an implementation is written beside its interface or beside its type, so that there is at most one and it can be found
 help: wrap `Vec` in a struct of this module and implement `Copy` for that
 
@@ -31,12 +31,16 @@ error[P0109]: `Drop` is implemented for `Square` in a module that declares neith
    |
 11 | impl Drop for Square { fn drop(&mut self) {} }
    |      ^^^^^^^^^^^^^^^ written here
+  ::: std/class/drop.prvb:8:15
+   |
+ 8 | pub interface Drop {
+   |               ---- the interface, declared here
   ::: app/shapes/shapes.prvb:1:12
    |
  1 | pub struct Square { pub side: u32 }
    |            ------ the type, declared here
    |
-   = the interface is declared in the standard library, the type in `app::shapes`, and this module is `app::misc`
+   = the interface is declared in `std::class`, the type in `app::shapes`, and this module is `app::misc`
    = an implementation is written beside its interface or beside its type, so that there is at most one and it can be found
 help: move the implementation to `app::shapes`, or wrap `Square` in a struct of this module
 

@@ -1,0 +1,17 @@
+import std::mem::{PointsTo};
+
+// the standard library's, though a package of the program is named `std`
+fn first(x: Option<u32>) -> u32 {
+    match x {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+fn later(n: u32) -> u32 { .. }
+
+fn keep(p: Ptr<u32>) needs(cell: &PointsTo<u32>(p.addr, 1)) {}
+
+fn swapped(a: &mut u32, b: &mut u32) {
+    swap(a, b);
+}

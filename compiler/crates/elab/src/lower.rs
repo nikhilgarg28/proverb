@@ -707,6 +707,24 @@ impl<'a> Lw<'a> {
         }
     }
 
+    /// A function of the standard library is declared and not yet
+    /// written (`mod.std.pending`), so it has no core form to call.
+    fn not_std(&self, f: FnId, at: Span) -> R<()> {
+        let file = self.checked.sigs.fns[f.0 as usize].file;
+        if self
+            .resolved
+            .world
+            .in_std(self.resolved.world.file(file).module)
+        {
+            return Err(ny(
+                at,
+                "called here",
+                "a call of a function of the standard library",
+            ));
+        }
+        Ok(())
+    }
+
     fn modes_of(f: &FnSig) -> Vec<Mode> {
         f.receiver
             .map(|(m, _)| m)
@@ -717,11 +735,11 @@ impl<'a> Lw<'a> {
 
     fn call(&mut self, e: Node<'a>) -> R<RVal> {
         let callee = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this call"))?;
-        // `assert(c)`
+        // `assert(c)`, of `std::ops`
         if callee.kind() == K::PathExpr
             && let Some(last) = segments(callee).last().copied()
-            && last.text(self.text) == "assert"
-            && matches!(self.def(last), Some(Def::Prelude(_)))
+            && let Some(Def::Item(id)) = self.def(last)
+            && self.resolved.world.is_std_item(id, "ops", "assert")
         {
             let args: Vec<Node<'a>> = e.child(K::Args).map(exprs).unwrap_or_default();
             let [c] = args.as_slice() else {
@@ -760,6 +778,7 @@ impl<'a> Lw<'a> {
                 "a call of something other than a function of the program",
             )
         })?;
+        self.not_std(fid, callee.span())?;
         let modes = Self::modes_of(f);
         let args = self.args(e, &modes)?;
         Ok(RVal::Call(
@@ -802,6 +821,7 @@ impl<'a> Lw<'a> {
                     "a method the program does not declare",
                 )
             })?;
+        self.not_std(found, name_tok.span())?;
         let f = &sigs.fns[found.0 as usize];
         let Some((mode, _)) = f.receiver else {
             return Err(ny(name_tok.span(), "here", "this call"));

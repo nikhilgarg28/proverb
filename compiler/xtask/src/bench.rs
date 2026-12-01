@@ -469,7 +469,8 @@ fn measured_resolve(
 /// done before each run and is not measured.
 fn one_resolve(dir: &Path, threads: usize, runs: usize) -> bool {
     let sources = match proverb_resolve::PackageSource::read(dir) {
-        Ok(s) => vec![s],
+        // every package is resolved against the standard library
+        Ok(s) => proverb_resolve::with_std(vec![s]),
         Err(e) => {
             eprintln!("error: {}: {e}", dir.display());
             return false;
@@ -510,7 +511,8 @@ fn measured_types(resolved: &proverb_resolve::Resolved, threads: usize) -> prove
 /// name resolution are done once, before, and are not measured.
 fn one_types(dir: &Path, threads: usize, runs: usize) -> bool {
     let sources = match proverb_resolve::PackageSource::read(dir) {
-        Ok(s) => vec![s],
+        // every package is resolved against the standard library
+        Ok(s) => proverb_resolve::with_std(vec![s]),
         Err(e) => {
             eprintln!("error: {}: {e}", dir.display());
             return false;
@@ -556,7 +558,8 @@ fn measured_elab(
 /// before it are run once, before, and are not measured.
 fn one_elab(dir: &Path, threads: usize, runs: usize) -> bool {
     let sources = match proverb_resolve::PackageSource::read(dir) {
-        Ok(s) => vec![s],
+        // every package is resolved against the standard library
+        Ok(s) => proverb_resolve::with_std(vec![s]),
         Err(e) => {
             eprintln!("error: {}: {e}", dir.display());
             return false;

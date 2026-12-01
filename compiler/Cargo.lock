@@ -57,8 +57,13 @@ dependencies = [
 name = "proverb-resolve"
 version = "0.0.0"
 dependencies = [
+ "proverb-std",
  "proverb-syntax",
 ]
+
+[[package]]
+name = "proverb-std"
+version = "0.0.0"
 
 [[package]]
 name = "proverb-syntax"

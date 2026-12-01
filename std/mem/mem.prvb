@@ -1,0 +1,12 @@
+// Memory (`mem.trusted`).
+//
+// `Ptr`, `size_of` and `align_of` are declared by `mod.std.builtin` and
+// have no source.
+//
+// Still to be written here: the primitives of `mem.trusted`, `PointsTo`,
+// `Uninit`, `UninitRange`, `Range`, `Cell`, `init`, `take`, `cell_ref`,
+// `cell_mut`, `range_at`, `range_at_mut`, `range_slice`, `range_slice_mut`,
+// `move_range`, `offset`, `cast`, `with_cell`, `free` and `leak`; the logic
+// functions `as_bytes` and `as_cells`; and `swap` and `replace`. Until then
+// the compiler finds these names here with no declaration
+// (`issues/compiler-reads-std.md`).

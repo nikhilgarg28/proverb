@@ -1,0 +1,4 @@
+// Growable arrays.
+//
+// Still to be written here: `Vec` and `VecIn`. Until then the compiler finds
+// these names here with no declaration (`issues/compiler-reads-std.md`).

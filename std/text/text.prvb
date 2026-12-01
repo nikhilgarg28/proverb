@@ -1,0 +1,5 @@
+// Text.
+//
+// Still to be written here: `String`, `StringIn`, `StaticStr`, `CStr` and
+// `CString`. Until then the compiler finds these names here with no
+// declaration (`issues/compiler-reads-std.md`).

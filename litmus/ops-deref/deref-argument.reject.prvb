@@ -1,6 +1,8 @@
 //~ question: Is this rejected: deref argument?
 //~ spec: ops.deref.dot
 
+import std::lifetime::{Alive, Ref};
+
 fn bad<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(&Alive(k)) {
     add_one(r) //~ error: add_one takes u32; an argument is not dereferenced: add_one(*r)
 }

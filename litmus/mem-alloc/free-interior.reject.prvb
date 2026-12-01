@@ -1,6 +1,8 @@
 //~ question: Is this rejected: free interior?
 //~ spec: mem.alloc.block
 
+import std::mem::{free, UninitRange};
+
 fn free_second(p: Ptr<u64>)
     needs(cells: UninitRange<u64>(p.addr, 0, 4))
 {

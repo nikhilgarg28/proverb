@@ -78,15 +78,24 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         fns: HashMap::new(),
     };
     let modules: Vec<String> = resolved.world.modules.iter().map(|m| m.shown()).collect();
+    // the standard library is declared, and translated only where it is
+    // written (`mod.std.pending`)
+    let in_std = |file: FileId| resolved.world.in_std(resolved.world.file(file).module);
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
-    for (id, _) in &adts {
+    for (id, adt) in &adts {
+        if in_std(adt.file) {
+            continue;
+        }
         names
             .items
             .insert(**id, item_name(resolved, &modules, **id));
     }
     let item_of_fn: HashMap<FnId, ItemId> = sigs.fn_of_item.iter().map(|(i, f)| (*f, *i)).collect();
     for (i, f) in sigs.fns.iter().enumerate() {
+        if in_std(f.file) {
+            continue;
+        }
         let name = match f.owner {
             Some(o) => match sigs.interner.global_kind(sigs.impls[o.0 as usize].self_ty) {
                 Kind::Adt(id, _) => format!("{}::{}", item_name(resolved, &modules, id), f.name),
@@ -109,6 +118,9 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         fns: Vec::new(),
     };
     for (id, adt) in adts {
+        if in_std(adt.file) {
+            continue;
+        }
         let lw = lower::Types {
             sigs,
             names: &names,
@@ -211,7 +223,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
 
     // what has no core form yet is reported, so that a program is never
     // taken to be checked in the core with a part of it left out unsaid
-    for item in &resolved.world.items {
+    for item in resolved.world.items.iter().filter(|it| !in_std(it.file)) {
         let what = match item.kind {
             proverb_resolve::ItemKind::Const => "a constant",
             proverb_resolve::ItemKind::Static => "a static",
@@ -229,6 +241,9 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     // each function on its own, on whichever thread takes it
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
+        if in_std(f.file) {
+            return None;
+        }
         let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         let interface = f
             .owner
@@ -245,21 +260,33 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             None
         };
         if let Some(what) = left_out {
-            return Err(Box::new(codes::not_yet(f.name_span, "declared here", what)));
+            return Some(Err(Box::new(codes::not_yet(
+                f.name_span,
+                "declared here",
+                what,
+            ))));
         }
         let Some(body) = checked.bodies.get(i).and_then(|b| b.as_ref()) else {
-            return Err(Box::new(codes::not_yet(
+            return Some(Err(Box::new(codes::not_yet(
                 f.name_span,
                 "declared here",
                 "a function whose body is not checked",
-            )));
+            ))));
         };
-        lower::function(resolved, checked, &names, FnId(i as u32), f, body)
+        Some(lower::function(
+            resolved,
+            checked,
+            &names,
+            FnId(i as u32),
+            f,
+            body,
+        ))
     });
     for (f, r) in sigs.fns.iter().zip(lowered) {
         match r {
-            Ok(decl) => program.fns.push(decl),
-            Err(d) => diags.push((f.file, *d)),
+            Some(Ok(decl)) => program.fns.push(decl),
+            Some(Err(d)) => diags.push((f.file, *d)),
+            None => {}
         }
     }
     diags.sort_by_key(|(f, d)| (f.0, d.primary.span.start));

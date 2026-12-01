@@ -14,6 +14,10 @@ local of every body. The output is a core `Program`: its structs, enums and
 functions, with no permissions and no logical parameters. `proverb elab
 --core <dir>` prints it as JSON.
 
+The standard library is read with every program and is not translated: its
+functions are declared with their bodies still to be written
+(`mod.std.pending`).
+
 ## What is covered
 
 | Surface | Core |
@@ -33,7 +37,7 @@ functions, with no permissions and no logical parameters. `proverb elab
 | `break`, `continue`, `return` | `end` for every local of the scopes left, then `break L`, `continue L`, or `return` |
 | A call, a method call | The call, each argument with its parameter's mode |
 | A struct literal, a variant | `S { f = o, .. }` in the order the struct declares its fields; `E::V(o..)` |
-| `assert(c)` | `assert` |
+| `assert(c)`, the function of `std::ops` | `assert` |
 | The end of a block | `end x` for each local declared in it, newest first |
 
 ## What is checked here
@@ -54,6 +58,7 @@ Reported as P0300, the function or declaration left out:
 - every other type: other integers, floats, `char`, `str`, tuples, arrays,
   slices, `Ptr`, `Option` and `Result`, generic types;
 - generic functions; accessors, functions that return by `&` or `&mut`;
+- a call of a function of the standard library other than `assert`;
 - contracts, logic fns, `prove` and every piece of logical code;
   permissions; constants, statics, interfaces and their implementations;
 - aliases, `let x = &p;`; patterns in `let`; nested patterns, guards, a

@@ -2,12 +2,13 @@
 //!
 //! A name is looked for, in this order: among the locals in scope (the
 //! innermost first), among what the file imports, among the declarations
-//! of the file's module that the file can see, among the built-in names,
-//! and among the standard names. Only the first name of a path is looked
-//! for this way; a later one is a member of what the one before it names.
+//! of the file's module that the file can see, among the primitive types,
+//! and among the names of the prelude (`mod.prelude`). Only the first name
+//! of a path is looked for this way; a later one is a member of what the
+//! one before it names.
 
 use crate::codes;
-use crate::names::{self, BUILTIN, PRELUDE, Standing};
+use crate::names::{self, BUILTIN, PLANNED, Standing};
 use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World, name_of};
 use crate::{File, FileNames};
 use proverb_syntax::{Diagnostic, Kind, Node, Source, Span};
@@ -61,11 +62,12 @@ pub enum Def {
     Variant(ItemId, u32),
     Module(ModuleId),
     Local(Local),
-    /// an entry of `names::BUILTIN`
+    /// an entry of `names::BUILTIN`: a name of `std` declared by rule
     Builtin(u16),
     SelfType,
-    /// an entry of `names::PRELUDE`
-    Prelude(u16),
+    /// an entry of `names::PLANNED`: a name of `std` its source does not
+    /// declare yet
+    Planned(u16),
     /// a later name of a path whose meaning depends on types
     Member,
     /// nothing; an error has been reported
@@ -233,6 +235,79 @@ pub(crate) fn across_files(w: &World) -> Vec<(FileId, Diagnostic)> {
         }
     }
     out.extend(package_cycles(w));
+    out.extend(named_std(w));
+    out
+}
+
+/// The primitive types: usable in every file with no import
+/// (`mod.std.builtin`).
+fn primitive_types() -> impl Iterator<Item = &'static str> {
+    BUILTIN
+        .iter()
+        .filter(|(_, m, _)| *m == "prim")
+        .map(|(n, _, _)| *n)
+}
+
+/// What a name declared with no source is, as a noun.
+fn standing_noun(s: Standing) -> &'static str {
+    match s {
+        Standing::Type => "type",
+        Standing::Interface => "interface",
+        Standing::Family => "permission or proposition",
+        Standing::Function => "function",
+        Standing::Value => "static",
+    }
+}
+
+/// A body written `{ .. }`: to be written (`mod.std.pending`).
+pub(crate) fn to_come(block: Node<'_>) -> bool {
+    let mut parts = block.children().filter(|c| !c.is_token());
+    match (parts.next(), parts.next()) {
+        (Some(s), None) => s
+            .children()
+            .find(|c| !c.is_token())
+            .is_some_and(|e| e.kind() == Kind::RangeExpr && e.children().all(|c| c.is_token())),
+        _ => false,
+    }
+}
+
+/// `mod.std`: no package but the standard library is named `std`.
+fn named_std(w: &World) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    for (i, p) in w.packages.iter().enumerate() {
+        if p.name != "std" || w.std == Some(crate::PackageId(i as u32)) {
+            continue;
+        }
+        // at the first declaration of the package, or the start of its first file
+        let files: Vec<FileId> = (0..w.files.len() as u32)
+            .map(FileId)
+            .filter(|f| w.module(w.file(*f).module).package.0 as usize == i)
+            .collect();
+        let first_item = files.iter().find_map(|f| {
+            let item = w
+                .file(*f)
+                .parsed
+                .tree
+                .root()
+                .children()
+                .find(|c| ItemKind::of(c.kind()).is_some())?;
+            Some((*f, name_of(item).map_or(item.span(), |n| n.span())))
+        });
+        let Some((file, at)) = first_item.or(files.first().map(|f| (*f, Span::at(0)))) else {
+            continue;
+        };
+        out.push((
+            file,
+            Diagnostic::new(
+                codes::NAMED_STD,
+                "only the standard library is the package `std`",
+                at,
+                "in a package named `std`",
+            )
+            .note("every package may use the standard library, as `std`; a package of the program with the same name could not be told apart from it")
+            .help("give the package another name"),
+        ));
+    }
     out
 }
 
@@ -529,6 +604,10 @@ impl<'w> R<'w> {
         let text = self.text(name);
         let m = self.w.module(module);
         let Some(ids) = m.names.get(text) else {
+            if let Some(def) = self.w.std_by_rule(module, text) {
+                self.used(name, def);
+                return def;
+            }
             let near = self.nearest(text, m.names.keys().map(String::as_str));
             let mut d = Diagnostic::new(
                 codes::UNRESOLVED,
@@ -619,8 +698,8 @@ impl<'w> R<'w> {
                         })
                         .map(|(n, _)| n.as_str()),
                 )
-                .chain(BUILTIN.iter().map(|(n, _)| *n))
-                .chain(PRELUDE.iter().map(|(n, _)| *n)),
+                .chain(primitive_types().map(|n| -> &str { n }))
+                .chain(self.w.prelude.keys().map(|n| -> &str { n })),
         )
     }
 
@@ -640,10 +719,10 @@ impl<'w> R<'w> {
             }
             return Some(Def::Item(id));
         }
-        if let Some(i) = names::find(BUILTIN, text) {
+        if let Some(i) = names::find_in(BUILTIN, "prim", text) {
             return Some(Def::Builtin(i as u16));
         }
-        names::find(PRELUDE, text).map(|i| Def::Prelude(i as u16))
+        self.w.prelude.get(text).copied()
     }
 
     /// The first name of a path.
@@ -766,6 +845,24 @@ impl<'w> R<'w> {
                     Span::at(first),
                     format!("import {module}::{{{}}};\n", m.name),
                 );
+            } else if let Some((module, standing)) = self.by_rule_elsewhere(m.name) {
+                let first = self
+                    .f
+                    .parsed
+                    .tree
+                    .root()
+                    .children()
+                    .next()
+                    .map_or(0, |c| c.span().start);
+                d = d.fix(
+                    format!(
+                        "the module `std::{module}` declares a {} `{}`: import it",
+                        standing_noun(standing),
+                        m.name
+                    ),
+                    Span::at(first),
+                    format!("import std::{module}::{{{}}};\n", m.name),
+                );
             } else if let Some(near) = m.near.clone().or_else(|| self.nearest_outer(m.name)) {
                 d = d.fix(format!("a name in scope is `{near}`"), m.spans[0], near);
             } else if let Some(item) = hidden {
@@ -779,6 +876,17 @@ impl<'w> R<'w> {
             }
             self.diags.push(d);
         }
+    }
+
+    /// The module of `std` that declares a name with no source, if one
+    /// does and the standard library is loaded.
+    fn by_rule_elsewhere(&self, name: &str) -> Option<(&'static str, Standing)> {
+        self.w.std?;
+        BUILTIN
+            .iter()
+            .chain(PLANNED)
+            .find(|(n, m, _)| *n == name && *m != "prim")
+            .map(|(_, m, s)| (*m, *s))
     }
 
     /// `mod.vis.signature`: a declaration's signature mentions only what
@@ -926,12 +1034,13 @@ impl<'w> R<'w> {
                             })
                             .map(|id| Def::Item(*id))
                     })
-                    .or_else(|| names::find(PRELUDE, text).map(|i| Def::Prelude(i as u16)));
+                    .or_else(|| self.w.prelude.get(text).copied());
                 let matched = match outer {
                     Some(Def::Item(id)) => {
                         matches!(self.w.item(id).kind, ItemKind::Const | ItemKind::Static)
                     }
-                    Some(Def::Prelude(i)) => PRELUDE[i as usize].1 == Standing::Unit,
+                    Some(Def::Variant(id, i)) => self.w.unit_variant(id, i),
+                    Some(Def::Planned(i)) => PLANNED[i as usize].2 == Standing::Value,
                     _ => false,
                 };
                 match (matched, outer) {
@@ -1163,6 +1272,18 @@ impl<'w> R<'w> {
                 }
                 Kind::Block => {
                     self.signature = None;
+                    if to_come(c) && !self.w.in_std(self.f.module) {
+                        self.error(
+                            Diagnostic::new(
+                                codes::BODY_TO_COME,
+                                "a body to come is written only in `std`",
+                                c.span(),
+                                "a body written `{ .. }`",
+                            )
+                            .note("only the standard library declares a function whose body is still to be written")
+                            .help("write the function's body"),
+                        );
+                    }
                     self.walk(c);
                 }
                 _ => self.walk(c),
@@ -1244,13 +1365,15 @@ impl<'w> R<'w> {
     }
 
     /// The module that declares what a name of a type or an interface
-    /// refers to: `Some(None)` for a standard or built-in name, which no
-    /// module of the program declares; `None` when there is nothing to
-    /// check (a generic parameter, `Self`, a name not found).
+    /// refers to. A name declared by rule or not yet declared is declared
+    /// by its module of `std` (`mod.std.builtin`); `Some(None)` if the
+    /// standard library has no such module. `None` when there is nothing
+    /// to check (a generic parameter, `Self`, a name not found).
     fn declared_in(&self, def: Def) -> Option<Option<ModuleId>> {
         match def {
             Def::Item(id) => Some(Some(self.w.item(id).module)),
-            Def::Builtin(_) | Def::Prelude(_) => Some(None),
+            Def::Builtin(i) => Some(self.w.std_module(BUILTIN[i as usize].1)),
+            Def::Planned(i) => Some(self.w.std_module(PLANNED[i as usize].1)),
             _ => None,
         }
     }
@@ -1305,9 +1428,11 @@ impl<'w> R<'w> {
                 )
             })
             .note("an implementation is written beside its interface or beside its type, so that there is at most one and it can be found");
+        // a program does not write in the standard library
         let mut modules: Vec<String> = [of_iface, of_ty]
             .into_iter()
             .flatten()
+            .filter(|m| !self.w.in_std(*m) || self.w.in_std(self.f.module))
             .map(|m| format!("`{}`", self.w.module(m).shown()))
             .collect();
         modules.dedup();
@@ -1327,11 +1452,10 @@ impl<'w> R<'w> {
     /// `mod.std.builtin`: an `impl` block with no interface for a primitive
     /// type is written only in `std::prim`, the module that declares it.
     fn inherent(&mut self, ty: Node<'w>, def: Def) {
-        if !matches!(def, Def::Builtin(_)) {
+        let Def::Builtin(i) = def else {
             return;
-        }
-        let module = self.w.module(self.f.module);
-        if module.path == ["std", "prim"] {
+        };
+        if BUILTIN[i as usize].1 != "prim" || self.w.std_module("prim") == Some(self.f.module) {
             return;
         }
         let name = self.text(ty);

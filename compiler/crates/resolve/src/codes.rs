@@ -12,6 +12,8 @@ pub const FIELD_WIDER: Code = Code(106);
 pub const PACKAGE_CYCLE: Code = Code(107);
 pub const NOT_A_VALUE: Code = Code(108);
 pub const INCOHERENT_IMPL: Code = Code(109);
+pub const NAMED_STD: Code = Code(110);
+pub const BODY_TO_COME: Code = Code(111);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -25,4 +27,6 @@ pub const ALL: &[Code] = &[
     PACKAGE_CYCLE,
     NOT_A_VALUE,
     INCOHERENT_IMPL,
+    NAMED_STD,
+    BODY_TO_COME,
 ];

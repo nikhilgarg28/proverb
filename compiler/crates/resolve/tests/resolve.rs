@@ -126,6 +126,7 @@ fn damaged_programs_are_resolved() {
             .wrapping_add(1442695040888963407);
         ((seed >> 33) as usize) % n.max(1)
     };
+    let mut damaged = Vec::new();
     for path in litmus() {
         let text = fs::read_to_string(&path).unwrap();
         for _ in 0..12 {
@@ -134,19 +135,54 @@ fn damaged_programs_are_resolved() {
                 cut -= 1;
             }
             // the start, and the end moved to the front
-            for damaged in [
-                text[..cut].to_string(),
-                format!("{}{}", &text[cut..], &text[..cut]),
-            ] {
-                let resolved = resolve(vec![PackageSource {
-                    name: "p".to_string(),
-                    shown_under: String::new(),
-                    files: vec![("f.prvb".to_string(), damaged)],
-                }]);
-                // every error can be shown
-                let _ = resolved.render();
-                let _ = resolved.dump();
-            }
+            damaged.push(text[..cut].to_string());
+            damaged.push(format!("{}{}", &text[cut..], &text[..cut]));
         }
+    }
+    // a package for each, many at a time beside one standard library
+    for batch in damaged.chunks(200) {
+        let resolved = resolve(
+            batch
+                .iter()
+                .enumerate()
+                .map(|(i, text)| PackageSource {
+                    name: format!("p{i}"),
+                    standard: false,
+                    shown_under: String::new(),
+                    files: vec![("f.prvb".to_string(), text.clone())],
+                })
+                .collect(),
+        );
+        // every error can be shown
+        let _ = resolved.render();
+        let _ = resolved.dump();
+    }
+}
+
+/// The standard library has every name the compiler expects of it: each
+/// name of the prelude, each module named, and no name both declared in
+/// its source and known to the compiler with none.
+#[test]
+fn the_standard_library_has_what_the_compiler_expects() {
+    use proverb_resolve::names::{BUILTIN, PLANNED, PRELUDE};
+    let resolved = resolve(Vec::new());
+    let w = &resolved.world;
+    assert!(w.std.is_some(), "the standard library is loaded");
+    let errors = resolved.render();
+    assert!(errors.is_empty(), "{errors}");
+    for (name, module) in PRELUDE {
+        assert!(
+            w.prelude.contains_key(name),
+            "the prelude's `{name}` is not found in `std::{module}`"
+        );
+    }
+    for (name, module, _) in BUILTIN.iter().chain(PLANNED) {
+        let m = w
+            .std_module(module)
+            .unwrap_or_else(|| panic!("`std::{module}` has no source"));
+        assert!(
+            !w.module(m).names.contains_key(*name),
+            "`std::{module}` declares `{name}`, which the compiler also knows with no declaration"
+        );
     }
 }

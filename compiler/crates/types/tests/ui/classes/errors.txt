@@ -41,3 +41,27 @@ error[P0216]: `Both` is declared `!Discard` and also implements `Drop`
    |
    = a value of a type declared `!Discard` never goes out of scope implicitly, so its `drop` would never run (`values.drop.discharges`)
 
+error[P0216]: `Pocket` has a linear field `slot`, and neither declares `!Discard` nor implements `Drop`
+  --> app/main.prvb:23:17
+   |
+23 | struct Pocket { slot: Option<Ticket> }
+   |                 ^^^^ `Option<Ticket>` must be used exactly once
+   |
+   = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
+help: declare `Pocket` linear too
+   |
+23 | struct Pocket: !Discard { slot: Option<Ticket> }
+help: or implement `Drop` for `Pocket` and consume `slot` there
+
+error[P0216]: `Wrapped` has a linear field `held`, and neither declares `!Discard` nor implements `Drop`
+  --> app/main.prvb:25:18
+   |
+25 | struct Wrapped { held: Generic<Ticket> }
+   |                  ^^^^ `Generic<Ticket>` must be used exactly once
+   |
+   = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
+help: declare `Wrapped` linear too
+   |
+25 | struct Wrapped: !Discard { held: Generic<Ticket> }
+help: or implement `Drop` for `Wrapped` and consume `held` there
+

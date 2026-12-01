@@ -1,6 +1,8 @@
 //~ question: Is this accepted: static mut acquire?
 //~ spec: static.mut.acquire
 
+import std::mem::{cell_mut, cell_ref};
+
 static mut COUNT: u32 = 0;
 
 fn bump() -> Option<u32> {

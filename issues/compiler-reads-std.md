@@ -47,3 +47,15 @@ Raised when elaboration's litmus record showed the three programs above
 not rejected: the resolver's prelude is still a provisional list that
 includes memory primitives, and the compiler does not load `std`, so it
 cannot tell the standard library from another package named `std`.
+
+### 2026-11-30, the compiler reads the prelude from `std`
+
+The compiler now loads `std` with every program, takes the prelude from
+the table of `mod.prelude`, and checks `mod.std` (P0110) and
+`mod.std.pending` (P0111). The three programs above are rejected for their
+stated reasons, and the litmus programs import the names they use from
+outside the prelude.
+
+What is left is the provisional list, now `PLANNED`: the names the design
+places in a module of `std` whose source does not declare them yet. Each
+goes when its module is written; the list is gone when they all have.

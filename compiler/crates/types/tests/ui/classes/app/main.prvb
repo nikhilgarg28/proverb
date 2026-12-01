@@ -17,3 +17,12 @@ struct Dropped { t: Ticket }
 impl Drop for Dropped { fn drop(&mut self) { } }
 
 struct Generic<T: ?Discard> { value: T }
+
+// A type with a `?Discard` parameter is linear where the parameter is given
+// a linear type (`types.class.discard.param`): so is a field of it.
+struct Pocket { slot: Option<Ticket> }
+
+struct Wrapped { held: Generic<Ticket> }
+
+// and not where it is given a type that is `Discard`
+struct Kept { slot: Option<u32>, held: Generic<bool> }
