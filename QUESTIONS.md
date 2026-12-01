@@ -6,9 +6,15 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (25)
+## Decisions (26)
 
 Questions only you can answer. Each issue has the options and what each costs.
+
+### [The core gives every integer literal the type `int(32)`](issues/core-literal-width.md)
+
+A constant operand `c` of the core (`o ::= copy p | move p | c`) that is a number is given the type `int(32)`, in the Lean model (`lean/Proverb/Check.lean`, `| .nat n => pure (.nat n, .int 32, s)`) and in both of the compiler's checkers.
+
+**Blocks:** elaborating any integer type but `u32` · **Raised:** 2026-11-30, elaborating contracts
 
 ### [Which kernel checks proof terms](issues/kernel-choice.md)
 

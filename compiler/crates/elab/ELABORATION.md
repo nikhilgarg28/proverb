@@ -38,6 +38,9 @@ functions are declared with their bodies still to be written
 | A call, a method call | The call, each argument with its parameter's mode |
 | A struct literal, a variant | `S { f = o, .. }` in the order the struct declares its fields; `E::V(o..)` |
 | `assert(c)`, the function of `std::ops` | `assert` |
+| `needs(@(p))`, `gives(@(p))` | The function's `needs_p` and `gives_p`, one term for each part of `p` joined by `&&`. A named result is `result` |
+| `prove(p)`, `prove(p) by _` | `prove` for each part of `p`; the core's search stands in for the hole |
+| In a proposition: a literal, a parameter, a local, the result; `+ - * /`; `==` and `===`, `!=`, `<`, `>`, `<=`, `>=`; `!` | `Nat`, `Bool`, `Var`; `add`, `sub`, `mul`, `div`; `eq`, `ne`, `lt`, and `lt` swapped or negated; `not` |
 | The end of a block | `end x` for each local declared in it, newest first |
 
 ## What is checked here
@@ -56,11 +59,15 @@ and they are reported as P0301 with its message and the function it names.
 Reported as P0300, the function or declaration left out:
 
 - every other type: other integers, floats, `char`, `str`, tuples, arrays,
-  slices, `Ptr`, `Option` and `Result`, generic types;
+  slices, `Ptr`, `Option` and `Result`, generic types. The other unsigned
+  integers wait on the core, which gives every integer literal the type
+  `int(32)` ([issues/core-literal-width.md](../../../issues/core-literal-width.md));
 - generic functions; accessors, functions that return by `&` or `&mut`;
 - a call of a function of the standard library other than `assert`;
-- contracts, logic fns, `prove` and every piece of logical code;
-  permissions; constants, statics, interfaces and their implementations;
+- in a contract or a `prove`, a permission, a proof written out, and any
+  proposition beyond those above (`||`, `==>`, quantifiers, `match`,
+  calls of logic fns, `final`); logic fns and the rest of logical code;
+  constants, statics, interfaces and their implementations;
 - aliases, `let x = &p;`; patterns in `let`; nested patterns, guards, a
   `match` on a borrow or on anything but an enum;
 - assignment to a field, which needs `unpack` and `pack`; a field of a

@@ -19,7 +19,7 @@ pub(crate) fn not_yet(at: Span, label: &str, what: &str) -> Diagnostic {
         at,
         label.to_string(),
     )
-    .note("elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops and `assert`")
+    .note("elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, `assert`, and contracts and `prove` over arithmetic")
     .note("the function is left out of the core program; the rest is still checked")
 }
 
@@ -32,7 +32,7 @@ pub(crate) fn core_rejected(at: Span, error: &str) -> Diagnostic {
         at,
         "in this function",
     )
-    .note("the front end does not check ownership yet, so a use after a move or a linear value left unused is found in the core, without a place in the source")
+    .note("the front end does not check ownership or prove contracts yet, so a use after a move, a linear value left unused or a fact that cannot be proved is found in the core, without a place in the source")
 }
 
 /// A local declared with no value, and not `mut`, given one again

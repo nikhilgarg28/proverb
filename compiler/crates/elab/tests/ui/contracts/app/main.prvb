@@ -1,0 +1,34 @@
+// what a function needs and gives, over arithmetic, and facts proved in a
+// body: the core's search proves each
+fn div(a: u32, b: u32) -> (r: u32)
+    needs(@(b != 0 && a < 1000))
+    gives(@(r === a / b))
+{
+    prove(b != 0);
+    a / b
+}
+
+fn halve(n: u32) -> u32 needs(@(n < 1000)) {
+    div(n, 2)
+}
+
+fn checked(n: u32) -> u32 {
+    if n < 1000 {
+        prove(n < 1000) by _;
+        halve(n)
+    } else {
+        0
+    }
+}
+
+// each comparison, and `!`
+fn between(n: u32) -> u32 needs(@(n > 5 && n >= 6 && 3 <= n && !(n == 9))) {
+    n
+}
+
+fn main() -> u32 {
+    let y = between(7);
+    let x = halve(10);
+    assert(x == 5);
+    checked(x)
+}

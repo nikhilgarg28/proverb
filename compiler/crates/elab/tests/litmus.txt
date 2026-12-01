@@ -17,7 +17,7 @@ fn-pointer/fn-pointer-table.accept.prvb: 1 left out
 gen-interface/default-body-not-known.reject.prvb: 2 left out
 life-lend/using-lend-mut.accept.prvb: 1 left out
 logic-facts/negated-condition-after-break.reject.prvb: 1 left out
-logic-facts/negated-condition-no-break.accept.prvb: 1 left out
+logic-facts/negated-condition-no-break.accept.prvb: core accepts
 logic-facts/short-circuit-fact.accept.prvb: 1 left out
 logic-fn/create-is-not-a-term.reject.prvb: 1 left out
 logic-hole/hole-does-not-instantiate.reject.prvb: 1 left out

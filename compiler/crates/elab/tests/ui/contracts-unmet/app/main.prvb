@@ -1,0 +1,8 @@
+// a precondition a caller does not meet
+fn div(a: u32, b: u32) -> u32 needs(@(b != 0)) {
+    a / b
+}
+
+fn main() -> u32 {
+    div(10, 0)
+}

@@ -9,11 +9,15 @@
 
 use crate::Names;
 use crate::codes::not_yet;
-use proverb_core::{Arg, Arm, FnDecl, Operand, Param, Place, RVal, Stmt, Ty as CTy};
+use proverb_core::{Arg, Arm, FnDecl, Operand, Param, Place, RVal, Stmt, Term, Ty as CTy};
 use proverb_resolve::{Def, FileId, LocalKind, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
+use proverb_types::ty::{FastHasher, FastMap};
 use proverb_types::{Body, Checked, FnId, FnSig, IntTy, Kind, Mode, Sigs, Ty, View};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+
+type HashMap<K, V> = FastMap<K, V>;
+type FastSet<K> = HashSet<K, std::hash::BuildHasherDefault<FastHasher>>;
 
 type R<T> = Result<T, Box<Diagnostic>>;
 
@@ -109,7 +113,7 @@ struct Lw<'a> {
     loops: Vec<(String, usize)>,
     /// the core name of each local, by its declaring token
     names: HashMap<u32, String>,
-    taken: HashSet<String>,
+    taken: FastSet<String>,
     next: u32,
     /// each local declared with no value: whether it has one yet, on the
     /// path being written (`values.local`)
@@ -231,11 +235,11 @@ pub(crate) fn function(
         blocks: vec![Vec::new()],
         scopes: vec![Vec::new()],
         loops: Vec::new(),
-        names: HashMap::new(),
-        taken: HashSet::new(),
+        names: HashMap::default(),
+        taken: FastSet::default(),
         next: 0,
-        deferred: HashMap::new(),
-        deferred_depth: HashMap::new(),
+        deferred: HashMap::default(),
+        deferred_depth: HashMap::default(),
     };
     let mut params = Vec::new();
     let core_mode = |m: Mode| match m {
@@ -272,6 +276,16 @@ pub(crate) fn function(
             "an accessor, a function that returns by `&` or `&mut`",
         ));
     }
+    // what the function needs and gives, as propositions over its
+    // parameters and its result
+    let mut needs_p = Vec::new();
+    let mut gives_p = Vec::new();
+    if let Some(n) = decl.child(K::Needs) {
+        lw.contract(n, &mut needs_p)?;
+    }
+    if let Some(g) = decl.child(K::Gives) {
+        lw.contract(g, &mut gives_p)?;
+    }
     let block = decl
         .child(K::Block)
         .ok_or_else(|| ny(f.name_span, "no body", "a function with no body"))?;
@@ -288,10 +302,10 @@ pub(crate) fn function(
         params,
         lparams: Vec::new(),
         needs: Vec::new(),
-        needs_p: Vec::new(),
+        needs_p,
         ret,
         gives: Vec::new(),
-        gives_p: Vec::new(),
+        gives_p,
         body: Some(Stmt::Block(stmts)),
     })
 }
@@ -852,7 +866,7 @@ impl<'a> Lw<'a> {
             .cloned()
             .ok_or_else(|| ny(e.span(), "here", "a value of this struct"))?;
         let adt = &self.checked.sigs.adts[&id];
-        let mut given: HashMap<String, Operand> = HashMap::new();
+        let mut given: HashMap<String, Operand> = HashMap::default();
         for init in e.children().filter(|c| c.kind() == K::FieldInit) {
             let Some(fname) = init.child(K::Ident) else {
                 continue;
@@ -1066,18 +1080,129 @@ impl<'a> Lw<'a> {
                 self.emit(Stmt::Assign(Place::Loc(t), r));
                 Ok(())
             }
-            K::ProveExpr
-            | K::QuantExpr
-            | K::TakeExpr
-            | K::UsingExpr
-            | K::WithPerms
-            | K::WitnessExpr
-            | K::Hole => Err(ny(e.span(), "here", "logical code and permissions")),
+            K::ProveExpr => self.prove(e),
+            K::QuantExpr | K::TakeExpr | K::UsingExpr | K::WithPerms | K::WitnessExpr | K::Hole => {
+                Err(ny(e.span(), "here", "logical code and permissions"))
+            }
             _ => {
                 let o = self.operand(e)?;
                 let _ = o;
                 Ok(())
             }
+        }
+    }
+
+    // ---- propositions ------------------------------------------------------
+
+    /// The propositions of a `needs` or `gives` clause. A permission is not
+    /// covered yet.
+    fn contract(&mut self, clause: Node<'a>, out: &mut Vec<Term>) -> R<()> {
+        for item in clause.children().filter(|c| c.kind() == K::ContractItem) {
+            let prop = item
+                .child(K::ProofType)
+                .and_then(first_expr)
+                .ok_or_else(|| ny(item.span(), "here", "a permission in a contract"))?;
+            self.conjuncts(prop, out)?;
+        }
+        Ok(())
+    }
+
+    /// `prove(p)`, or `prove(p) by _`: the core's search stands in for the
+    /// hole. A proof written out is not covered yet.
+    fn prove(&mut self, e: Node<'a>) -> R<()> {
+        if let Some(by) = e
+            .children()
+            .find(|c| !c.is_token() && c.kind() != K::ParenExpr)
+            && by.kind() != K::Hole
+        {
+            return Err(ny(by.span(), "here", "a proof written out"));
+        }
+        let prop = e
+            .child(K::ParenExpr)
+            .ok_or_else(|| ny(e.span(), "here", "this `prove`"))?;
+        let mut terms = Vec::new();
+        self.conjuncts(prop, &mut terms)?;
+        for t in terms {
+            self.emit(Stmt::Prove(t));
+        }
+        Ok(())
+    }
+
+    /// A proposition, split at `&&`: the core states facts one at a time.
+    fn conjuncts(&mut self, e: Node<'a>, out: &mut Vec<Term>) -> R<()> {
+        match e.kind() {
+            K::ParenExpr if exprs(e).len() == 1 => self.conjuncts(exprs(e)[0], out),
+            K::BinExpr if self.operator(e) == "&&" => {
+                for part in exprs(e) {
+                    self.conjuncts(part, out)?;
+                }
+                Ok(())
+            }
+            _ => {
+                out.push(self.term(e)?);
+                Ok(())
+            }
+        }
+    }
+
+    /// A logical term: literals, names of parameters, locals and the
+    /// result, arithmetic, comparisons and `!`.
+    fn term(&mut self, e: Node<'a>) -> R<Term> {
+        let app = |f: &str, args: Vec<Term>| {
+            args.into_iter().fold(Term::Const(f.to_string()), |f, a| {
+                Term::App(Box::new(f), Box::new(a))
+            })
+        };
+        match e.kind() {
+            K::ParenExpr if exprs(e).len() == 1 => self.term(exprs(e)[0]),
+            K::Lit => match self.literal(e)? {
+                Operand::Nat(n) => Ok(Term::Nat(n)),
+                Operand::Bool(b) => Ok(Term::Bool(b)),
+                _ => Err(ny(e.span(), "here", "this literal in a proposition")),
+            },
+            K::PathExpr => {
+                let names = segments(e);
+                match names.as_slice() {
+                    [one] => match self.def(*one) {
+                        Some(Def::Local(l)) if l.kind == LocalKind::Result => {
+                            Ok(Term::Var("result".to_string()))
+                        }
+                        Some(Def::Local(l)) if l.kind != LocalKind::Generic => {
+                            Ok(Term::Var(self.name_of(l.decl, e.span())?))
+                        }
+                        _ => Err(ny(e.span(), "here", "this name in a proposition")),
+                    },
+                    _ => Err(ny(e.span(), "here", "this path in a proposition")),
+                }
+            }
+            K::PrefixExpr if self.operator(e) == "!" => {
+                let inner = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this `!`"))?;
+                Ok(app("not", vec![self.term(inner)?]))
+            }
+            K::BinExpr => {
+                let parts = exprs(e);
+                let (Some(l), Some(r)) = (parts.first().copied(), parts.get(1).copied()) else {
+                    return Err(ny(e.span(), "here", "this operation"));
+                };
+                let op = self.operator(e);
+                let (a, b) = (self.term(l)?, self.term(r)?);
+                Ok(match op.as_str() {
+                    "+" => app("add", vec![a, b]),
+                    "-" => app("sub", vec![a, b]),
+                    "*" => app("mul", vec![a, b]),
+                    "/" => app("div", vec![a, b]),
+                    "==" | "===" => app("eq", vec![a, b]),
+                    "!=" => app("ne", vec![a, b]),
+                    "<" => app("lt", vec![a, b]),
+                    ">" => app("lt", vec![b, a]),
+                    "<=" => app("not", vec![app("lt", vec![b, a])]),
+                    ">=" => app("not", vec![app("lt", vec![a, b])]),
+                    _ => {
+                        return Err(ny(e.span(), "here", "this operation in a proposition"));
+                    }
+                })
+            }
+            _ => Err(ny(e.span(), "here", "this part of a proposition")),
         }
     }
 

@@ -20,8 +20,10 @@ mod lower;
 use proverb_core::{EnumDecl, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Source};
+use proverb_types::ty::FastMap;
 use proverb_types::{AdtKind, Checked, FnId, Kind};
-use std::collections::HashMap;
+
+type HashMap<K, V> = FastMap<K, V>;
 
 /// What elaboration made of the packages.
 pub struct Elaborated {
@@ -74,8 +76,8 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     let sigs = &checked.sigs;
     let mut diags = Vec::new();
     let mut names = Names {
-        items: HashMap::new(),
-        fns: HashMap::new(),
+        items: HashMap::default(),
+        fns: HashMap::default(),
     };
     let modules: Vec<String> = resolved.world.modules.iter().map(|m| m.shown()).collect();
     // the standard library is declared, and translated only where it is
@@ -244,16 +246,11 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         if in_std(f.file) {
             return None;
         }
-        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
         let interface = f
             .owner
             .and_then(|o| sigs.impls[o.0 as usize].interface.as_ref());
         let left_out = if f.logic {
             Some("a logic fn")
-        } else if decl.child(proverb_syntax::Kind::Needs).is_some()
-            || decl.child(proverb_syntax::Kind::Gives).is_some()
-        {
-            Some("a function with a contract")
         } else if interface.is_some() {
             Some("a method of an implementation of an interface")
         } else {
