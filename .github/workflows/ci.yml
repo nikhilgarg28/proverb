@@ -54,10 +54,12 @@ jobs:
       - name: The compiler's core checker against the model
         working-directory: compiler
         run: cargo xtask diff-core --fuzz 20000
-      - name: The compiler's name resolution against its Lean reference
+      - name: The compiler's name resolution and type checking against their Lean references
         run: |
           (cd lean && lake build reference)
-          cd compiler && cargo xtask lean-compare resolve
+          cd compiler
+          cargo xtask lean-compare resolve
+          cargo xtask lean-compare types
 
   compile-time:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'compile-time-change'))
