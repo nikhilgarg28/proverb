@@ -143,6 +143,8 @@ pub struct ImplSig {
 
 #[derive(Default)]
 pub struct Sigs {
+    /// Resolved targets of nongeneric extern aliases, for checking/publication.
+    pub foreign_aliases: FastMap<ItemId, Ty>,
     pub interner: Interner,
     pub adts: FastMap<ItemId, AdtSig>,
     pub fns: Vec<FnSig>,
@@ -677,7 +679,33 @@ pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
         }
         sigs
     });
-    merge(parts, aliases)
+    let mut sigs = merge(parts, aliases);
+    let reader = Reader { resolved };
+    let mut ids: Vec<_> = sigs.aliases.keys().copied().collect();
+    ids.sort_by_key(|id| id.0);
+    for id in ids {
+        let (file, node) = sigs.aliases[&id];
+        let decl = reader.tree(file).node(node);
+        if decl.child(K::Extern).is_none() || decl.child(K::Generics).is_some() {
+            continue;
+        }
+        let Some(target) = decl.children().find(|n| is_type_node(n.kind())) else {
+            continue;
+        };
+        let mut lower = Lower {
+            reader: &reader,
+            interner: &mut sigs.interner,
+            file,
+            generics: &[],
+            self_ty: None,
+            diags: &mut sigs.diags,
+            aliases: &sigs.aliases,
+            expanding: Vec::new(),
+        };
+        let target = lower.ty(target);
+        sigs.foreign_aliases.insert(id, target);
+    }
+    sigs
 }
 
 /// Add the signatures of one file to `sigs`.

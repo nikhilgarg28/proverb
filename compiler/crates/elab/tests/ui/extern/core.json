@@ -1,0 +1,648 @@
+{
+  "type_exports": [
+    [
+      "Count",
+      {
+        "Int": 32
+      }
+    ],
+    [
+      "PairAlias",
+      {
+        "Named": "Pair"
+      }
+    ]
+  ],
+  "structs": [
+    {
+      "name": "Pair",
+      "linkage": {
+        "Export": "Pair"
+      },
+      "fields": [
+        [
+          "value",
+          {
+            "Int": 32
+          }
+        ],
+        [
+          "flag",
+          "Bool"
+        ]
+      ],
+      "copy": true,
+      "plain": true
+    },
+    {
+      "name": "Ordinary",
+      "fields": [
+        [
+          "value",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": true,
+      "plain": true
+    }
+  ],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "first",
+      "linkage": {
+        "Export": "first"
+      },
+      "params": [
+        {
+          "name": "p",
+          "mode": "Val",
+          "ty": {
+            "Named": "Pair"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Field": [
+                    "p",
+                    "value"
+                  ]
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "callback",
+      "linkage": "C",
+      "params": [
+        {
+          "name": "x",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Loc": "x"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "module_callback",
+      "linkage": "C",
+      "params": [
+        {
+          "name": "x",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Loc": "x"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "package_callback",
+      "linkage": "C",
+      "params": [
+        {
+          "name": "x",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Loc": "x"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ordinary_public",
+      "params": [
+        {
+          "name": "x",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Loc": "x"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "with_fact",
+      "linkage": {
+        "Export": "with_fact"
+      },
+      "params": [
+        {
+          "name": "x",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [
+        {
+          "Bool": true
+        }
+      ],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Loc": "x"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing",
+      "linkage": {
+        "Export": "nothing"
+      },
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": "Unit",
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              "Unit",
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "divide",
+      "params": [
+        {
+          "name": "a",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        },
+        {
+          "name": "b",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [
+        {
+          "App": [
+            {
+              "App": [
+                {
+                  "Const": "ne"
+                },
+                {
+                  "Var": "b"
+                }
+              ]
+            },
+            {
+              "Nat": 0
+            }
+          ]
+        }
+      ],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Prim": [
+                  "div",
+                  {
+                    "Copy": {
+                      "Loc": "a"
+                    }
+                  },
+                  {
+                    "Copy": {
+                      "Loc": "b"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "guarded",
+      "linkage": {
+        "Export": "guarded"
+      },
+      "params": [
+        {
+          "name": "a",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        },
+        {
+          "name": "b",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t1",
+              "Bool"
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t1"
+              },
+              {
+                "Prim": [
+                  "eq",
+                  {
+                    "Copy": {
+                      "Loc": "b"
+                    }
+                  },
+                  {
+                    "Nat": 0
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ite": [
+              {
+                "Move": {
+                  "Loc": "_t1"
+                }
+              },
+              {
+                "Block": [
+                  {
+                    "Block": [
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t0"
+                          },
+                          {
+                            "Use": {
+                              "Nat": 0
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "Block": [
+                  {
+                    "Block": [
+                      {
+                        "Var": [
+                          "_t2",
+                          {
+                            "Int": 32
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t2"
+                          },
+                          {
+                            "Call": [
+                              "divide",
+                              [
+                                {
+                                  "Val": {
+                                    "Copy": {
+                                      "Loc": "a"
+                                    }
+                                  }
+                                },
+                                {
+                                  "Val": {
+                                    "Copy": {
+                                      "Loc": "b"
+                                    }
+                                  }
+                                }
+                              ],
+                              [],
+                              []
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "Assign": [
+                          {
+                            "Loc": "_t0"
+                          },
+                          {
+                            "Use": {
+                              "Move": {
+                                "Loc": "_t2"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "End": "_t2"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "main",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t1",
+              {
+                "Named": "Pair"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t1"
+              },
+              {
+                "Struct": [
+                  "Pair",
+                  [
+                    [
+                      "value",
+                      {
+                        "Nat": 42
+                      }
+                    ],
+                    [
+                      "flag",
+                      {
+                        "Bool": true
+                      }
+                    ]
+                  ]
+                ]
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Call": [
+                  "first",
+                  [
+                    {
+                      "Val": {
+                        "Move": {
+                          "Loc": "_t1"
+                        }
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

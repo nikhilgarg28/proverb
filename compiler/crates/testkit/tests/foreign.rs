@@ -228,3 +228,44 @@ fn public_names_are_validated_before_insertion_in_c() {
         assert!(proverb_backend_c::header(&ir).is_err());
     }
 }
+
+#[test]
+fn source_qualifications_survive_elaboration_to_the_separate_c_interface() {
+    let source = include_str!("../../elab/tests/ui/extern/app/main.prvb");
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let lowered = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(lowered.diags.is_empty(), "{}", lowered.render(&resolved));
+    let p = &lowered.program;
+    for (name, linkage) in [
+        ("first", Linkage::Export("first".into())),
+        ("callback", Linkage::C),
+        ("module_callback", Linkage::C),
+        ("package_callback", Linkage::C),
+        ("ordinary_public", Linkage::Internal),
+    ] {
+        assert_eq!(p.fn_(name).unwrap().linkage, linkage);
+    }
+    assert_eq!(
+        p.struct_("Pair").unwrap().linkage,
+        Linkage::Export("Pair".into())
+    );
+    assert_eq!(p.struct_("Ordinary").unwrap().linkage, Linkage::Internal);
+    assert_eq!(p.type_exports.len(), 2);
+    assert_eq!(
+        serde_json::to_string(p).unwrap(),
+        serde_json::to_string(&proverb_elab::elaborate(&resolved, &checked, 8).program).unwrap()
+    );
+    let build = Build::new();
+    build.library(p);
+    build.caller("#include \"library.h\"\nint main(void) { PairAlias p = { .value = 42, .flag = true }; Count n = first(p); nothing(); return n == 42 && guarded(42, 0) == 0 && guarded(42, 2) == 21 && with_fact(9) == 9 ? 0 : 1; }\n");
+    let header = fs::read_to_string(build.0.join("library.h")).unwrap();
+    assert!(
+        !header.contains("callback")
+            && !header.contains("Ordinary")
+            && !header.contains("ordinary_public")
+            && !header.contains("divide")
+    );
+}

@@ -3,7 +3,8 @@
 //! The search is that of `provable` in `lean/Proverb/Syntax.lean`: a goal
 //! holds if, after rewriting three times with the known equalities and
 //! evaluating, it is `true`, or is a known fact so rewritten, or is `t != 0`
-//! where a fact `n < t` is known; or if the goal as written is a known fact.
+//! where a fact `n < t` is known; inequality from a negated equality; or if
+//! the goal as written is a known fact.
 //!
 //! Done as written, each obligation rewrites every known fact with every
 //! known equality. This module gives the same answers while doing work in
@@ -92,10 +93,13 @@ impl Search {
         if st.node(q) == Node::Bool(true) || facts.contains(&p) || self.form.contains(&q) {
             return true;
         }
-        if let Some((NE, t, zero)) = st.as_binary(q)
-            && st.node(zero) == Node::Nat(0)
-        {
-            return self.bound.contains(&t.0);
+        if let Some((NE, x, y)) = st.as_binary(q) {
+            if st.node(y) == Node::Nat(0) && self.bound.contains(&x.0) {
+                return true;
+            }
+            let equal = st.mk2(EQ, x, y);
+            let unequal = st.negated(equal);
+            return self.form.contains(&unequal);
         }
         false
     }

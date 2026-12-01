@@ -76,8 +76,8 @@ mutation checks, the repository checks, and measurements of the new stages.
 Source-level locations and imported-header declarations are not present in
 core version 0. Explicit defined-extern and type-publication metadata is now
 provided under the separate accepted
-[conservative extern decision](conservative-extern.md). Source-to-core
-elaboration remains outside this work.
+[conservative extern decision](conservative-extern.md). The source elaborator now preserves the boundary metadata; its successful
+core output can be passed to the backend commands.
 
 ## Log
 
@@ -106,5 +106,21 @@ checks all defined extern interfaces before erasure and preserves explicit
 function/type qualification. The C backend emits only named public extern
 entries, with headers for published types and their dependencies. Ordinary
 representations remain internal. No automatic boundary validation is added.
-Source syntax and eligibility diagnostics are present, but source-to-core
-elaboration and function-pointer lowering are not connected by this PR.
+Source syntax and eligibility diagnostics are present. Function-pointer
+lowering is not connected by this PR.
+
+### 2026-12-01, integration with the merged frontend references
+
+The owner authorized updating both Rust and Lean extern checking in this
+PR, as an explicit exception to the separate-author provision of
+`design/lean-references.md`. The references consume the same source cases;
+new P0221/P0222 diagnostics participate in the comparison. Elaboration now
+preserves source visibility, extern qualification and published alias
+targets through to core and the generated C header.
+
+An end-to-end test exposed an incomplete core deduction: the false branch
+of `b == 0` knew `not(eq(b, 0))`, but could not discharge `ne(b, 0)`.
+The model and both Rust searches now recognize that implication. The
+programmer-written guard remains the only runtime validation; the zero
+branch is still rejected if it attempts division. New accepted/rejected
+core examples and separate C callers exercise both cases.

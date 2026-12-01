@@ -1,4 +1,4 @@
-import Reference.Types
+import Reference.Foreign
 
 /-!
 The bodies of functions: what type each expression has, and whether each
@@ -1069,6 +1069,8 @@ def toCome (f : SFile) (b : Nat) : Bool :=
 def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
   let b ← f.child s.node "Block"
+  if let some pos := externFunctionError w s then
+    return .ok { errors := #[("P0221", f.line pos)] }
   if s.logic || toCome f b then none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner }
   let run : B Unit := do
@@ -1100,12 +1102,14 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0206", "P0209", "P0210", "P0211", "P0212", "P0213",
-   "P0220"]
+   "P0220", "P0221", "P0222"]
 
 def checkAll (files : Array TFile) (alone : Bool) : Array FileResult × Array String := Id.run do
   let w := build files
   let mut out : Array FileResult := files.map fun tf =>
     { pkg := tf.pkg, path := tf.path, uses := #[], errors := #[], skipped := #[] }
+  for (fi, pos) in externTypeErrors w do
+    out := out.modify fi fun r => { r with errors := r.errors.push ("P0222", w.files[fi]!.src.line pos) }
   for s in w.fns do
     let f := w.files[s.file]!.src
     out := out.modify s.file fun r => { r with uses := r.uses.push (s.node, s.text) }

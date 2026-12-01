@@ -358,6 +358,7 @@ pub(crate) fn function(
     let stmts = lw.blocks.pop().unwrap_or_default();
     let _ = id;
     Ok(FnDecl {
+        linkage: crate::linkage(decl, f.vis, &f.name),
         name: names.fns[&id].clone(),
         params,
         lparams: Vec::new(),
