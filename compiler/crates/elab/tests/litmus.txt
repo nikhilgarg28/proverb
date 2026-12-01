@@ -48,9 +48,9 @@ ops-int/as-narrowing-fact.reject.prvb: 1 left out
 ops-int/bool-bit-operators.accept.prvb: 1 left out
 ops-int/le-load.accept.prvb: 1 left out
 ops-int/shift-by-u32.accept.prvb: 1 left out
-ops-precedence/arithmetic-groups.accept.prvb: 1 left out
+ops-precedence/arithmetic-groups.accept.prvb: core accepts
 ops-precedence/comparisons-joined.accept.prvb: core accepts
-ops-precedence/subtraction-groups-left.reject.prvb: 1 left out
+ops-precedence/subtraction-groups-left.reject.prvb: core rejects
 ops-proved/index-by-test.accept.prvb: 1 left out
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: 1 left out
