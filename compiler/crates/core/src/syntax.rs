@@ -122,6 +122,8 @@ pub enum Stmt {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StructDecl {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Linkage::is_internal")]
+    pub linkage: Linkage,
     pub fields: Vec<(String, Ty)>,
     pub copy: bool,
     pub plain: bool,
@@ -130,6 +132,8 @@ pub struct StructDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnumDecl {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Linkage::is_internal")]
+    pub linkage: Linkage,
     pub variants: Vec<(String, Vec<Ty>)>,
     pub copy: bool,
     pub plain: bool,
@@ -142,10 +146,27 @@ pub struct Param {
     pub ty: Ty,
 }
 
+/// Source visibility is resolved before core: private/module/package externs
+/// become C; only unrestricted pub extern becomes Export.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Linkage {
+    #[default]
+    Internal,
+    C,
+    Export(String),
+}
+impl Linkage {
+    pub fn is_internal(&self) -> bool {
+        matches!(self, Self::Internal)
+    }
+}
+
 /// A function. `body: None` is a trusted primitive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FnDecl {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Linkage::is_internal")]
+    pub linkage: Linkage,
     pub params: Vec<Param>,
     pub lparams: Vec<String>,
     pub needs: Vec<Param>,
@@ -158,6 +179,9 @@ pub struct FnDecl {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Program {
+    /// Published aliases with already-resolved target types.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_exports: Vec<(String, Ty)>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
     /// permission type names, with whether each is linear

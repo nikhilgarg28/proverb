@@ -25,7 +25,8 @@ usage: proverb <command>
   resolve, check and elab read the standard library they were built with;
   --std <dir> reads the one in <dir> instead, and with no <path> checks it alone
   erase [--threads N] [--json] <file>  check core JSON and print erased runtime IR
-  emit-c [--threads N] [--json] <file> check core JSON and print internal C11 code
+  emit-c [--threads N] [--json] <file> check core JSON and print C11 code
+  emit-header [--json] <file>          print the public C interface
                                      --json renders errors as JSON
 ";
 
@@ -40,8 +41,9 @@ fn main() -> ExitCode {
         Some("check") => check(&args[1..]),
         Some("elab") => elab(&args[1..]),
         Some("explain") => explain(args.get(1)),
-        Some("erase") => core_output(&args[1..], false),
-        Some("emit-c") => core_output(&args[1..], true),
+        Some("erase") => core_output(&args[1..], "erase"),
+        Some("emit-c") => core_output(&args[1..], "emit-c"),
+        Some("emit-header") => core_output(&args[1..], "emit-header"),
         _ => {
             eprint!("{USAGE}");
             ExitCode::from(2)
@@ -51,7 +53,7 @@ fn main() -> ExitCode {
 
 /// Developer commands over serialized core. The input remains on disk for
 /// reporting a compiler bug; fixture verdicts are never trusted.
-fn core_output(args: &[String], c: bool) -> ExitCode {
+fn core_output(args: &[String], stage: &str) -> ExitCode {
     let mut threads = 0;
     let mut json = false;
     let mut file = None;
@@ -94,7 +96,9 @@ fn core_output(args: &[String], c: bool) -> ExitCode {
             (code, e.to_string())
         })?;
         let ir = proverb_erase::erase(&checked, threads).map_err(|e| ("P0901", e.to_string()))?;
-        if c {
+        if stage == "emit-header" {
+            proverb_backend_c::header(&ir).map_err(|e| ("P0901", e))
+        } else if stage == "emit-c" {
             let mut options = proverb_backend_c::Options::model_memory();
             options.threads = threads;
             proverb_backend_c::emit(&ir, &options).map_err(|e| ("P0901", e))

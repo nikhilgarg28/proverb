@@ -72,6 +72,7 @@ pub enum AdtKind {
 
 #[derive(Clone, Debug)]
 pub struct AdtSig {
+    pub foreign: bool,
     pub item: ItemId,
     pub kind: AdtKind,
     pub name: String,
@@ -768,6 +769,7 @@ fn collect_file(
         sigs.adts.insert(
             id,
             AdtSig {
+                foreign: decl.child(K::Extern).is_some(),
                 item: id,
                 kind,
                 name: item.name.clone(),

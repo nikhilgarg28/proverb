@@ -9,6 +9,7 @@
 
 pub mod check;
 pub mod decls;
+pub mod foreign;
 pub mod intern;
 pub mod ir;
 pub mod reference;

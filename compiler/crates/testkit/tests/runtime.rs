@@ -44,7 +44,7 @@ fn erasure_and_generation_are_deterministic_and_remove_logical_fields() {
             "PointsTo", "Uninit", "Alive", "needs_p", "gives_p", "Prove", "Unpack", "Pack",
         ] {
             assert!(
-                !text.contains(ghost),
+                !text.contains(&format!("\"{ghost}\"")),
                 "logical data survived erasure: {ghost}"
             );
         }

@@ -1,0 +1,11 @@
+pub extern struct Pair: Copy { pub x: u32, pub flag: bool }
+pub extern struct Nested: Copy { pair: Pair, count: u32 }
+pub extern type Count = u32;
+pub(mod) extern type PairAlias = Pair;
+pub extern fn identity(x: Count) -> Count { x }
+extern fn private_callback(x: bool) -> bool { x }
+pub(mod) extern fn restricted(x: PairAlias) -> u32 { x.x }
+pub extern fn roundtrip(x: Nested) -> Nested { x }
+pub extern fn nothing() { }
+pub extern fn with_fact(x: u32) -> u32 gives(@(true)) { x }
+fn ordinary(x: @(true)) { }

@@ -27,7 +27,12 @@ impl Emit<'_> {
     fn place(&self, p: Place) -> String {
         match p {
             Place::Local(id) => self.local(id),
-            Place::Field(id, f) => format!("{}.f{f}", self.local(id)),
+            Place::Field(id, f) => {
+                let Type::Struct(s) = self.p.types[self.f.locals[id.0].ty.0] else {
+                    unreachable!()
+                };
+                format!("{}.{}", self.local(id), field_name(self.p, s, f))
+            }
         }
     }
     fn operand(&self, o: Operand) -> String {
@@ -74,7 +79,7 @@ impl Emit<'_> {
                 let fs = fields
                     .iter()
                     .enumerate()
-                    .map(|(i, o)| format!(".f{i} = {}", self.operand(*o)))
+                    .map(|(i, o)| format!(".{} = {}", field_name(self.p, *id, i), self.operand(*o)))
                     .collect::<Vec<_>>();
                 format!(
                     "(pv_s{id}){{{}}}",

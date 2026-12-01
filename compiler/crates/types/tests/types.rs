@@ -210,3 +210,30 @@ fn the_standard_library_checks() {
     let errors = format!("{}{}", resolved.render(), checked.render(&resolved));
     assert!(errors.is_empty(), "{errors}");
 }
+
+#[test]
+fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
+    for (text, code, why) in [
+        (
+            "extern fn f(x: u32) -> u32 needs(@(true)) { x }",
+            "P0221",
+            "nonempty needs block",
+        ),
+        (
+            "extern enum Choice: Copy { A, B }",
+            "P0222",
+            "not supported yet",
+        ),
+    ] {
+        let resolved = resolve(PackageSource::from_example(text));
+        let checked = check(&resolved, 1);
+        let diags: Vec<_> = checked.files.iter().flat_map(|f| &f.diags).collect();
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].code.to_string(), code);
+        let source = proverb_syntax::Source::new("example.prvb", text);
+        let json = proverb_syntax::render_json(&source, diags[0]);
+        let shown = proverb_syntax::render_text(&source, diags[0]);
+        assert!(json.contains(code) && json.contains(why) && json.contains("example.prvb"));
+        assert!(shown.contains(code) && shown.contains(why));
+    }
+}
