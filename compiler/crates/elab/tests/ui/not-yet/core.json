@@ -18,6 +18,19 @@
       ],
       "copy": false,
       "plain": true
+    },
+    {
+      "name": "Outer",
+      "fields": [
+        [
+          "inner",
+          {
+            "Named": "Pair"
+          }
+        ]
+      ],
+      "copy": false,
+      "plain": true
     }
   ],
   "enums": [],

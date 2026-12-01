@@ -14,7 +14,7 @@ use proverb_resolve::{Def, FileId, LocalKind, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 use proverb_types::ty::{FastHasher, FastMap};
 use proverb_types::{Body, Checked, FnId, FnSig, IntTy, Kind, Mode, Sigs, Ty, View};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 type HashMap<K, V> = FastMap<K, V>;
 type FastSet<K> = HashSet<K, std::hash::BuildHasherDefault<FastHasher>>;
@@ -120,6 +120,35 @@ struct Lw<'a> {
     deferred: HashMap<u32, Given>,
     /// how many loops are around each local declared with no value
     deferred_depth: HashMap<u32, usize>,
+    /// the places that are open, on the path being written (`values.open`)
+    opened: Opened,
+    /// the `&mut` parameters, by core name (`values.open.borrowed`)
+    borrowed: Vec<String>,
+    /// for each loop being written: the places open at its head, and at
+    /// each way out of it
+    flows: Vec<(Opened, Vec<Opened>)>,
+    /// the name in the source of each core name, for messages
+    shown: HashMap<String, String>,
+}
+
+/// The struct places that are open (`values.open`), by core name: for each,
+/// the fields moved out of it and where. A place whose fields all hold
+/// values is closed wherever paths meet, so only a moved field keeps one
+/// open there.
+type Opened = BTreeMap<String, BTreeMap<String, Span>>;
+
+/// A field moved out of a place in one state and not in the other: the
+/// place, the field, and where it was moved.
+fn differ(a: &Opened, b: &Opened) -> Option<(String, String, Span)> {
+    let one_way = |a: &Opened, b: &Opened| {
+        a.iter().find_map(|(x, fields)| {
+            fields.iter().find_map(|(f, at)| {
+                let elsewhere = b.get(x).is_some_and(|m| m.contains_key(f));
+                (!elsewhere).then(|| (x.clone(), f.clone(), *at))
+            })
+        })
+    };
+    one_way(a, b).or_else(|| one_way(b, a))
 }
 
 /// Whether a local declared with no value has been given one.
@@ -190,6 +219,26 @@ fn exprs(n: Node<'_>) -> Vec<Node<'_>> {
     n.children().filter(|c| is_expr_kind(c.kind())).collect()
 }
 
+/// The last character of a construct: where its paths meet.
+fn last_token(n: Node<'_>) -> Span {
+    last_token_of(n.span())
+}
+
+fn last_token_of(s: Span) -> Span {
+    Span {
+        start: s.end.saturating_sub(1).max(s.start),
+        end: s.end,
+    }
+}
+
+/// The closing brace of a block: where control leaves it at its end.
+fn block_end(b: Node<'_>) -> Span {
+    b.children()
+        .filter(|c| c.kind() == K::RBrace)
+        .last()
+        .map_or(b.span(), |c| c.span())
+}
+
 fn first_expr(n: Node<'_>) -> Option<Node<'_>> {
     n.children().find(|c| is_expr_kind(c.kind()))
 }
@@ -240,6 +289,10 @@ pub(crate) fn function(
         next: 0,
         deferred: HashMap::default(),
         deferred_depth: HashMap::default(),
+        opened: Opened::new(),
+        borrowed: Vec::new(),
+        flows: Vec::new(),
+        shown: HashMap::default(),
     };
     let mut params = Vec::new();
     let core_mode = |m: Mode| match m {
@@ -252,6 +305,9 @@ pub(crate) fn function(
         let span = tree.node(tok).span();
         let ty = lw.core_ty(ty, span)?;
         let name = lw.declare(tok, "self");
+        if mode == Mode::Mut {
+            lw.borrowed.push(name.clone());
+        }
         params.push(Param {
             name,
             mode: core_mode(mode),
@@ -261,6 +317,9 @@ pub(crate) fn function(
     for p in &f.params {
         let ty = lw.core_ty(p.ty, p.span)?;
         let name = lw.declare(p.decl, &p.name);
+        if p.mode == Mode::Mut {
+            lw.borrowed.push(name.clone());
+        }
         params.push(Param {
             name,
             mode: core_mode(p.mode),
@@ -293,6 +352,7 @@ pub(crate) fn function(
     let value = lw.block_value(block)?;
     if let Some(v) = value {
         let v = if unit { Operand::Unit } else { v };
+        lw.returning(block_end(block))?;
         lw.emit(Stmt::Ret(v, Vec::new()));
     }
     let stmts = lw.blocks.pop().unwrap_or_default();
@@ -333,7 +393,112 @@ impl<'a> Lw<'a> {
         }
         self.taken.insert(n.clone());
         self.names.insert(decl, n.clone());
+        if n != name {
+            self.shown.insert(n.clone(), name.to_string());
+        }
         n
+    }
+
+    // ---- open places (`values.open`) ------------------------------------
+
+    /// The name a core name has in the source.
+    fn source_name(&self, x: &str) -> String {
+        self.shown.get(x).cloned().unwrap_or_else(|| x.to_string())
+    }
+
+    /// Open a struct place before a field of it is moved or changed.
+    fn open_place(&mut self, x: &str) {
+        if !self.opened.contains_key(x) {
+            self.emit(Stmt::Unpack(x.to_string()));
+            self.opened.insert(x.to_string(), BTreeMap::new());
+        }
+    }
+
+    /// Close a place that is used as a whole (`values.open.close`): every
+    /// field must hold a value.
+    fn whole(&mut self, x: &str, at: Span) -> R<()> {
+        let Some(moved) = self.opened.get(x) else {
+            return Ok(());
+        };
+        if let Some((f, from)) = moved.iter().next() {
+            return Err(Box::new(crate::codes::used_open(
+                &self.source_name(x),
+                f,
+                at,
+                *from,
+            )));
+        }
+        self.opened.remove(x);
+        self.emit(Stmt::Pack(x.to_string()));
+        Ok(())
+    }
+
+    /// Close every open place whose fields all hold values, where paths
+    /// meet: there only a moved field keeps a place open.
+    fn settle(&mut self) {
+        let complete: Vec<String> = self
+            .opened
+            .iter()
+            .filter(|(_, moved)| moved.is_empty())
+            .map(|(x, _)| x.clone())
+            .collect();
+        for x in complete {
+            self.opened.remove(&x);
+            self.emit(Stmt::Pack(x));
+        }
+    }
+
+    /// The open places where paths meet: the same on each
+    /// (`values.open.join`). `None` if no path reaches the meeting.
+    fn agree(&self, at: Span, states: Vec<Opened>) -> R<Option<Opened>> {
+        self.agree_at(at, states, false)
+    }
+
+    fn agree_at(&self, at: Span, states: Vec<Opened>, again: bool) -> R<Option<Opened>> {
+        let mut it = states.into_iter();
+        let Some(first) = it.next() else {
+            return Ok(None);
+        };
+        for other in it {
+            if let Some((x, f, from)) = differ(&first, &other) {
+                return Err(Box::new(crate::codes::moved_on_one_path(
+                    &self.source_name(&x),
+                    &f,
+                    from,
+                    at,
+                    again,
+                )));
+            }
+        }
+        Ok(Some(first))
+    }
+
+    /// The open places, leaving out the locals of the scopes from `depth`
+    /// in: what a jump out of them carries.
+    fn opened_outside(&self, depth: usize) -> Opened {
+        let inner: Vec<&String> = self.scopes[depth..].iter().flatten().collect();
+        self.opened
+            .iter()
+            .filter(|(x, _)| !inner.contains(x))
+            .map(|(x, m)| (x.clone(), m.clone()))
+            .collect()
+    }
+
+    /// Before a return: what is held by `&mut` is whole when the borrow ends
+    /// (`values.open.borrowed`).
+    fn returning(&mut self, at: Span) -> R<()> {
+        self.settle();
+        for x in &self.borrowed {
+            if let Some((f, from)) = self.opened.get(x).and_then(|m| m.iter().next()) {
+                return Err(Box::new(crate::codes::not_whole_at_return(
+                    &self.source_name(x),
+                    f,
+                    *from,
+                    at,
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// A temporary of a type, declared in the current block.
@@ -362,6 +527,9 @@ impl<'a> Lw<'a> {
     /// Close a block: its locals leave scope, newest first.
     fn close(&mut self, ended: bool) -> Stmt {
         let scope = self.scopes.pop().unwrap_or_default();
+        for x in &scope {
+            self.opened.remove(x);
+        }
         let mut stmts = self.blocks.pop().unwrap_or_default();
         if !ended {
             for name in scope.into_iter().rev() {
@@ -493,7 +661,19 @@ impl<'a> Lw<'a> {
         if self.is_place(e) {
             let ty = self.ty_of(e)?;
             let p = self.place(e)?;
-            return Ok(if self.tys.copy(ty) {
+            let copy = self.tys.copy(ty);
+            match &p {
+                Place::Loc(x) => self.whole(x, e.span())?,
+                // moving a field out opens the place (`values.open.move`)
+                Place::Field(x, f) if !copy => {
+                    self.open_place(x);
+                    if let Some(moved) = self.opened.get_mut(x) {
+                        moved.insert(f.clone(), e.span());
+                    }
+                }
+                Place::Field(..) => {}
+            }
+            return Ok(if copy {
                 Operand::Copy(p)
             } else {
                 Operand::Move(p)
@@ -686,10 +866,21 @@ impl<'a> Lw<'a> {
             Some(a)
         };
         let inner = inner.ok_or_else(|| ny(a.span(), "here", "this argument"))?;
-        Ok(match mode {
-            Mode::Val => Arg::Val(self.operand(inner)?),
-            Mode::Shr => Arg::Shr(self.place(inner)?),
-            Mode::Mut => Arg::Mut(self.place(inner)?),
+        if mode == Mode::Val {
+            return Ok(Arg::Val(self.operand(inner)?));
+        }
+        let p = self.place(inner)?;
+        match &p {
+            // borrowing a place is a use of it as a whole
+            Place::Loc(x) => self.whole(x, inner.span())?,
+            // a field is changed through a `&mut` borrow of it
+            Place::Field(x, _) if mode == Mode::Mut => self.open_place(x),
+            Place::Field(..) => {}
+        }
+        Ok(if mode == Mode::Shr {
+            Arg::Shr(p)
+        } else {
+            Arg::Mut(p)
         })
     }
 
@@ -989,6 +1180,11 @@ impl<'a> Lw<'a> {
             .children()
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| is_expr_kind(c.kind()));
+        if let (Some(pat), Some(init)) = (pat, init)
+            && pat.kind() == K::StructPat
+        {
+            return self.let_struct(pat, init);
+        }
         let Some(pat) = pat.filter(|p| p.kind() == K::IdentPat) else {
             return Err(ny(
                 s.span(),
@@ -1052,6 +1248,15 @@ impl<'a> Lw<'a> {
                 let Some((label, depth)) = self.loops.last().cloned() else {
                     return Err(ny(e.span(), "here", "this `break`"));
                 };
+                self.settle();
+                let state = self.opened_outside(depth);
+                if e.kind() == K::BreakExpr {
+                    if let Some((_, outs)) = self.flows.last_mut() {
+                        outs.push(state);
+                    }
+                } else {
+                    self.at_head(state, e.span())?;
+                }
                 self.end_from(depth);
                 self.emit(if e.kind() == K::BreakExpr {
                     Stmt::Brk(label)
@@ -1065,6 +1270,7 @@ impl<'a> Lw<'a> {
                     Some(v) => self.operand(v)?,
                     None => Operand::Unit,
                 };
+                self.returning(e.span())?;
                 self.emit(Stmt::Ret(v, Vec::new()));
                 Ok(())
             }
@@ -1105,6 +1311,17 @@ impl<'a> Lw<'a> {
             self.conjuncts(prop, out)?;
         }
         Ok(())
+    }
+
+    /// Whether a call is of `final`, of `std::logical`.
+    fn is_final(&self, call: Node<'_>) -> bool {
+        first_expr(call)
+            .filter(|c| c.kind() == K::PathExpr)
+            .and_then(|c| segments(c).last().copied())
+            .and_then(|last| self.def(last))
+            .is_some_and(|d| {
+                matches!(d, Def::Builtin(i) if proverb_resolve::names::BUILTIN[i as usize].0 == "final")
+            })
     }
 
     /// `prove(p)`, or `prove(p) by _`: the core's search stands in for the
@@ -1168,12 +1385,56 @@ impl<'a> Lw<'a> {
                             Ok(Term::Var("result".to_string()))
                         }
                         Some(Def::Local(l)) if l.kind != LocalKind::Generic => {
-                            Ok(Term::Var(self.name_of(l.decl, e.span())?))
+                            let x = self.name_of(l.decl, e.span())?;
+                            // a proof reads the content of the whole place
+                            if self.opened.get(&x).is_some_and(|m| !m.is_empty()) {
+                                return Err(ny(
+                                    e.span(),
+                                    "here",
+                                    "a proposition about a place with a field moved out",
+                                ));
+                            }
+                            self.whole(&x, e.span())?;
+                            Ok(Term::Var(x))
                         }
                         _ => Err(ny(e.span(), "here", "this name in a proposition")),
                     },
                     _ => Err(ny(e.span(), "here", "this path in a proposition")),
                 }
+            }
+            // a field of a struct's content: its projection
+            K::FieldExpr => {
+                let base = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this field"))?;
+                let field = e
+                    .children()
+                    .skip_while(|c| c.kind() != K::Dot)
+                    .find(|c| c.kind() == K::Ident)
+                    .ok_or_else(|| ny(e.span(), "here", "a field of a tuple in a proposition"))?;
+                let base = self.term(base)?;
+                Ok(app(&format!(".{}", field.text(self.text)), vec![base]))
+            }
+            // `final(x)`: what the `&mut` parameter `x` holds at the end
+            K::CallExpr if self.is_final(e) => {
+                let arg = e
+                    .child(K::Args)
+                    .and_then(first_expr)
+                    .ok_or_else(|| ny(e.span(), "here", "this `final`"))?;
+                let decl = self.local_of(arg).ok_or_else(|| {
+                    ny(
+                        arg.span(),
+                        "here",
+                        "`final` of a place that is not a parameter",
+                    )
+                })?;
+                let x = self.name_of(decl, arg.span())?;
+                if !self.borrowed.contains(&x) {
+                    return Err(ny(
+                        arg.span(),
+                        "here",
+                        "`final` of a place that is not a `&mut` parameter",
+                    ));
+                }
+                Ok(Term::Var(format!("final {x}")))
             }
             K::PrefixExpr if self.operator(e) == "!" => {
                 let inner = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this `!`"))?;
@@ -1211,11 +1472,14 @@ impl<'a> Lw<'a> {
         let (Some(l), Some(r)) = (parts.first().copied(), parts.get(1).copied()) else {
             return Err(ny(e.span(), "here", "this assignment"));
         };
+        if l.kind() == K::FieldExpr {
+            return self.assign_field(e, l, r);
+        }
         if l.kind() != K::PathExpr {
             return Err(ny(
                 l.span(),
                 "here",
-                "an assignment to anything but a local",
+                "an assignment to anything but a local or a field of one",
             ));
         }
         let decl = self
@@ -1266,6 +1530,8 @@ impl<'a> Lw<'a> {
             }
             self.deferred.insert(decl, Given::Yes(e.span()));
         } else {
+            // the old value is dropped, a use of the place as a whole
+            self.whole(&x, l.span())?;
             // the core assigns only to a moved-out place: the old value goes
             // first
             if !self.tys.plain(lty) {
@@ -1282,6 +1548,135 @@ impl<'a> Lw<'a> {
             ));
         }
         self.emit(Stmt::Assign(Place::Loc(x), RVal::Use(value)));
+        Ok(())
+    }
+
+    /// `let S { f, g: y, .. } = e;`: the value's place opened, and each
+    /// field named moved or copied into a local of its own
+    /// (`values.open.move`). A field not named stays in the place.
+    fn let_struct(&mut self, pat: Node<'a>, init: Node<'a>) -> R<()> {
+        // the place to take apart: the local itself, or a temporary
+        let x = match self.is_place(init).then(|| self.place(init)).transpose()? {
+            Some(Place::Loc(x)) => {
+                self.whole(&x, init.span())?;
+                x
+            }
+            _ => {
+                let ty = self.ty_of(init)?;
+                let core = self.core_ty(ty, init.span())?;
+                let t = self.temp(core);
+                self.compute_into(init, Place::Loc(t.clone()))?;
+                t
+            }
+        };
+        self.open_place(&x);
+        for fp in pat.children().filter(|c| c.kind() == K::FieldPat) {
+            let field = fp
+                .child(K::Ident)
+                .ok_or_else(|| ny(fp.span(), "here", "this field pattern"))?;
+            // `f`, or `f: y`
+            let name_tok = match fp.child(K::IdentPat) {
+                Some(p) if p.child(K::Ident).is_some() && p.children().count() == 1 => {
+                    p.child(K::Ident).unwrap_or(field)
+                }
+                Some(_) => return Err(ny(fp.span(), "here", "a nested pattern")),
+                None if fp.children().any(|c| !c.is_token()) => {
+                    return Err(ny(fp.span(), "here", "a nested pattern"));
+                }
+                None => field,
+            };
+            let local = self
+                .body
+                .locals
+                .get(&name_tok.index())
+                .copied()
+                .ok_or_else(|| ny(fp.span(), "here", "this field pattern"))?;
+            let ty = self.core_ty(local.ty, name_tok.span())?;
+            let y = self.declare(name_tok.index(), name_tok.text(self.text));
+            self.emit(Stmt::Var(y.clone(), ty));
+            self.scopes
+                .last_mut()
+                .expect("a scope is open")
+                .push(y.clone());
+            let f = field.text(self.text).to_string();
+            let from = Place::Field(x.clone(), f.clone());
+            let o = if self.tys.copy(local.ty) {
+                Operand::Copy(from)
+            } else {
+                if let Some(moved) = self.opened.get_mut(&x) {
+                    moved.insert(f, fp.span());
+                }
+                Operand::Move(from)
+            };
+            self.emit(Stmt::Assign(Place::Loc(y), RVal::Use(o)));
+        }
+        // a linear value is consumed by being taken apart
+        // (`types.class.discard`): its place stays open, every field gone
+        let ty = self.ty_of(init)?;
+        if let Kind::Adt(id, _) = self.tys.kind(ty)
+            && let Some(adt) = self.checked.sigs.adts.get(&id)
+            && adt.not_discard
+            && let Some(moved) = self.opened.get_mut(&x)
+        {
+            for f in &adt.fields {
+                moved.entry(f.name.clone()).or_insert(pat.span());
+            }
+        }
+        Ok(())
+    }
+
+    /// `p.f = e;` and `p.f += e;`: the new value computed first, then the
+    /// place opened, the old value let go if the field holds one
+    /// (`values.open.assign`), and the field given the new one. The place is
+    /// closed where it is next used as a whole, or where paths meet.
+    fn assign_field(&mut self, e: Node<'a>, l: Node<'a>, r: Node<'a>) -> R<()> {
+        let place = self.place(l)?;
+        let Place::Field(x, f) = place.clone() else {
+            return Err(ny(l.span(), "here", "this assignment"));
+        };
+        let op = self.operator(e);
+        let lty = self.ty_of(l)?;
+        let core = self.core_ty(lty, l.span())?;
+        let value = if op == "=" {
+            self.operand(r)?
+        } else {
+            let name = match op.trim_end_matches('=') {
+                "+" => "add",
+                "-" => "sub",
+                "*" => "mul",
+                "/" => "div",
+                _ => return Err(ny(e.span(), "here", &format!("the operator `{op}`"))),
+            };
+            let a = Operand::Copy(place.clone());
+            let b = self.operand(r)?;
+            let t = self.temp(core.clone());
+            self.emit(Stmt::Assign(
+                Place::Loc(t.clone()),
+                RVal::Prim(name.to_string(), a, b),
+            ));
+            Operand::Move(Place::Loc(t))
+        };
+        self.open_place(&x);
+        let moved_out = self
+            .opened
+            .get_mut(&x)
+            .and_then(|moved| moved.remove(&f))
+            .is_some();
+        if !moved_out {
+            if !self.tys.plain(lty) {
+                return Err(ny(
+                    e.span(),
+                    "here",
+                    "an assignment that drops a value that is not plain",
+                ));
+            }
+            let d = self.temp(core);
+            self.emit(Stmt::Assign(
+                Place::Loc(d),
+                RVal::Use(Operand::Move(place.clone())),
+            ));
+        }
+        self.emit(Stmt::Assign(place, RVal::Use(value)));
         Ok(())
     }
 
@@ -1302,19 +1697,29 @@ impl<'a> Lw<'a> {
         // a local given its first value in a branch has one after the `if`
         // only if every branch gives it one
         let before = self.deferred.clone();
+        self.settle();
+        let opened = self.opened.clone();
         let (a, a_ended) = self.branch(then, dst.clone())?;
         let after_a = std::mem::replace(&mut self.deferred, before.clone());
+        let open_a = std::mem::replace(&mut self.opened, opened.clone());
         let (b, b_ended) = match els {
             Some(b) => self.branch(b, dst)?,
             None => (Stmt::Block(Vec::new()), false),
         };
         let after_b = std::mem::replace(&mut self.deferred, before.clone());
+        let open_b = std::mem::replace(&mut self.opened, opened.clone());
         let reaching: Vec<HashMap<u32, Given>> = [(after_a, a_ended), (after_b, b_ended)]
             .into_iter()
             .filter(|(_, ended)| !ended)
             .map(|(s, _)| s)
             .collect();
         self.deferred = meet(reaching).unwrap_or(before);
+        let open_reaching: Vec<Opened> = [(open_a, a_ended), (open_b, b_ended)]
+            .into_iter()
+            .filter(|(_, ended)| !ended)
+            .map(|(s, _)| s)
+            .collect();
+        self.opened = self.agree(last_token(e), open_reaching)?.unwrap_or(opened);
         self.emit(Stmt::Ite(c, Box::new(a), Box::new(b)));
         Ok(())
     }
@@ -1344,7 +1749,16 @@ impl<'a> Lw<'a> {
                 }
             }
         };
-        Ok((self.close(ended), ended))
+        Ok((self.end_branch(ended), ended))
+    }
+
+    /// The end of a branch: if control reaches it, the places closed that
+    /// can be, then the branch's locals ended.
+    fn end_branch(&mut self, ended: bool) -> Stmt {
+        if !ended {
+            self.settle();
+        }
+        self.close(ended)
     }
 
     /// `match` on an enum, by value.
@@ -1367,6 +1781,9 @@ impl<'a> Lw<'a> {
         let mut rest: Option<Node<'a>> = None;
         let before = self.deferred.clone();
         let mut after: Vec<HashMap<u32, Given>> = Vec::new();
+        self.settle();
+        let opened = self.opened.clone();
+        let mut open_after: Vec<Opened> = Vec::new();
         for arm in e.children().filter(|c| c.kind() == K::MatchArm) {
             if arm.child(K::If).is_some() {
                 return Err(ny(arm.span(), "here", "an arm with a guard"));
@@ -1430,10 +1847,12 @@ impl<'a> Lw<'a> {
                 }
             }
             let ended = self.arm_body(body, dst.clone())?;
-            let stmt = self.close(ended);
+            let stmt = self.end_branch(ended);
             let state = std::mem::replace(&mut self.deferred, before.clone());
+            let open = std::mem::replace(&mut self.opened, opened.clone());
             if !ended {
                 after.push(state);
+                open_after.push(open);
             }
             arms.push(Arm {
                 variant,
@@ -1455,10 +1874,12 @@ impl<'a> Lw<'a> {
                     binds.push(x);
                 }
                 let ended = self.arm_body(body, dst.clone())?;
-                let stmt = self.close(ended);
+                let stmt = self.end_branch(ended);
                 let state = std::mem::replace(&mut self.deferred, before.clone());
+                let open = std::mem::replace(&mut self.opened, opened.clone());
                 if !ended {
                     after.push(state);
+                    open_after.push(open);
                 }
                 arms.push(Arm {
                     variant: v.name.clone(),
@@ -1468,6 +1889,7 @@ impl<'a> Lw<'a> {
             }
         }
         self.deferred = meet(after).unwrap_or(before);
+        self.opened = self.agree(last_token(e), open_after)?.unwrap_or(opened);
         // in the order the enum declares its variants
         arms.sort_by_key(|a| adt.variants.iter().position(|v| v.name == a.variant));
         self.emit(Stmt::CaseE(o, arms));
@@ -1487,10 +1909,42 @@ impl<'a> Lw<'a> {
         Ok(false)
     }
 
+    /// A loop's label. The places closed that can be: the open places at
+    /// the loop's head are those of each `continue`.
     fn label(&mut self) -> String {
         let l = format!("L{}", self.loops.len());
+        self.settle();
+        self.flows.push((self.opened.clone(), Vec::new()));
         self.loops.push((l.clone(), self.scopes.len()));
         l
+    }
+
+    /// A jump back to the head of the innermost loop: the open places are
+    /// those at the head (`values.open.join`).
+    fn at_head(&self, state: Opened, at: Span) -> R<()> {
+        let head = self
+            .flows
+            .last()
+            .map(|(h, _)| h.clone())
+            .unwrap_or_default();
+        self.agree_at(at, vec![head, state], true).map(|_| ())
+    }
+
+    /// The end of a loop: the open places after it are those at each way
+    /// out of it.
+    fn end_loop(&mut self, at: Span) -> R<()> {
+        self.loops.pop();
+        let (head, outs) = self.flows.pop().unwrap_or_default();
+        self.opened = self.agree(last_token_of(at), outs)?.unwrap_or(head);
+        Ok(())
+    }
+
+    /// Before the implicit `continue` at the end of a loop's body.
+    fn loop_back(&mut self, at: Span) -> R<()> {
+        self.settle();
+        let depth = self.loops.last().map_or(0, |(_, d)| *d);
+        let state = self.opened_outside(depth);
+        self.at_head(state, at)
     }
 
     /// `loop { body }`: the body, then `continue`.
@@ -1501,13 +1955,16 @@ impl<'a> Lw<'a> {
         let label = self.label();
         self.open();
         let v = self.block_value(body)?;
+        if v.is_some() {
+            self.loop_back(block_end(body))?;
+        }
         let mut stmt = self.close(v.is_none());
         if v.is_some()
             && let Stmt::Block(stmts) = &mut stmt
         {
             stmts.push(Stmt::Cont(label.clone()));
         }
-        self.loops.pop();
+        self.end_loop(e.span())?;
         self.emit(Stmt::Loop(label, Box::new(stmt)));
         Ok(())
     }
@@ -1536,6 +1993,12 @@ impl<'a> Lw<'a> {
             .collect();
         let mut leave = test.clone();
         leave.push(Stmt::Brk(label.clone()));
+        // the test failing is a way out
+        let depth = self.loops.last().map_or(0, |(_, d)| *d);
+        let state = self.opened_outside(depth);
+        if let Some((_, outs)) = self.flows.last_mut() {
+            outs.push(state);
+        }
         if let Some(s) = self.scopes.last_mut() {
             s.clear();
         }
@@ -1546,13 +2009,16 @@ impl<'a> Lw<'a> {
         ));
         self.open();
         let v = self.block_value(body)?;
+        if v.is_some() {
+            self.loop_back(block_end(body))?;
+        }
         let inner = self.close(v.is_none());
         self.emit(inner);
         if v.is_some() {
             self.emit(Stmt::Cont(label.clone()));
         }
         let stmt = self.close(true);
-        self.loops.pop();
+        self.end_loop(e.span())?;
         self.emit(Stmt::Loop(label, Box::new(stmt)));
         Ok(())
     }

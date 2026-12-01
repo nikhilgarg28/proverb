@@ -1,0 +1,339 @@
+{
+  "structs": [
+    {
+      "name": "Ticket",
+      "fields": [
+        [
+          "id",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": false,
+      "plain": false
+    },
+    {
+      "name": "Wrap",
+      "fields": [
+        [
+          "t",
+          {
+            "Named": "Ticket"
+          }
+        ],
+        [
+          "n",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": false,
+      "plain": false
+    }
+  ],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "redeem",
+      "params": [
+        {
+          "name": "t",
+          "mode": "Val",
+          "ty": {
+            "Named": "Ticket"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Unpack": "t"
+          },
+          {
+            "Var": [
+              "id",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "id"
+              },
+              {
+                "Use": {
+                  "Copy": {
+                    "Field": [
+                      "t",
+                      "id"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Loc": "id"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "give",
+      "params": [
+        {
+          "name": "w",
+          "mode": "Val",
+          "ty": {
+            "Named": "Wrap"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Unpack": "w"
+          },
+          {
+            "Var": [
+              "t",
+              {
+                "Named": "Ticket"
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "t"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Field": [
+                      "w",
+                      "t"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Var": [
+              "n",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "n"
+              },
+              {
+                "Use": {
+                  "Copy": {
+                    "Field": [
+                      "w",
+                      "n"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t0",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Var": [
+              "_t1",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t1"
+              },
+              {
+                "Call": [
+                  "redeem",
+                  [
+                    {
+                      "Val": {
+                        "Move": {
+                          "Loc": "t"
+                        }
+                      }
+                    }
+                  ],
+                  [],
+                  []
+                ]
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "_t0"
+              },
+              {
+                "Prim": [
+                  "add",
+                  {
+                    "Move": {
+                      "Loc": "_t1"
+                    }
+                  },
+                  {
+                    "Copy": {
+                      "Loc": "n"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "_t0"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "refilled",
+      "params": [
+        {
+          "name": "w",
+          "mode": "Mut",
+          "ty": {
+            "Named": "Wrap"
+          }
+        },
+        {
+          "name": "t",
+          "mode": "Val",
+          "ty": {
+            "Named": "Ticket"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Named": "Ticket"
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "old",
+              {
+                "Named": "Ticket"
+              }
+            ]
+          },
+          {
+            "Unpack": "w"
+          },
+          {
+            "Assign": [
+              {
+                "Loc": "old"
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Field": [
+                      "w",
+                      "t"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Assign": [
+              {
+                "Field": [
+                  "w",
+                  "t"
+                ]
+              },
+              {
+                "Use": {
+                  "Move": {
+                    "Loc": "t"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "Pack": "w"
+          },
+          {
+            "Ret": [
+              {
+                "Move": {
+                  "Loc": "old"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -4,7 +4,7 @@ error[P0300]: the compiler cannot translate a value of a type other than `u32`, 
 7 | fn wide(x: i64) -> i64 { x }
   |            ^^^ of this type
   |
-  = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, `assert`, and contracts and `prove` over arithmetic
+  = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
   = the function is left out of the core program; the rest is still checked
 
 error[P0300]: the compiler cannot translate a generic function to the core yet
@@ -13,7 +13,7 @@ error[P0300]: the compiler cannot translate a generic function to the core yet
 9 | fn generic<T>(x: T) -> T { x }
   |    ^^^^^^^ a generic function
   |
-  = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, `assert`, and contracts and `prove` over arithmetic
+  = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
   = the function is left out of the core program; the rest is still checked
 
 error[P0300]: the compiler cannot translate an alias, `let x = &p;` to the core yet
@@ -22,43 +22,43 @@ error[P0300]: the compiler cannot translate an alias, `let x = &p;` to the core 
 12 |     let a = &p;
    |     ^^^^^^^^^^^ here
    |
-   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, `assert`, and contracts and `prove` over arithmetic
+   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
-error[P0300]: the compiler cannot translate an assignment to anything but a local to the core yet
-  --> app/main.prvb:18:5
+error[P0300]: the compiler cannot translate a field of a field to the core yet
+  --> app/main.prvb:20:5
    |
-18 |     q.a = 1;
-   |     ^^^ here
+20 |     q.inner.a = 1;
+   |     ^^^^^^^^^ a field of a field
    |
-   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, `assert`, and contracts and `prove` over arithmetic
+   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
 error[P0300]: the compiler cannot translate a `match` on a value other than an enum to the core yet
-  --> app/main.prvb:23:11
+  --> app/main.prvb:25:11
    |
-23 |     match n { _ => 1 }
+25 |     match n { _ => 1 }
    |           ^ here
    |
-   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, `assert`, and contracts and `prove` over arithmetic
+   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
 error[P0300]: the compiler cannot translate this operation in a proposition to the core yet
-  --> app/main.prvb:29:42
+  --> app/main.prvb:31:42
    |
-29 | fn either(a: u32, b: u32) -> u32 needs(@(a < 10 || b < 10)) {
+31 | fn either(a: u32, b: u32) -> u32 needs(@(a < 10 || b < 10)) {
    |                                          ^^^^^^^^^^^^^^^^ here
    |
-   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, `assert`, and contracts and `prove` over arithmetic
+   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
 error[P0300]: the compiler cannot translate a proof written out to the core yet
-  --> app/main.prvb:35:23
+  --> app/main.prvb:37:23
    |
-35 |     prove(a === a) by sym(_);
+37 |     prove(a === a) by sym(_);
    |                       ^^^^^^ here
    |
-   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, `assert`, and contracts and `prove` over arithmetic
+   = elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
 the core checker accepts the program

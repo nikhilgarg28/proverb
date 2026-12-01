@@ -6,9 +6,20 @@ pub const NOT_YET: Code = Code(300);
 pub const CORE_REJECTED: Code = Code(301);
 pub const ASSIGNED_TWICE: Code = Code(302);
 pub const NOT_ASSIGNED: Code = Code(303);
+pub const USED_OPEN: Code = Code(304);
+pub const MOVED_ON_ONE_PATH: Code = Code(305);
+pub const NOT_WHOLE_AT_RETURN: Code = Code(306);
 
 /// Every code this crate reports.
-pub const ALL: &[Code] = &[NOT_YET, CORE_REJECTED, ASSIGNED_TWICE, NOT_ASSIGNED];
+pub const ALL: &[Code] = &[
+    NOT_YET,
+    CORE_REJECTED,
+    ASSIGNED_TWICE,
+    NOT_ASSIGNED,
+    USED_OPEN,
+    MOVED_ON_ONE_PATH,
+    NOT_WHOLE_AT_RETURN,
+];
 
 /// A construct elaboration does not cover yet. `what` names it in the
 /// message, `label` at the place.
@@ -19,7 +30,7 @@ pub(crate) fn not_yet(at: Span, label: &str, what: &str) -> Diagnostic {
         at,
         label.to_string(),
     )
-    .note("elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, `assert`, and contracts and `prove` over arithmetic")
+    .note("elaboration covers plain programs so far: `u32`, `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, `assert`, and contracts and `prove` over arithmetic")
     .note("the function is left out of the core program; the rest is still checked")
 }
 
@@ -75,4 +86,65 @@ pub(crate) fn not_assigned(name: &str, at: Span, some: Option<Span>) -> Diagnost
             .help("give it a value on every path before it is read"),
         None => d.help("give it a value before it is read"),
     }
+}
+
+/// `values.open.close`: a place used as a whole while a field of it is
+/// moved out.
+pub(crate) fn used_open(x: &str, f: &str, at: Span, moved: Span) -> Diagnostic {
+    Diagnostic::new(
+        USED_OPEN,
+        format!("`{x}` is used as a whole while `{x}.{f}` is moved out"),
+        at,
+        format!("`{x}` used as a whole here"),
+    )
+    .also(moved, format!("`{x}.{f}` is moved out here"))
+    .note("using a place as a whole, by passing, borrowing, returning or replacing it, needs every field to hold a value")
+    .help(format!("give `{x}.{f}` a value before this use"))
+}
+
+/// `values.open.join`: a field moved out on one path and not on another.
+/// `again`: the paths are a loop's entry and the way back to its start.
+pub(crate) fn moved_on_one_path(
+    x: &str,
+    f: &str,
+    moved: Span,
+    at: Span,
+    again: bool,
+) -> Diagnostic {
+    let (message, label) = if again {
+        (
+            format!(
+                "`{x}.{f}` is moved out by the loop's body, and the loop starts again without it"
+            ),
+            "the loop goes back to its start here",
+        )
+    } else {
+        (
+            format!("`{x}.{f}` is moved out on one path and not on another"),
+            "the paths meet here",
+        )
+    };
+    let help = if again {
+        format!("give `{x}.{f}` a value again before the loop goes back to its start")
+    } else {
+        format!("move `{x}.{f}` on every path, or give it a value again before the paths meet")
+    };
+    Diagnostic::new(MOVED_ON_ONE_PATH, message, moved, format!("`{x}.{f}` is moved out here"))
+        .also(at, label)
+        .note("where paths meet, a place is in the same state on each: there are no run-time flags to say whether a field still holds a value")
+        .help(help)
+}
+
+/// `values.open.borrowed`: a place held by `&mut` not whole when the
+/// function returns.
+pub(crate) fn not_whole_at_return(x: &str, f: &str, moved: Span, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        NOT_WHOLE_AT_RETURN,
+        format!("`{x}` is held by `&mut`, and `{x}.{f}` is moved out when the function returns"),
+        at,
+        "the function returns here",
+    )
+    .also(moved, format!("`{x}.{f}` is moved out here"))
+    .note("a place held by `&mut` belongs to the caller, who gets it back whole")
+    .help(format!("give `{x}.{f}` a value before returning"))
 }

@@ -1,0 +1,64 @@
+// fields written, read in contracts, and moved out; a linear struct taken apart
+struct Point { x: u32, y: u32 }
+
+struct Ticket: !Discard { id: u32 }
+
+struct Pair: !Discard { a: Ticket, b: Ticket }
+
+fn redeem(t: Ticket) -> u32 {
+    let Ticket { id } = t;
+    id
+}
+
+fn bump(p: &mut Point) gives(@(final(p).x === p.x + 1 && final(p).y === p.y)) {
+    p.x = p.x + 1;
+}
+
+fn shift(p: &mut Point, by: u32)
+    gives(@(final(p).x === p.x + by && final(p).y === p.y + by))
+{
+    p.x += by;
+    p.y += by;
+}
+
+fn moved(p: Point) -> Point {
+    let mut q = p;
+    q.y = 7;
+    q
+}
+
+fn split(p: Pair) -> u32 {
+    let a = p.a;
+    let b = p.b;
+    redeem(a) + redeem(b)
+}
+
+fn main() -> u32 {
+    let mut pt = Point { x: 1, y: 2 };
+    bump(&mut pt);
+    shift(&mut pt, 3);
+    let q = moved(pt);
+    q.y
+}
+
+// a local taken apart inside a branch leaves scope with it
+fn pick(c: bool, a: Ticket, b: Ticket) -> u32 {
+    if c {
+        let x = a;
+        let Ticket { id } = x;
+        redeem(b) + id
+    } else {
+        redeem(a) + redeem(b)
+    }
+}
+
+// written, then passed whole
+fn total(p: Point) -> u32 {
+    p.x + p.y
+}
+
+fn rebuilt(p: Point) -> u32 {
+    let mut q = p;
+    q.x = 10;
+    total(q)
+}

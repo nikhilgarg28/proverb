@@ -3,8 +3,8 @@ fn-accessor/accessor-no-yield-fact.reject.prvb: 2 left out
 fn-accessor/accessor-returns-local.reject.prvb: 1 left out
 fn-accessor/accessor-write-updates-model.accept.prvb: 1 left out
 fn-accessor/alias-of-local-returned.reject.prvb: 1 left out
-fn-closure/closure-consumes-capture.reject.prvb: 3 left out
-fn-closure/closure-consumes-once.accept.prvb: 4 left out
+fn-closure/closure-consumes-capture.reject.prvb: 2 left out
+fn-closure/closure-consumes-once.accept.prvb: 3 left out
 fn-closure/move-closure-called-twice.reject.prvb: 2 left out
 fn-closure/move-closure-captures-borrow.reject.prvb: 3 left out
 fn-closure/move-closure-stored.accept.prvb: 4 left out
@@ -75,7 +75,7 @@ types-float/float-arithmetic-fact.reject.prvb: 1 left out
 types-logical/model-of-opaque-element.accept.prvb: 1 left out
 types-logical/snapshot-grants-nothing.reject.prvb: 1 left out
 types-param/generic-discards-param.reject.prvb: 1 left out
-types-param/linear-elements-consumed.accept.prvb: 2 left out
+types-param/linear-elements-consumed.accept.prvb: 1 left out
 types-param/linear-in-unmarked-param.reject.prvb: 1 left out
 types-primitive/number-fixed-by-use.accept.prvb: 1 left out
 types-primitive/unfixed-number-is-i32.accept.prvb: 1 left out
@@ -86,7 +86,7 @@ values-alias/alias-returned-final.accept.prvb: 2 left out
 values-alias/alias-root-read-in-proof.reject.prvb: 1 left out
 values-alias/alias-root-used.reject.prvb: 1 left out
 values-alias/alias-slice.accept.prvb: 1 left out
-values-drop/drop-wraps-linear.accept.prvb: 2 left out
+values-drop/drop-wraps-linear.accept.prvb: 1 left out
 values-exclusive/access-ends-with-expression.accept.prvb: 1 left out
 values-exclusive/two-mut-one-place.reject.prvb: 2 left out
 values-exclusive/two-mut-slice-elements.accept.prvb: 1 left out
