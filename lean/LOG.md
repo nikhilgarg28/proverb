@@ -259,3 +259,24 @@ generated programs too. This tests erasure and C generation; it is not a
 proof of either. Removing primitive validation or the literal bound from
 Lean is caught by the litmus suite. Removing logical field erasure, overflow
 checks or unit-returning effects in the compiler is caught by its tests.
+
+## Conservative foreign boundaries, 2026-11-30
+
+The accepted design in PR #24 adds explicit function and type qualification.
+The model validates every defined extern signature and marked type before
+erasure, including private/unused declarations and resolved published
+aliases. Runtime fields of qualifying structs are inspected recursively;
+logical requirements cannot be lost before the entry decision. Defined
+externs may retain checked pure postconditions and reason logically inside
+the body. The conservative core-v0 value set is u32, bool and nonempty,
+explicitly extern Copy/Discard structs, with unit only as a void result.
+Enums and other unadmitted values are rejected at this boundary.
+
+There are 96 litmus programs. On 20,000 random seeds, 13,856 are accepted
+and 6,144 rejected, with no accepted program stuck. Both Rust checkers agree
+on every verdict. A 200-program native comparison compiles 138 accepted
+programs with sanitizers and finds no disagreement. These are tests, not a
+soundness proof. Mutations removing function admission, nominal type opt-in,
+or recursive logical-field checks are caught by the Lean suite. Rust tests
+also catch disabled core/source entry checks, exported internal C functions,
+and a test harness that silently erases the entry's preconditions.

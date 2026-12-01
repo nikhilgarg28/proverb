@@ -21,6 +21,27 @@ and, on the Lean side, in `lean/Proverb/Syntax.lean` with the writer in
 Constructor names are those of `src/syntax.rs`. A record's keys are its
 field names there.
 
+## Foreign metadata
+
+Function, struct and enum declarations have optional `linkage`: `"Internal"`
+(the default), `"C"` (private extern qualification), or
+`{"Export":"PublicName"}` (unrestricted public extern publication).
+Omitted metadata preserves the meaning of existing files. The Lean writer
+omits defaults. Defined C functions are checked against the conservative
+entry rule before erasure, even when unused. Extern structs are checked
+recursively from complete fields; annotated enums are currently rejected.
+
+Programs have optional `type_exports`, a list of `["PublicAlias", type]`
+pairs with already-resolved targets. These publish typedefs, not new nominal
+types or symbols; the targets must already be admitted extern values.
+Foreign publication names must be nonempty and unique across functions,
+structs and aliases. The backend additionally validates C identifiers.
+
+Imported trusted declarations with no body remain distinct from checked
+foreign entries: they cannot declare named exports. Core v0 has no C header
+imports or function-pointer values. Source-to-core elaboration must preserve
+qualification, publication and logical obligations for the core checker.
+
 ## Differences between the two sides
 
 - The Lean model has a binary `seq` and a `skip`. The writer flattens every

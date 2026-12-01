@@ -141,11 +141,28 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
                 "only pure propositions may be returned in gives".into(),
             ));
         }
-        if f.receiver.is_some() || f.ret_mode != Mode::Val {
+        if f.ret_mode != Mode::Val {
             return Err((
                 keyword.span(),
                 "extern inputs and results must be by value".into(),
             ));
+        }
+        if let Some((mode, _)) = f.receiver {
+            if mode != Mode::Val {
+                return Err((
+                    keyword.span(),
+                    "extern receiver must be passed by value".into(),
+                ));
+            }
+            let Some(owner) = f.owner else {
+                return Err((
+                    keyword.span(),
+                    "extern receiver has no concrete admitted type".into(),
+                ));
+            };
+            values
+                .cached_value(sigs.impls[owner.0 as usize].self_ty)
+                .map_err(|why| (keyword.span(), format!("receiver: {why}")))?;
         }
         for a in &f.params {
             if a.mode != Mode::Val {

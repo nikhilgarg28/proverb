@@ -9,3 +9,4 @@ pub extern fn roundtrip(x: Nested) -> Nested { x }
 pub extern fn nothing() { }
 pub extern fn with_fact(x: u32) -> u32 gives(@(true)) { x }
 fn ordinary(x: @(true)) { }
+impl Pair { extern fn take(self) -> u32 { self.x } }
