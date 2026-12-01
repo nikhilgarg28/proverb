@@ -106,7 +106,80 @@ def fail : FnDecl := { name := "fail", params := [⟨"t", .val, Ticket⟩], ret 
   letv "r" Res (.enum "Res" "Err" [mv "t"]),
   .ret (mv "r") [] ]) }
 
-def tests : List Test := [
+def primitiveTests : List Test := [
+  { name := "arithmetic on bool is not a primitive", rule := "core.check.prim", accept := false,
+    prog := prog .bool [letv "x" .bool (.prim "add" (.bool true) (.bool false)), .ret (cp "x") []] },
+  { name := "an unknown runtime primitive", rule := "core.check.prim", accept := false,
+    prog := prog u32 [letv "x" u32 (.prim "mystery" (.nat 1) (.nat 2)), .ret (cp "x") []] },
+  { name := "a runtime literal outside u32", rule := "core.check.prim", accept := false,
+    prog := prog u32 [.ret (.nat 4294967296) []] },
+  { name := "the largest runtime u32 literal", rule := "core.check.prim", accept := true,
+    run := some (.returned "4294967295"), prog := prog u32 [.ret (.nat 4294967295) []] },
+  { name := "inequality returns a bool", rule := "core.check.prim", accept := true,
+    run := some (.returned "true"),
+    prog := prog .bool [letv "x" .bool (.prim "ne" (.nat 1) (.nat 2)), .ret (cp "x") []] },
+  { name := "inequality does not return an integer", rule := "core.check.prim", accept := false,
+    prog := prog u32 [letv "x" u32 (.prim "ne" (.nat 1) (.nat 2)), .ret (cp "x") []] },
+  { name := "equality on bool", rule := "core.check.prim", accept := true,
+    run := some (.returned "false"),
+    prog := prog .bool [letv "x" .bool (.prim "eq" (.bool true) (.bool false)), .ret (cp "x") []] },
+  { name := "subtraction underflow aborts", rule := "core.check.prim", accept := true,
+    run := some .aborted,
+    prog := prog u32 [letv "x" u32 (.prim "sub" (.nat 0) (.nat 1)), .ret (cp "x") []] },
+  { name := "multiplication overflow aborts", rule := "core.check.prim", accept := true,
+    run := some .aborted,
+    prog := prog u32 [letv "x" u32 (.prim "mul" (.nat 65536) (.nat 65536)), .ret (cp "x") []] }
+]
+
+def pairProgram (body : List Stmt) : Program := { base with
+  structs := base.structs ++ [{ name := "Pair", fields := [("a", u32), ("b", u32)], copy := true, plain := true }],
+  fns := base.fns ++ [bump, mainFn u32 body] }
+
+def loweringTests : List Test := [
+  { name := "a struct literal and a borrowed field", rule := "core.check.call", accept := true,
+    run := some (.returned "5"), prog := pairProgram [
+      letv "pair" (.named "Pair") (.struct "Pair" [("a", .nat 4), ("b", .nat 9)]),
+      .unpack "pair", letv "unit" .unit (call "bump" [.mut (.field "pair" "a")]),
+      .pack "pair", .ret (.copy (.field "pair" "a")) []] },
+  { name := "an empty runtime struct literal", rule := "core.check.end", accept := true,
+    run := some (.returned "()"), prog := prog .unit [
+      letv "t" Ticket (.struct "Ticket" []), .unpack "t", .end_ "t", retU] },
+  { name := "an enum arm with no runtime payload", rule := "core.check.case", accept := true,
+    run := some (.returned "7"), prog := prog u32 [
+      letv "r" Res (.enum "Res" "Ok" []),
+      .caseE (mv "r") (.cons "Ok" [] (.ret (.nat 7) [])
+        (.cons "Err" ["ticket"] (blk [letv "u" .unit (call "redeem" [.val (mv "ticket")]), .ret (.nat 9) []]) .nil))] },
+  { name := "nested references retain their runtime addresses", rule := "life.lend", accept := true,
+    run := some (.returned "5"), prog := prog u32 [
+      letv "x" u32 (.use (.nat 5)), .lend "r" "x" "a" false,
+      .lend "rr" "r" "b" false, .lend "rrr" "rr" "c" false,
+      letv "v" (.named "_") (.deref "rrr" "c"),
+      letv "w" (.named "_") (.deref "v" "b"),
+      letv "n" u32 (.deref "w" "a"),
+      .unlend "rr" "c", .unlend "r" "b", .unlend "x" "a", .ret (cp "n") []] },
+  { name := "a local introduced by both branches", rule := "core.check.join", accept := true,
+    run := some (.returned "7"), prog := prog u32 [
+      .ite (.bool true) (letv "x" u32 (.use (.nat 7))) (letv "x" u32 (.use (.nat 9))),
+      .ret (cp "x") []] },
+  { name := "only the returning branch introduces a local", rule := "core.check.join", accept := true,
+    run := some (.returned "7"), prog := prog u32 [
+      .ite (.bool true) (letv "x" u32 (.use (.nat 7))) (.ret (.nat 9) []),
+      .ret (cp "x") []] },
+  { name := "a local name reused with another type", rule := "core.check.end", accept := true,
+    run := some (.returned "true"), prog := prog .bool [
+      letv "x" u32 (.use (.nat 7)), .end_ "x", letv "x" .bool (.use (.bool true)), .ret (cp "x") []] },
+  { name := "a local introduced before a loop exit", rule := "core.check.loop", accept := true,
+    run := some (.returned "7"), prog := prog u32 [
+      .loop "L" (blk [letv "x" u32 (.use (.nat 7)), .brk "L"]), .ret (cp "x") []] },
+  { name := "unreachable statements have no runtime effect", rule := "core.dyn.steps", accept := true,
+    run := some (.returned "7"), prog := prog u32 [.ret (.nat 7) [], .abort] },
+  { name := "an assertion that succeeds", rule := "ops.assert", accept := true,
+    run := some (.returned "7"), prog := prog u32 [.assert (.bool true), .ret (.nat 7) []] },
+  { name := "explicit abort", rule := "core.dyn.steps", accept := true,
+    run := some .aborted, prog := prog .unit [.abort] }
+]
+
+def tests : List Test := primitiveTests ++ loweringTests ++ [
   { name := "plain values", rule := "core.check.copy", accept := true, run := some (.returned "3"),
     prog := prog u32 [
       letv "a" u32 (.use (.nat 1)),
