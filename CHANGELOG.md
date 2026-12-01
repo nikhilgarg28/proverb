@@ -14,6 +14,23 @@ only the current rules; the history lives here.
   table was the only statement of it. (`ops.precedence`,
   `ops.precedence.chain`)
 
+### Conservative defined extern functions
+
+- Every defined `extern fn`, including private callbacks, now has a
+  conservative interface: no generic or logical inputs, no nonempty
+  `needs`, no borrowing modes or resource transfers, and only admitted
+  C value types. Pure `gives` propositions and logical reasoning inside
+  the body remain allowed. Before, foreign callers were bound by erased
+  contracts only by convention. (`trust.abi`, `trust.abi.definition`,
+  `trust.abi.values`, `trust.abi.callback`)
+- Only unrestricted `pub extern fn` publishes a foreign name;
+  `pub(mod)` and `pub(pkg)` do not. Export headers expose the layouts of
+  the value types they mention; `pub struct` alone is source visibility.
+  (`trust.abi.export`)
+- No runtime validation is synthesized. The programmer writes explicit
+  boundary functions. Core checking retains and validates the entry
+  classification before erasure. (`trust.abi.checks`, `core.check.foreign`)
+
 ### Literals, bits and locals, as Rust has them
 
 - A number without a suffix that nothing in its function fixes is an

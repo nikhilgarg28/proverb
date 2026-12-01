@@ -125,8 +125,36 @@ nullable pointer.
 r[trust.abi]
 A function declared `extern fn name(..) -> R { .. }` has the C ABI and
 exactly the C prototype its signature gives. Its signature uses only
-C-compatible types. Its `needs` and `gives` blocks are erased, so a foreign
-caller is bound by them only by convention.
+C-compatible types. Every defined `extern fn`, whatever its visibility,
+must satisfy the conservative entry rules below. Imported C declarations
+remain governed by `trust.import.all-trusted`.
+
+r[trust.abi.definition]
+A defined `extern fn` has no generic parameters and no nonempty `needs`
+block. Its parameters are by value and contain no logical type, even
+nested in a private field. The body is checked without caller-supplied
+proofs or permissions; it may establish logical facts and resources itself
+and call ordinary functions with contracts. Only pure propositions may
+occur in its `gives` block; permissions and other logical results may not
+cross this boundary.
+
+r[trust.abi.values]
+The conservative value types for defined extern signatures are C-compatible
+runtime integers, `bool`, floats, and nonempty runtime structs that are
+`Copy` and `Discard` and whose fields recursively have conservative value
+types. The result may also be unit, represented by C `void`. Empty structs,
+unit parameters or fields, enums, unions, arrays, pointers, function
+pointers, borrows, and types with logical parameters are not admitted by
+this first rule. An implementation of a smaller core fragment may support
+only the corresponding subset of these types.
+
+r[trust.abi.checks]
+Extern eligibility is checked from the declaration and the complete types
+it mentions, including private fields; even a trivially provable `needs`
+entry is rejected. No runtime check is inserted to make a signature
+eligible. A programmer may write a function with an eligible signature
+whose body explicitly checks a condition before calling an internal
+function that requires it.
 
 r[trust.abi.pointer]
 The name of an `extern fn`, or of an imported C function, where an
@@ -135,17 +163,29 @@ The name of an `extern fn`, or of an imported C function, where an
 through an `extern fn` that calls it.
 
 r[trust.abi.callback]
-An `extern fn` called from C is given no permissions. To use a pointer it
-receives, its body obtains the permission in trusted code.
+An `extern fn` whose address is passed to C satisfies the same conservative
+entry rules as a named export, including when it is file-, module-, or
+package-visible. An ordinary function's address cannot be used as a C
+callback. Calling a callback requires no permission or proof from C.
 
 r[trust.abi.call]
 A value of an `extern fn` type is called only inside a trusted function.
 
 r[trust.abi.export]
-A `pub extern fn` is exported from its package under its own name,
-unchanged, or under the name its declaration gives. An implementation
-produces a C header for a package's exported functions and the C-layout
-types they mention.
+Only an unrestricted `pub extern fn` is exported by name from its package,
+under its own name or the name its declaration gives. `extern fn`,
+`pub(mod) extern fn`, and `pub(pkg) extern fn` use the C ABI but have no
+public foreign symbol; their names have the ordinary Proverb visibility.
+Their addresses may be passed as callbacks. An ordinary `pub fn` is a
+Proverb interface, not a foreign entry point. Implementations keep
+non-exported definitions private in the final foreign artifact, using the
+backend's linkage mechanisms.
+
+An implementation produces a C header for the named exports and the
+complete layouts of the value types in their signatures. `pub struct`
+controls Proverb visibility; it does not by itself publish a C declaration
+or a binary symbol. A by-value type in a C header exposes all its runtime
+fields to C, irrespective of their Proverb visibility.
 
 r[trust.abi.foreign]
 Other languages use Proverb code through its exported C functions and

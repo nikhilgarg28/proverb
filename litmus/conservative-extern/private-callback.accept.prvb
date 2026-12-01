@@ -1,0 +1,4 @@
+//~ question: Can a private extern definition be a callback without a public symbol?
+//~ spec: trust.abi.callback, trust.abi.export
+
+extern fn callback(x: u32) -> u32 { x }

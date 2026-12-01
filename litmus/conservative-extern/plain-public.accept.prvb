@@ -1,0 +1,4 @@
+//~ question: Can a plain integer function be a named export?
+//~ spec: trust.abi.definition, trust.abi.values, trust.abi.export, core.check.foreign
+
+pub extern fn identity(x: u32) -> u32 { x }
