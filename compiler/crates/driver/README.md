@@ -2,6 +2,7 @@
 
 `build`, `check` and `run` accept source paths, defaulting to the current
 directory (`.`) when none are supplied. They do not search parent directories.
+Their aliases are `b`, `c` and `r`, with the same options and defaults.
 Each directory is a package; a file is a package of one file. The first
 package supplies the executable entry. Source flows through parsing, resolution,
 typing, elaboration, core checking, erasure and runtime IR verification. Unsupported
