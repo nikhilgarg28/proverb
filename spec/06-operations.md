@@ -101,9 +101,11 @@ There are no wrapping operators.
 
 r[ops.int.bits]
 `&`, `|`, `^` and unary `!` are defined on integers of one type, bit by
-bit. `<<` and `>>` shift; `>>` on a signed integer copies the sign. Their
-results are stated by the logic functions `bit_and`, `bit_or`, `bit_xor`,
-`bit_not`, `shl` and `shr` on `Nat`, and `bit(n, i)` gives one bit.
+bit, and on `bool`, where `&` and `|` evaluate both operands. `<<` and `>>`
+shift an integer by an amount that is a `u32`, whatever the integer's type;
+`>>` on a signed integer copies the sign. Their results are stated by the
+logic functions `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl` and `shr`
+on `Nat`, and `bit(n, i)` gives one bit.
 
 r[ops.int.bit-methods]
 Every integer type has `count_ones`, `count_zeros`, `leading_zeros`,

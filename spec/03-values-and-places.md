@@ -389,4 +389,6 @@ fn init() -> Option<Arena> {
 
 r[values.local]
 `let x = e;` binds an immutable local. `let mut x = e;` binds one that may be
-assigned and borrowed by `&mut`.
+assigned and borrowed by `&mut`. `let x;` and `let x: T;` declare a local
+with no value: it is assigned before it is read, on every path, and only
+once unless it is declared `mut`.
