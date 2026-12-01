@@ -26,14 +26,17 @@ r[elab.table]
 | A bare variable or place in value position | `copy p` if its type is `Copy`, otherwise `move p` |
 | `let x = e;` | `var x: T; x := r;` |
 | `let mut x = e;` | The same; mutability is a surface check |
-| `p = e;` on an initialized place | The drop of `p`'s old value, then `p := r` |
+| `p = e;` on an initialized place | The drop of `p`'s old value, then `p := r`; for an element of a built-in array or slice, [elab.element](#rules-that-need-more-than-a-table-row) |
 | A place going out of scope | Its drop, then `end x` |
 | A drop of a value of type `T` | Nothing if `T` is plain; a call of `T`'s `drop` and then the drops of its fields in order if `T` implements `Drop`; a call of the drop function passed for `T` if `T` is a type parameter not marked `?Discard`; otherwise the drops of its fields. An error if `T` is linear or is a parameter marked `?Discard` |
 | A move of, or assignment to, a field of a whole place | `unpack p` first |
 | A use of an open place as a whole | `pack p using (..)` first, with a hole for each index equality |
-| `x.m(args)` | `m<..>(M x, args)` for the implementation chosen by type; `M` is the mode of `self` |
+| `x.m(args)` | `m<..>(M x, args)` for the implementation chosen by type, or `I::m<T, ..>(M x, args)` where the type `T` of `x` is a type parameter bounded by `I`; `M` is the mode of `self` |
 | `a + b`, `a / b`, `a < b` | A primitive for built-in types, with a proof argument if the operation is proved; otherwise the interface method |
-| `v[i]`, `*r` | A call of the accessor `at`, `at_mut`, `deref` or `deref_mut`, in place position |
+| `v[i]`, `v[a..b]` on a built-in array or slice | An element or range place, [elab.element](#rules-that-need-more-than-a-table-row) |
+| `v[i]` on any other type, `*r` | A hold of the accessor `at`, `at_mut`, `deref` or `deref_mut` for the statement that uses the place, [elab.accessor-extent](#rules-that-need-more-than-a-table-row) |
+| `let x = &p;`, `let x = &mut p;` | `hold x = M p`, released at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
+| `using name = e;` | `hold x = & p` and `enter name := enter(&x)`, then `exit(&x; tok)` and `release x` at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
 | A call with a `needs` block | Each proof entry becomes a hole, resolved to a term; each permission entry is found by exact type among the permissions in scope |
 | `f(x) # (h, t)` | The same call with those entries given |
 | `let y # t = f(x);` | The call's logical results bound to the given names |
@@ -50,10 +53,15 @@ r[elab.table]
 | An assignment `h = t;` to a kept binding | A new logical `let`; the value passed at the next `continue` or `jump` |
 | `e?` | `case` on the value; the failure arm returns |
 | `assert(c)` | A call of the library function |
+| A function's name where a function pointer type is expected | `fn g<..>`, its address |
+| `f(args)` where `f` is a function pointer | `call f(args)` |
+| A static in an expression | The place `static X` |
+| `X.acquire()`, `X.release(p)` for a `static mut X` | Calls of `X::acquire` and `X::release` |
+| A string or byte literal | A `&` of a range of an anonymous static that holds its bytes |
 | A closure | A core closure; its captures are borrows of the enclosing places it uses, and its body is checked to leave each whole |
-| A generic function with interface bounds | A function with a dictionary parameter per bound |
-| An interface | A struct type of function values, logic functions and law proofs |
-| An implementation | A value of that struct type |
+| A generic function with interface bounds | A function whose type parameters carry their bounds, [elab.dict](#rules-that-need-more-than-a-table-row) |
+| An interface | An interface declaration in `D` |
+| An implementation | An implementation declaration in `D`, naming a function or term for each member |
 | An accessor | A core function whose result has a mode |
 | `final(x)` in a `gives` block | `final x` |
 | `snap(x)`, `model(x)`, a place named in logical code | The content term of the place, or its model |
@@ -98,17 +106,42 @@ of its contents at the two jumps.
 
 r[elab.dict]
 Dictionary passing and specialization are two compilations of the same
-core program. Specialization replaces a dictionary parameter by a known
-dictionary and inlines its members. It does not change the checked program.
+checked core program, chosen after it is checked. The core program has no
+dictionaries: a bound is part of a type parameter, and a call through it is
+`I::m<T>` ([core.check.interface](13-core.md)). Passing dictionaries turns
+each bound into a parameter and each such call into a call through it;
+specializing replaces each type parameter by a type and each such call by
+the implementation's function. Neither changes the checked program.
 
 r[elab.accessor-extent]
-An accessor call's borrow extends to the end of the smallest statement
-that uses the yielded place, or, where the place is bound by an alias, to
-the end of the alias's block. Elaboration places the `final` facts of a
-`&mut` accessor there and before each earlier exit from the block, except
-an exit that returns the place as the enclosing accessor's result
-([core.check.accessor.pass](13-core.md)). Each index in an aliased place is
-copied into an immutable temporary at the binding.
+An accessor call is a hold ([core.check.accessor](13-core.md)) that begins
+just before the smallest statement that uses the yielded place and is
+released just after it, or, where the place is bound by an alias, that is
+released at the end of the alias's block and before each earlier exit from
+it. The `final` facts of a `&mut` accessor are bound at the release,
+except at an exit that returns the place as the enclosing accessor's
+result ([core.check.accessor.pass](13-core.md)). Each index in an aliased
+place is copied into an immutable temporary at the binding.
+
+r[elab.hold]
+An alias and a `using` are holds from the statement that binds them to the
+end of the enclosing block. Each is released at the end of the block and
+before every `return`, `break`, `continue` and `?` that leaves it, after
+the locals declared since have been dropped and ended. For `using`, the
+call of the scope's `exit` with the token comes just before the release.
+Holds are released in the reverse of the order in which they began, and
+interleave with the drops of [elab.drop-order](#rules-that-need-more-than-a-table-row)
+in the order of [ops.using.order](06-operations.md). A program that
+moves away or consumes the token is an error of [ops.using.token](06-operations.md);
+its core program would fail [core.check.enter.token](13-core.md).
+
+r[elab.element]
+On a built-in array or slice, `v[i]` is the element place `v[i; t]` and
+`v[a..b]` the range place `v[a..b; t]`, each with a hole for its bound.
+Where two element or range places of one array or slice are arguments of
+one call, or held at once, each `apart` proof is a hole. Assigning
+`v[i] = e` is `replace(&mut v[i; t], e)` and the drop of the value it
+returns.
 
 r[elab.drop-order]
 At the end of a block, locals are dropped newest first. Inside a `Drop`
