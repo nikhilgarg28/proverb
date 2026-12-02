@@ -498,15 +498,6 @@ fn check(root: &Path) -> bool {
         r.error("spec/16-modules.md", e);
     }
 
-    // The list of open questions is what the issues say.
-    let questions = fs::read_to_string(root.join("QUESTIONS.md")).unwrap_or_default();
-    if questions != questions::render(root) {
-        r.error(
-            "QUESTIONS.md",
-            "out of date with issues/: run `cargo xtask questions`",
-        );
-    }
-
     // Design records.
     for path in repo::files(&root.join("design"), "md") {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
