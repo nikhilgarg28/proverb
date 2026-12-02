@@ -39,7 +39,10 @@ A method receiver takes no marker: `v.push(x)`.
 
 r[values.modes.operators]
 The comparison operators take both operands by `&`. The arithmetic
-operators take both by value.
+operators take operands by value: a `Copy` operand is copied, otherwise
+ownership moves. Retaining a non-`Copy` operand requires an explicit clone
+where available or a separately declared borrowing operation. This does
+not introduce new overloaded operators or implicit cloning.
 
 r[values.modes.bare]
 A bare variable in expression position always denotes its value, moved or
@@ -66,9 +69,13 @@ A place is a local variable, a field of a place, an element of an array or
 slice place, the place an accessor yields, or a tuple of places.
 
 r[values.place.tuple]
-A tuple of places is a place: `(&mut x, &mut y)` may be passed where one place
-of tuple type is expected. It is defined as moving the parts into a tuple and
-moving them back when the access ends.
+A tuple of places is a place: `(&mut x, &mut y)` may be passed where one
+place of tuple type is expected. Its components retain their origins,
+fixed extents and modes. The logical effect is to lend the parts together
+and restore them when access ends; this does not require moving or copying
+their runtime storage into a temporary tuple. Exclusivity holds throughout
+the access; an opened parent is inaccessible until its dependent invariants
+are restored before access to the parent resumes.
 
 ## Exclusivity
 
@@ -182,7 +189,12 @@ A by-value `match` on a place moves the scrutinee only in arms whose pattern
 binds something by value. In other arms the place is untouched.
 
 r[values.match.assign]
-In an arm of a `match &mut` that binds nothing, the scrutinee may be assigned.
+In an arm of a `match &mut` whose pattern binds no names, the whole
+scrutinee may be assigned under the ordinary assignment and ownership
+rules. `_` binds no name. A named pattern borrow lasts for the whole arm,
+even if unused; it prevents replacing the borrowed whole. Assignment must
+lawfully dispose of the old value and restore dependent fields. Facts
+about the old variant remain facts about the old version.
 
 r[values.match.place]
 A `match` with a `&` or `&mut` scrutinee is a place expression when every
@@ -299,8 +311,12 @@ first_mut(&mut v) = 7;          // the caller's write is the final value of e
 ```
 
 r[values.alias.tuple]
-Where `p` is a tuple of places, the binding may be a tuple pattern:
-`let (a, b) = &mut v.split_at_mut(k);`.
+Where `p` is a tuple of places, a tuple pattern names its components as
+aliases: `let (a, b) = &mut v.split_at_mut(k);`. It does not move their
+contents or make references into values. An accessor invocation has one
+parent hold for all results; ending one component's use does not release
+that parent. The lexical extent and checked restoration requirements of
+[fn.accessor.restore](04-functions.md) apply to the entire group.
 
 r[values.alias.dependent]
 Binding a `&mut` alias of a field that a sibling's type mentions opens the

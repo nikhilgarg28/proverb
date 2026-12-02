@@ -1,0 +1,11 @@
+//~ question: Is the invalid variant of match replace rejected?
+//~ spec: values.match.assign
+//~ rfc: 0005
+
+enum Slot { Empty, Full(u32) }
+fn f(p: &mut Slot) {
+    match &mut p {
+        Slot::Empty => {},
+        Slot::Full(unused) => { p = Slot::Empty; } //~ error: pattern borrow lasts for the arm
+    }
+}

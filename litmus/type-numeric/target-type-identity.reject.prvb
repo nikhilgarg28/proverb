@@ -1,0 +1,5 @@
+//~ question: Is the invalid variant of target type identity rejected?
+//~ spec: types.primitive, types.target.proofs, core.syntax.types, elab.target-width
+//~ rfc: 0005
+
+fn f(x: usize) -> u64 { x } //~ error: usize is not u64 even on a 64-bit target

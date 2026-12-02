@@ -1,0 +1,5 @@
+//~ question: Does the first unequal tuple component determine ordering?
+//~ spec: gen.std.ordering
+//~ rfc: 0005
+
+fn ordered() -> (r: bool) gives(@r) { (1u32, 100u32) < (2u32, 0u32) }

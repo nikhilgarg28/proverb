@@ -1,0 +1,8 @@
+//~ question: Do checked left and right shifts accept information loss but reject oversized counts?
+//~ spec: ops.int.shift-methods
+//~ rfc: 0005
+
+fn left() -> (r: Option<u8>) gives(@(r === Some(0))) { 128u8.checked_shl(1u32) }
+fn right() -> (r: Option<u8>) gives(@(r === Some(1))) { 3u8.checked_shr(1u32) }
+fn invalid() -> (r: Option<u8>) gives(@(r === None)) { 1u8.checked_shl(8u32) }
+fn invalid_right() -> (r: Option<i8>) gives(@(r === None)) { (-1i8).checked_shr(8u32) }

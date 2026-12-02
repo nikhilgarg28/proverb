@@ -1,0 +1,27 @@
+# CI helpers
+
+`validation_scope.py` keeps design proposals separate from implementation
+regressions. A design-only range may change spec/design, surface fixtures,
+documentation and CI tooling. Any compiler (including xtask), Lean, std,
+core-fixture or unrecognized path selects the full proposed corpus.
+
+For a design-only range, a detached worktree retains the proposed code but
+restores surface litmus, package fixtures and diagnostic examples from the
+merge base. Existing compiler/model regressions still run; new semantic
+expectations are listed explicitly as pending in the job summary. On a push to main the pre-push commit is the base; on a PR or restack
+run it is the merge base with the target branch. The
+original checkout retains every proposed fixture for repository, syntax and
+expectation checks. An implementation PR always tests its complete corpus.
+This does not establish semantic support for the design or waive failures in
+existing regressions. No decided fixture is removed or weakened in Git.
+
+`python3 .github/scripts/test_validation_scope.py` checks the classification
+boundary and actual worktree isolation. CI runs these tests before selecting
+a validation root. `restack.sh` moves dependent branches after their base PR
+lands; it does not merge them.
+
+`compile_time_policy.py` lets a restack `workflow_dispatch` honor the current
+open PR's `compile-time-change` label, just as a pull-request event does. It
+requires the same repository, branch, commit and main base; absent approval
+runs the gate and a failed API read fails the job. Tests reject missing labels,
+stale commits, other branches/repositories and closed PRs.

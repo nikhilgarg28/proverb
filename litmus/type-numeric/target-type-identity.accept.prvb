@@ -1,0 +1,6 @@
+//~ question: Can target-sized integers be converted explicitly while retaining source type identity?
+//~ spec: types.primitive, types.target.proofs, core.syntax.types, elab.target-width
+//~ rfc: 0005
+
+fn f(x: usize) -> u64 { x as u64 }
+fn maximum() -> usize { usize::MAX }

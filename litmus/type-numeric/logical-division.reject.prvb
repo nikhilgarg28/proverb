@@ -1,0 +1,5 @@
+//~ question: Is the invalid variant of logical division rejected?
+//~ spec: logic.ops.total
+//~ rfc: 0005
+
+logic fn wrong() -> @(-7 % 3 === 2) { _ } //~ error: cannot prove the Euclidean remainder result

@@ -1,0 +1,7 @@
+//~ question: Does truncation sign-extend a signed source when widening?
+//~ spec: ops.int.convert
+//~ rfc: 0005
+
+fn signed() -> (r: i16) gives(@(r === -1)) { i16::truncate(-1i8) }
+fn unsigned() -> (r: u16) gives(@(r === 65535)) { u16::truncate(-1i8) }
+fn narrow() -> (r: u8) gives(@(r === 44)) { u8::truncate(300u16) }

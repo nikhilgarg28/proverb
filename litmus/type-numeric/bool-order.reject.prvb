@@ -1,0 +1,5 @@
+//~ question: Is the invalid variant of bool order rejected?
+//~ spec: gen.std.bool
+//~ rfc: 0005
+
+fn wrong() -> (r: bool) gives(@r) { true < false } //~ error: cannot prove the result contract

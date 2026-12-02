@@ -9,7 +9,9 @@ The primitive runtime types are the fixed-width integers `i8` to `i64`,
 ([text.str](15-text.md)). A number written with a suffix, `5u8` or
 `2.5f32`, has that type. One written without has the type its uses in the
 function give it; where nothing in the function fixes it, an integer is an
-`i32` and a float an `f64`.
+`i32` and a float an `f64`. `usize` and `isize` have the selected
+compilation target's pointer width, never the compiler host's width.
+Fixed-width primitive types keep their written widths.
 
 r[types.literal.range]
 Once an integer literal's type is resolved, its mathematical value must
@@ -29,6 +31,14 @@ ordinary struct has implementation-defined layout ([trust.layout](11-trust-and-c
 Logical fields occupy no space.
 A field is visible only in the file that declares the struct unless it is
 marked wider ([mod.vis](16-modules.md)).
+
+r[types.struct.literal]
+A struct literal explicitly supplies every field exactly once, including
+logical values, proofs and permissions. Field shorthand supplies its named
+field. An explicit `_` in a proof field is a checked proof obligation;
+omission does not insert a hole. Permission fields receive owned
+permissions by the ordinary transfer rules. Erasure changes neither
+construction nor visibility requirements.
 
 r[types.struct.dependent]
 A field's type may mention fields declared before it in the same struct, as
@@ -130,6 +140,16 @@ named logic functions:
 
 `==` on a bounded integer type is fixed to mean `===`. An aggregate
 snapshot has no `==`.
+
+r[types.target.proofs]
+For target pointer width `W`, the snapshot of `usize` has mathematical
+range `0 <= n < 2^W`, and that of `isize` has range
+`-2^(W-1) <= n < 2^(W-1)`. Their models are unbounded `Nat` and `Int`.
+Literal checks, constants, logical contracts and proofs use that same
+selected width. A build checks obligations for its selected target;
+a build for several targets validates each. A proof or cached artifact
+is reused only when its target assumptions remain valid. Input ranges
+alone do not establish that an arithmetic result fits.
 
 r[types.logical.model]
 A model is the logical value a type is reasoned about as. Every type has

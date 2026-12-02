@@ -1,0 +1,5 @@
+//~ question: Does pointer copying preserve logical identity as well as address?
+//~ spec: gen.std.pointer, mem.model
+//~ rfc: 0005
+
+fn same(a: Ptr<u32>) -> (b: Ptr<u32>) gives(@(b === a)) { a }

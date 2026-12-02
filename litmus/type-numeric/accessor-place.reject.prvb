@@ -1,0 +1,6 @@
+//~ question: Does the existing accessor place rule reject this form?
+//~ spec: values.place
+//~ rfc: 0005
+
+fn value() -> u32 { 0u32 }
+fn f() { value() = 7u32; } //~ error: a value-returning call is not a place

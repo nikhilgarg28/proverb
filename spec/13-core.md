@@ -35,7 +35,7 @@ places, in which every logical value is an explicit term.
 r[core.syntax.types]
 
 ```
-T ::= int(w, sign) | bool | char | float(w)   primitive; w is 8, 16, 32, 64 or size
+T ::= int(w, sign) | bool | char | float(w)   primitive; w is a concrete supported bit width
     | Ptr T                                   non-null pointer
     | [T; n]                                  array; n a literal or const parameter
     | [T] | str                               slice, text: unsized (core.ctx.unsized)
@@ -54,8 +54,11 @@ A ::= Int | Prop | @P | Snap T | K<T..>(t..)  | ..     the logic's types; K rang
 M ::= val | & | &mut                          modes
 ```
 
-`int(size, sign)` is `usize` or `isize`. `char` is a Unicode scalar value
-whose snapshot is a `Nat`. `Lifetime`, `Loc` and `Addr` are logical types
+`usize` and `isize` reach the core with the selected target's concrete
+width. The core and its proofs do not defer a `size` width to a backend.
+Source declaration/instance identities are retained wherever needed
+independently of shared numeric representation. `char` is a Unicode scalar
+value whose snapshot is a `Nat`. `Lifetime`, `Loc` and `Addr` are logical types
 declared in `D` like any other.
 
 r[core.syntax.terms]
@@ -76,7 +79,8 @@ r[core.syntax.places]
 ```
 p ::= x                                       a local, or a name bound by `hold`
     | static X                                a static
-    | p.f                                     a field
+    | p.f                                     a field or tuple component
+    | (p, ..)                                 a tuple of places, retaining component modes
     | p[o; t]                                 an element of an array or slice; t proves o is in bounds
     | p[o..o; t]                              a range of an array or slice, itself a slice; t proves it is in bounds
     | p@V                                     the payload of variant V (valid where the variant is known)
@@ -115,7 +119,8 @@ s ::= var x: T; s                             declare a place, uninitialized
     | loop L[x -> v, ..](y: A := t, ..)
           exit [x -> w, ..](z: A, ..) { s }; s  a loop with logical parameters and an exit signature
     | continue L(t..) | break L(t..)
-    | return (o..; t..)
+    | return (o..; t..)                       return an owned result
+    | return places (p..; t..)                 yield accessor components without moving them
     | abort
     | end x; s                                the local x leaves scope; it must be moved-out or plain
     | hold x = M p apart (t..); s             hold the place p by mode M; x names it until released
@@ -145,8 +150,15 @@ assigned. A function with no runtime result is called as `() := f(..) -> (x..)`.
 r[core.syntax.functions]
 
 ```
-fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (M T; w: A, ..) { s }
+R ::= val T | & T | &mut T | (B T, ..)      result: owned or one/more places
+B ::= & | &mut                              mode of each accessor component
+fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..) { s }
 ```
+
+An owned tuple result is `val (T, ..)`. A tuple of accessor results has
+only borrowed components, each with its declared mode; an owned component
+mixed with borrowed components is not admitted. This result description is
+not a value type containing references.
 
 The first logical group `y: A` is generic (it may appear in types). A type
 parameter lists the traits that bound it. The
@@ -480,7 +492,9 @@ r[core.check.accessor]
 [core.check.call](#checking-statements) does, except that its arguments
 stay held, each by its mode, until `release x`. `x` names the place the
 accessor yields, of its result type and mode, with a fresh content
-variable `e`. The entries of the accessor's `gives` block that do not
+variable `e`. For a tuple result, `x` is a tuple place whose components
+have the signature's individual modes and fresh contents. One parent hold
+covers them all and the retained remainder. The entries of the accessor's `gives` block that do not
 mention `final` are bound to `ys`, with the result replaced by `e`.
 
 r[core.check.alias]
@@ -492,16 +506,21 @@ later change to the variables the index was computed from does not change
 the place.
 
 r[core.check.release]
-`release x -> (zs)` ends the hold `x`; afterwards `x` is not used. No
-other hold in force keeps `x` or a part of it: a hold made from `x` is
-released first. If its mode is `&mut`, `x` must be whole. For a hold of a path `p` of mode
-`&mut`, `p`'s content becomes `x`'s, by [core.check.call.part](#checking-statements)
-when `p` is a part. For a hold of an accessor call whose result has mode
-`&mut`, each argument passed by `&mut` gets a fresh content variable, and
-the entries of the accessor's `gives` block that mention `final` are bound
-to `zs`, with `final e` replaced by `x`'s content and `final a` for each
-such argument `a` by its fresh variable. No permission pinned to `x`
-remains in `L` ([core.check.enter.token](#checking-statements)).
+`release x -> (zs)` ends the parent hold `x` and all its yielded names;
+none is used afterwards. Every hold derived from `x` or a component has
+ended first, and every exclusive yielded component is whole. For a hold
+of a path `p` by `&mut`, `p`'s content becomes the held content, applying
+[core.check.call.part](#checking-statements) to a part. For an accessor
+call, each argument passed by `&mut` gets a fresh final-content variable.
+The checked restoration accounts for all final yielded contents and
+retained remainder and establishes the parents' types and invariants as
+[fn.accessor.restore](04-functions.md) requires. Each shared result keeps
+its yielded content; each mutable result supplies its final content.
+Only then are the `gives` entries mentioning `final` bound to `zs`, with
+those component contents and argument variables substituted. A single
+component cannot release the parent or establish its final facts. No
+permission pinned to `x` remains in `L`
+([core.check.enter.token](#checking-statements)).
 
 r[core.check.hold.exit]
 At a `return`, no hold is in force, except as
@@ -511,12 +530,15 @@ and the `continue`s of one loop ([core.check.join](#checking-statements)):
 a hold may span a merge or an iteration, and is released on every path.
 
 r[core.check.accessor.pass]
-A `return` whose result is the place a hold names, in an accessor whose
-result has that mode, does not release the hold. The place's final content
-is not its content at the return: it is the enclosing result's `final`,
-which the enclosing function's `gives` block is checked against
-symbolically. The hold passes to the caller, which releases it by
-[core.check.release](#checking-statements).
+When an accessor returns one or more held places, each is checked against
+its corresponding declared result mode and origin. The necessary holds
+pass to the caller with their complete restoration obligations, including
+retained remainder; no parent is released piecemeal. For each mutable
+returned component, its eventual content is the enclosing result's `final`,
+not the current content at the return. Shared components keep their
+contents. The enclosing `gives` and restoration are checked symbolically
+with those final contents, and the caller releases the transferred holds
+by [core.check.release](#checking-statements).
 
 r[core.check.enter]
 `enter v := f(&x) -> (ys)` calls `f`, which must be the function an
@@ -605,22 +627,35 @@ only the step's `gives` propositions are known. A step is never unfolded
 and two steps are never identified.
 
 r[core.check.accessor-def]
-In the definition of a function whose result has mode `&` or `&mut`, the
+In the definition of an accessor, `return places (p..; t..)` yields the
+places corresponding to its declared borrowed result components. Each
 returned place must be rooted as [fn.accessor.origin](04-functions.md)
 requires: in a parameter held by `&` or `&mut`, in a static, in a name
 bound by a hold of a place or an accessor call so rooted, or in storage
 reached through a permission held by `&` or `&mut`. A `&mut` result needs a
 `&mut` root, and a static is never one. A local, including a by-value
 parameter, is not a root. A trusted declaration has no body, and this rule
-does not apply to it.
+does not apply to it. The rule applies to every yielded component. The
+body additionally proves [fn.accessor.restore](04-functions.md) for the
+final mutations allowed by the result modes/types, including restoration
+of dependent parent fields and permissions. Its signature, not a hidden
+obligation at each caller, justifies that restoration.
 
 r[core.check.return]
-`return (o; t..)` requires every `&mut` parameter place to be whole, every
-local, including each parameter taken by value, to be moved-out or plain,
-every linear variable
-in `L` to be used, no hold to be in force ([core.check.hold.exit](#checking-statements)),
-and `t..` to check against the `gives` block with each
-`final x` replaced by the current content of `x`.
+`return (o; t..)` checks the owned result against its declared type and
+requires every `&mut` parameter place to be whole, every local, including
+each parameter taken by value, to be moved-out or plain, every linear
+variable in `L` to be used, and no hold to be in force. Its `t..` check
+against `gives` with each `final x` replaced by the current content of `x`.
+`return places (p..; t..)` is only for an accessor. It checks the declared
+component modes, origins and complete restoration by
+[core.check.accessor-def](#checking-statements) and
+[core.check.accessor.pass](#checking-statements), rather than moving or
+copying a yielded place. Holds and obligations needed for that restoration
+pass to the caller; all other locals, linear variables and holds satisfy
+the same return conditions. Its `gives` use the symbolic eventual contents
+required by the accessor-pass rule, so a parent kept open by a transferred
+hold must be restored before its owner can resume access.
 
 r[core.check.drop-def]
 The `drop` method of a `Drop` implementation is written with `&mut self`

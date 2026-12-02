@@ -1,0 +1,13 @@
+{
+  "question": "May a client use a private-representation user logical type as a runtime type index?",
+  "spec": [
+    "types.param.logical"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "use app::ids::{GraphId};\nstruct Node<g: GraphId> { index: u32 }\nfn node<g: GraphId>() -> Node<g> { Node { index: 0u32 } }\n",
+    "app/ids.prvb": "#[derive(Logical)]\npub struct GraphId { tag: Nat }\n"
+  }
+}

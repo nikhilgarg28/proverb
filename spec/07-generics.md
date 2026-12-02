@@ -187,6 +187,48 @@ not the snapshot: a cloned vector may have another capacity. Unequal models
 may have equal traces. Floats implement `PartialEq` and `PartialOrd` and
 neither `Eq` nor `Ord`; their model is opaque in the logic.
 
+r[gen.std.equality]
+Tuples, arrays, slices, `Option` and `Result` implement `PartialEq` when
+every component type does, and `Eq` when every component does. The bounds
+apply even to empty aggregates and payload-free variants. Equality compares
+corresponding components and, for slices, length; enum variants must match
+before their payloads are compared. It compares models through their
+relations, not padding, storage identity or raw bytes. Comparisons are
+same-type and borrow both operands. User types need an explicit or checked
+derived implementation.
+
+r[gen.std.ordering]
+Those same aggregates conditionally implement `PartialOrd` and `Ord` under
+their components' respective bounds. Tuple/sequence comparisons inspect
+components left to right and stop at the first less, greater or unordered
+result. Only if the common prefix is equal does slice length decide, with
+the shorter first. `None < Some(_)` and `Ok(_) < Err(_)` independently of
+variant declaration order; matching variants compare payloads. An unordered
+component not reached does not invalidate an earlier decisive result.
+This gives no implicit order to a user-declared enum.
+
+r[gen.std.bool]
+`bool` implements `PartialEq`, `Eq`, `PartialOrd` and `Ord`, with
+`false < true` and equality consistent with the logical `Bool` model.
+
+r[gen.std.pointer]
+`Ptr<T>` implements `PartialEq`, `Eq`, `PartialOrd` and `Ord` for same-type
+pointers by their runtime addresses, including unrelated allocations.
+It requires neither a bound on `T` nor permission to read it. The model's
+relation is address equivalence/order, retaining distinct erased cell
+identities. Equal addresses do not prove logical sameness, a shared
+allocation, bounds or access authority. The order belongs to that
+execution, not a promised order across runs. This admits neither
+function-pointer comparisons nor pointer/integer casts.
+
+r[gen.std.tuple-impl]
+For each tuple arity used, the compiler generates comparison implementations
+under the required component bounds and checks their bodies, contracts
+and model-relation laws through the ordinary pipeline. There is no fixed
+arity cap, trusted comparison shortcut or general blanket implementation.
+Arrays, slices, `Option` and `Result` use ordinary conditional library
+implementations. All use [gen.compile](#compilation-of-generics).
+
 r[gen.std.iter]
 The traits of iteration, which `for` uses
 ([ops.for.iter](06-operations.md)):

@@ -1,0 +1,6 @@
+//~ question: Do checked and overflowing shifts report count validity rather than discarded bits?
+//~ spec: ops.int.shift-methods
+//~ rfc: 0005
+
+fn shifted() -> (r: (u8, bool)) gives(@(r === (0, false))) { 128u8.overflowing_shl(1u32) }
+fn full() -> (r: (u8, bool)) gives(@(r === (1, true))) { 1u8.overflowing_shl(8u32) }

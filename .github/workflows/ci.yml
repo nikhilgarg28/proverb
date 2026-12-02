@@ -16,6 +16,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Check validation scope selection
+        run: python3 .github/scripts/test_validation_scope.py
+      - name: Select regression corpus
+        id: validation
+        env:
+          BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
+        run: python3 .github/scripts/validation_scope.py --base "$BASE_REVISION" --destination "$RUNNER_TEMP/proverb-validation"
       - name: Format
         working-directory: compiler
         run: cargo fmt --all --check
@@ -23,7 +30,7 @@ jobs:
         working-directory: compiler
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
-        working-directory: compiler
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
         run: cargo test --workspace
       - name: Repository checks
         working-directory: compiler
@@ -42,34 +49,47 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check validation scope selection
+        run: python3 .github/scripts/test_validation_scope.py
+      - name: Select regression corpus
+        id: validation
+        env:
+          BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
+        run: python3 .github/scripts/validation_scope.py --base "$BASE_REVISION" --destination "$RUNNER_TEMP/proverb-validation"
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Lean
         run: |
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: The model's litmus and random programs
-        working-directory: lean
+        working-directory: ${{ steps.validation.outputs.root }}/lean
         run: lake build litmus && ./.lake/build/bin/litmus
       - name: Exported programs are up to date
-        working-directory: lean
+        working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |
           lake build export
           ./.lake/build/bin/export litmus ../litmus-core
           git diff --exit-code -- ../litmus-core
       - name: The compiler's core checker against the model
-        working-directory: compiler
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
         run: cargo xtask diff-core --fuzz 20000
       - name: The compiler's name resolution and type checking against their Lean references
+        working-directory: ${{ steps.validation.outputs.root }}
         run: |
           (cd lean && lake build reference)
           cd compiler
           cargo xtask lean-compare resolve
           cargo xtask lean-compare types
       - name: C (sanitized) and Cranelift execution against the model
-        working-directory: compiler
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
         run: cargo xtask diff-run --fuzz 200
 
   compile-time:
+    permissions:
+      contents: read
+      pull-requests: read
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'compile-time-change'))
     runs-on: ubuntu-latest
     steps:
@@ -77,8 +97,20 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
+      - name: Read compile-time approval for a restacked PR
+        if: github.event_name == 'workflow_dispatch'
+        id: approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" -f base=main -f state=open \
+            | python3 .github/scripts/compile_time_policy.py >> "$GITHUB_OUTPUT"
       - name: Install valgrind
+        if: steps.approval.outputs.approved != 'true'
         run: sudo apt-get update && sudo apt-get install -y valgrind
       - name: Instructions executed by the core checker, against the base
+        if: steps.approval.outputs.approved != 'true'
         working-directory: compiler
         run: cargo xtask bench-gate --base origin/${{ github.base_ref || 'main' }}

@@ -1,0 +1,10 @@
+//~ question: Is the invalid variant of optional bound rejected?
+//~ spec: gen.std.equality
+//~ rfc: 0005
+
+struct NoEq { n: u32 }
+fn eq() -> bool {
+    let a: Option<NoEq> = None;
+    let b: Option<NoEq> = None;
+    a == b //~ error: NoEq does not implement PartialEq
+}

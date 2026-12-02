@@ -1,0 +1,8 @@
+//~ question: Must an accessor preserve a dependent parent invariant for every permitted write?
+//~ spec: fn.accessor.restore, core.check.accessor-def, core.check.release
+//~ rfc: 0005
+
+struct Ordered { a: u32, b: u32, ordered: @(a <= b) }
+fn split(p: &mut Ordered) -> (&mut u32, &mut u32) {
+    (p.a, p.b) //~ error: unrestricted writes cannot restore the parent invariant
+}

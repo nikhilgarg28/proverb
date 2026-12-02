@@ -1,0 +1,5 @@
+//~ question: Does a decisive first component avoid comparing an unordered later component?
+//~ spec: gen.std.ordering
+//~ rfc: 0005
+
+fn f(a: f64, b: f64) -> (r: bool) gives(@r) { (0u32, a) < (1u32, b) }

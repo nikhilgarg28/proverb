@@ -1,0 +1,7 @@
+//~ question: Do zero counts return width and population counts use finite bits?
+//~ spec: ops.int.bit-methods
+//~ rfc: 0005
+
+fn leading() -> (r: u32) gives(@(r === 8)) { 0u8.leading_zeros() }
+fn trailing() -> (r: u32) gives(@(r === 32)) { 0u32.trailing_zeros() }
+fn ones() -> (r: u32) gives(@(r === 8)) { (-1i8).count_ones() }

@@ -1,0 +1,6 @@
+//~ question: Are signed logical operations unbounded and total?
+//~ spec: logic.ops.total
+//~ rfc: 0005
+
+logic fn arithmetic() -> @((-7 / 3 === -2) && (-7 % 3 === -1) && (-2147483648 / -1 === 2147483648)) { _ }
+logic fn total(a: Int) -> @((a / 0 === 0) && (a % 0 === a)) { _ }

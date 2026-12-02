@@ -1,0 +1,16 @@
+//~ question: Do Option and Result use their fixed variant precedence?
+//~ spec: gen.std.ordering
+//~ rfc: 0005
+
+fn option(a: &Option<u32>, b: &Option<u32>) -> bool { a < b }
+fn result(a: &Result<u32, u32>, b: &Result<u32, u32>) -> bool { a < b }
+fn none_first() -> (r: bool) gives(@r) {
+    let a: Option<u32> = None;
+    let b: Option<u32> = Some(0u32);
+    a < b
+}
+fn ok_first() -> (r: bool) gives(@r) {
+    let a: Result<u32, u32> = Ok(99u32);
+    let b: Result<u32, u32> = Err(0u32);
+    a < b
+}

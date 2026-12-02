@@ -62,8 +62,12 @@ the function is known by its signature and by the lemmas its file states
 about it.
 
 r[logic.ops.total]
-Logical operators are total. `a / 0` is `0` and `a % 0` is `a`, as in Lean.
-An out-of-range `update` on a sequence leaves it unchanged.
+Logical operators are total. On unbounded `Int`, for nonzero `b`, `a / b`
+rounds toward zero and `a % b` is zero or has the sign of `a`, with
+`a = (a / b) * b + a % b` and `abs(a % b) < abs(b)`. On `Nat`, quotient
+and remainder have their nonnegative meanings. `a / 0` is `0` and `a % 0`
+is `a`. No runtime integer width bounds these logical operations. An
+out-of-range `update` on a sequence leaves it unchanged.
 
 r[logic.runtime-arith]
 A runtime `+`, `-` or `*` either aborts or returns. When it returns, the

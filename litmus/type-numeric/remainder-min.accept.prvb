@@ -1,0 +1,7 @@
+//~ question: Can the exceptional signed remainder pair be handled explicitly?
+//~ spec: ops.int.div, ops.split
+//~ rfc: 0005
+
+fn rem(a: i8, b: i8) -> i8 needs(@(b != 0)) {
+    if b == -1i8 { 0i8 } else { a % b }
+}

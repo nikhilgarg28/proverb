@@ -1,0 +1,5 @@
+//~ question: Are Boolean values excluded from integer as conversions?
+//~ spec: ops.int.convert
+//~ rfc: 0005
+
+fn f(x: bool) -> u8 { x as u8 } //~ error: bool is not an integer cast source

@@ -1,0 +1,7 @@
+//~ question: Can unrelated same-type pointers be compared without pointee bounds?
+//~ spec: gen.std.pointer, mem.model
+//~ rfc: 0005
+
+struct Payload { n: u32 }
+fn eq(a: Ptr<Payload>, b: Ptr<Payload>) -> bool { a == b }
+fn order(a: Ptr<Payload>, b: Ptr<Payload>) -> bool { a < b }

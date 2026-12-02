@@ -1,0 +1,6 @@
+//~ question: Does a signed right shift sign-extend independently of truncating division?
+//~ spec: ops.int.bits
+//~ rfc: 0005
+
+fn right() -> (r: i8) gives(@(r === -2)) { -3i8 >> 1u32 }
+fn left() -> (r: i8) gives(@(r === -128)) { 64i8 << 1u32 }

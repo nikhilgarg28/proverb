@@ -1,0 +1,7 @@
+//~ question: Does construction transfer an explicitly provided owned permission?
+//~ spec: types.struct.literal
+//~ rfc: 0005
+
+use std::lifetime::{Lifetime, Alive};
+struct Holder<k: Lifetime> { alive: Alive(k) }
+fn pack<k: Lifetime>(alive: Alive(k)) -> Holder<k> { Holder { alive } }

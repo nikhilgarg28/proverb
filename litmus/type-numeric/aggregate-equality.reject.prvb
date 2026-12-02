@@ -1,0 +1,8 @@
+//~ question: Is the invalid variant of aggregate equality rejected?
+//~ spec: gen.std.equality
+//~ rfc: 0005
+
+struct NoEq { n: u32 }
+fn compare(a: &[NoEq; 0], b: &[NoEq; 0]) -> bool {
+    a == b //~ error: NoEq does not implement PartialEq
+}

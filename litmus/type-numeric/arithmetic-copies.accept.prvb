@@ -1,0 +1,5 @@
+//~ question: Does by-value primitive arithmetic use Copy rather than consume the source?
+//~ spec: values.modes.operators
+//~ rfc: 0005
+
+fn f(x: u32) -> u32 { let y = x + 1u32; x }

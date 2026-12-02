@@ -1,0 +1,292 @@
+# Reconcile the type batch with RFC 0003
+
+- **Kind:** task
+- **Status:** open
+- **Blocks:** integration of the type/numeric batch with the separate contracts-and-capabilities implementation
+- **Rules:** `ops.split`, `ops.int.convert`, `ops.checked.elide`, `compile.overflow`, `core.check.prim`, `core.dyn.steps`, `gen.assoc`, `gen.compile`, `fn.contract.only`, `fn.contract.discharge`, `logic.fn.kinds`, `types.ptr`, `text.char`
+
+## Scope
+
+Coordinate the current type/numeric batch with
+[PR #46](https://github.com/nikhilgarg28/proverb/pull/46), RFC 0003, and carry
+forward the arithmetic migration audit below. The owner asked to deduplicate
+this work on 2026-12-02 and expects the contracts work to have its own
+implementation. This file is an integration task, not a second decision
+queue for the semantics covered by that RFC. Its permanent filename and
+historical log are retained.
+
+The reviewed head is `554dde7efbafcf9785174c9ab75a6334554be302`:
+
+- [RFC 0003](https://github.com/nikhilgarg28/proverb/blob/554dde7efbafcf9785174c9ab75a6334554be302/design/rfcs/0003-fungible-contracts.md)
+- [F1-F25 decision record](https://github.com/nikhilgarg28/proverb/blob/554dde7efbafcf9785174c9ab75a6334554be302/issues/fungible-contracts.md)
+- [Proposed rules](https://github.com/nikhilgarg28/proverb/blob/554dde7efbafcf9785174c9ab75a6334554be302/spec/18-proposed-fungible-contracts.md)
+
+PR #46 is open and draft. Its decision log records owner choices about
+explicit type arguments, assurance as a type argument, the exemption lemma
+rather than an associated `Bound(p)` type, and `Allocator::Needs`. Preserve
+those choices; do not treat every F1-F25 recommendation as accepted or
+mark the whole draft accepted. Fetch the latest head before implementation.
+No work here changes #46's branch or claims it has been implemented.
+
+## Ownership of the overlapping work
+
+| Topic previously discussed here | Canonical home |
+|---|---|
+| Which entries `needs`/`gives` admit, `Fungible`, declaration determinacy, exact-type lookup and candidate selection | RFC 0003 F1-F9 |
+| Roots, entry grants, `Abort`, and the empty token/`()` | RFC 0003 F10-F12, F18, F25 |
+| Proved bare arithmetic, assurance calls, cast admission and narrowing | RFC 0003 F13-F15 |
+| Allocator/container capability plumbing, host/global effects and trusted imports | RFC 0003 F16-F22 |
+| Migration of decided examples | RFC 0003 F6/F23, with this task's arithmetic audit as supporting evidence |
+| Direct `Proved` code versus dictionary-based generic development code | RFC 0003 F24 and its compilation table |
+| Accepted target-sized integers, proof-checking target and concrete-width lowering | T12/T12a/T12b in [type-checking-choices](type-checking-choices.md) |
+| Remaining numeric contracts, conversion-method coverage, and unrelated accepted type/expression decisions | The type batch, subject to RFC 0003's eventual operator/cast policy |
+
+The former T13a `IntFrom` alternatives and local `Bound(p)` assurance sketch
+are no longer competing live proposals. Their discussion is preserved in
+history; do not implement them separately or ask the owner the same
+questions again here. `as` in RFC 0003 is a fixed primitive conversion rule,
+not a user-implemented conversion trait.
+
+The current assurance contract uses an ordinary proof:
+
+```rust
+needs(&A::Token, @(A::exempt() || p))
+```
+
+That replaces the associated proof family and `intro`/`weaken` under review
+here. `Asserted::exempted` provides the fact for an asserted caller; an
+explicit assurance type argument fixes the token type. Root provisioning
+is also specified there: an outside entry grants the listed roots, while
+an ordinary Proverb call must supply them. The earlier comments that these
+had no proposed definitions described main alone and are not current open
+questions in this task.
+
+The `char as u32` correction remains valid: `text.char` already contains
+it, and RFC 0003 retains it. Pointer casts are excluded by RFC 0003 F15;
+the owner's tentative suggestion is not an accepted extension. Generic
+parameter defaults and generic-argument expressions have their own issues
+on #46 and must not be absorbed into this type batch by inference.
+
+## Implementation sequence and boundaries
+
+1. Finish and accept the applicable RFC 0003 decisions and example changes
+   in its own design PR. This task does not approve draft semantics or
+   changed litmus verdicts.
+2. Implement RFC 0003 in a separate build stream, possibly staged into
+   dependent build PRs. Its first phase covers `Fungible`, standard
+   implementations, declaration checks and lookup in Rust and the Lean
+   frontend references. Its second phase is model first for root grants,
+   abort operands and proved primitives, followed by `Assurance`, operator
+   and cast elaboration, libraries, containers and foreign/global effects.
+   Both phases belong to that stream, not a duplicate implementation here.
+3. The type/numeric build retains the non-overlapping accepted type changes
+   and T12 target handling. Independent work may proceed independently;
+   overlapping call sites, contracts and examples depend on the RFC 0003
+   implementation and must be reconciled once against its actual APIs.
+   Stack/rebase that work as required by AGENTS.md and identify the precise
+   design/build dependencies in its PR. Do not merge either stream here.
+4. Reuse the required core-generics work rather than assuming it exists.
+   RFC 0003 notes that #44 leaves trait laws out: checked `Fungible`
+   laws and calls through generic bounds need actual support. No green
+   comparison may stand in for omitted law/proof checking.
+
+The foreground remains recording-only, the type section retains one
+amended commit, and its background handoff remains paused until the
+remaining batch decisions are complete. This task starts no implementation
+or automation and publishes no new PR.
+
+## Integration and verification still required
+
+- Preserve T15's truncating signed division/remainder in both runtime code
+  and logical contracts. Lean correspondence uses `Int.tdiv`/`Int.tmod`
+  explicitly; solver translations must not substitute Euclidean operators.
+  Signed wrapping contracts use a named Euclidean remainder instead of
+  bare logical `%`. T16 requires proof excluding `MIN, -1` for bare
+  fixed-width runtime signed remainder, in addition to a nonzero divisor.
+  Carry that stronger precondition into the contracts and core checks;
+  logical `Int` division/remainder remain unbounded and unrestricted by
+  runtime widths. Do not replace the proof obligation with an implicit
+  runtime guard.
+- Carry T12's selected target bounds through literals, snapshots, contracts,
+  proofs, core types and generated fixed-width code. Under RFC 0003,
+  `usize as u64` has no obligation for the discussed 32/64-bit widths;
+  do not promise this for arbitrary future wider pointer types.
+- Reuse #46's proof-shaped `exempt() || p` obligations. Verify actual proof
+  transport through generic arithmetic, unit-token handling, and release
+  and development code generation. #46's package examples have only been
+  parsed, not resolved, type checked or elaborated.
+- Preserve the compilation distinction already stated in #46: direct
+  operators/concrete `Proved` calls have no test in either profile;
+  assurance-generic development bodies retain a dictionary and redundant
+  test. This needs a justified lowering rule and measured implementation,
+  not a new discussion of the policy in this issue.
+- The partial type-argument spelling `u8::narrow<Asserted>(x)` remains an
+  acknowledged inference/syntax gap in #46. Resolve it there or in its
+  linked generic work; do not silently invent a second rule locally.
+- The RFC's asserted property that an arbitrary assurance-generic body
+  reaches `fail` only when its numeric bound is false is stronger than
+  `fail`'s signature alone gives. If `A::exempt()` is known independently,
+  a body can call `fail` even when that bound is true. The standard numeric
+  implementation branches on overflow, but that fact about its body is
+  not a general trait law. State and prove the appropriate property:
+  no reachable `Proved::fail` under valid proofs, plus the intended
+  failure behavior of each verified numeric body. This is a verification
+  note for RFC 0003, not a new alternative assurance mechanism.
+- Provide the F23 audit below to the RFC's migration work. It is narrower
+  than all of F23: root grants, allocation/container changes, global access,
+  rejected-example diagnostics and other fixture families still need
+  review. Do not report F23 complete or approved from these counts.
+
+## Completion criteria
+
+There is one accepted source for each overlapping rule and one build
+implementation of it. The numeric target decisions remain intact. Every
+changed expectation has owner authorization, Rust and independent Lean
+logic implement the same accepted rules, missing comparison coverage is
+reported explicitly, and meaningful runtime/profile/performance checks
+cover the integration. Record actual design/build PR links when they exist;
+PR #46 currently names a design dependency, not a completed implementation.
+
+## Decided-example audit
+
+Baseline: `origin/main` at `9c54b96dbab7b0ed57ba05b4a04411ccd00df971`,
+with the type decision branch at `9a87f81abc06f55dcb7408b441f2e839ec7e2d4d`.
+The existing surface corpus has 251 decided files: 113 accept and 138 reject.
+The exported core corpus has 190 files, of which 81 accept.
+
+This is a static contract/semantic audit, not a run of the proposed checker.
+Candidate source searches were inspected to separate runtime arithmetic from
+logical expressions, imports, type bounds and already-proved operations.
+Core JSON was traversed for runtime `Prim` operations, including function
+bodies even when unused. Existing expectations and program files were not
+changed. Counts measure files, not operators or independent language rules.
+
+**14 accepted surface files lack the new arithmetic bounds.** Some have
+actual overflowing inputs; two need stronger callee signatures despite
+their shown bodies being safe. Existing modular checking uses those
+signatures, not arbitrary inspection of the callee body.
+
+| Existing accepted example | Why it needs migration |
+|---|---|
+| [fn-closure/move-closure-stored](../litmus/fn-closure/move-closure-stored.accept.prvb) | The closure adds unconstrained `u32` inputs `n` and `k`; `k = MAX`, `n = 1` overflows. |
+| [fn-pointer/fn-pointer-table](../litmus/fn-pointer/fn-pointer-table.accept.prvb) | `inc` and `dbl` have no upper-bound preconditions; both bodies admit overflowing inputs. |
+| [mod-prelude/prelude-name-hidden](../litmus/mod-prelude/prelude-name-hidden.accept.prvb) | `width * height` has no product bound; both fields are arbitrary `u32`. |
+| [name-binding/module-and-member](../litmus/name-binding/module-and-member.accept.prvb) | Neither `one` signature promises its returned value. Their sum is not bounded by the contracts, even though both shown bodies return 1. |
+| [name-binding/module-value-coexist](../litmus/name-binding/module-value-coexist.accept.prvb) | `flush` has no result contract; adding 7 cannot be proved safe from its signature, even though its shown body returns 0. |
+| [name-binding/pattern-unique](../litmus/name-binding/pattern-unique.accept.prvb) | The tuple can contain `(u32::MAX, 1)`. |
+| [ops-for/for-consume](../litmus/ops-for/for-consume.accept.prvb) | The sum has no bound on accumulated values. |
+| [ops-for/for-lend](../litmus/ops-for/for-lend.accept.prvb) | The sum has no bound on accumulated values. |
+| [ops-for/for-range-fact](../litmus/ops-for/for-range-fact.accept.prvb) | The index bound does not bound the sum of array elements. |
+| [ops-using/using-in-loop](../litmus/ops-using/using-in-loop.accept.prvb) | A `u32` count has neither an upper-bound invariant nor an input-length bound. On a 64-bit target the number of matches may exceed `u32::MAX`. |
+| [types-param/linear-elements-consumed](../litmus/types-param/linear-elements-consumed.accept.prvb) | The sum of redeemed ticket IDs has no bound. |
+| [values-alias/alias-read-keeps-root-readable](../litmus/values-alias/alias-read-keeps-root-readable.accept.prvb) | Length bounds do not bound the sum of the three `u32` elements. |
+| [values-alias/alias-root-after-block](../litmus/values-alias/alias-root-after-block.accept.prvb) | Setting `p.x` to 3 leaves `p.y` unrestricted; their sum can overflow. |
+| [values-exclusive/alias-disjoint-fields](../litmus/values-exclusive/alias-disjoint-fields.accept.prvb) | `b + 1` has no upper bound on the borrowed `u32` field. |
+
+**Two additional schematic examples need clarification:**
+
+- [for-filter-captures-ref](../litmus/fn-closure/for-filter-captures-ref.accept.prvb)
+  accumulates `u.score`, but omits the definition/invariants of `User`.
+- [alias-per-iteration](../litmus/values-alias/alias-per-iteration.accept.prvb)
+  increments `cell.count`, but omits the definition/invariants of `Cell`.
+
+As written neither supplies a safety bound. If the omitted fields are
+ordinary unbounded `u32` values, both also need migration, giving 16.
+Do not report that conditional count as a checked exact verdict count.
+
+Examples with usable bounds include the `n < 100` increment examples,
+`j > 0` before `j - 1`, the `len >= 2` slice-end subtraction, the
+`i + 4 <= len` byte loader and bounded loop increments. Literal arithmetic
+and the signed minimum literal also stay distinct from an overflowing
+operation. These observations do not claim that today's incomplete proof
+pipeline can discharge every newly required proof automatically.
+
+**25 accepted core files contain arithmetic that cannot satisfy the new
+preconditions unchanged:** 22 include unconstrained `bump`, `double` or
+`tick` bodies; three deliberately overflow. Several repeat common helper
+declarations, so this is not 25 independent design cases. The core checks
+all declared bodies, not merely the inputs used by each run annotation.
+
+| Existing accepted core fixture | Cause |
+|---|---|
+| [a call through a function pointer](../litmus-core/a-call-through-a-function-pointer.accept.json) | Unbounded `bump`, `double` |
+| [a fact about the version before a change](../litmus-core/a-fact-about-the-version-before-a-change.accept.json) | Unbounded `bump` |
+| [a hold of &mut writes back at its release](../litmus-core/a-hold-of-mut-writes-back-at-its-release.accept.json) | Unbounded `bump`, `double` |
+| [a hold that spans a loop](../litmus-core/a-hold-that-spans-a-loop.accept.json) | Unbounded `bump`, `double` |
+| [a place held by & is read](../litmus-core/a-place-held-by-is-read.accept.json) | Unbounded `bump`, `double` |
+| [a slice reads within its length](../litmus-core/a-slice-reads-within-its-length.accept.json) | Unbounded `bump`, `double` |
+| [a static is read](../litmus-core/a-static-is-read.accept.json) | Unbounded `bump`, `double` |
+| [a struct literal and a borrowed field](../litmus-core/a-struct-literal-and-a-borrowed-field.accept.json) | Unbounded `bump` |
+| [a write through a hold of a part of a hold](../litmus-core/a-write-through-a-hold-of-a-part-of-a-hold.accept.json) | Unbounded `bump`, `double` |
+| [an element exchanged by replace](../litmus-core/an-element-exchanged-by-replace.accept.json) | Unbounded `bump`, `double` |
+| [an element read in bounds](../litmus-core/an-element-read-in-bounds.accept.json) | Unbounded `bump`, `double` |
+| [an exchange leaves the other elements known](../litmus-core/an-exchange-leaves-the-other-elements-known.accept.json) | Unbounded `bump`, `double` |
+| [an index known in bounds from a test](../litmus-core/an-index-known-in-bounds-from-a-test.accept.json) | Unbounded `bump`, `double` |
+| [multiplication overflow aborts](../litmus-core/multiplication-overflow-aborts.accept.json) | Deliberate overflow/underflow |
+| [overflow aborts](../litmus-core/overflow-aborts.accept.json) | Deliberate overflow/underflow |
+| [subtraction underflow aborts](../litmus-core/subtraction-underflow-aborts.accept.json) | Deliberate overflow/underflow |
+| [the caller learns a field's new value](../litmus-core/the-caller-learns-a-field-s-new-value.accept.json) | Unbounded `bump`, `double` |
+| [the caller learns what &mut did](../litmus-core/the-caller-learns-what-mut-did.accept.json) | Unbounded `bump` |
+| [the length of a range](../litmus-core/the-length-of-a-range.accept.json) | Unbounded `bump`, `double` |
+| [the other fields are known after &mut of one](../litmus-core/the-other-fields-are-known-after-mut-of-one.accept.json) | Unbounded `bump`, `double` |
+| [two elements at different literal indices passed by &mut](../litmus-core/two-elements-at-different-literal-indices-passed-by-mut.accept.json) | Unbounded `bump`, `double` |
+| [two elements known to differ passed by &mut](../litmus-core/two-elements-known-to-differ-passed-by-mut.accept.json) | Unbounded `bump`, `double` |
+| [two fields of one struct passed by &mut](../litmus-core/two-fields-of-one-struct-passed-by-mut.accept.json) | Unbounded `bump`, `double` |
+| [write through &mut](../litmus-core/write-through-mut.accept.json) | Unbounded `bump` |
+| [zero-sized call results retain effects](../litmus-core/zero-sized-call-results-retain-effects.accept.json) | Unbounded `tick` |
+
+The three overflow/underflow fixtures should eventually be split into
+proved-operation rejection cases and explicitly asserted-operation abort
+cases, if the owner accepts the proposal. No expectation change is made now.
+
+**Abort-authority migration is additional.** At least the two accepted
+`ops-assert` files and `life-lend/using-lend-mut` need an `Abort` source or
+changed assertion calls under the proposed signatures. Their arithmetic
+is not the reason. Allocation and transitive library effects need a separate
+audit once `Abort` provision and library signatures are decided. Rejected
+examples may also gain unrelated arithmetic/permission diagnostics and must
+be kept focused on their original rejection reason.
+
+This audit excludes compiler UI fixtures, property generators, examples/
+programs, inline spec snippets and multi-package fixtures. Those belong in
+the implementation/design reconciliation inventory; the counts above are
+not a repository-wide migration total.
+
+## Log
+
+### 2026-12-01, owner, assurance arithmetic proposal during T13a
+
+The owner supplied the Assurance/Asserted/Proved design, proposed extending
+casts to `char` to `u32`, and raised pointer-to-integer casts without a firm
+preference. Recorded the supplied design, a static accepted-example audit,
+and the unresolved proof-family, abort-authority and compilation-mode
+requirements. The full proposal is not accepted by this review. No
+specification, model, compiler, library or decided example was changed.
+
+### 2026-12-02, owner, deduplicate against PR 46
+
+The owner pointed to the more exhaustive needs/gives proposal in PR #46,
+expected a separate implementation and authorized deduplication. Reviewed
+head `554dde7efbafcf9785174c9ab75a6334554be302`, its F1-F25 record, proposed
+rules and relevant RFC sections. Replaced the duplicate live proposal with
+an integration task, kept this filename, the arithmetic audit and the
+existing log, and made RFC 0003 the home of overlapping decisions and build
+work. The newer exemption-proposition design replaces the local associated
+proof-family sketch. No RFC acceptance, PR mutation or implementation is
+implied; foreground work remains recording-only.
+
+### 2026-12-02, owner, T15 integration constraint
+
+Cross-recorded the accepted truncating runtime/logical operator convention
+and explicit Lean mapping so the contracts implementation preserves T15.
+Euclidean wrapping helpers and the outstanding signed remainder edge case
+remain visible in the integration requirements. No RFC 0003 policy change
+or implementation is made here.
+
+### 2026-12-02, owner, T16 integration constraint
+
+Cross-recorded the accepted static precondition for runtime signed
+remainder and the owner's clarification that logical `Int` has no fixed
+bit size. Replaced the pending edge-case note with the accepted behavior
+for the later contracts/core reconciliation. No implementation or change
+to RFC 0003's assurance policy is made here.

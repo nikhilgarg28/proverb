@@ -1,0 +1,16 @@
+{
+  "question": "Is a transparent arithmetic logical type rejected as a runtime type index?",
+  "spec": [
+    "types.param.logical"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct Node<g: Nat> { index: u32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "logical parameter type must be opaque"
+  }
+}

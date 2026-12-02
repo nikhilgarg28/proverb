@@ -1,0 +1,14 @@
+//~ question: Can a linear component be replaced while preserving the retained remainder?
+//~ spec: fn.accessor.restore, core.check.release
+//~ rfc: 0005
+
+#[derive(!Discard)]
+struct Ticket { n: u32 }
+#[derive(!Discard)]
+struct Group { a: Ticket, b: Ticket, retained: Ticket }
+fn split(p: &mut Group) -> (&mut Ticket, &mut Ticket) { (p.a, p.b) }
+fn consume(t: Ticket) { let Ticket { n } = t; }
+
+fn update(p: &mut Group) {
+    { let (a, b) = &mut split(&mut p); let old = a; a = Ticket { n: 1u32 }; consume(old); }
+}

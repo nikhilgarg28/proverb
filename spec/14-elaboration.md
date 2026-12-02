@@ -19,6 +19,18 @@ Elaboration makes explicit:
 
 ## Table of translations
 
+r[elab.target-width]
+The selected target's width and layout facts are available before source
+literal checking, constants or proofs use them. During elaboration,
+`usize`/`isize` numeric representations become concrete widths before core
+validation, consistently with their snapshots and contracts. Retain source
+primitive and resolved declaration/instance identity for checks that need
+it; sharing a width does not merge implementations or permit conversions.
+Runtime IR and emitted code use concrete widths, including fixed-width
+integer names in a future Rust exporter. Native-size API/ABI adaptations
+are explicit and justified. Artifacts enforce their target assumptions;
+retargeting requires revalidation. No runtime width dispatch is introduced.
+
 r[elab.table]
 
 | Surface | Core |
@@ -129,7 +141,11 @@ released at the end of the alias's block and before each earlier exit from
 it. The `final` facts of a `&mut` accessor are bound at the release,
 except at an exit that returns the place as the enclosing accessor's
 result ([core.check.accessor.pass](13-core.md)). Each index in an aliased
-place is copied into an immutable temporary at the binding.
+place is copied into an immutable temporary at the binding. Tuple aliases
+project the one accessor parent hold; release follows the complete group
+restoration in [fn.accessor.restore](04-functions.md), including nested
+holds and retained remainder, on each exit. Rejoining views restores access
+to the original storage and does not concatenate or copy buffers.
 
 r[elab.hold]
 An alias and a `using` are holds from the statement that binds them to the
