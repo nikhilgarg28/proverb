@@ -57,11 +57,15 @@ or type, that occurs in an entry's type is one of two kinds.
 - It is *determined* if it also occurs in the type of an ordinary
   parameter, outside any associated type and any operator. The argument's
   type then says what it is.
-- Otherwise it is *explicit*. A call writes it as a generic argument, or
-  leaves it out where its declaration gives a default, and it is then the
-  default. It is never inferred: not from the permissions in scope, not
-  from an entry passed with `#`, and not from an expected type. A call
-  that leaves out an explicit parameter that has no default is rejected.
+- Otherwise it is *explicit*. A call fixes it in one of two ways: by
+  writing it as a generic argument, or by passing with `#` an entry in
+  whose type it occurs, outside any associated type and any operator, as
+  an ordinary argument's type would determine it. Where a call does both,
+  or passes two such entries, they must agree. Where it does neither and
+  the declaration gives a default, the parameter is the default. It is
+  never taken from what the call does not write: not from a permission
+  found in scope, and not from an expected type. A call that fixes no
+  value for an explicit parameter that has no default is rejected.
 
 r[fn.contract.determined.gives]
 For an entry of a `gives` block more is known. A generic parameter is also
@@ -72,8 +76,8 @@ an entry written before it.
 
 r[fn.contract.find]
 A permission entry that is not passed explicitly is found among the
-permissions in scope by exactly its type, which the call's ordinary and
-generic arguments give. A call or a return with no permission of that type in
+permissions in scope by exactly its type, which the call's ordinary
+arguments, generic arguments and passed entries give. A call or a return with no permission of that type in
 scope is rejected. Otherwise one is taken, however many there are.
 
 r[fn.contract.find.choice]
@@ -203,9 +207,9 @@ until the owner decides the RFC.
 | Rule | Revision |
 |---|---|
 | `fn.contract.only` | Adds that every entry's type is `Fungible` (`fn.contract.fungible`) and determined (`fn.contract.determined`). "An index that the caller should not have to write is an inferred generic parameter" holds only of an index that an ordinary parameter's type determines; any other is written by the caller, as a generic argument or as an ordinary logical parameter, unless it has a default |
-| `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `elab.perm-search`, and the row of `elab.table` for a call with a `needs` block | "Exactly one must match" is replaced by `fn.contract.find` and `fn.contract.find.choice`. Types are still compared syntactically after evaluation, and the search still does no arithmetic. A permission passed with `#` no longer fixes a parameter, since none is left open |
+| `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `elab.perm-search`, and the row of `elab.table` for a call with a `needs` block | "Exactly one must match" is replaced by `fn.contract.find` and `fn.contract.find.choice`. Types are still compared syntactically after evaluation, and the search still does no arithmetic. A permission passed with `#` fixes an explicit parameter that its type shows; a permission found in scope never does |
 | `perm.state.choose` | Withdrawn. A permission of which two values may differ in state is not `Fungible` and is an ordinary parameter, so its example becomes `fn spend(pool: &Pool, k: u32, b: &mut Budget(pool.id)) needs(@(b.left >= k))`. For a `Fungible` permission with state, the propositions a contract states about an entry are checked against the permission taken, and no other is tried |
-| `mem.trusted`, `mem.alloc.sys` | `cell_ref`, `range_at`, `range_at_mut`, `range_slice`, `range_slice_mut` and `free` leave `f`, `lo`, `hi` and `n` to the permission found. Those are explicit parameters, so a call writes them, and none is taken from a permission in scope. With the recommended answer to F7 the declarations change so that an ordinary argument does the writing: the index, as `cell_ref(p, f)`, or the permission, whose type then determines its indices |
+| `mem.trusted`, `mem.alloc.sys` | `cell_ref`, `range_at`, `range_at_mut`, `range_slice`, `range_slice_mut` and `free` leave `f`, `lo`, `hi` and `n` to the permission found. Those are explicit parameters, so a call fixes them, with a generic argument or by passing the permission with `#`, and none is taken from a permission in scope. With the recommended answer to F7 the declarations change so that an ordinary argument does the writing: the index, as `cell_ref(p, f)`, or the permission, whose type then determines its indices |
 | `ops.using`, `life.lend` | `Scope::exit` has a key that `&self` does not determine, so the key is explicit. It is recommended to take it as an ordinary parameter: `fn exit(&self, k: Key) needs(Token<k>)`. `using` passes the key |
 | `gen.interface.perm`, `gen.std.iter`, `fn.closure.move.needs`, and `Scope` | The associated permission types `Needs` and `Token<k>` are declared `: Fungible` |
 | `mem.tokens`, `mem.alloc.block`, `life.types` | The standard library implements `Fungible` for the five memory permissions, for `Block` and for `Alive` |

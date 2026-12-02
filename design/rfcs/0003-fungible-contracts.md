@@ -29,7 +29,8 @@ permissions the justification proofs have. It proposes:
 3. that the type of every entry is determined by what a call writes and
    never by the scope: a generic parameter in an entry's type is either
    determined by an ordinary parameter, or explicit, which means the call
-   writes it or it takes a declared default;
+   fixes it, with a generic argument or an entry it passes, or it takes a
+   declared default;
 4. that a call or a return then takes a permission of exactly that type,
    however many are in scope, and is rejected only when there is none.
 
@@ -89,7 +90,7 @@ result. What it secures is that a source program with unwritten entries
 has one meaning. The second part does add trust: the grant of root
 permissions at an entry, and what a foreign caller is taken to hold.
 
-Nothing here has been run. The sixty-one examples were put through
+Nothing here has been run. The sixty-three examples were put through
 `proverb parse` and nothing more, and no proof in them or in this text has
 been checked (see Unresolved questions). The number is 0003 because two
 open pull requests each hold 0001. The second part takes over the
@@ -272,14 +273,14 @@ are.
 ### The type of an entry is determined by the call
 
 The type of every entry is determined by what a call writes
-(`fn.contract.determined`). Nothing else is consulted: not the permissions
-in scope, not an entry passed with `#`, not an expected type. A generic
+(`fn.contract.determined`). Nothing the call does not write is consulted:
+not a permission found in scope, and not an expected type. A generic
 parameter in an entry's type, logical or type, is one of two kinds.
 
 | Kind | When | What fixes it |
 |---|---|---|
 | Determined | It also occurs in the type of an ordinary parameter, in a place it can be read back from | The argument's type |
-| Explicit | It does not | The call writes it as a generic argument, or its declaration gives a default and the call leaves it out |
+| Explicit | It does not | The call: a generic argument, or an entry passed with `#` whose type shows the parameter. Failing both, a default its declaration gives |
 
 `r: Ref<k, T>` determines `k` and `T`, and `p: Ptr<T>` determines `T`. An
 expression over a parameter, as `p.addr` is, involves no generic parameter
@@ -287,16 +288,22 @@ and needs nothing. A parameter that occurs only inside an associated type
 or under an operator is not determined, since the argument's type does not
 say what it was; it is explicit.
 
-An explicit parameter is never inferred. A call that leaves it out, with
-no default to take, is rejected whatever is in scope.
+A call fixes an explicit parameter by writing it, or by passing with `#`
+an entry whose type shows it: the caller has then said which permission
+it means, and the parameter is read back from that permission's type as
+it would be from an ordinary argument's. If a call does both, or passes
+two entries that show the parameter, they must agree. A call that does
+neither, with no default to take, is rejected whatever is in scope.
 
 ```
 fn read_one<f: Frac>(p: Ptr<u8>) -> u8
     needs(&PointsTo<u8>(p.addr, f))     // f is explicit
 
-needs(a: &PointsTo<u8>(p.addr, 1/2))
-read_one(p)                     // reject: one permission would fit, and f is not taken from it
-read_one<1>(q)                  // the entry is &PointsTo<u8>(q.addr, 1)
+needs(a: &PointsTo<u8>(p.addr, 1/2), b: &PointsTo<u8>(p.addr, 1/4))
+read_one(p)                     // reject: f is not taken from a permission in scope
+read_one(p) # (&b)              // b is passed, and its type makes f 1/4
+read_one<1>(q)                  // written: the entry is &PointsTo<u8>(q.addr, 1)
+read_one<1>(p) # (&a)           // reject: f is written as 1 and a has 1/2
 
 fn touch<k: Lifetime>() needs(&Alive(k))    // k is explicit
 using (j, x) = xs.lend();
@@ -390,9 +397,9 @@ accepted call into a rejected one, and changes nothing about a call but
 which of several equal permissions it takes. Lookup is an exact match,
 with no search for a permission that makes the parameters come out.
 
-`#` is left with two uses: to give a proof that a hole does not find, and
-to say which of several equal permissions a call takes. It no longer
-fixes a type, since none is open.
+`#` has three uses: to give a proof that a hole does not find, to say
+which of several equal permissions a call takes, and to fix an explicit
+parameter by passing the permission whose type shows it.
 
 ### What it costs
 
@@ -406,7 +413,8 @@ to be written.
 |---|---|---|
 | A generic argument | `*cell_ref<1>(p)` | No change to the declaration. An argument that is an expression, as `1/2` is, waits on the grammar |
 | An ordinary argument | `*cell_ref(p, 1)`, `free(p, n)` | The declaration takes the index as a logical parameter |
-| The permission itself | `range_at(p, i, &r)` | The declaration takes the permission as a parameter |
+| The permission, passed with `#` | `range_at(p, i) # (&r)` | No change to the declaration. One passed permission fixes `lo`, `hi` and `f` |
+| The permission, as an ordinary parameter | `range_at(p, i, &r)` | The declaration takes the permission as a parameter |
 
 Which each primitive takes is F7. The examples give `cell_ref` and `free`
 an ordinary index, which may be any expression, as in `cell_ref(p, 1/2)`,
@@ -1002,7 +1010,7 @@ first part of the design and the other nine the second.
 | `perm.fungible` | `litmus-packages/perm-fungible/agreeing-state.accept.json`, `litmus-packages/perm-fungible/independent-state.reject.json` |
 | `perm.fungible.builtin` | `litmus-packages/perm-fungible/token-proof-tuple.accept.json`, `litmus-packages/perm-fungible/struct-not-declared.reject.json` |
 | `fn.contract.fungible` | `litmus-packages/fn-fungible/state-as-parameter.accept.json`, `litmus-packages/fn-fungible/state-in-needs.reject.json`, `litmus-packages/fn-fungible/state-as-result.accept.json`, `litmus-packages/fn-fungible/state-in-gives.reject.json`, `litmus-packages/fn-fungible/associated-bounded.accept.json`, `litmus-packages/fn-fungible/associated-unbounded.reject.json` |
-| `fn.contract.determined` | `litmus-packages/fn-determined/lifetime-from-reference.accept.json`, `litmus-packages/fn-determined/lifetime-written.accept.json`, `litmus-packages/fn-determined/lifetime-not-written.reject.json`, `litmus-packages/fn-determined/fraction-written.accept.json`, `litmus-packages/fn-determined/fraction-not-written.reject.json`, `litmus-packages/fn-determined/type-parameter-written.accept.json`, `litmus-packages/fn-determined/type-parameter-not-written.reject.json`, `litmus-packages/fn-determined/default-taken.accept.json`, `litmus-packages/fn-determined/fraction-as-parameter.accept.json`, `litmus-packages/fn-determined/lifetime-as-parameter.accept.json`, `litmus-packages/fn-determined/permission-as-parameter.accept.json` |
+| `fn.contract.determined` | `litmus-packages/fn-determined/lifetime-from-reference.accept.json`, `litmus-packages/fn-determined/lifetime-written.accept.json`, `litmus-packages/fn-determined/lifetime-not-written.reject.json`, `litmus-packages/fn-determined/fraction-written.accept.json`, `litmus-packages/fn-determined/fraction-not-written.reject.json`, `litmus-packages/fn-determined/entry-passed.accept.json`, `litmus-packages/fn-determined/entry-passed-disagrees.reject.json`, `litmus-packages/fn-determined/type-parameter-written.accept.json`, `litmus-packages/fn-determined/type-parameter-not-written.reject.json`, `litmus-packages/fn-determined/default-taken.accept.json`, `litmus-packages/fn-determined/fraction-as-parameter.accept.json`, `litmus-packages/fn-determined/lifetime-as-parameter.accept.json`, `litmus-packages/fn-determined/permission-as-parameter.accept.json` |
 | `fn.contract.determined.gives` | `litmus-packages/fn-determined/result-determines.accept.json`, `litmus-packages/fn-determined/gives-mentions-needs.accept.json`, `litmus-packages/fn-determined/gives-parameter-not-written.reject.json` |
 | `fn.contract.find` | `litmus-packages/fn-find/two-halves.accept.json`, `litmus-packages/fn-find/return-either.accept.json`, `litmus-packages/fn-find/other-fraction.reject.json` |
 | `fn.contract.find.choice` | `litmus-packages/fn-find/latest-taken.accept.json`, `litmus-packages/fn-find/taken-then-named.reject.json`, `litmus-packages/fn-find/unnamed-before-named.accept.json` |
@@ -1100,7 +1108,7 @@ marked proposed.
 | Erasure and runtime behavior | The first part: none. Permissions erased before and erase now. The second: root permissions erase. No built-in operation compiles a test; a test is compiled where the source writes one, and in a development build inside a function generic in its assurance |
 | Modules, compilation and caching | Whether a type is `Fungible` is read from its implementations, and which parameters of an entry are explicit from its own signature; both are worked out once, at the declaration. At a call the type looked up follows from the arguments, so lookup is an exact match on a type and unifies nothing against the scope |
 | C interoperability | An imported function whose contract leaves an index to the permission found, as `free` does, has it written at the call; with the recommended F7 it gains a logical parameter for it. The parameter is erased, so the function keeps C's signature at run time. An imported function lists the roots of what it does. A defined `extern fn` may list roots, which its foreign caller is taken to grant, and then gives no function pointer |
-| Diagnostics | Four new errors: an entry that is not `Fungible`, at the declaration, saying to pass it as a parameter or result; an associated type without the bound; a call that leaves out an explicit parameter with no default, naming the parameter, where it is declared and how to write it, and saying that nothing in scope is used to choose it; a permission named after a lookup took it, pointing at the lookup. A failed lookup names the one exact type it wanted. A failed proposition about a permission taken from several names the others. From the second part: a missing root names the root, what it authorizes and the nearest entry that could list it; an arithmetic bound that cannot be proved shows the bound, the facts and the gap, and names the three ways to meet it (a fact, an `assert`, an `Asserted` operation); a container that leaves scope unreleased names its `deinit`; an entry that needs something other than a root says what an entry may need |
+| Diagnostics | Four new errors: an entry that is not `Fungible`, at the declaration, saying to pass it as a parameter or result; an associated type without the bound; a call that fixes no value for an explicit parameter with no default, naming the parameter, where it is declared and the two ways to fix it, and saying that nothing in scope is used to choose it; a generic argument and a passed entry that disagree, showing both; a permission named after a lookup took it, pointing at the lookup. A failed lookup names the one exact type it wanted. A failed proposition about a permission taken from several names the others. From the second part: a missing root names the root, what it authorizes and the nearest entry that could list it; an arithmetic bound that cannot be proved shows the bound, the facts and the gap, and names the three ways to meet it (a fact, an `assert`, an `Asserted` operation); a container that leaves scope unreleased names its `deinit`; an entry that needs something other than a root says what an entry may need |
 | Trust model and Lean model | The first part adds no trust: no trusted declaration, and the token rules are used as they are; the core and its model do not change; the Lean references for type checking and elaboration gain the checks, and the claim of "What is and is not guaranteed" is to be proved there. The second part adds a trusted rule, the grant at an entry, and an assumption, that whoever calls an exported function from outside holds what its `needs` block lists; it widens the existing assumption about C contracts by `trust.import.roots`. The core gains the root types and the operand of `abort` and loses the checked primitives, and its model is to prove the statement about the abort state and the property of `fail` |
 | Lifetimes | `Alive(k)` is `Fungible`. A function that needs `Alive(k)` takes a reference that carries `k`, or has `k` written at the call, as a generic argument or as a logical parameter. `Scope::exit` takes the key, and `using` passes it |
 | The capability proposal of pull request 37 | Taken over by the second part of this RFC; that record was never merged, and its pull request can be closed in favour of this one. A value that is either a permission or a proof is not `Fungible`, since both may be in scope and the snapshot keeps the tag, so that choice cannot travel in `needs`; `Assurance` puts the choice in a proposition, `A::exempt() \|\| p`, whose proof is `Fungible` |
@@ -1123,11 +1131,10 @@ marked proposed.
   indices. Lookup is then trivially justified, and `perm.state` is
   reversed: a write changes a type, and generic code carries the value as
   an index. `perm.state.why` records why that was left.
-- **A permission passed with `#` fixes a parameter** (part of A of F3).
-  The caller did write it, and one permission would give the three
-  indices of a range. But a type would then be read out of an entry, and
-  the same permission taken as an ordinary parameter says the same thing
-  with no second mechanism.
+- **A passed permission fixes nothing.** Only a generic argument or a
+  default fixes an explicit parameter. There is then one mechanism. But a
+  caller who has named the very permission it means would have to say its
+  indices again, three of them for a range.
 - **Every parameter determined by an ordinary parameter**: no explicit
   parameters at all. A declaration that leaves one undetermined is
   rejected, so the error is at the one declaration and never at a call,
@@ -1286,8 +1293,8 @@ build work. In short, with the recommendation:
 | F4 | Which candidate is taken | No name first, then the last to come into scope |
 | F5 | Whether elaboration calls `same` | No |
 | F6 | One decided example retired, seven rewritten, and `perm.state.choose` withdrawn | Approve all |
-| F7 | How each memory primitive has its indices written | `cell_ref` and `free` take the index as an ordinary parameter; the range primitives take the permission |
-| F8 | A generic parameter, logical or type, that no ordinary parameter determines, in an entry's type | Allowed as an explicit parameter: the call writes it or it takes a declared default, and it is never inferred |
+| F7 | How each memory primitive has its indices written | `cell_ref` and `free` take the index as an ordinary parameter; the range primitives take the permission. Leaving the declarations as they are, with calls that write a generic argument or pass the permission, is now open too and changes fewer decided examples |
+| F8 | A generic parameter, logical or type, that no ordinary parameter determines, in an entry's type | Allowed as an explicit parameter: the call fixes it with a generic argument or a passed entry, or it takes a declared default; nothing in scope fixes it |
 | F9 | An entry whose type mentions an earlier entry, and a `gives` entry that mentions the `needs` entries | Allowed, entries taken in order (`fn.contract.determined.gives`) |
 | F10 | Authority starts at an entry: `main` and each defined `extern fn` may list root permissions, granted at the boundary | Yes |
 | F11 | How the roots are defined | A closed set of four built-in permission types |
@@ -1316,7 +1323,7 @@ names the grant and the assumption about foreign callers.
 
 Limits of what has been verified:
 
-- The sixty-one examples parse with `proverb parse`. None was resolved, type
+- The sixty-three examples parse with `proverb parse`. None was resolved, type
   checked or elaborated, and no stage can check a law yet.
 - In `generic-over-assurance`, the two lemmas' bodies and every hole are
   what `compute` and `linear` are expected to find. That `linear` carries
