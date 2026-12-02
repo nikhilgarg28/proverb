@@ -1,4 +1,4 @@
 //~ question: Is an elided needs contract rejected on a defined extern function?
 //~ spec: trust.abi.definition
 
-pub extern fn bad(x: u32) -> u32 needs(..) { x } //~ error: extern contracts cannot contain `..`
+pub extern fn bad(x: u32) -> u32 needs(..) { x } //~ error[P0221]: extern contracts cannot contain `..`

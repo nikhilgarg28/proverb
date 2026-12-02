@@ -4,5 +4,5 @@
 use std::lifetime::{Alive, Ref};
 
 fn bad<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(&Alive(k)) {
-    add_one(r) //~ error: add_one takes u32; an argument is not dereferenced: add_one(*r)
+    add_one(r) //~ error[P0200]: add_one takes u32; an argument is not dereferenced: add_one(*r)
 }

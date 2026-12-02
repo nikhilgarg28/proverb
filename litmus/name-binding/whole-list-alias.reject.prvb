@@ -4,5 +4,5 @@
 // file: dep/math/f.prvb
 pub fn one() -> u32 { 1 }
 // file: app/main.prvb
-use dep::math::{one} as m; //~ error: alias belongs to an individual import
+use dep::math::{one} as m; //~ error[P0103]: alias belongs to an individual import
 

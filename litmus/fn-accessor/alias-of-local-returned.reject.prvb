@@ -4,5 +4,5 @@
 fn local() -> &u32 {
     let n = 5u32;
     let r = &n;
-    r //~ error: a local is not a root
+    r //~ error[P0315]: a local is not a root
 }

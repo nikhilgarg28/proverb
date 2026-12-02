@@ -9,5 +9,5 @@ use std::mem::{as_bytes, free, UninitRange};
 fn steal_free(p: Ptr<u64>) {
     let fake = Block::none(p.addr);                     // Block(SYS, p.addr, 0): allowed
     let none = UninitRange::empty(p.addr, 0);
-    free(p.cast()) # (fake, as_bytes<u64>(p, 0) # (none));   // free needs n > 0
+    free(p.cast()) # (fake, as_bytes<u64>(p, 0) # (none)); //~ error[P0312]: free needs n > 0
 }

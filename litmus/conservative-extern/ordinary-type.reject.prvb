@@ -3,4 +3,4 @@
 
 #[derive(Copy)]
 struct Pair { x: u32, y: bool }
-extern fn identity(p: Pair) -> Pair { p } //~ error: type Pair is not declared extern
+extern fn identity(p: Pair) -> Pair { p } //~ error[P0221]: type Pair is not declared extern

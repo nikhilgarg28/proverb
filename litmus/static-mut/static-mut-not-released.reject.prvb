@@ -5,5 +5,5 @@ static mut COUNT: u32 = 0;
 
 fn bad() -> Option<()> {
     let p = COUNT.acquire()?;
-    Some(()) //~ error: the permission is linear and still held
+    Some(()) //~ error[P0311]: the permission is linear and still held
 }

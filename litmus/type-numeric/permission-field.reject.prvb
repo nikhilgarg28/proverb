@@ -6,5 +6,5 @@ use std::lifetime::{Lifetime, Alive};
 struct Holder<k: Lifetime> { alive: Alive(k) }
 fn duplicate<k: Lifetime>(alive: Alive(k)) {
     let a = Holder { alive };
-    let b = Holder { alive }; //~ error: alive has already moved
+    let b = Holder { alive }; //~ error[P0310]: alive has already moved
 }

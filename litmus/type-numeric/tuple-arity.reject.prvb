@@ -3,4 +3,4 @@
 //~ rfc: 0005
 
 struct NoEq { n: u32 }
-fn eq(a: &(NoEq,), b: &(NoEq,)) -> bool { a == b } //~ error: NoEq does not implement PartialEq
+fn eq(a: &(NoEq,), b: &(NoEq,)) -> bool { a == b } //~ error[P0206]: NoEq does not implement PartialEq

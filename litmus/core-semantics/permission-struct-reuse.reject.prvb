@@ -5,6 +5,6 @@ use std::mem::{PointsTo};
 struct Slot { p: Ptr<u32>, cell: PointsTo<u32>(p.addr, 1) }
 fn twice(p: Ptr<u32>) -> (Slot, Slot) needs(c: PointsTo<u32>(p.addr, 1)) {
     let first = Slot { p, cell: c };
-    let second = Slot { p, cell: c }; //~ error: c was moved
+    let second = Slot { p, cell: c }; //~ error[P0310]: c was moved
     (first, second)
 }

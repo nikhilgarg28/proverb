@@ -7,7 +7,7 @@ fn relay<k: Lifetime>() needs(a: Alive(k)) gives(Alive(k)) { }
 
 fn bad(set: &Set<u32>) -> usize {
     using (k, r) = set.lend();
-    relay(); //~ error: the scope's token is passed by value only to its exit
+    relay(); //~ error[P0316]: the scope's token is passed by value only to its exit
     r.len()
 }
 //~ if-run: nothing would go wrong here; the rule is conservative, so the checker need not follow the token through calls

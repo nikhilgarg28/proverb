@@ -3,4 +3,4 @@
 //~ rfc: 0005
 
 struct Small { n: u32, small: @(n < 100) }
-fn make() -> Small { Small { n: 7u32 } } //~ error: missing field small
+fn make() -> Small { Small { n: 7u32 } } //~ error[P0205]: missing field small

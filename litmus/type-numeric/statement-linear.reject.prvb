@@ -5,4 +5,4 @@
 #[derive(!Discard)]
 struct Ticket { n: u32 }
 fn make() -> Ticket { Ticket { n: 0u32 } }
-fn f() { make(); } //~ error: linear result cannot be discarded
+fn f() { make(); } //~ error[P0311]: linear result cannot be discarded

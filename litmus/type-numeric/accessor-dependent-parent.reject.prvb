@@ -4,5 +4,5 @@
 
 struct Ordered { a: u32, b: u32, ordered: @(a <= b) }
 fn split(p: &mut Ordered) -> (&mut u32, &mut u32) {
-    (p.a, p.b) //~ error: unrestricted writes cannot restore the parent invariant
+    (p.a, p.b) //~ error[P0313]: unrestricted writes cannot restore the parent invariant
 }

@@ -1,0 +1,9 @@
+//~ question: Is an import written with the word `import` rejected?
+//~ spec: mod.use
+
+// file: app/math/ops.prvb
+pub(pkg) fn one() -> u32 { 1 }
+// file: app/main.prvb
+import app::math; //~ error[P0017]: an import is written with `use`
+
+fn two() -> u32 { math::one() + math::one() }

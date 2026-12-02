@@ -8,7 +8,7 @@ fn grab(size: usize) -> Ptr<u8>
     needs(@(size > 0))
 {
     let r # (block, bytes, aligned) = aligned_alloc(8, size);
-    let p = r.unwrap(); //~ error: no proof that r is Some
+    let p = r.unwrap(); //~ error[P0312]: no proof that r is Some
     leak(block);
     leak(bytes);
     p

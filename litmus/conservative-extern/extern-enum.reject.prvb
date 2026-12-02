@@ -2,4 +2,4 @@
 //~ spec: trust.abi.type
 
 #[derive(Copy)]
-pub extern enum Choice { A, B } //~ error: extern enum representation is not supported
+pub extern enum Choice { A, B } //~ error[P0222]: extern enum representation is not supported

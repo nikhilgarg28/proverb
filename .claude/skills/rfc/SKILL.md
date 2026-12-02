@@ -12,7 +12,7 @@ description: Draft or revise a numbered Proverb RFC, with rules and boundary exa
    writing and reviewing. Only the owner authorizes acceptance/rejection.
 3. Start from concrete programs. Give precise rules, alternatives, costs
    and all interactions. List the decisions and recommendations in the
-   linked decision issue; regenerate QUESTIONS.md.
+   linked decision issue.
 4. Include proposed spec text and examples in the same PR. Every added or
    changed rule has a Rules row with acceptance/rejection examples. Follow
    the litmus playbook, or use package cases for manifest/package behavior.

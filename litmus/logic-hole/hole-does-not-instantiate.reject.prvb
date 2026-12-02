@@ -6,4 +6,4 @@ fn first_is_small(xs: &[u8])
     gives(@(xs[0] < 10))
 {
     // the hole at return does not apply `all`; write `# (all(0, _))`
-}
+} //~ error[P0312]: cannot prove xs[0] < 10

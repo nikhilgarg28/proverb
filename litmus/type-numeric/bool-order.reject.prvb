@@ -2,4 +2,4 @@
 //~ spec: gen.std.bool
 //~ rfc: 0005
 
-fn wrong() -> (r: bool) gives(@r) { true < false } //~ error: cannot prove the result contract
+fn wrong() -> (r: bool) gives(@r) { true < false } //~ error[P0312]: cannot prove the result contract

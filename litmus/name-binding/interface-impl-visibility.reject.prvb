@@ -3,5 +3,5 @@
 
 trait I { fn get(&self) -> u32; }
 struct S {}
-impl I for S { pub fn get(&self) -> u32 { 1 } } //~ error: trait members inherit visibility
+impl I for S { pub fn get(&self) -> u32 { 1 } } //~ error[P0112]: trait members inherit visibility
 

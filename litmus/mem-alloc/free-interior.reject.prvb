@@ -6,5 +6,5 @@ use std::mem::{free, UninitRange};
 fn free_second(p: Ptr<u64>)
     needs(cells: UninitRange<u64>(p.addr, 0, 4))
 {
-    free(p.offset(1).cast()); //~ error: no Block for an interior address
+    free(p.offset(1).cast()); //~ error[P0224]: no Block for an interior address
 }

@@ -1,5 +1,5 @@
 //~ question: Does a public proof field reject an inaccessible sibling dependency?
 //~ spec: mod.vis.signature
 
-pub struct Bounded { n: u32, pub small: @(n < 10) } //~ error: exposed field depends on a private sibling
+pub struct Bounded { n: u32, pub small: @(n < 10) } //~ error[P0105]: exposed field depends on a private sibling
 
