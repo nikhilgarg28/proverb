@@ -1,0 +1,14 @@
+//~ question: Does pinning still reject moving the Scope token into a package whose key is stored in a field?
+//~ issue: threading-scope-exit-condition
+
+import std::lifetime::{Scope};
+
+struct Packed<S: Scope>: !Discard {
+    key: S::Key,
+    token: S::Token(key),
+}
+
+fn attempt<S: Scope>(scope: &S) -> Packed<S> {
+    using (key, inside) = scope;
+    Packed { key, token: take S::Token(key) }
+}

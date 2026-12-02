@@ -1,0 +1,18 @@
+//~ question: Can a linear Inside wrapper leave using when its scope key is a field of the returned package rather than an outer type index?
+//~ issue: threading-scope-exit-condition
+
+import std::lifetime::{Scope};
+
+struct Share<S: Scope>(key: S::Key): !Discard {
+    inside: S::Inside(key),
+}
+
+struct Packed<S: Scope>: !Discard {
+    key: S::Key,
+    share: Share<S>(key),
+}
+
+fn attempt<S: Scope>(scope: &S) -> Packed<S> {
+    using (key, inside) = scope;
+    Packed { key, share: Share { inside } }
+}

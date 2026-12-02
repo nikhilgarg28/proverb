@@ -1,0 +1,20 @@
+//~ question: Can an ordinary linear scope-associated value be packed behind a key field and unpacked without losing it?
+//~ issue: threading-scope-exit-condition
+
+import std::lifetime::{Scope};
+
+struct Share<S: Scope>(key: S::Key): !Discard {
+    inside: S::Inside(key),
+}
+
+struct Packed<S: Scope>: !Discard {
+    key: S::Key,
+    share: Share<S>(key),
+}
+
+fn roundtrip<S: Scope>(key: S::Key, inside: S::Inside(key)) -> S::Inside(key) {
+    let packed = Packed { key, share: Share { inside } };
+    let Packed { key: hidden, share } = packed;
+    let Share { inside: restored } = share;
+    restored
+}

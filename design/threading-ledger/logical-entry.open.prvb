@@ -1,0 +1,13 @@
+//~ question: Can a logical linear entry own memory authority indexed by its stored pointer snapshot?
+//~ issue: threading-erased-ledger
+
+import std::mem::{PointsTo};
+
+struct Entry: Logical + !Discard {
+    pointer: Snap<Ptr<u8>>,
+    cell: PointsTo<u8>(pointer.addr, 1),
+}
+
+logic fn pack(pointer: Snap<Ptr<u8>>, cell: PointsTo<u8>(pointer.addr, 1)) -> Entry {
+    Entry { pointer, cell }
+}

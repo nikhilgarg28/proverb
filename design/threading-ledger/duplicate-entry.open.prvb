@@ -1,0 +1,15 @@
+//~ question: Does the complete checking pipeline reject duplicating a logical entry containing a memory permission?
+//~ issue: threading-erased-ledger
+
+import std::mem::{PointsTo};
+
+struct Entry: Logical + !Discard {
+    pointer: Snap<Ptr<u8>>,
+    cell: PointsTo<u8>(pointer.addr, 1),
+}
+
+// Candidate negative case: entry must not be usable twice.
+// An unsupported-feature diagnostic does not establish this rejection.
+logic fn duplicate(entry: Entry) -> (Entry, Entry) {
+    (entry, entry)
+}

@@ -1,0 +1,21 @@
+//~ question: Can a closed logical sum package real permissions for two different payload types?
+//~ issue: threading-erased-ledger
+
+import std::mem::{PointsTo};
+
+struct Entry<T: ?Discard>: Logical + !Discard {
+    pointer: Snap<Ptr<T>>,
+    cell: PointsTo<T>(pointer.addr, 1),
+}
+
+enum EitherEntry: Logical + !Discard {
+    Byte(Entry<u8>),
+    Word(Entry<u32>),
+}
+
+logic fn rebuild(entry: EitherEntry) -> EitherEntry {
+    match entry {
+        EitherEntry::Byte(cell) => EitherEntry::Byte(cell),
+        EitherEntry::Word(cell) => EitherEntry::Word(cell),
+    }
+}
