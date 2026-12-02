@@ -3,6 +3,20 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-02
+
+### Rust's spellings ([RFC 0004](design/rfcs/0004-rust-spellings.md))
+
+- Accepted, not yet in force: `interface` becomes `trait`; `import`
+  becomes `use`, the C import included, with `import` and `export`
+  reserved; a class is written in `#[derive(..)]`, and the compiler
+  derives `Copy`, `Logical` and `!Discard`. The words are Rust's because
+  the constructs are.
+- Twenty-six rule ids that carry the old words are to be renamed. An RFC
+  may rename ids until the first alpha.
+- The specification, library and examples keep the old spellings until
+  the rewrite lands with the implementation.
+
 ## 2026-12-01
 
 ### Name binding ([design/name-binding.md](design/name-binding.md))

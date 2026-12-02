@@ -1,7 +1,8 @@
 # Choices for Rust's spellings
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0004 on 2026-12-02, with every choice as recommended and S7 as the log says
 - **Blocks:** the three changes of RFC 0004, tracked as `derive-for-classes`, `rename-import-to-use` and `rename-interface-to-trait`
 - **Rules:** `gen.interface`, `mod.import`, `mod.import.c`, `types.class.syntax`, `gen.trait`, `mod.use`, `mod.use.c`, `mod.use.reserved`, `types.class.derive`, `types.class.derive.compiler`
 
@@ -26,8 +27,7 @@ now, and that rule ids are renamed now. These are left.
 
 ## Least committal choice
 
-None is made. No accepted rule, no rule id and no decided example is
-changed in this pull request, and nothing is implemented.
+None was needed: the owner decided each.
 
 ## Log
 
@@ -62,3 +62,15 @@ were made.
   which need none.
 - The rejection of `import` named a module that does not exist. It now
   has its own module in the fixture, so that only the keyword is wrong.
+
+### 2026-12-02, accepted
+
+The owner accepted RFC 0004. S1 to S6 and S8 are decided as recommended.
+On S7 the owner decided that the rewrite and the implementation land
+together, later, and allowed an exception to the separation of design and
+build changes at that landing. The owner also confirmed that `Clone` in
+the accepted example is in order: its law is stated with `===`, which
+every model has, and needs no relation on the model.
+
+Nothing is rewritten or implemented by the acceptance. The accepted rules
+are in a chapter of their own until the rewrite.

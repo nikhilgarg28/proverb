@@ -1,9 +1,10 @@
-# 19. Proposed: Rust's spellings (RFC 0004)
+# 19. Rust's spellings (RFC 0004)
 
-**Every rule in this chapter is proposed by
-[RFC 0004](../design/rfcs/0004-rust-spellings.md). None is accepted and
-none is implemented.** The examples in this chapter do not parse today. If
-the RFC is accepted, each rule here replaces the accepted rule named
+**Every rule in this chapter is accepted by
+[RFC 0004](../design/rfcs/0004-rust-spellings.md) and none is implemented
+yet.** The examples in this chapter do not parse today, and the rest of
+the specification still uses the old spellings. When the rewrite and the
+implementation land, together, each rule here replaces the rule named
 beside it, the rule ids listed at the end are renamed, and the keywords
 change throughout the specification, the library and the examples.
 
@@ -64,7 +65,7 @@ class is written, and no `derive impl` gives one.
 
 ## Rule ids this chapter would rename
 
-These renames are not in force.
+These renames take effect with the rewrite.
 
 | Now | Renamed |
 |---|---|

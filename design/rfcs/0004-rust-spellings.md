@@ -1,6 +1,6 @@
 # RFC 0004: Rust's spellings
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/rust-spellings-choices.md
 - **Supersedes:** none
 
@@ -177,9 +177,10 @@ longer read for classes; a class written there is the error of
    words, the function above in Rust and in Lean with its four readers,
    and the recorded results.
 
-Steps 2 and 3 cannot be one pull request, and between them the litmus
-programs do not parse. That gap needs the owner's leave, or the guard
-needs to allow the pair. It is separate from step 1, which is needed in
+Steps 2 and 3 land together. The guard keeps design and build changes in
+separate pull requests, and between a rewrite and a parser change the
+litmus programs would not parse; the owner allows the two as one landing,
+as an exception made when they land. Step 1 is separate and is needed in
 the final state.
 
 What step 3 must show, since "no program changes meaning" is a claim
@@ -276,10 +277,11 @@ which is unstable.
 
 ## Unresolved questions
 
-The owner's choices are in
-[rust-spellings-choices](../../issues/rust-spellings-choices.md).
+None is left. The owner accepted the RFC on 2026-12-02 with each choice of
+[rust-spellings-choices](../../issues/rust-spellings-choices.md) as
+recommended, and with the landing as below.
 
-| # | Choice | Recommendation |
+| # | Choice | Decided |
 |---|---|---|
 | S1 | How `!Discard` is written | `#[derive(!Discard)]` |
 | S2 | Which classes the compiler derives | `Copy`, `Logical` and `!Discard` |
@@ -287,7 +289,7 @@ The owner's choices are in
 | S4 | What becomes of the word `interface` | Reserved, with an error that names `trait` |
 | S5 | Whether the `trust.import` ids change | No |
 | S6 | The rule about renaming ids from now on | Allowed by RFC until the first alpha |
-| S7 | When it lands against the open pull requests | After them |
+| S7 | When it lands | Later, the rewrite and the implementation together, with an exception to the guard at that landing |
 | S8 | How a fixture says it expects a syntax error | A field of the fixture, checked by the repository tool |
 
 Acceptance criteria: the specification, library, examples and litmus
@@ -306,9 +308,9 @@ Limits of what has been verified:
 - The counts of affected lines come from a search for lines that begin
   with the old forms. They undercount forms inside prose and overcount
   nothing known.
-- How steps 2 and 3 are sequenced under the guard is not worked out.
 - The readers of a class were found by inspection of the four functions
   named. A fifth that reads the bounds for a class would be missed by the
   plan, and is what the unchanged recorded results are there to catch.
-- No fresh-session adversarial review has been done; the RFC stays
-  `draft` until one is.
+- One review was made, on the owner's account, of the first draft; its
+  four findings were answered. The text as accepted was not reviewed
+  again.

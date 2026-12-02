@@ -41,3 +41,9 @@ The rule ids `gen.interface.*` are renamed now and not kept: the language
 is pre-alpha. This is to be done in a single RFC with
 [rename-import-to-use](rename-import-to-use.md) and
 [derive-for-classes](derive-for-classes.md).
+
+### 2026-12-02, RFC 0004 accepted
+
+The owner accepted RFC 0004, which covers this. The questions above are
+answered there. This stays open until the rewrite and the implementation
+land.
