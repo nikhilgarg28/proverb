@@ -1,0 +1,15 @@
+{
+  "question": "Is a trait declared with `interface` rejected?",
+  "spec": [
+    "gen.trait"
+  ],
+  "rfc": "0004",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "interface Shape {\n    fn area(&self) -> u32;\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a trait is declared with `trait`"
+  }
+}

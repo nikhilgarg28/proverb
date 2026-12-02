@@ -1,0 +1,15 @@
+{
+  "question": "Is `export` rejected as the name of a local?",
+  "spec": [
+    "mod.use.reserved"
+  ],
+  "rfc": "0004",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn count() -> u32 {\n    let export = 1;\n    export\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`export` is a reserved word"
+  }
+}

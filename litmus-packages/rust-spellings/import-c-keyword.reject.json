@@ -1,0 +1,15 @@
+{
+  "question": "Is a C import written with `import` rejected?",
+  "spec": [
+    "mod.use.c"
+  ],
+  "rfc": "0004",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import \"stdlib.h\" {\n    fn abs(x: i32) -> i32;\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a C import is written with `use`"
+  }
+}
