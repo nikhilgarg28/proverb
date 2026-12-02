@@ -56,8 +56,13 @@ impl Ord for u32 {
 ```
 
 r[gen.trait.contract]
-A runtime member's contract in the trait is the contract generic code
-relies on. An implementation's member must satisfy it.
+A trait member's signature is the signature every caller sees, including
+concrete calls. An implementation matches its parameter/result types,
+modes, generic bounds, `needs` and `gives` exactly after Self/associated
+substitution and consistent parameter renaming, and its body is checked
+against that contract. A stronger public guarantee or weaker public
+requirement belongs to a separate ordinary method. Elaboration does not
+adapt a differing source contract into the trait contract.
 
 r[gen.trait.logical]
 A trait may take a logical parameter of an opaque type, as a struct
@@ -122,7 +127,12 @@ blanket implementation, which no other implementation may add to.
 
 r[gen.impl.coherence]
 An implementation lives in the module of the trait or the module of the
-type. At most one implementation of a trait exists for a type.
+type. Implementations of one trait may not have overlapping receiver and
+ordinary trait-argument patterns, ignoring logical indices. Different
+bounds, associated outputs or logical inequality proofs do not separate
+overlapping heads. The frontend diagnoses overlap and the core checks it
+independently, even without a use. Applying the unique candidate still
+requires all its bounds and logical-index constraints.
 
 r[gen.impl.no-specialization]
 There is no specialization: no implementation overrides another.
@@ -135,6 +145,13 @@ that the implementation determines. It may take logical parameters
 (`type Inside<k: Key>`) and takes no type parameters. It is never
 used to select an implementation. It may be constrained equal to an ordinary
 type, or bounded as [gen.trait.assoc-bound](#traits) allows.
+
+r[gen.assoc.discard]
+An associated type is Discard unless declared `type N: ?Discard`. The
+marker permits linear instantiations and requires generic uses to consume,
+return or lawfully transfer such values, never abandon or overwrite them.
+An unmarked associated type cannot be implemented by a linear type. This
+rule introduces neither type-parameterized associated types nor Try semantics.
 
 ## Not in the first version
 

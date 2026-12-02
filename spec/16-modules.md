@@ -240,10 +240,14 @@ callable in a file that imports the module declaring the trait, or
 where that trait is in the prelude.
 
 r[mod.method.clash]
-Two own methods of a type with one name are an error at the later
-implementation. A call that could mean an own method or an outside method,
-or either of two outside methods, is an error at the call. Either is
-resolved by writing `Trait::method(x, ..)`.
+Duplicate ordinary own methods are rejected at the later declaration.
+Members of distinct trait applications retain that application identity,
+including when implemented in the type's own module. A short call is
+rejected when receiver information, visible declarations and declared
+bounds leave multiple candidates. A qualified call such as
+`<S as Family<u32>>::make()` selects a trait application subject to the
+ordinary visibility, coherence and bound checks. It does not repair
+duplicate ordinary methods or overlapping implementations.
 
 ## Dependencies
 

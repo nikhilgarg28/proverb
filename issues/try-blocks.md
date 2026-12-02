@@ -25,6 +25,14 @@ or merging a proposed RFC does not record an owner acceptance.
 
 ## Related work
 
+[Generic-core decision G6](core-generics-choices.md) accepts the shared
+associated-type class rule: Discard by default, explicit ?Discard to allow
+linear instantiations, and Copy only when supported by a bound or known
+type equality. Reconcile the generic part of `gen.assoc.discard` with that
+decision during specification work. This does not accept the Try-specific
+Self/associated-type declarations or any T1-T6 choice above; this issue
+remains open.
+
 [Cleanup on early exit](cleanup-on-early-exit.md) remains open for resources
 created inside a fallible block and cleanup needing runtime arguments.
 The proposal supplies a local destination, not general defer/errdefer.
@@ -39,3 +47,10 @@ Raised at the owner's request for try blocks, a lawful Try interface,
 user-defined carriers and linear cleanup. The RFC is design-only apart
 from explicit paper-fixture validation in xtask. No semantic case or law
 proof has been executed.
+
+### 2026-12-02, generic-core G6 accepted independently
+
+The owner accepted G6 A in the generic-core discussion. Cross-recorded the
+common associated-type class semantics, without accepting RFC 0002's Try
+protocol, carrier behavior or cleanup choices. No proposed rule or paper
+example was changed here; reconciliation remains pending.

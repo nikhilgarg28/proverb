@@ -1,0 +1,23 @@
+//~ question: May a generic function and a generic member call each other at the same type argument?
+//~ spec: gen.recursion
+//~ rfc: 0007
+
+trait Step { fn step<U>(&self, more: bool, x: U) -> u32; }
+
+struct Runner {}
+
+impl Step for Runner {
+    fn step<U>(&self, more: bool, x: U) -> u32 {
+        if more { again(false, x, &self) } else { 1 }
+    }
+}
+
+fn again<T, S: Step>(more: bool, x: T, s: &S) -> u32 {
+    s.step(more, x)
+}
+
+fn main() -> u32 {
+    let runner = Runner {};
+    again(true, 7u32, &runner)
+}
+

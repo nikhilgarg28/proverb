@@ -1,0 +1,13 @@
+{
+  "question": "Does declared associated Copy evidence permit duplication?",
+  "spec": [
+    "gen.assoc.copy",
+    "core.check.generic"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait Source { type Item: Copy; fn get(&self) -> Item; }\nfn duplicate<S: Source>(s: &S) -> (S::Item, S::Item) { let x = s.get(); (x, x) }\n"
+  }
+}

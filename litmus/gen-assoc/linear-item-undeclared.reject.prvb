@@ -1,0 +1,25 @@
+//~ question: Is a linear type rejected for an associated type that is not declared ?Discard?
+//~ spec: gen.assoc.discard
+//~ rfc: 0007
+
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+
+fn redeem(t: Ticket) -> u32 { let Ticket { id } = t; id }
+
+trait Mint {
+    type Out;
+    fn make(&self) -> Out;
+}
+
+struct Booth { next: u32 }
+
+impl Mint for Booth {
+    type Out = Ticket; //~ error[P0225]: Ticket is linear, and Out is not declared ?Discard
+    fn make(&self) -> Ticket { Ticket { id: self.next } }
+}
+
+fn main() -> u32 {
+    let b = Booth { next: 9 };
+    redeem(b.make())
+}

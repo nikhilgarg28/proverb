@@ -1,0 +1,16 @@
+//~ question: Are the associated types of one parameter under two bounds on one trait different types?
+//~ spec: core.ty.assoc
+//~ rfc: 0007
+
+trait Family<A> {
+    type Out;
+    fn make(&self, a: A) -> Out;
+}
+
+fn from_number<T: Family<u32>>(t: &T) -> T::Out { t.make(7u32) }
+fn from_flag<T: Family<bool>>(t: &T) -> T::Out { t.make(true) }
+
+fn mix<T: Family<u32> + Family<bool>>(t: &T) {
+    let mut x = from_number(&t);
+    x = from_flag(&t); //~ error[P0200]: this is the Out of Family<bool> for T; x is the Out of Family<u32> for T
+}

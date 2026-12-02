@@ -1,0 +1,17 @@
+{
+  "question": "Does an abstract associated type lack hidden Copy evidence?",
+  "spec": [
+    "gen.assoc.copy",
+    "core.check.generic"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait Source { type Item; fn get(&self) -> Item; }\nfn duplicate<S: Source>(s: &S) -> (S::Item, S::Item) { let x = s.get(); (x, x) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "value moved"
+  }
+}

@@ -1,0 +1,14 @@
+//~ question: Is a type that is not Copy rejected as the argument of a parameter bounded by Copy?
+//~ spec: core.check.instance
+//~ rfc: 0007
+
+struct Pair { a: u32, b: u32 }
+
+fn twice<T: Copy>(x: T) -> (T, T) {
+    (x, x)
+}
+
+fn main() -> u32 {
+    let t = twice(Pair { a: 1, b: 2 }); //~ error[P0225]: Pair is not Copy
+    t.0.a
+}

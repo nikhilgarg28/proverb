@@ -1,0 +1,13 @@
+//~ question: May a value of a parameter bounded by Copy be used by value twice?
+//~ spec: types.param.copy
+//~ rfc: 0007
+
+fn twice<T: Copy>(x: T) -> (T, T) {
+    (x, x)
+}
+
+fn main() -> u32 {
+    let t = twice(4u32);
+    t.0
+}
+

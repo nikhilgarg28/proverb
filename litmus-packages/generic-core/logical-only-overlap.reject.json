@@ -1,0 +1,17 @@
+{
+  "question": "Do differing opaque logical parameter names fail to distinguish implementation heads?",
+  "spec": [
+    "core.check.impl",
+    "gen.impl.coherence"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "use std::alloc::AllocId;\ntrait Tag<k: AllocId> {}\nstruct Pool<k: AllocId> {}\nimpl<a: AllocId, b: AllocId> Tag<a> for Pool<b> {}\nimpl<k: AllocId> Tag<k> for Pool<k> {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "overlapping implementations"
+  }
+}

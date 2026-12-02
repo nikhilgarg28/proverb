@@ -4,6 +4,11 @@ These rules and the marked revisions in chapter 6 are proposed by
 [RFC 0002](../design/rfcs/0002-try-blocks.md). They are not accepted or
 implemented. The declaration schema, laws and examples are in that RFC.
 
+The common associated-type Discard rule is accepted separately in
+chapter 7 (G6, RFC 0007). The proposed Try declaration marks Output and
+Residual `?Discard` and permits linear Self; those Try choices remain
+proposals under RFC 0002.
+
 ## Blocks and types
 
 r[ops.try.block]
@@ -44,13 +49,6 @@ branch, from_output and from_residual with the contracts in RFC 0002.
 The methods require no additional ambient permissions or stronger
 preconditions and grant no extra ambient permissions. The same requirements
 apply to standard and user-defined types; matching member names is insufficient.
-
-r[gen.assoc.discard]
-An associated type declaration may be marked `?Discard`, permitting linear
-instantiations and requiring generic uses to treat it as potentially linear.
-Without that marker it requires Discard as an ordinary type parameter does.
-Try permits linear Self and marks both Output and Residual this way. This
-adds no type-parameterized associated type or reverse implementation search.
 
 r[ops.try.laws]
 Try::branch must return a branch whose tag and payload snapshot agree with

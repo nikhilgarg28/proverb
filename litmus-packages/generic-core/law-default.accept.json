@@ -1,0 +1,13 @@
+{
+  "question": "Can a generic default call a checked logical law?",
+  "spec": [
+    "core.check.generic-logic",
+    "core.check.trait"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait Truth {\n    logic fn law() -> @(True);\n    logic fn again() -> @(True) { Self::law() }\n}\nstruct S {}\nimpl Truth for S { logic fn law() -> @(True) { _ } }\nlogic fn check<T: Truth>() -> @(True) { T::again() }\n"
+  }
+}

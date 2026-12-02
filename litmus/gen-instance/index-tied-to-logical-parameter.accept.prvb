@@ -1,0 +1,17 @@
+//~ question: Does an instance keep a type argument's index equal to the function's own logical parameter when a bound ties them?
+//~ spec: elab.generic.identity, elab.specialize, core.check.instance
+//~ rfc: 0007
+
+use std::alloc::{AllocId};
+
+struct Owned<a: AllocId> { v: u32 }
+
+trait Tagged<by: AllocId> { fn get(&self) -> Owned<by>; }
+
+impl<k: AllocId> Tagged<k> for Owned<k> {
+    fn get(&self) -> Owned<k> { Owned { v: self.v } }
+}
+
+fn get<a: AllocId, T: Tagged<a>>(x: &T) -> Owned<a> { x.get() }
+
+fn again<k: AllocId>(x: &Owned<k>) -> Owned<k> { get(&x) }

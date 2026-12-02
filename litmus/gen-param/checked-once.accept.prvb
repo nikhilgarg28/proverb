@@ -1,0 +1,15 @@
+//~ question: Is a generic function usable at any type, with its parameter moved and dropped as an unknown type?
+//~ spec: core.check.generic
+//~ rfc: 0007
+
+struct Pair { a: u32, b: u32 }
+
+fn pick<T>(first: bool, x: T, y: T) -> T {
+    if first { x } else { y }
+}
+
+fn main() -> u32 {
+    let p = pick(true, Pair { a: 1, b: 2 }, Pair { a: 3, b: 4 });
+    pick(false, p.a, 7u32)
+}
+

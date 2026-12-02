@@ -1,0 +1,23 @@
+//~ question: Is an associated type found from the trait's type argument as well as the type, when one type implements the trait at every argument?
+//~ spec: core.ty.assoc
+//~ rfc: 0007
+
+trait Family<A> {
+    type Out;
+    fn make(&self, a: A) -> Out;
+}
+
+struct S {}
+
+impl<A> Family<A> for S {
+    type Out = A;
+    fn make(&self, a: A) -> A { a }
+}
+
+fn main() -> u32 {
+    let s = S {};
+    let b: bool = s.make(true);
+    let n: u32 = s.make(7u32);
+    if b { n } else { 0 }
+}
+
