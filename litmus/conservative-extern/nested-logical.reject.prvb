@@ -2,4 +2,4 @@
 //~ spec: trust.abi.values
 
 #[derive(Copy)]
-extern struct Inner { n: u32, proof: @(n > 0) } //~ error: field `proof` is logical
+extern struct Inner { n: u32, proof: @(n > 0) } //~ error[P0222]: field `proof` is logical

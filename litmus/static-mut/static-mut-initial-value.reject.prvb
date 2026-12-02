@@ -7,7 +7,7 @@ static mut COUNT: u32 = 0;
 
 fn bad() -> Option<()> {
     let p = COUNT.acquire()?;
-    assert(*cell_ref(p) == 0); //~ error: an earlier holder may have left another value
+    assert(*cell_ref(p) == 0); //~ error[P0312]: an earlier holder may have left another value
     COUNT.release(p);
     Some(())
 }

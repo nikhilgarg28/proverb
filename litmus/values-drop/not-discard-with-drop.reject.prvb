@@ -4,6 +4,6 @@
 #[derive(!Discard)]
 struct Ticket { id: u32 }
 
-impl Drop for Ticket { //~ error: a !Discard value never goes out of scope implicitly
+impl Drop for Ticket { //~ error[P0216]: a !Discard value never goes out of scope implicitly
     fn drop(&mut self) { }
 }

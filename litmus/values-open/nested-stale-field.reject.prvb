@@ -5,6 +5,6 @@ struct Buf { len: u32, cap: u32 }
 struct Ring { buf: Buf, inv: @(buf.len <= buf.cap) }
 
 fn grow(r: &mut Ring) {
-    r.buf.len += 1; //~ error: inv is stale and is never reassigned
+    r.buf.len += 1; //~ error[P0313]: inv is stale and is never reassigned
 }
 //~ if-run: r.inv would claim len <= cap of a buffer whose len has passed its cap

@@ -2,5 +2,5 @@
 //~ spec: mod.names.namespace
 
 fn count() -> u32 { 1 }
-fn bad(x: count) {} //~ error: a function is not a type
+fn bad(x: count) {} //~ error[P0100]: a function is not a type
 

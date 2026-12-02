@@ -1,4 +1,4 @@
 //~ question: Is a trivial needs proof rejected without synthesized validation?
 //~ spec: trust.abi.definition, trust.abi.checks, core.check.foreign
 
-pub extern fn bad(x: u32) -> u32 needs(@(true)) { x } //~ error: defined extern functions have no nonempty needs block
+pub extern fn bad(x: u32) -> u32 needs(@(true)) { x } //~ error[P0221]: defined extern functions have no nonempty needs block

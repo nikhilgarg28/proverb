@@ -4,5 +4,5 @@
 use std::lifetime::{Scope};
 
 fn bad(set: &Set<u32>) {
-    let r = Scope::enter(set.lend()); //~ error: enter is called only by using
+    let r = Scope::enter(set.lend()); //~ error[P0229]: enter is called only by using
 }

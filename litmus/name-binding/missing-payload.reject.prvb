@@ -1,5 +1,5 @@
 //~ question: Is a bare payload constructor rejected instead of binding everything?
 //~ spec: mod.names.pattern
 
-fn f(x: Option<u32>) -> u32 { match x { Some => 1, None => 0 } } //~ error: constructor requires a payload pattern
+fn f(x: Option<u32>) -> u32 { match x { Some => 1, None => 0 } } //~ error[P0108]: constructor requires a payload pattern
 

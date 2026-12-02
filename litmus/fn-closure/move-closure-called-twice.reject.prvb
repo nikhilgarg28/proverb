@@ -5,5 +5,5 @@ trait Once { fn run(self) -> String; }
 
 fn twice<F: Once>(f: F) -> String {
     let a = f.run();
-    f.run() //~ error: f was moved by the first call
+    f.run() //~ error[P0310]: f was moved by the first call
 }

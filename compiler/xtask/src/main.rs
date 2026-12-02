@@ -101,7 +101,7 @@ fn usage() -> bool {
         "usage: cargo xtask <command>\n\n\
          \x20 check                     every repository check\n\
          \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
-         \x20 coverage [--all]          rules without examples, examples without error lines\n\
+         \x20 coverage [--all]          rules without examples; what happens to error marks\n\
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
          \x20 std                       write std/prim's integer files from int.template\n\
@@ -307,22 +307,37 @@ fn check(root: &Path) -> bool {
                 }
             }
         }
+        if ex.outcome == Some(Outcome::Reject) && ex.errors.is_empty() {
+            r.error(
+                at,
+                "a rejected example marks the error with `//~ error[Pnnnn]:`",
+            );
+        }
         for e in &ex.errors {
-            if let Some(code) = &e.code {
-                if !valid_code(code) {
-                    r.error(
-                        at,
-                        format!("line {}: `{code}` is not an error code", e.line),
-                    );
-                } else if !pages.contains(code) {
-                    r.error(
-                        at,
-                        format!(
-                            "line {}: error code {code} has no page in diagnostics/",
-                            e.line
-                        ),
-                    );
-                }
+            let Some(code) = &e.code else {
+                r.error(
+                    at,
+                    format!(
+                        "line {}: an error mark names its code, `//~ error[Pnnnn]:`; \
+                         a code no stage reports yet is planned (diagnostics/README.md)",
+                        e.line
+                    ),
+                );
+                continue;
+            };
+            if !valid_code(code) {
+                r.error(
+                    at,
+                    format!("line {}: `{code}` is not an error code", e.line),
+                );
+            } else if !pages.contains(code) {
+                r.error(
+                    at,
+                    format!(
+                        "line {}: error code {code} has no page in diagnostics/",
+                        e.line
+                    ),
+                );
             }
             if e.text.is_empty() {
                 r.error(
@@ -389,6 +404,17 @@ fn check(root: &Path) -> bool {
         let text = fs::read_to_string(root.join(&at)).unwrap_or_default();
         if !text.starts_with(&format!("# {page}: ")) {
             r.error(&at, format!("the title is `# {page}: <meaning>`"));
+        }
+        // A planned code is one no stage reports yet: its page shows the
+        // error, and its examples wait for the stage that will report it.
+        if text.contains("- **Status:** planned") {
+            if !text.contains(&format!("proverb reject {page}")) {
+                r.error(
+                    &at,
+                    "a page shows the error with a `proverb reject` example",
+                );
+            }
+            continue;
         }
         if !text.contains(&format!("proverb reject {page}"))
             && !text.contains(&format!("core reject {page}"))
@@ -505,10 +531,17 @@ fn check(root: &Path) -> bool {
         let known = reported.iter().any(|c| c.0 == n);
         let text =
             fs::read_to_string(root.join(format!("diagnostics/{page}.md"))).unwrap_or_default();
-        if n < 400 && !known && !text.contains("- **Status:** retired") {
+        let planned = text.contains("- **Status:** planned");
+        if n < 400 && !known && !planned && !text.contains("- **Status:** retired") {
             r.error(
                 &format!("diagnostics/{page}.md"),
-                "no stage reports this code, and the page is not marked retired",
+                "no stage reports this code, and the page is not marked planned or retired",
+            );
+        }
+        if known && planned {
+            r.error(
+                &format!("diagnostics/{page}.md"),
+                "a stage reports this code: it is no longer planned",
             );
         }
     }
@@ -567,16 +600,6 @@ fn check(root: &Path) -> bool {
             rule_ids.len()
         ));
     }
-    let unmarked = examples
-        .iter()
-        .filter(|e| e.outcome == Some(Outcome::Reject) && e.errors.is_empty())
-        .count();
-    if unmarked > 0 {
-        r.warn(format!(
-            "{unmarked} rejected examples mark no line with `//~ error`"
-        ));
-    }
-
     for w in &r.warnings {
         eprintln!("warning: {w}");
     }
@@ -726,9 +749,23 @@ fn coverage(root: &Path, all: bool) -> bool {
         rejects.len(),
         examples.len() - decided.len()
     );
+    // What the compiler does with each error mark, as the testkit records it.
+    let ledger = fs::read_to_string(root.join("compiler/crates/testkit/tests/litmus_marks.txt"))
+        .unwrap_or_default();
+    let statuses: Vec<&str> = ledger
+        .lines()
+        .filter_map(|l| l.split_once(": ").map(|(_, s)| s))
+        .collect();
+    let kind = |s: &str| s.split(':').next().unwrap_or(s).to_string();
+    let count = |k: &str| statuses.iter().filter(|s| kind(s) == k).count();
     println!(
-        "  rejected examples with no `//~ error` line: {}",
-        rejects.iter().filter(|e| e.errors.is_empty()).count()
+        "  error marks: {} ({} reported; blocked: {} not yet translated, {} rejected by the core, {} stopped by another error; {} wrong)",
+        statuses.len(),
+        count("reported"),
+        count("not yet"),
+        count("core rejects"),
+        count("stopped"),
+        count("wrong"),
     );
     println!(
         "  rejected examples with no `//~ if-run` line: {}",
@@ -750,9 +787,21 @@ fn coverage(root: &Path, all: bool) -> bool {
                 println!("  {id}");
             }
         }
-        println!("\nrejected examples with no `//~ error` line:");
-        for e in rejects.iter().filter(|e| e.errors.is_empty()) {
-            println!("  {}", e.path);
+        let mut blocking: BTreeMap<&str, usize> = BTreeMap::new();
+        for s in &statuses {
+            if let Some(what) = s.strip_prefix("not yet: ") {
+                *blocking.entry(what).or_default() += 1;
+            }
+        }
+        let mut blocking: Vec<(&str, usize)> = blocking.into_iter().collect();
+        blocking.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        println!("\nwhat elaboration does not translate yet, by the marks it blocks:");
+        for (what, n) in blocking {
+            println!("  {n:3}  {what}");
+        }
+        println!("\nerror marks the compiler gets wrong:");
+        for l in ledger.lines().filter(|l| l.contains(": wrong")) {
+            println!("  {l}");
         }
     }
     true

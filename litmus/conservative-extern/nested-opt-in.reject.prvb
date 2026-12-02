@@ -4,4 +4,4 @@
 #[derive(Copy)]
 struct Inner { x: u32 }
 #[derive(Copy)]
-extern struct Outer { inner: Inner } //~ error: nested type Inner is not declared extern
+extern struct Outer { inner: Inner } //~ error[P0222]: nested type Inner is not declared extern

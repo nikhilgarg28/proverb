@@ -5,6 +5,6 @@
 struct Ticket { id: u32 }
 
 fn f(t: Ticket) -> Result<u32, Error> {
-    let n = step()?; //~ error: would return with t unconsumed
+    let n = step()?; //~ error[P0311]: would return with t unconsumed
     Ok(redeem(t) + n)
 }

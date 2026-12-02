@@ -3,5 +3,5 @@
 
 fn bad() -> &u32 {
     let x = 7u32;
-    x //~ error: x dies with the call; the place does not come from the caller
+    x //~ error[P0315]: x dies with the call; the place does not come from the caller
 }

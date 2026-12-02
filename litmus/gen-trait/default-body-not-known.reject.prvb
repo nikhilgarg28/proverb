@@ -6,5 +6,5 @@ struct A {}
 impl Count for A {}
 
 fn bad(a: &A) {
-    assert(a.zero() == 0); //~ error: the declared contract says nothing about n
+    assert(a.zero() == 0); //~ error[P0312]: the declared contract says nothing about n
 }

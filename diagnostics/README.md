@@ -49,6 +49,16 @@ and `core check` fences containing a core JSON program instead of source.
 
 A code is `P` and four digits. Codes are permanent and never reused; a code
 no longer reported keeps its page with a `- **Status:** retired` line.
+
+A code no stage reports yet is *planned*: its page has a
+`- **Status:** planned` line, and the number is in the range of the stage
+that will report it. A rejected litmus example names a planned code for an
+error the compiler does not report yet, so every example says what it
+expects from the day it is written. A planned page still shows the error
+with a `proverb reject` example; `cargo xtask check` does not run a planned
+page's examples, and reports a page still marked planned once a stage
+reports its code. The stage that comes to report it removes the line and
+makes its examples pass.
 `cargo xtask check` requires a page for every code an example expects.
 
 CLI pages use `cli reject Pnnnn` and `cli check` fences containing JSON with

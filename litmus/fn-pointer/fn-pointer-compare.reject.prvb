@@ -3,4 +3,4 @@
 
 fn inc(x: u32) -> u32 { x + 1 }
 
-fn bad(f: fn(u32) -> u32) -> bool { f == inc }
+fn bad(f: fn(u32) -> u32) -> bool { f == inc } //~ error[P0206]: function pointers are not compared
