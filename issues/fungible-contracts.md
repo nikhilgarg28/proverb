@@ -23,20 +23,20 @@ second.
 |---|---|---|---|
 | F1 | Is there an interface `Fungible`, built on `Logical`, whose law `same` says two values that exist together have one snapshot? | As proposed. Or the stronger property that a type has one value, which puts all state back into indices and reverses `perm.state`. Or another name: `Unique`, `Agree` | As proposed |
 | F2 | Must every entry of `needs` and `gives` be `Fungible`? | Yes: any other permission is an ordinary parameter or result. Or only for lookup: another permission may be an entry, and is then always passed with `#` | Yes |
-| F3 | What may fix the type of a `needs` or `gives` entry? | D: the signature alone. Every generic parameter in an entry's type occurs in the type of an ordinary parameter, or for `gives` of a result; a declaration that fails is rejected, and the entry or the parameter becomes an ordinary parameter or result. A: a call may also write the parameter or pass the permission with `#`. B: a permission in scope may fix it when every one that fits has one type. C: when exactly one fits, as now | D |
+| F3 | What may fix the type of a `needs` or `gives` entry? | D: the signature and what a call writes. Every logical parameter in an entry's type occurs in the type of an ordinary parameter, or for `gives` of a result; a declaration that fails is rejected, and the entry or the parameter becomes an ordinary parameter or result. A type parameter is F8. A: a call may also write the parameter or pass the permission with `#`. B: a permission in scope may fix it when every one that fits has one type. C: when exactly one fits, as now | D |
 | F4 | Of several candidates of one type, which is taken? | The one with no name that came into scope last, else the named one that came into scope last. Or the last, named or not. Or the first | The first of these |
 | F5 | Does elaboration call `same` where a lookup had several candidates, so that the equalities are known facts? | No: the programmer calls `same`, or passes a permission with `#`. Or yes | No |
 | F6 | Accepting the RFC retires one decided example, rewrites a declaration or a call in seven and withdraws one rule. Are all approved? | The eight examples as the RFC lists them under Rules, and `perm.state.choose` withdrawn with `Budget` passed as a parameter. Or keep them, which means C for F3 and "only for lookup" for F2 | Approve all |
 | F7 | Under D the memory primitives that leave an index to the permission found are rejected as written. Which repair does each take? | `cell_ref(p, f)` and `free(p, n)` take the index, which keeps lookup, and the range primitives take the permission, `range_at(p, i, &r)`, one argument where the indices are three. Or every primitive takes the index. Or every primitive takes the permission | The first |
-| F8 | A type parameter that no ordinary parameter mentions is fixed by a written type argument, as in `size_of<T>()`. May it occur in an entry's type? | No: the rule has no exception, and allowing it later breaks nothing. Or yes: a type parameter is exempt, the entry's type then following from the instance and the arguments | No, for now |
+| F8 | A type parameter that no ordinary parameter mentions is fixed by a written type argument, as in `size_of<T>()`. May it occur in an entry's type? | Yes, as an explicit type parameter: every call writes it, and it is never inferred from the scope, from an entry passed with `#` or from an expected type. Or no: the rule has no exception, and a choice of implementation travels as a value | Yes, at the owner's direction |
 | F9 | May an entry's type mention the state of an earlier entry, as a range whose bound is a field of one? | Yes, with entries taken in order; the earlier entry's state is the same whichever permission is taken. Or no. The proposed text says neither | Yes |
 | F10 | Does authority start at an entry? | Yes: an executable's `main` and each defined `extern fn` may list root permissions in `needs`, which are granted at the boundary, and an ordinary call discharges them. Or authority stays ambient | Yes |
 | F11 | How are the roots defined? | A closed set of four built-in permission types, `Abort`, `Heap`, `Host`, `Globals`. Or only what the core's own operations take is built in, and the rest is declared in the standard library through a form the entry rule recognizes | The closed set |
 | F12 | Does `abort` take `&Abort`, in the core as in the library, and `assert` with it? | Yes. Or `abort` stays free | Yes |
 | F13 | Does any built-in operation test at run time? | No: arithmetic, the compound assignments, a narrowing `as` and signed `MIN / -1` are proved, and a test is written. Or they stay tested and need `&Abort`. Or the enclosing signature chooses, tested where it lists `Abort`. Or the scope chooses, proved where the bound is a known fact | No |
-| F14 | How is a test written, and how does one function serve a caller with a proof and a caller without? | `Assurance`, a library interface with `Proved` and `Asserted`, passed as an ordinary argument, the bound a proof of `A::exempt() \|\| p`. Or the bound as an associated proof type with `intro` and `weaken`. Or two functions | The first |
+| F14 | How is a test written, and how does one function serve a caller with a proof and a caller without? | `Assurance`, a library interface with `Proved` and `Asserted`, named as a type argument, the bound a proof of `A::exempt() \|\| p`, and an `Asserted` caller stating `Asserted::exempt()` once with a lemma. Or the bound as an associated proof type with `intro` and `weaken`, which asks nothing of an `Asserted` caller. Or the assurance as an ordinary argument. Or two functions | The first, at the owner's direction |
 | F15 | What does `as` convert? | Integer types and `char` to `u32`, never changing a value, with no obligation where every source value fits and a proof otherwise; not bound to an interface. Or an interface a program implements | The first |
-| F16 | How are containers given memory? | One family, each taking its allocator at every call, with `System` made from `Heap`; no container has `Drop`. Or the everyday containers stay bound to the system allocator and keep `Drop`, and allocation needs `&Heap` | The first, at the owner's direction; its cost is cleanup |
+| F16 | How are containers given memory? | One family, each taking its allocator at every call; `Allocator` has an associated permission `Needs`, and that of `System` is `Heap`; no container has `Drop`. Or `System` holds `Heap` by value and `Allocator` has no `Needs`. Or the everyday containers stay bound to the system allocator and keep `Drop` | The first, at the owner's direction; its cost is cleanup |
 | F17 | How is the operating system reached? | A runtime value that owns `Host`; a subsystem is an interface, and `Io` builds on all of them. Or a root permission for each subsystem | The first |
 | F18 | May a root permission be stored in a field? | Yes, as `perm.fields` says, with guarantees stated over reach. Or a class of types is barred from holding one | Yes |
 | F19 | Does `acquire` of a `static mut` need `&Globals`? | Yes, as a gate on acquisition. Or `acquire` stays free | Yes |
@@ -163,3 +163,28 @@ from.
 F11, F12, F19 to F22 and F24 carry over the recommendations of pull
 request 37 as it stood after its review. F23 is new: the decided examples
 the second part changes have been counted and not read.
+
+### 2026-12-02, the owner on type arguments and on `Heap`
+
+The owner was not content with an assurance passed as an ordinary
+argument, and asked for a rule that still fixes each entry's type from the
+call. The rule proposed, and agreed to, is F8's other answer made strict:
+a type parameter in an entry's type that no ordinary parameter determines
+is explicit, written at every call and never inferred. A logical parameter
+is treated as before. `fn.contract.determined`, the RFC and the examples
+now say so. The example `under-associated-type`, which expected a
+declaration to be rejected, is replaced by `type-parameter-written` and
+`type-parameter-not-written`, which accept the declaration and reject the
+call that leaves the type out.
+
+The owner agreed to three things with it. The assurance is a type
+argument: `a.add<Asserted>(b)`, and `a + b` is `a.add<Proved>(b)`. A
+caller that asserts states `Asserted::exempt()` once with a lemma, in
+preference to the associated proof type. And `Allocator` keeps an
+associated permission `Needs`, with `System` of no size and its `Needs`
+being `Heap`. The owner asked what holding `Heap` in `System` bought and
+whether `Needs` should stay on the interface for other allocators; holding
+a root by value does not compose, since a second holder has nothing to
+hold. This reverses the writer's choice recorded in the entry above. That
+a runtime holds `Host` by value has the same fault and is left as it is,
+noted in the RFC.

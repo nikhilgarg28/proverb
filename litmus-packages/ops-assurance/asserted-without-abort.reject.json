@@ -6,7 +6,7 @@
   "rfc": "0003",
   "entry": "app",
   "files": {
-    "app/main.prvb": "import std::ops::{Asserted};\n\nfn area(w: u32, h: u32) -> u32 {\n    let how = Asserted::new();\n    w.mul(h, how)\n}\n"
+    "app/main.prvb": "import std::ops::{Asserted};\n\nfn area(w: u32, h: u32) -> u32 {\n    prove(Asserted::exempt()) by Asserted::exempted();\n    w.mul<Asserted>(h)\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

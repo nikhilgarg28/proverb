@@ -26,16 +26,17 @@ permissions the justification proofs have. It proposes:
    implementation proves;
 2. that every entry of `needs` and `gives` has a `Fungible` type, so that
    a permission of any other type is an ordinary parameter or result;
-3. that the type of every entry is determined by the function's ordinary
-   parameters and results, which is checked at the declaration, so that
-   an index nothing determines is itself an ordinary parameter;
+3. that the type of every entry is determined by what a call writes: its
+   ordinary arguments and its type arguments, and never the scope. An
+   index nothing determines is itself an ordinary parameter, which is
+   checked at the declaration, and a type parameter nothing determines is
+   written at every call;
 4. that a call or a return then takes a permission of exactly that type,
    however many are in scope, and is rejected only when there is none.
 
 Together 2 and 3 make the second channel of a function a consequence of
-the first: given the function and its ordinary arguments, the type of
-every unwritten entry is fixed, and any two values of that type are the
-same.
+the first: given the function and what a call writes, the type of every
+unwritten entry is fixed, and any two values of that type are the same.
 
 **What the channel carries.** `overview.rule.signatures` says there are no
 ambient capabilities. Today any function may stop the process, make a
@@ -48,19 +49,19 @@ mut`, with nothing in its signature. The RFC proposes:
 6. that `abort` takes `&Abort`, in the core as in the library;
 7. that no built-in operation tests at run time: arithmetic and a
    narrowing `as` are proved, and a test is always written, as an `assert`
-   or through a library interface `Assurance` whose values `Proved` and
-   `Asserted` are ordinary arguments;
+   or through a library interface `Assurance` whose implementations
+   `Proved` and `Asserted` a call names as a type argument;
 8. that `as` converts between integer types only and never changes a
    value;
 9. one family of containers, each taking its allocator at every call, with
-   the system allocator made from `Heap`;
+   the system allocator needing `&Heap`;
 10. that the operating system is reached through a runtime value that owns
     `Host`, that `acquire` needs `&Globals`, and that a trusted import
     lists the roots it uses.
 
 The second part rests on the first. A root permission is the plainest
-entry 2 and 3 admit, and 3 is why an assurance is an argument and not a
-type argument.
+entry 2 and 3 admit, and an assurance is the case that the explicit type
+parameter of 3 is for.
 
 It would change accepted rules. From the first part: "exactly one must
 match" goes from `fn.contract.discharge`, `fn.contract.return`,
@@ -88,15 +89,14 @@ result. What it secures is that a source program with unwritten entries
 has one meaning. The second part does add trust: the grant of root
 permissions at an entry, and what a foreign caller is taken to hold.
 
-Nothing here has been run. The fifty-five examples were put through
+Nothing here has been run. The fifty-seven examples were put through
 `proverb parse` and nothing more, and no proof in them or in this text has
 been checked (see Unresolved questions). The number is 0003 because two
 open pull requests each hold 0001. The second part takes over the
 capability proposal of pull request 37, a record that was never merged,
 and differs from it where the first part or a later decision of the owner
 required: arithmetic is proved everywhere instead of following the
-enclosing signature, an assurance is an argument, and there is one family
-of containers.
+enclosing signature, and there is one family of containers.
 
 ## Motivation
 
@@ -271,20 +271,49 @@ are.
 
 ### The type of an entry is determined by the signature
 
-The type of every `needs` entry is determined by the function's ordinary
-parameters, and the type of every `gives` entry by its ordinary parameters
-and results (`fn.contract.determined`). This is a check on the
-declaration. No call is looked at, and no call can fail it.
+The type of every `needs` entry is determined by what a call writes, its
+ordinary arguments and its type arguments, and the type of every `gives`
+entry by those and the results (`fn.contract.determined`). Nothing else
+is consulted: not the permissions in scope, not an entry passed with `#`,
+not an expected type. The rule treats the two kinds of generic parameter
+differently.
 
-A generic parameter in an entry's type is determined when it also occurs
-in the type of an ordinary parameter, in a place it can be read back
-from. `r: Ref<k, T>` determines `k` and `T`, and `p: Ptr<T>` determines
-`T`. An expression over a parameter, as `p.addr` is, involves no generic
-parameter and needs nothing. A parameter that occurs only inside an
-associated type or under an operator is not determined, since the
-argument's type does not say what it was.
+**A logical parameter** in an entry's type is determined when it also
+occurs in the type of an ordinary parameter, in a place it can be read
+back from. `r: Ref<k, T>` determines `k` and `T`, and `p: Ptr<T>`
+determines `T`. An expression over a parameter, as `p.addr` is, involves
+no generic parameter and needs nothing. A logical parameter that occurs
+only inside an associated type or under an operator is not determined,
+since the argument's type does not say what it was. This is a check on
+the declaration, and no call can fail it.
 
-An entry that fails has two repairs, and the second is always open.
+**A type parameter** in an entry's type that no ordinary parameter
+determines is *explicit*: every call writes it as a type argument, and it
+is never inferred. A call that leaves it out is rejected, whatever is in
+scope.
+
+```
+fn drain<S: Source>(x: S::Item) needs(&S::Needs)    // accept: S is explicit
+
+drain<Tape>(x)                  // the entry is &Tape::Needs
+drain(x)                        // reject: write the type argument S
+```
+
+The two are treated apart for a reason. A logical index says which
+resource is meant, among resources of one shape, and that is where a
+wrong choice would hand a function the wrong permission; so it is never
+left to a call to get right by naming, and travels as a value. A type
+parameter says which implementation is meant. A type argument has a
+settled written form, as in `size_of<T>()`, and what the call writes is
+the whole of what fixes it. Either way each call, as written, has exactly
+one type for each entry.
+
+A default for an explicit type parameter, so that a call may leave it out,
+is the business of
+[generic-parameter-defaults](../../issues/generic-parameter-defaults.md).
+
+An entry that fails over a logical parameter has two repairs, and the
+second is always open.
 
 | Repair | Example | Lookup |
 |---|---|---|
@@ -341,7 +370,7 @@ permissions of the type gives one back and still has the other to account
 for.
 
 This is what makes the justification local. What a call asks for can be
-read from the signature and the ordinary arguments. A permission added to
+read from the signature and what the call writes. A permission added to
 the scope is either of the type needed, and then the same as the others,
 or of another type, and then not looked at. So adding one never turns an
 accepted call into a rejected one, and changes nothing about a call but
@@ -381,7 +410,8 @@ for a parameter, which would spare the 1 in `cell_ref(p, 1)`
 ([generic-parameter-defaults](../../issues/generic-parameter-defaults.md)),
 and what a written generic argument may be
 ([generic-argument-expressions](../../issues/generic-argument-expressions.md)).
-Nothing in this RFC writes a generic argument.
+Nothing in this RFC writes a logical generic argument. The type arguments
+it writes are names of types.
 
 ### Which one is taken
 
@@ -532,8 +562,8 @@ root is everything through which it could use one.
 | Source | Example |
 |---|---|
 | Its `needs` block, with tuples and associated types of known implementations reduced (`perm.tuple`, `perm.lookup.normalize`) | `needs(&Abort)`, `needs(&(Abort, Heap))` |
-| An associated permission of an abstract implementation | `needs(&I::Needs)`: whatever the caller's iterator names |
-| The values of its parameters, `self` included, to any depth of field | A runtime holds `Host`; the system allocator holds `Heap` |
+| An associated permission of an abstract implementation | `needs(&A::Needs)`: whatever the caller's allocator names |
+| The values of its parameters, `self` included, to any depth of field | A runtime holds `Host` |
 | Closures it is passed | The body borrows permissions from where the closure was written (`fn.closure`), or carries them (`fn.closure.move.capture`) |
 | Storage it has a permission for | An initialized cell holds what its stored value holds (`mem.cell.owns`) |
 | Global storage, if `Globals` is itself in reach | A `static mut` whose stored value holds a permission |
@@ -595,7 +625,7 @@ nothing is compiled for it. A test is always written.
 |---|---|---|
 | `a + b` | No test | A proof that the sum fits, found as a hole |
 | `assert(a <= u32::MAX - b); a + b` | One test, which gives the fact the addition needs | `&Abort`, for the `assert` |
-| `a.add(b, how)`, with `how` an `Asserted` | A test at this operation; a failure aborts | `&Abort` |
+| `a.add<Asserted>(b)` | A test at this operation; a failure aborts | `&Abort` |
 
 This applies to `+`, `-`, `*`, negation, the compound assignments, a
 narrowing `as`, and the division of the least signed value by -1. The
@@ -612,14 +642,14 @@ primitives leave the core.
 ### Assurance
 
 A function that works on numbers is written once and lets its caller
-choose between a proof and a test. The choice is a value of a library type
-(`ops.assurance`).
+choose between a proof and a test. The choice is a type that implements a
+library interface (`ops.assurance`).
 
 ```
-interface Assurance: Copy {
+interface Assurance {
     type Token: Fungible;                    // what handling a failure needs
     logic fn exempt() -> Prop;               // whether a false bound is handled at run time
-    fn fail(self) -> ! needs(&Token, @(exempt()));
+    fn fail() -> ! needs(&Token, @(exempt()));
 }
 
 struct Proved;                               // the bound is proved
@@ -628,17 +658,17 @@ struct Asserted;                             // the bound is tested, and a failu
 impl Assurance for Proved {
     type Token = ();
     logic fn exempt() -> Prop { False }
-    fn fail(self) -> ! needs(&(), no: @(Proved::exempt())) { unreachable(no) }
+    fn fail() -> ! needs(&(), no: @(Proved::exempt())) { unreachable(no) }
 }
 
 impl Assurance for Asserted {
     type Token = Abort;
     logic fn exempt() -> Prop { True }
-    fn fail(self) -> ! needs(&Abort, @(Asserted::exempt())) { abort() }
+    fn fail() -> ! needs(&Abort, @(Asserted::exempt())) { abort() }
 }
 
 impl Asserted {
-    fn new() -> Asserted gives(@(Asserted::exempt()))
+    logic fn exempted() -> @(Asserted::exempt()) { _ }    // the fact a caller that asserts states
 }
 ```
 
@@ -646,30 +676,29 @@ An operation with the bound `p` needs a proof of `A::exempt() || p`.
 
 ```
 impl u32 {
-    pub fn add<A: Assurance>(self, b: u32, how: A) -> (r: u32)
+    pub fn add<A: Assurance>(self, b: u32) -> (r: u32)
         needs(&A::Token, @(A::exempt() || self + b < pow2(32)))
         gives(@(r === self + b))
     {
         let (r, over) = self.overflowing_add(b);
-        if over { how.fail() }             // over says the sum does not fit, so the bound leaves A::exempt()
+        if over { A::fail() }              // over says the sum does not fit, so the bound leaves A::exempt()
         r
     }
 }
 ```
 
-The assurance is an ordinary argument because of the rules above. A type
-parameter that only a written type argument fixes may not occur in an
-entry's type (`fn.contract.determined`, F8), and `how: A` determines `A`.
-The two entries are a permission of an associated type that the interface
-bounds and a proof, so both are `Fungible`.
+No ordinary parameter mentions `A`, so it is an explicit type parameter
+(`fn.contract.determined`): every call writes it, and nothing in scope
+chooses it. The two entries are a permission of an associated type that
+the interface bounds and a proof, so both are `Fungible`.
 
-| The caller passes | It owes | How it is met |
+| The call writes | It owes | How it is met |
 |---|---|---|
-| `Proved` | `&()`, and `Proved::exempt() || p` | A hole proves `p`; `linear` then has the disjunction, with `Proved::exempt()` an atom it need not know |
-| `Asserted` | `&Abort`, and `Asserted::exempt() || p` | `Asserted::new` gives `Asserted::exempt()`, once, where the value is made |
-| Its own `how: A` | `&A::Token`, and `A::exempt() || p` | `linear`, from the caller's own bound `A::exempt() || q` and what relates `q` to `p` |
+| `a.add<Proved>(b)`, or `a + b` | `&()`, and `Proved::exempt() \|\| p` | A hole proves `p`; `linear` then has the disjunction, with `Proved::exempt()` an atom it need not know |
+| `a.add<Asserted>(b)` | `&Abort`, and `Asserted::exempt() \|\| p` | The fact `Asserted::exempt()`, stated once in the function with the lemma `Asserted::exempted` |
+| `a.add<A>(b)`, in a function with its own `A` | `&A::Token`, and `A::exempt() \|\| p` | `linear`, from the function's own bound `A::exempt() \|\| q` and what relates `q` to `p` |
 
-`a + b` is `a.add(b, Proved)`, and each operator likewise. The language
+`a + b` is `a.add<Proved>(b)`, and each operator likewise. The language
 knows which method each operator names. It knows nothing else of
 `Assurance`, `Proved` or `Asserted`, which are ordinary library
 declarations, and a program may write another implementation.
@@ -677,7 +706,7 @@ declarations, and a program may write another implementation.
 A function over numbers, written once:
 
 ```
-fn sum<A: Assurance>(xs: &[u32], how: A) -> (t: u32)
+fn sum<A: Assurance>(xs: &[u32]) -> (t: u32)
     needs(&A::Token, @(A::exempt() || total(xs) < pow2(32)))
     gives(@(t === total(xs)))
 {
@@ -688,7 +717,7 @@ fn sum<A: Assurance>(xs: &[u32], how: A) -> (t: u32)
     while i < xs.len() {
         let step = prefix_step(xs, i);                 // the sum through i
         let mono = prefix_mono(xs, i + 1, xs.len(), _);  // is at most the total
-        t = t.add(xs[i], how);     // A::exempt() || t + xs[i] < pow2(32): linear, from the bound, acc, step, mono
+        t = t.add<A>(xs[i]);       // A::exempt() || t + xs[i] < pow2(32): linear, from the bound, acc, step, mono
         i += 1;                    // proved: i < xs.len()
         le = _;
         acc = _;
@@ -697,30 +726,28 @@ fn sum<A: Assurance>(xs: &[u32], how: A) -> (t: u32)
 }
 
 fn report(xs: &[u32]) -> u32 needs(&Abort) {
-    let how = Asserted::new();
-    sum(xs, how)                   // tested; nothing to prove
+    prove(Asserted::exempt()) by Asserted::exempted();
+    sum<Asserted>(xs)              // tested; nothing more to prove
 }
 
 fn exact(xs: &[u32]) -> u32 needs(@(total(xs) < pow2(32))) {
-    sum(xs, Proved)                // no test; the bound is owed
+    sum<Proved>(xs)                // no test; the bound is owed
 }
 ```
 
 The whole program, with the lemmas, is
 `litmus-packages/ops-assurance/generic-over-assurance.accept.json`.
 
-What is compiled is what any generic compiles to (`gen.compile`). An
-assurance has no size, so the argument costs nothing.
+What is compiled is what any generic compiles to (`gen.compile`).
 
-| | An operator, or a method given `Proved` or `Asserted` | The body of a function generic in `A` |
+| | An operator, or a method at `Proved` or `Asserted` | The body of a function generic in `A` |
 |---|---|---|
 | Release build | `Proved`: the branch to `fail` cannot be reached and is not compiled. `Asserted`: a test | Specialized, so the same. A function used with both is compiled twice |
-| Development build | The same | One copy that takes a dictionary whose one member at run time is `fail`. The test is compiled; given `Proved` it cannot succeed, and it is still there |
+| Development build | The same | One copy that takes a dictionary whose one member at run time is `fail`. The test is compiled; at `Proved` it cannot succeed, and it is still there |
 
 So a bare operator compiles no test in any build, and neither does a
-method given `Proved` directly. A function generic in `A` has no test in a
-release build when given `Proved`, and in a development build has one that
-cannot fire.
+method at `Proved`. A function generic in `A` has no test in a release
+build at `Proved`, and in a development build has one that cannot fire.
 
 The property behind this, for the model to prove: a function checked with
 `A` abstract reaches `fail` only where the bound it was given is false. It
@@ -746,11 +773,11 @@ name.
 | Written | Result | Needs |
 |---|---|---|
 | `x as u8` | The value, with no test | A proof that `x <= 255` |
-| `u8::narrow(x, how)`, with `how` an `Asserted` | The value, tested | `&Abort` |
+| `u8::narrow<Asserted>(x)` | The value, tested | `&Abort` |
 | `u8::try_from(x)` | An `Option` | Nothing |
 | `u8::truncate(x)` | The low 8 bits; the value may change | Nothing |
 
-`x as u8` is `u8::narrow(x, Proved)`. `as` is not bound to an interface
+`x as u8` is `u8::narrow<Proved>(x)`. `as` is not bound to an interface
 that a program implements. No arithmetic operator is, and a conversion of
 a program's own type is a method with a name.
 
@@ -761,30 +788,42 @@ that may allocate or free, as `mem.containers` says, and none is bound to
 an allocator by its type (`mem.alloc.heap`). `Vec<a, T>` is the container
 written `VecIn<a, T>` today, and the `Vec<T>` of `mem.containers.sys` goes.
 
+The allocator says which memory is meant. Whether it may be used is an
+associated permission of the interface, as `Iterator` has one
+(`gen.interface.perm`):
+
 ```
-struct System { heap: Heap }
-impl System { fn new() -> System needs(Heap) }           // takes it by value
-impl Allocator<SYS> for System { .. }                    // alloc lends &self.heap to the import
+interface Allocator<by: AllocId> {
+    type Needs: Fungible;
+    fn alloc(&mut self, size: usize, align: usize) -> (r: Option<Raw<by>>) needs(&Needs, ..) gives(..);
+    fn free(&mut self, p: Ptr<u8>, size: usize) needs(Block(by, p.addr, size), ..);
+}
+
+struct System;                                           // no size; anyone may make one
+impl Allocator<SYS> for System { type Needs = Heap; .. } // inert without &Heap; an arena's Needs is ()
 
 impl<a: AllocId, T: ?Discard> Vec<a, T> {
     fn new() -> Vec<a, T>
-    fn push<A: Allocator<a>>(&mut self, alloc: &mut A, x: T) -> Result<(), T>
+    fn push<A: Allocator<a>>(&mut self, alloc: &mut A, x: T) -> Result<(), T> needs(&A::Needs)
     fn deinit<A: Allocator<a>>(self, alloc: &mut A) needs(@(self.len == 0))
 }
 
 fn main() -> u32 needs(Heap) {
-    let mut sys = System::new();
+    let mut sys = System;
     let mut v: Vec<SYS, u8> = Vec::new();
-    ..
+    ..                                  // v.push(&mut sys, x) takes &Heap from scope
     v.clear();
     v.deinit(&mut sys);
     0u32
 }
 ```
 
-The allocator value is the capability. A function that is passed no
-allocator, and no value that holds one, obtains no memory. An arena is an
-allocator that holds a block it was given, and needs no root.
+`alloc: &mut A` determines `A`, so `&A::Needs` is determined
+(`fn.contract.determined`), and a function that takes an allocator states
+the allocator's need. `free` needs none: the block token is the authority
+to give memory back. The root is borrowed and not held by the allocator so
+that it can be lent to any number at once: a second `System`, or another
+allocator with the same need.
 
 What this costs is stated plainly, since it is the larger half of the
 change.
@@ -809,6 +848,7 @@ change.
 // The runtime's method names are illustrative.
 fn slurp<I: Fs, a: AllocId, A: Allocator<a>>(io: &mut I, file: &File, alloc: &mut A, progress: |usize|)
     -> Result<Vec<a, u8>, LoadError>
+    needs(&A::Needs)
 {
     let mut out: Vec<a, u8> = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -831,7 +871,7 @@ fn slurp<I: Fs, a: AllocId, A: Allocator<a>>(io: &mut I, file: &File, alloc: &mu
 | Point | What happens | Authorized by |
 |---|---|---|
 | (1) | A system call | `Host`, held by the runtime behind `io` |
-| (2) | A block from an allocator | The allocator behind `alloc`. For `System` that is the `Heap` it holds |
+| (2) | A block from an allocator | `&A::Needs`, in `needs`. For `System` that is `&Heap`; for an arena, nothing |
 | (2) on failure | An error value. Nothing aborts | Nothing: `slurp` has no `Abort` in its `needs` block |
 | `chunk[0..n]` | Proved: `read` gives `n <= chunk.len()` | Nothing |
 | (3) | Whatever the closure does | What the closure's writer lent it. If that includes `Abort`, this call of `slurp` can stop the process |
@@ -902,7 +942,7 @@ package manifest, with the design of packages.
 | Not in the function's reach | Then, up to `debug` and given true trusted contracts |
 |---|---|
 | `Abort` | It does not end the process |
-| `Heap`, and any allocator | It obtains no memory. It may return a block it owns |
+| `Heap` | It obtains no block from the system allocator. It may return one it owns |
 | `Host` | It makes no system call other than those inside allocation, freeing and abort |
 | `Globals` | It acquires no `static mut` |
 | Any of them | Its result, if it returns, depends only on its arguments and on storage it was lent |
@@ -931,7 +971,7 @@ operand of `abort`, in the Lean model and then in the core checker, with
 the statement about the abort state; `Assurance`, `Proved`, `Asserted` and
 the integer methods in `std`, and the operators and `as` elaborated to
 them, after which the checked primitives are removed from the core; one
-family of containers and `System` made from `Heap`; `Globals` on
+family of containers and `Needs` on `Allocator`; `Globals` on
 `acquire`; the roots on the standard library's trusted imports.
 
 ## Rules
@@ -946,7 +986,7 @@ first part of the design and the other nine the second.
 | `perm.fungible` | `litmus-packages/perm-fungible/agreeing-state.accept.json`, `litmus-packages/perm-fungible/independent-state.reject.json` |
 | `perm.fungible.builtin` | `litmus-packages/perm-fungible/token-proof-tuple.accept.json`, `litmus-packages/perm-fungible/struct-not-declared.reject.json` |
 | `fn.contract.fungible` | `litmus-packages/fn-fungible/state-as-parameter.accept.json`, `litmus-packages/fn-fungible/state-in-needs.reject.json`, `litmus-packages/fn-fungible/state-as-result.accept.json`, `litmus-packages/fn-fungible/state-in-gives.reject.json`, `litmus-packages/fn-fungible/associated-bounded.accept.json`, `litmus-packages/fn-fungible/associated-unbounded.reject.json` |
-| `fn.contract.determined` | `litmus-packages/fn-determined/fraction-as-parameter.accept.json`, `litmus-packages/fn-determined/permission-as-parameter.accept.json`, `litmus-packages/fn-determined/undetermined-fraction.reject.json`, `litmus-packages/fn-determined/lifetime-as-parameter.accept.json`, `litmus-packages/fn-determined/lifetime-from-reference.accept.json`, `litmus-packages/fn-determined/undetermined-lifetime.reject.json`, `litmus-packages/fn-determined/under-associated-type.reject.json`, `litmus-packages/fn-determined/result-determines.accept.json`, `litmus-packages/fn-determined/undetermined-in-gives.reject.json` |
+| `fn.contract.determined` | `litmus-packages/fn-determined/fraction-as-parameter.accept.json`, `litmus-packages/fn-determined/permission-as-parameter.accept.json`, `litmus-packages/fn-determined/undetermined-fraction.reject.json`, `litmus-packages/fn-determined/lifetime-as-parameter.accept.json`, `litmus-packages/fn-determined/lifetime-from-reference.accept.json`, `litmus-packages/fn-determined/undetermined-lifetime.reject.json`, `litmus-packages/fn-determined/type-parameter-written.accept.json`, `litmus-packages/fn-determined/type-parameter-not-written.reject.json`, `litmus-packages/fn-determined/result-determines.accept.json`, `litmus-packages/fn-determined/undetermined-in-gives.reject.json` |
 | `fn.contract.find` | `litmus-packages/fn-find/two-halves.accept.json`, `litmus-packages/fn-find/return-either.accept.json`, `litmus-packages/fn-find/other-fraction.reject.json` |
 | `fn.contract.find.choice` | `litmus-packages/fn-find/latest-taken.accept.json`, `litmus-packages/fn-find/taken-then-named.reject.json`, `litmus-packages/fn-find/unnamed-before-named.accept.json` |
 | `perm.root` | `litmus-packages/perm-root/borrowed-down.accept.json`, `litmus-packages/perm-root/held-by-a-runtime.accept.json`, `litmus-packages/perm-root/made-from-nothing.reject.json` |
@@ -954,8 +994,8 @@ first part of the design and the other nine the second.
 | `ops.abort.authority` | `litmus-packages/ops-abort/abort-with-authority.accept.json`, `litmus-packages/ops-abort/abort-without-authority.reject.json` |
 | `ops.no-test` | `litmus-packages/ops-no-test/increment-below-bound.accept.json`, `litmus-packages/ops-no-test/assert-then-add.accept.json`, `litmus-packages/ops-no-test/increment-unbounded.reject.json`, `litmus-packages/ops-no-test/abort-does-not-excuse.reject.json` |
 | `ops.as.value` | `litmus-packages/ops-as/widening.accept.json`, `litmus-packages/ops-as/narrowing-bounded.accept.json`, `litmus-packages/ops-as/narrowing-unbounded.reject.json`, `litmus-packages/ops-as/bool-source.reject.json` |
-| `ops.assurance` | `litmus-packages/ops-assurance/asserted-method.accept.json`, `litmus-packages/ops-assurance/generic-over-assurance.accept.json`, `litmus-packages/ops-assurance/asserted-without-abort.reject.json`, `litmus-packages/ops-assurance/assurance-as-type-argument.reject.json` |
-| `mem.alloc.heap` | `litmus-packages/mem-heap/system-from-heap.accept.json`, `litmus-packages/mem-heap/system-without-heap.reject.json`, `litmus-packages/mem-heap/container-not-released.reject.json` |
+| `ops.assurance` | `litmus-packages/ops-assurance/asserted-method.accept.json`, `litmus-packages/ops-assurance/generic-over-assurance.accept.json`, `litmus-packages/ops-assurance/asserted-without-abort.reject.json`, `litmus-packages/ops-assurance/assurance-not-written.reject.json` |
+| `mem.alloc.heap` | `litmus-packages/mem-heap/system-needs-heap.accept.json`, `litmus-packages/mem-heap/generic-states-the-need.accept.json`, `litmus-packages/mem-heap/push-without-heap.reject.json`, `litmus-packages/mem-heap/container-not-released.reject.json` |
 | `static.mut.globals` | `litmus-packages/static-globals/acquire-with-globals.accept.json`, `litmus-packages/static-globals/lent-storage-written.accept.json`, `litmus-packages/static-globals/acquire-without-globals.reject.json` |
 | `trust.import.roots` | `litmus-packages/trust-roots/import-lists-host.accept.json`, `litmus-packages/trust-roots/call-without-host.reject.json` |
 
@@ -1036,8 +1076,8 @@ marked proposed.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | One interface, `Fungible`, in `std::perm`. `Needs` in `Iterator` and `Pred` and `Token<k>` in `Scope` are bounded by it. Four built-in permission types. A library interface `Assurance` with two implementations, which the language does not know. `()` is said to be both a logical and a runtime type |
-| Contracts, logic and proofs | Entries of `needs` and `gives` are `Fungible` and determined by the ordinary parameters and results. That holds of proof entries too: a proposition may not mention a generic parameter that nothing determines. Proof entries are discharged as holes, as now. `same` is a law like any other and is called like one |
+| Types and interfaces | One interface, `Fungible`, in `std::perm`. `Needs` in `Iterator` and `Pred` and `Token<k>` in `Scope` are bounded by it. Four built-in permission types. A library interface `Assurance` with two implementations, which the language does not know. `Allocator` gains an associated permission `Needs`. `()` is said to be both a logical and a runtime type |
+| Contracts, logic and proofs | Entries of `needs` and `gives` are `Fungible` and determined by what a call writes: ordinary arguments, results for `gives`, and written type arguments. That holds of proof entries too: a proposition may not mention a generic parameter that nothing determines. Proof entries are discharged as holes, as now. `same` is a law like any other and is called like one |
 | Ownership and permissions | A permission that is not `Fungible` travels as a parameter or a result. `perm.state.choose` is withdrawn. State stays state: `perm.state` and `perm.state.why` are unchanged |
 | Erasure and runtime behavior | The first part: none. Permissions erased before and erase now. The second: root permissions erase. No built-in operation compiles a test; a test is compiled where the source writes one, and in a development build inside a function generic in its assurance |
 | Modules, compilation and caching | Whether a type is `Fungible` is read from its implementations, and whether an entry is determined from its own signature; both are checked once, at the declaration. At a call the type looked up follows from the arguments, so lookup is an exact match on a type and unifies nothing against the scope |
@@ -1120,21 +1160,33 @@ For the second part:
   depend on which was passed.
 - **A bound as an associated proof type**, `type Bound(p: Prop)`, with
   `@True` for `Asserted` and `@p` for `Proved`. Nothing is owed by an
-  `Asserted` caller. But it needs an associated type that takes a
+  `Asserted` caller, where the form chosen has it state one fact with a
+  lemma. But it needs an associated type that takes a
   proposition, whose written form is the open question of
   [generic-argument-expressions](../../issues/generic-argument-expressions.md);
   two laws, `intro` and `weaken`; and a written `weaken` at each operation
   of a generic function, where `linear` does that work on a disjunction.
-- **The assurance as a type argument**, `a.add<Asserted>(b)`. Rejected by
-  `fn.contract.determined` with F8 as recommended. An argument of a type
-  with no size costs the same and reads as well.
+- **The assurance as an ordinary argument**, `a.add(b, Asserted)`. It is
+  what the rule would require if a type parameter had to be determined by
+  an ordinary parameter like any other (the other answer to F8). A value
+  is then passed, and named at each use in a generic function, to say what
+  a type argument says.
+- **No explicit type parameters**: every generic parameter in an entry's
+  type occurs in an ordinary parameter. The declaration check then has no
+  exception, and no call can fail it. But a choice of implementation that
+  the function's values do not carry has to be given a value to carry it.
 - **Keep the everyday containers.** `Vec<T>` stays bound to the system
-  allocator and keeps its `Drop`, and allocation needs `&Heap` through an
-  associated permission of `Allocator`. `?` works with a container live
-  and everyday code changes by one line in a signature. But there are two
-  families of containers, an erased permission repeats what the allocator
-  argument of the other family already says, and which allocator a call
-  uses is not written at it.
+  allocator and keeps its `Drop`. `?` works with a container live and
+  everyday code changes by one line in a signature. But there are two
+  families of containers, and which allocator a call uses is not written
+  at it.
+- **`System` holds `Heap`**, taken by value when it is made, and
+  `Allocator` has no `Needs`. Allocating functions then write nothing in
+  `needs`. But a root held by value does not compose: `Heap` is granted
+  once, so there is one `System`, reached through an exclusive borrow, and
+  two threads cannot both allocate; and any other allocator that needs a
+  root, as one that maps pages needs `Host`, must own what something else
+  already owns. A borrowed `&Heap` is lent to any number at once.
 - **Roots declared in the standard library**, through a declaration form
   the entry rule recognizes. A later root then needs no change to the
   core. The core must know `Abort` and `Globals` in any case, since its
@@ -1168,8 +1220,8 @@ The declaration rule has two close relatives. Haskell rejects a signature
 whose constraint mentions a type variable that the type does not
 determine, before any use of it. Rust rejects an implementation with a
 type parameter that nothing in its header constrains; on a function it
-allows such a parameter and has the caller write it, which is alternative
-A.
+allows such a parameter and has the caller write it, which is what this
+RFC does for a type parameter and is alternative A for a logical one.
 
 Languages that resolve implicit arguments by type meet the same question.
 Those with type classes or traits require at most one instance for a
@@ -1218,15 +1270,15 @@ build work. In short, with the recommendation:
 | F5 | Whether elaboration calls `same` | No |
 | F6 | One decided example retired, seven rewritten, and `perm.state.choose` withdrawn | Approve all |
 | F7 | Which repair each memory primitive takes | `cell_ref` and `free` take the index; the range primitives take the permission |
-| F8 | A type parameter that only a written type argument fixes, in an entry's type | Rejected like any other, for now |
+| F8 | A type parameter that only a written type argument fixes, in an entry's type | Allowed as an explicit type parameter: every call writes it, and it is never inferred |
 | F9 | An entry whose type mentions the state of an earlier entry | Allowed, entries taken in order; the proposed text does not yet say so |
 | F10 | Authority starts at an entry: `main` and each defined `extern fn` may list root permissions, granted at the boundary | Yes |
 | F11 | How the roots are defined | A closed set of four built-in permission types |
 | F12 | `abort` takes `&Abort`, in the core as in the library, and `assert` with it | Yes |
 | F13 | No built-in operation tests at run time: arithmetic, a narrowing `as` and signed `MIN / -1` are proved | Yes. Reverses the checked column of `ops.split` |
-| F14 | How a test is written and how one function serves both | `Assurance`, with `Proved` and `Asserted` as ordinary arguments and the bound as `A::exempt() \|\| p` |
+| F14 | How a test is written and how one function serves both | `Assurance`, with `Proved` and `Asserted` named as a type argument and the bound as `A::exempt() \|\| p`; an `Asserted` caller states `Asserted::exempt()` with a lemma |
 | F15 | What `as` converts | Integer types and `char` to `u32`; never a change of value; not an interface |
-| F16 | Allocation | One family of containers, each taking its allocator; `System` made from `Heap` |
+| F16 | Allocation | One family of containers, each taking its allocator; `Allocator` has a `Needs`, and that of `System` is `Heap` |
 | F17 | The operating system | A runtime value that owns `Host`; subsystems are interfaces, with `Io` building on all of them |
 | F18 | Storing a root permission in a field | Allowed. Guarantees are stated over reach |
 | F19 | `acquire` of a `static mut` needs `&Globals` | Yes, as a gate on acquisition |
@@ -1247,7 +1299,7 @@ names the grant and the assumption about foreign callers.
 
 Limits of what has been verified:
 
-- The fifty-five examples parse with `proverb parse`. None was resolved, type
+- The fifty-seven examples parse with `proverb parse`. None was resolved, type
   checked or elaborated, and no stage can check a law yet.
 - In `generic-over-assurance`, the two lemmas' bodies and every hole are
   what `compute` and `linear` are expected to find. That `linear` carries
@@ -1255,6 +1307,13 @@ Limits of what has been verified:
   spares a generic function a written step, has not been tried.
 - The examples of the second part were counted against the decided
   examples by a text search. Which of those change verdict is not known.
+- How a call writes one type argument and leaves another to inference, as
+  `u8::narrow<Asserted>(x)` leaves the source type, is not settled by any
+  rule here.
+- A runtime owns `Host` by value, which has the fault that
+  "`System` holds `Heap`" has under Alternatives: a second runtime, or an
+  allocator that maps pages, has no `Host` to hold. It is left so, and
+  meets the question of whether a root can be shared.
 - How a closure that is not `move` borrows a root from the function it is
   written in follows `fn.closure` as written and has no example.
 - Whether a root permission may be stored in a `static mut` is left as

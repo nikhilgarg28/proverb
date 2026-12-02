@@ -50,18 +50,25 @@ bounds that type, as in `type Needs: Fungible`. A permission of any other
 type is passed and returned as an ordinary parameter or result.
 
 r[fn.contract.determined]
-The type of every entry of a `needs` block is determined by the function's
-ordinary parameters, and the type of every entry of a `gives` block by its
-ordinary parameters and results. A generic parameter that occurs in an
-entry's type must also occur in the type of an ordinary parameter, or for
-`gives` of a result, outside any associated type and any operator. A
-declaration with an entry that is not so determined is rejected. Either
-the entry or the parameter is then made an ordinary parameter or result.
+The type of every entry of a `needs` block is determined by what a call
+writes: its ordinary arguments and its type arguments. The type of every
+entry of a `gives` block is determined by those and by the results.
+
+A logical parameter that occurs in an entry's type must also occur in the
+type of an ordinary parameter, or for `gives` of a result, outside any
+associated type and any operator. A declaration with an entry that fails
+this is rejected. Either the entry or the parameter is then made an
+ordinary parameter or result.
+
+A type parameter that occurs in an entry's type and in no such place is
+*explicit*. Every call writes it as a type argument. It is never inferred:
+not from the permissions in scope, not from an entry passed with `#`, and
+not from an expected type. A call that leaves it unwritten is rejected.
 
 r[fn.contract.find]
 A permission entry that is not passed explicitly is found among the
 permissions in scope by exactly its type, which the call's ordinary
-arguments give. A call or a return with no permission of that type in
+arguments and written type arguments give. A call or a return with no permission of that type in
 scope is rejected. Otherwise one is taken, however many there are.
 
 r[fn.contract.find.choice]
@@ -130,41 +137,46 @@ r[ops.assurance]
 `Assurance` is the library interface of ways to be sure of a bound.
 
 ```
-interface Assurance: Copy {
+interface Assurance {
     type Token: Fungible;                    // what handling a failure needs
     logic fn exempt() -> Prop;               // whether a false bound is handled at run time
-    fn fail(self) -> ! needs(&Token, @(exempt()));
+    fn fail() -> ! needs(&Token, @(exempt()));
 }
 ```
 
 `Proved` implements it with `Token = ()` and `exempt()` false, so its
 `fail` cannot be reached. `Asserted` implements it with `Token = Abort`
-and `exempt()` true; its `fail` calls `abort`, and `Asserted::new` gives
-the fact `Asserted::exempt()`. Each operation of
+and `exempt()` true; its `fail` calls `abort`, and the lemma
+`Asserted::exempted` proves `Asserted::exempt()`. Each operation of
 [ops.no-test](#stopping-arithmetic-and-conversion) has a method on its
-type that takes an assurance as its last ordinary argument, needs
-`&A::Token` and a proof of `A::exempt() || p`, where `p` is the bound, and
-calls `fail` where `p` is false:
+type with an assurance as a type parameter, which needs `&A::Token` and a
+proof of `A::exempt() || p`, where `p` is the bound, and calls `fail`
+where `p` is false:
 
 ```
-fn add<A: Assurance>(self, b: u32, how: A) -> (r: u32)
+fn add<A: Assurance>(self, b: u32) -> (r: u32)
     needs(&A::Token, @(A::exempt() || self + b < pow2(32)))
     gives(@(r === self + b))
 ```
 
-`a + b` is `a.add(b, Proved)`, and each operator likewise. The language
-knows the operators' methods and nothing else of the interface.
+`A` is an explicit type parameter
+([fn.contract.determined](#contracts)), so a call writes it:
+`a.add<Asserted>(b)`. `a + b` is `a.add<Proved>(b)`, and each operator
+likewise. The language knows the operators' methods and nothing else of
+the interface.
 
 ## Allocation, global state and imports
 
 r[mem.alloc.heap]
-`System` is the system allocator. It holds `Heap`, and it is made only by
-`System::new`, which takes `Heap` by value. Memory is obtained from the
-system allocator in no other way. Every container that allocates takes its
-allocator at each call that may allocate or free
-([mem.containers](09-memory.md)). No container is bound to an allocator by
-its type alone, and none implements `Drop`: it is ended by a call that
-takes the allocator.
+`Allocator` has an associated permission, `type Needs: Fungible`, which
+its `alloc` borrows. `System` is the system allocator. It has no size and
+anyone may make one; its `Needs` is `Heap`, and memory is obtained from
+the system allocator in no other way. `free` needs the block's token and
+no `Needs`. Every container that allocates takes its allocator at each
+call that may allocate or free ([mem.containers](09-memory.md)), and a
+call that may allocate needs the allocator's `Needs`. No container is
+bound to an allocator by its type alone, and none implements `Drop`: it is
+ended by a call that takes the allocator.
 
 r[static.mut.globals]
 `acquire` of a `static mut` needs `&Globals`. `release` needs no root.
@@ -199,12 +211,13 @@ until the owner decides the RFC.
 | `ops.split` | The checked column is withdrawn and its operations join the proved column ([ops.no-test](#stopping-arithmetic-and-conversion)) |
 | `ops.abort`, `ops.assert` | Need `&Abort` ([ops.abort.authority](#stopping-arithmetic-and-conversion)) |
 | `ops.checked.elide`, `compile.overflow` | Withdrawn: there is no built-in test to omit or to promise |
-| `ops.int.convert` | Restated by [ops.as.value](#stopping-arithmetic-and-conversion). `T::narrow(x, how)` joins `truncate` and `try_from` as the conversion that takes an assurance |
+| `ops.int.convert` | Restated by [ops.as.value](#stopping-arithmetic-and-conversion). `T::narrow<A>(x)` joins `truncate` and `try_from` as the conversion that takes an assurance |
 | `core.check.prim`, and the core's `abort` | The checked primitives that may abort leave the core. `abort` takes a permission operand |
 | `core.check.foreign`, and the entry obligations of the launcher | Root permissions by value are admitted in the `needs` block of an entry, and nothing else is ([fn.entry.roots](#root-permissions)) |
 | `mem.containers.sys` | Withdrawn. There is one family of containers, each taking its allocator: `Vec<a, T>` is the container written `VecIn<a, T>`, and no `Vec<T>` is bound to `System` |
 | `mem.alloc.failure` | "A type bound to the system allocator may abort instead" goes. A function that takes an allocator returns a `Result`, and a caller that would rather stop says so with `or_abort`, which needs `&Abort` |
 | `mem.alloc.sys` | The trusted declaration of the allocating function needs `&Heap` |
+| `mem.alloc.interface` | `Allocator` gains `type Needs: Fungible`, borrowed by `alloc` ([mem.alloc.heap](#allocation-global-state-and-imports)) |
 | `static.mut.acquire` | Needs `&Globals` ([static.mut.globals](#allocation-global-state-and-imports)) |
 | `trust.import.all-trusted` | Gains the clause of [trust.import.roots](#allocation-global-state-and-imports) |
 | `trust.base` | Gains the grant of [fn.entry.roots](#root-permissions) |
