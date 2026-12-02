@@ -4,6 +4,7 @@ Writes core programs in the serialized form of
 
   export litmus <dir>        one file per litmus program
   export fuzz <n> <file>     n random programs, one per line
+  export search <n> <file>   n random questions for the proof search, one per line
 
 This is tooling. It is not part of what is proved, and its functions need
 not be total.
@@ -222,6 +223,70 @@ def fuzzLine (seed : Nat) : String :=
   jobj [("seed", toString seed), ("verdict", jstr v), ("error", jopt (e.map jstr)),
     ("outcome", jstr (outcome (runMain p))), ("program", program p)]
 
+/-! Random questions for the proof search: some facts and a goal, built from
+a few variables, literals small and at the bound of `linear`, sums,
+differences, products, and one function the search knows nothing of. -/
+
+def rnd (s n : Nat) : Nat × Nat :=
+  let s := (s * 1103515245 + 12345) % 2147483648
+  ((s / 65536) % (max n 1), s)
+
+def searchVars : List Term := ["a", "b", "c", "d"].map Term.var
+
+/-- With `big`, sometimes a literal at the bound of `linear` or past it. -/
+def genLit (s : Nat) (big : Bool) : Term × Nat :=
+  let (k, s) := rnd s 40
+  if big && k == 0 then (.nat 4611686018427387904, s)        -- the bound
+  else if big && k == 1 then (.nat 4611686018427387905, s)   -- past it
+  else if k == 2 then (.nat 2147483648, s)
+  else let (n, s) := rnd s 5; (.nat n, s)
+
+/-- A literal at the bound is not put under a product, nor in an equality,
+which rewriting may carry under one: the compiler holds a natural in 64
+bits and the model's are unbounded, so the two evaluate a product past
+that differently (issues/core-naturals-are-64-bits.md). -/
+partial def genArith (s depth : Nat) (big : Bool) : Term × Nat :=
+  let (k, s) := rnd s (if depth == 0 then 4 else 12)
+  if k < 3 then let (i, s) := rnd s 4; (searchVars.getD i (.nat 0), s)
+  else if k == 3 then genLit s big
+  else if k < 9 then
+    let (x, s) := genArith s (depth - 1) big
+    let (y, s) := genArith s (depth - 1) big
+    (Term.mk2 (if k < 7 then "add" else "sub") x y, s)
+  else
+    let (x, s) := genArith s (depth - 1) false
+    let (y, s) := genArith s (depth - 1) false
+    if k == 9 then let (n, s) := genLit s false; (Term.mk2 "mul" n x, s)
+    else if k == 10 then (Term.mk2 "mul" x y, s)
+    else (.app (.const "f") x, s)
+
+partial def genProp (s depth : Nat) : Term × Nat :=
+  let (k, s) := rnd s 16
+  if k == 0 then (.var "p", s)
+  else if k == 1 && depth > 0 then let (q, s) := genProp s (depth - 1); (q.not_, s)
+  else if k == 2 then (.app (.const "even") (.var "a"), s)
+  else
+    let (o, s) := rnd s 4
+    let op := ["lt", "le", "eq", "ne"].getD o "lt"
+    let (x, s) := genArith s 2 (op != "eq")
+    let (y, s) := genArith s 2 (op != "eq")
+    let (neg, s) := rnd s 5
+    let q := Term.mk2 op x y
+    (if neg == 0 then q.not_ else q, s)
+
+def genQuestion (seed : Nat) : List Term × Term :=
+  let (n, s) := rnd (seed * 7919 + 17) 7
+  let (facts, s) := (List.range n).foldl (fun (acc : List Term × Nat) _ =>
+    let (f, s) := genProp acc.2 1
+    (acc.1 ++ [f], s)) ([], s)
+  (facts, (genProp s 1).1)
+
+def searchLine (seed : Nat) : String :=
+  let (facts, goal) := genQuestion seed
+  jobj [("seed", toString seed), ("facts", jarr (facts.map term)), ("goal", term goal),
+    ("proved", jbool (Term.provable facts goal)),
+    ("linear", jbool (Term.Lin.linear (facts.map (Term.norm facts)) (Term.norm facts goal)))]
+
 end Export
 
 def main (args : List String) : IO UInt32 := do
@@ -240,6 +305,13 @@ def main (args : List String) : IO UInt32 := do
         h.putStrLn (Export.fuzzLine seed)
       IO.println s!"wrote {count} random programs to {file}"
       pure 0
+  | ["search", n, file] =>
+      let some count := n.toNat? | do IO.eprintln "search: the count is not a number"; pure 1
+      let h ← IO.FS.Handle.mk file .write
+      for seed in [0:count] do
+        h.putStrLn (Export.searchLine seed)
+      IO.println s!"wrote {count} random questions to {file}"
+      pure 0
   | _ =>
-      IO.eprintln "usage: export litmus <dir> | export fuzz <n> <file>"
+      IO.eprintln "usage: export litmus <dir> | export fuzz <n> <file> | export search <n> <file>"
       pure 1

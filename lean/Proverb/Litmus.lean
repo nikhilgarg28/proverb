@@ -1137,7 +1137,83 @@ def stateTests : List Test :=
         mainFn u32 [letv "n" u32 (.use (.nat 0)),letv "a" .unit (call "tick" [.mut (.loc "n")]),letv "b" .unit (call "tick" [.mut (.loc "n")]),.ret (mv "n") []] ] }
   ]
 
-def tests : List Test := previousTests ++ decisionTests ++ stateTests
+/-- A function of `u32` parameters with the hyps preconditions, whose
+body proves `goal` and returns. It is checked and never called. -/
+def claim (params : List String) (hyps : List Term) (goal : Term) : Program :=
+  withFns [
+    { name := "claim", params := params.map (fun x => ⟨x, .val, u32⟩), needsP := hyps,
+      body := some (blk [prove goal, retU]) },
+    mainFn .unit [retU]]
+
+def le (a b : Term) : Term := Term.mk2 "le" a b
+def ne (a b : Term) : Term := Term.mk2 "ne" a b
+def sub (a b : Term) : Term := Term.mk2 "sub" a b
+def mul (a b : Term) : Term := Term.mk2 "mul" a b
+
+/-- A divisor that is a difference: `100 / (n - i)`. -/
+def gap (hyps : Term) : Program :=
+  withFns [
+    { name := "gap", params := [⟨"i", .val, u32⟩, ⟨"n", .val, u32⟩], needsP := [hyps], ret := u32,
+      body := some (blk [
+        letv "d" u32 (.prim "sub" (cp "n") (cp "i")),
+        letv "r" u32 (.prim "div" (.nat 100) (cp "d")),
+        .ret (mv "r") [] ]) },
+    mainFn .unit [retU]]
+
+def linearTests : List Test :=
+  let a := tv "a"; let b := tv "b"; let c := tv "c"; let d := tv "d"
+  let n (k : Nat) : Term := .nat k
+  [ { name := "linear chains two strict bounds", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a", "b", "c"] [lt a b, lt b c] (lt a c) },
+    { name := "linear does not chain bounds that face the same way", rule := "logic.hole.linear", accept := false,
+      prog := claim ["a", "b", "c"] [lt a b, lt c b] (lt a c) },
+    { name := "linear adds bounds", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a", "b", "c", "d"] [le a b, lt c d] (lt (add a c) (add b d)) },
+    { name := "linear counts a strict bound as one apart", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a", "b"] [lt a b] (le (add a (n 1)) b) },
+    { name := "linear does not make a bound strict", rule := "logic.hole.linear", accept := false,
+      prog := claim ["a", "b"] [le a b] (lt a b) },
+    { name := "linear makes a bound strict where the ends differ", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a", "b"] [le a b, ne a b] (lt a b) },
+    { name := "linear narrows a range one excluded value at a time", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a"] [lt a (n 3), ne a (n 0), ne a (n 2), le (n 0) a] (eq a (n 1)) },
+    { name := "linear leaves a range with two values open", rule := "logic.hole.linear", accept := false,
+      prog := claim ["a"] [lt a (n 3), ne a (n 0), le (n 0) a] (eq a (n 1)) },
+    { name := "linear proves an equality from both bounds", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a", "b"] [le a b, le b a] (eq a b) },
+    { name := "linear multiplies by a literal", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a", "b"] [lt a b] (lt (mul (n 3) a) (mul b (n 3))) },
+    { name := "linear reasons over whole numbers", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a", "b"] [lt (mul (n 2) a) (add (mul (n 2) b) (n 1))] (le a b) },
+    { name := "linear rounds a bound to a whole number", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a", "b", "c"]
+        [le (mul (n 2) a) (add (mul (n 2) b) (n 1)), le (add (mul (n 2) b) (n 1)) (mul (n 2) a)] (eq c (n 7)) },
+    { name := "linear sees that an even number is not odd", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a", "b", "c"] [eq c (mul (n 2) a)] (ne c (add (mul (n 2) b) (n 1))) },
+    { name := "linear takes a product of two unknowns as an atom", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a", "b", "c", "d"] [lt (mul a b) c, lt c d] (lt (mul a b) d) },
+    { name := "linear knows nothing of a product of two unknowns", rule := "logic.hole.linear", accept := false,
+      prog := claim ["a", "b"] [lt (n 0) a, lt (n 0) b] (lt (n 0) (mul a b)) },
+    { name := "linear undoes a difference that is known not to go below zero", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a", "b"] [le b a] (eq (add (sub a b) b) a) },
+    { name := "linear does not undo a difference that may go below zero", rule := "logic.hole.linear", accept := false,
+      prog := claim ["a", "b"] [] (eq (add (sub a b) b) a) },
+    { name := "linear learns the order from a difference above zero", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a", "b"] [lt (n 0) (sub a b)] (lt b a) },
+    { name := "linear does not take an unknown to be at least zero", rule := "logic.hole.linear", accept := false,
+      prog := claim ["a", "b"] [] (le a (add a b)) },
+    { name := "facts that contradict each other prove anything", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a", "b", "c"] [lt a b, lt b a] (eq c (n 7)) },
+    { name := "a proposition and its negation prove anything", rule := "logic.hole.linear", accept := true,
+      prog := claim ["a"] [.app (.const "even") a, (Term.app (.const "even") a).not_] (eq a (n 7)) },
+    { name := "linear does not look inside an atom", rule := "logic.hole.linear", accept := false,
+      prog := claim ["a", "b"] [le a b, le b a] (eq (.app (.const "f") a) (.app (.const "f") b)) },
+    { name := "division by a difference known to be positive", rule := "logic.hole.linear", accept := true,
+      prog := gap (lt (tv "i") (tv "n")) },
+    { name := "division by a difference that may be zero", rule := "logic.hole.linear", accept := false,
+      prog := gap (le (tv "i") (tv "n")) } ]
+
+def tests : List Test := previousTests ++ decisionTests ++ stateTests ++ linearTests
 
 structure Report where
   test : Test

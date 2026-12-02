@@ -1015,5 +1015,45 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
     println!(
         "random programs: {n} compared, {accepted_n} accepted by the compiler, {bad} disagreements"
     );
-    disagreements == 0 && bad == 0
+
+    // the proof search alone, where random programs ask it little
+    let out = root.join("compiler/target/fuzz-search.jsonl");
+    let status = Command::new(&exporter)
+        .arg("search")
+        .arg(fuzz.to_string())
+        .arg(&out)
+        .status();
+    if !status.is_ok_and(|s| s.success()) {
+        eprintln!("error: the exporter failed");
+        return false;
+    }
+    let text = fs::read_to_string(&out).unwrap_or_default();
+    let (mut asked, mut proved, mut by_linear, mut differ) = (0usize, 0usize, 0usize, 0usize);
+    for line in text.lines() {
+        let case = match proverb_core::SearchCase::from_json(line) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("error: random question {asked}: {e}");
+                differ += 1;
+                continue;
+            }
+        };
+        asked += 1;
+        let ours = proverb_core::search::answer(&case.facts, &case.goal);
+        proved += usize::from(ours.0);
+        by_linear += usize::from(ours.1);
+        if ours != (case.proved, case.linear) {
+            differ += 1;
+            if differ <= 5 {
+                eprintln!(
+                    "disagreement: random question with seed {}: lean proved {} (linear {}), compiler proved {} (linear {})",
+                    case.seed, case.proved, case.linear, ours.0, ours.1,
+                );
+            }
+        }
+    }
+    println!(
+        "random questions: {asked} compared, {proved} proved by the compiler, {by_linear} by linear, {differ} disagreements"
+    );
+    disagreements == 0 && bad == 0 && differ == 0
 }

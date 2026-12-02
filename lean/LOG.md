@@ -413,3 +413,61 @@ and a whole-core ownership/refinement theorem. Existing small memory
 soundness theorems and the new ghost identity lemmas must not be described
 as that theorem. Source ownership/proof errors not yet diagnosed in the
 front end still appear as P0301; this remains a compiler limitation.
+
+## The procedure `linear`, 2026-12-02
+
+The search gains `linear` (logic.hole.linear) as its last step: `Lin.linear`
+in `Syntax.lean`, tried on a goal nothing earlier proves, with the facts and
+the goal already rewritten and evaluated. The compiler's
+`proverb_core::linear` is the same procedure step for step.
+
+What it does. The facts and the goal's negation are turned into forms
+`c + Σ k·atom` that are zero, at most zero, or other than zero. A literal is
+a constant, a sum a sum, a product linear when a side is a constant, and
+every other subterm an atom; the same term is the same atom. The goal is
+proved when the system has no solution in the integers: equalities with a
+coefficient of 1 or -1 are solved and substituted, the rest become two
+inequalities, and atoms are eliminated one at a time, each row divided by
+the common divisor of its coefficients with its constant rounded up. A fact
+and its negation that are not arithmetic prove anything.
+
+Four things are narrower than the rule's text, and are the questions of
+`issues/linear-procedure-scope.md`:
+
+- **Terms of the core have no types here**, so no atom is taken to be at
+  least zero. `a <= a + b` is not proved.
+- **A difference is not taken to be exact.** `sub a b` is an atom `s` with a
+  case distinction: `b <= a` and `s = a - b`, or `a < b` and `s <= 0`. That
+  is true whether the difference stops at zero or goes below it.
+- **A case distinction is used only when one side of it is ruled out**; then
+  the other is assumed, and this is repeated. There is no search over
+  combinations of sides, so a goal that needs two distinctions open at once
+  is not proved.
+- **There are limits**, the same in the model and the compiler: no constant
+  or coefficient above 2^62 in size, at most 256 inequalities before and
+  after an atom is eliminated, at most 16 case distinctions. Past one, the
+  goal is not proved. A limit can make a goal that was proved unproved when
+  a fact is added.
+
+Nothing that was decided changes: the 190 litmus programs keep their
+verdicts and the 20,000 random programs split as before, 14,164 accepted
+and 5,836 rejected, with no accepted program stuck. 24 litmus programs are
+added for the rule, 16 accepted and 8 rejected.
+
+The compiler is compared on the 214 exported programs, on the random
+programs, and on random questions put to the search alone
+(`export search`, read by `cargo xtask diff-core`): 200,000 questions,
+20,110 proved, 19,856 of them by `linear` alone, no disagreement. A first
+run of that comparison found three, none in `linear`: the compiler holds a
+natural in 64 bits and the model's are unbounded, so a literal product past
+2^64 is evaluated by one and not the other
+(`issues/core-naturals-are-64-bits.md`). The questions now keep clear of
+that.
+
+Whether the tests can fail. In the compiler: reading a strict bound as a
+weak one, rounding the constant down, dropping the case distinction of a
+difference, and moving the limit on distinctions in the compiler alone are
+each caught by a litmus program or a test of the limit; taking a difference
+to be exact below zero is caught by the test that tries what `linear`
+proves at every small assignment, on the naturals and on the integers.
+
