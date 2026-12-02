@@ -55,3 +55,10 @@ is neither a table entry nor an import. E9: `deref_mut(&mut self)` on a
 plain `using r` conflicts with `values.local`; the record now offers A1
 and A2 and recommends A1, which changes one decided example. Still
 recommendations; none of these is decided.
+
+### 2026-12-01, E9 decided
+
+The owner chose A with A1: `deref(&self)` and `deref_mut(&mut self)`, and
+`using mut r` to write through the reference. The decided example
+`life-lend/using-lend-mut.accept` changes when the record is accepted and
+its rules are added. E1 to E3 and E5 to E8 remain open.
