@@ -52,7 +52,7 @@ struct GraphId { .. }
 #[derive(!Discard)]
 struct Lent<k: Lifetime, B> { .. }
 
-#[derive(Copy, PartialEq)]
+#[derive(Copy, Model, Clone)]
 struct Point { x: i32, y: i32 }
 ```
 

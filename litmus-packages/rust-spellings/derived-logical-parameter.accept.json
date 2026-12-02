@@ -1,0 +1,12 @@
+{
+  "question": "Is a type that derives `Logical` read as the type of a logical parameter, and not as a bound?",
+  "spec": [
+    "types.class.derive.compiler",
+    "types.param.logical"
+  ],
+  "rfc": "0004",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "#[derive(Logical)]\nstruct GraphId { n: Nat }\n\nstruct Node<g: GraphId> { index: u32 }\n"
+  }
+}

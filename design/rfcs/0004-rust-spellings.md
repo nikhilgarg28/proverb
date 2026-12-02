@@ -24,11 +24,13 @@ one, and 26 rule ids. Rule ids are described as permanent; this RFC
 renames them while the language is before its first alpha, and says so.
 Accepting it authorizes the rewrite of the specification, the standard
 library, the examples and the litmus programs, and the build work in the
-parser and its Lean reference.
+parser, in name resolution and type checking, and in the Lean references
+for those two stages.
 
-Nothing here has been run beyond the parser. The seven examples parse
-with `proverb parse`; five of them are rejections written in today's
-spelling, because the parser does not yet accept `trait` or `use`.
+Nothing here has been run beyond the parser. The thirteen examples parse
+with `proverb parse`. Four of them are rejections of the old spellings,
+written in those spellings because the parser does not yet accept `trait`
+or `use`.
 
 ## Motivation
 
@@ -134,16 +136,70 @@ with its record. `design/rfcs/legacy-rules.txt` takes the new ids.
 that an RFC may rename ids until the first alpha, listing each old id
 beside its new one.
 
+### Where a class is read
+
+Moving a class is not only a change to the parser. A class is read today
+from the bounds after a declaration's parameters, in four places:
+
+| Stage | Rust | Lean reference |
+|---|---|---|
+| Name resolution: is `g: X` a logical parameter of type `X` or a bound? | `resolve::generic_type` | `Reference.Resolve` |
+| Type checking: is the type `Copy`, `Logical`, linear? | `types::declared_class` | `Reference.Types.hasClass` |
+
+The parser keeps `#[..]` as attribute tokens and gives them no meaning. A
+build that changed only the parser would accept the new spelling and read
+no class from it: every such type would become move-only, droppable and
+a runtime type. Moves, the namespace of a generic parameter, erasure and
+the obligations of linear values would all change, with no error.
+
+So each implementation gets one function that returns a declaration's
+classes, read from its `#[derive(..)]` list, in the form the four readers
+use now. The readers call it and are otherwise unchanged, and nothing
+after them sees a difference. The bounds after a type's parameters are no
+longer read for classes; a class written there is the error of
+`types.class.derive`.
+
 ### Order of work
 
-One design pull request rewrites the specification, the standard library,
-the examples, the litmus programs and the fixtures, and renames the ids.
-It changes about 135 files: 66 trait declarations, 96 imports and 47
-classes after a colon, by a count of lines that begin so. A build pull
-request changes the parser, its diagnostics for the old words, the
-recorded results and the Lean reference for the syntax. The two cannot be
-one pull request, and between them the litmus programs do not parse; that
-gap needs the owner's leave, or the guard needs to allow the pair.
+1. A build pull request adds fixtures that expect a syntax error
+   ([syntax-reject-fixtures](../../issues/syntax-reject-fixtures.md)).
+   Without it the rejections of the old spellings cannot remain examples
+   once the parser rejects them.
+2. A design pull request rewrites the specification, the standard
+   library, the examples, the litmus programs and the fixtures, and
+   renames the ids. It changes about 135 files: 66 trait declarations, 96
+   imports and 47 classes after a colon, by a count of lines that begin
+   so. The script skips every fixture marked as a syntax rejection, so the
+   intended uses of `interface`, `import` and a class after a colon
+   survive. It adds, beside each of those, the accepted example that
+   differs only in the spelling.
+3. A build pull request changes the parser and its diagnostics for the old
+   words, the function above in Rust and in Lean with its four readers,
+   and the recorded results.
+
+Steps 2 and 3 cannot be one pull request, and between them the litmus
+programs do not parse. That gap needs the owner's leave, or the guard
+needs to allow the pair. It is separate from step 1, which is needed in
+the final state.
+
+What step 3 must show, since "no program changes meaning" is a claim
+about it:
+
+- Rust and Lean agree on resolution and on typing for every litmus
+  program, as the comparison in continuous integration already requires.
+- For every litmus program, what elaboration and the core checker make of
+  it is what they made of it before the rewrite. The recorded results
+  under `compiler/crates/elab/tests` are that comparison.
+- Three behaviours are tested by programs that fail if a class is not
+  read, each with its neighbour on the other side: a value of a type that
+  derives `Copy` is used twice; a value of a type that derives `!Discard`
+  is rejected when dropped; a type that derives `Logical` is read as the
+  type of a logical parameter. They are the six examples of
+  `types.class.derive.compiler` below.
+
+Parsing is checked by property tests and has no Lean reference
+(`design/lean-references.md`), so the keywords change in the parser and
+its tests only.
 
 ## Rules
 
@@ -156,15 +212,22 @@ Proposed text is in `spec/19-proposed-rust-spellings.md`.
 | `mod.use.c` | `litmus-packages/rust-spellings/import-c-keyword.reject.json` |
 | `mod.use.reserved` | `litmus-packages/rust-spellings/export-as-name.reject.json` |
 | `types.class.derive` | `litmus-packages/rust-spellings/derive-classes.accept.json`, `litmus-packages/rust-spellings/class-after-colon.reject.json` |
-| `types.class.derive.compiler` | `litmus-packages/rust-spellings/derive-classes.accept.json`, `litmus-packages/rust-spellings/class-implemented.reject.json` |
+| `types.class.derive.compiler` | `litmus-packages/rust-spellings/derive-classes.accept.json`, `litmus-packages/rust-spellings/class-implemented.reject.json`, `litmus-packages/rust-spellings/derived-copy-used-twice.accept.json`, `litmus-packages/rust-spellings/no-class-used-twice.reject.json`, `litmus-packages/rust-spellings/derived-linear-consumed.accept.json`, `litmus-packages/rust-spellings/derived-linear-unused.reject.json`, `litmus-packages/rust-spellings/derived-logical-parameter.accept.json`, `litmus-packages/rust-spellings/runtime-type-as-parameter.reject.json` |
 
 The first four rules have a rejected example and no accepted one. Every
 fixture must parse, and the parser rejects `trait` and `use` today, so an
 accepted example in the new spelling cannot be checked in until the
 parser changes. The accepted forms are the code blocks of the proposed
-chapter. The rejected examples are written in today's spelling, which
-parses, and state the error the new rules give. `mod.use.reserved` has no
-accepted side because it only forbids.
+chapter, and step 2 of the order of work adds them as examples.
+`mod.use.reserved` has no accepted side because it only forbids.
+
+The four rejections of an old spelling have the opposite problem, and it
+does not go away. They parse today. Once the parser gives the errors they
+expect, they no longer parse, and the check reports any fixture that does
+not parse as an error, a rejection included. They must not be rewritten
+to the new spelling either, which would remove the mistake they test.
+Step 1 of the order of work is what lets them stay; until it is done this
+RFC cannot be implemented with its examples intact.
 
 Every decided example that declares a trait, imports, or declares a class
 changes its spelling on acceptance and keeps its verdict. Those are
@@ -182,7 +245,7 @@ here; the rewrite's pull request lists them by its diff.
 | Modules, compilation and caching | `import` is `use`. No change to what is imported or to visibility |
 | C interoperability | The C import is `use "header.h" { .. }` for now |
 | Diagnostics | The errors for Rust's words turn round: `interface`, `import` and a class after a colon each get an error that names the new form. New errors for `pub use` and for `impl Copy` |
-| Trust model and Lean model | No trust changes. The Lean reference for the syntax changes with the parser |
+| Trust model and Lean model | No trust changes. The Lean references for name resolution and type checking read a class from the derive list, as the Rust stages do. There is no Lean reference for parsing |
 | Open pull requests | Each open design pull request uses the old words and ids. Whichever lands second is rewritten by the same script |
 
 ## Alternatives
@@ -225,19 +288,27 @@ The owner's choices are in
 | S5 | Whether the `trust.import` ids change | No |
 | S6 | The rule about renaming ids from now on | Allowed by RFC until the first alpha |
 | S7 | When it lands against the open pull requests | After them |
+| S8 | How a fixture says it expects a syntax error | A field of the fixture, checked by the repository tool |
 
 Acceptance criteria: the specification, library, examples and litmus
 programs contain no `interface` declaration, no `import` and no class
-after a colon; every decided example keeps its verdict; the repository
-check passes with the renamed ids.
+after a colon, except in a fixture that expects the syntax error for it;
+each such fixture has an accepted neighbour that differs only in the
+spelling; every decided example keeps its verdict; what elaboration and
+the core checker record for each litmus program is unchanged; the
+repository check passes with the renamed ids.
 
 Limits of what has been verified:
 
-- The seven examples parse. Nothing else was run.
+- The thirteen examples parse. Nothing else was run: no example was
+  resolved or type checked, so the three behaviours of
+  `types.class.derive.compiler` are stated and not observed.
 - The counts of affected lines come from a search for lines that begin
   with the old forms. They undercount forms inside prose and overcount
   nothing known.
-- How the design and build pull requests are sequenced under the guard is
-  not worked out.
+- How steps 2 and 3 are sequenced under the guard is not worked out.
+- The readers of a class were found by inspection of the four functions
+  named. A fifth that reads the bounds for a class would be missed by the
+  plan, and is what the unchanged recorded results are there to catch.
 - No fresh-session adversarial review has been done; the RFC stays
   `draft` until one is.
