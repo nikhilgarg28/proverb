@@ -1,0 +1,15 @@
+{
+  "question": "Is a written implementation of a class rejected?",
+  "spec": [
+    "types.class.derive.compiler"
+  ],
+  "rfc": "0004",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Point { x: i32, y: i32 }\n\nimpl Copy for Point { }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Copy` is derived, not implemented"
+  }
+}

@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (18)
+## Decisions (19)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -27,6 +27,12 @@ An implementation's member must satisfy the interface's contract (`gen.interface
 N1 separates type and value names. A proposition family evaluates to a `Prop` (`logic.prop`) and is used in expressions and after `@`.
 
 **Blocks:** Complete namespace resolution for qualified proposition constructors · **Raised:** 2026-12-01, name-binding reconciliation
+
+### [Choices for Rust's spellings](issues/rust-spellings-choices.md)
+
+RFC 0004 (`design/rfcs/0004-rust-spellings.md`) renames `interface` to `trait` and `import` to `use`, and writes classes in `#[derive(..)]`.
+
+**Blocks:** the three changes of RFC 0004, tracked as `derive-for-classes`, `rename-import-to-use` and `rename-interface-to-trait` · **Raised:** 2026-12-02, RFC 0004 drafted
 
 ### [What the standard library cannot be written without](issues/std-library-gaps.md)
 

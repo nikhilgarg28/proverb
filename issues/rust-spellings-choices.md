@@ -1,0 +1,44 @@
+# Choices for Rust's spellings
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** the three changes of RFC 0004, tracked as `derive-for-classes`, `rename-import-to-use` and `rename-interface-to-trait`
+- **Rules:** `gen.interface`, `mod.import`, `mod.import.c`, `types.class.syntax`, `gen.trait`, `mod.use`, `mod.use.c`, `mod.use.reserved`, `types.class.derive`, `types.class.derive.compiler`
+
+## Question
+
+RFC 0004 (`design/rfcs/0004-rust-spellings.md`) renames `interface` to
+`trait` and `import` to `use`, and writes classes in `#[derive(..)]`. The
+owner has decided all three, that they are one RFC, that the compiler
+derives the marker classes, that the C import is written with `use` for
+now, and that rule ids are renamed now. These are left.
+
+| # | Question | Options | Recommended |
+|---|---|---|---|
+| S1 | How is `!Discard` written? | `#[derive(!Discard)]`, which the parser already accepts. Or an attribute of its own, as `#[linear]`. Or a negative implementation, `impl !Discard for T { }` | `#[derive(!Discard)]` |
+| S2 | Which classes does the compiler derive itself? | `Copy`, `Logical` and `!Discard`, all three; none has a member to implement. Or `Logical` and `!Discard` only, with `Copy` derived through the shape by a library `derive impl` | All three |
+| S3 | Are `import` and `export` reserved now, for their later use with code that is not Proverb? | Yes. `import` is reserved today and `export` is not. Or no, and the later RFC reserves them | Yes |
+| S4 | What becomes of the word `interface`? | It stays reserved, and a declaration that uses it gets an error that names `trait`, as `trait` does today. Or it becomes an ordinary name | Stays reserved |
+| S5 | Do the eleven `trust.import` rule ids change? | No: they are about importing C declarations, and the word is meant to return. Or they become `trust.use` | No |
+| S6 | Rule ids are described as permanent (`AGENTS.md`). What is the rule after this? | An RFC may rename ids until the first alpha, listing each old id beside its new one; from then they are permanent. Or this RFC is a single exception | The first |
+| S7 | When does it land? The change touches about 135 files of the specification, library and examples, and every open pull request. | After the open design pull requests, each of which is then untouched. Or first, with each open pull request rebased over it | After |
+
+## Least committal choice
+
+None is made. No accepted rule, no rule id and no decided example is
+changed in this pull request, and nothing is implemented.
+
+## Log
+
+### 2026-12-02, RFC 0004 drafted
+
+Raised with the RFC at the owner's request. The owner's decisions and
+answers are in the logs of [derive-for-classes](derive-for-classes.md),
+[rename-import-to-use](rename-import-to-use.md) and
+[rename-interface-to-trait](rename-interface-to-trait.md).
+
+The parser was tried on each spelling. `#[derive(Copy)]`,
+`#[derive(Logical)]` and `#[derive(!Discard)]` parse today. `trait` and
+`use` are rejected with an error that names Proverb's word, so no example
+in the new spelling can be a checked fixture yet; the RFC's examples for
+those two are rejections written in the old spelling.

@@ -1,0 +1,15 @@
+{
+  "question": "Is an import written with `import` rejected?",
+  "spec": [
+    "mod.use"
+  ],
+  "rfc": "0004",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::net::http;\n\nfn port() -> u16 { http::DEFAULT_PORT }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "an import is written with `use`"
+  }
+}

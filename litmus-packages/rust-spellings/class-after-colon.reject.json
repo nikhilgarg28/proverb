@@ -1,0 +1,15 @@
+{
+  "question": "Is a class written after a colon rejected?",
+  "spec": [
+    "types.class.derive"
+  ],
+  "rfc": "0004",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Point: Copy { x: i32, y: i32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a class is written `#[derive(Copy)]`"
+  }
+}
