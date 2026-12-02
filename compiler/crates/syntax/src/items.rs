@@ -8,7 +8,7 @@ use crate::parser::P;
 /// A token that starts a declaration, whatever came before it. Lists that
 /// meet one have lost their closing bracket.
 pub(crate) const ITEM_START: &[Kind] = &[
-    Fn, Struct, Enum, Union, Interface, Impl, Import, Static, Pub, Logic, Trusted, Prop,
+    Fn, Struct, Enum, Union, Trait, Impl, Use, Static, Pub, Logic, Trusted, Prop,
 ];
 
 impl P<'_> {
@@ -101,9 +101,9 @@ impl P<'_> {
             Struct,
             Enum,
             Union,
-            Interface,
+            Trait,
             Impl,
-            Import,
+            Use,
             Static,
             Const,
             Pub,
@@ -176,7 +176,7 @@ impl P<'_> {
             self.bump();
         }
         let kind = match self.nth(0) {
-            Import => {
+            Use => {
                 if vis {
                     self.report(|p| {
                         Diagnostic::new(
@@ -205,7 +205,7 @@ impl P<'_> {
             Trusted | Logic | Extern | Fn => self.function(),
             Struct => self.structure(),
             Enum | Union => self.enumeration(),
-            Interface => self.interface(),
+            Trait => self.interface(),
             Impl => self.implementation(),
             Type => self.type_item(),
             Const | Static => self.constant(),
@@ -354,7 +354,7 @@ impl P<'_> {
             self.expect(Ident, "the name to import it as");
         }
         self.expect_after(Semi, "after a `use`");
-        ImportItem
+        UseItem
     }
 
     /// `{ declarations }`, with the current token the `{`.
@@ -602,7 +602,7 @@ impl P<'_> {
     /// What follows the name of a struct, enum, union or trait, up to
     /// its body: generic parameters, logical indices, bounds, `where`.
     fn header(&mut self, what: &str, indices: bool) {
-        let class = !self.at(Interface) && !self.at(OldInterface);
+        let class = !self.at(Trait) && !self.at(OldInterface);
         self.bump();
         self.expect(Ident, what);
         if self.at(Lt) {
@@ -713,7 +713,7 @@ impl P<'_> {
         } else {
             self.expected("`{` and the trait's functions");
         }
-        InterfaceItem
+        TraitItem
     }
 
     fn implementation(&mut self) -> Kind {

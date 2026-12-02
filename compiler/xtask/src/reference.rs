@@ -188,7 +188,7 @@ fn package_json(p: &PackageSource, kinds: &mut Vec<(&'static str, bool)>) -> Val
 fn standing(s: Standing) -> &'static str {
     match s {
         Standing::Type => "type",
-        Standing::Interface => "interface",
+        Standing::Trait => "trait",
         Standing::Family => "family",
         Standing::Function => "function",
         Standing::Value => "value",

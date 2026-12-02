@@ -14,7 +14,7 @@ printing and serialization. Proverb does not adopt it:
 
 - **It conflicts with how generics are checked.** Code that computes types
   is checked when it is instantiated, against whatever type arrives. Proverb
-  verifies a generic function once, against an interface and its laws, and
+  verifies a generic function once, against a trait and its laws, and
   a module depends on signatures only.
 - **Derived code needs derived proofs.** A derived comparison must come
   with its laws. Compile-time code would have to produce proof terms.
@@ -28,7 +28,7 @@ Each need is met separately:
 | Constants, small tables, array sizes | `const` items |
 | Code for a particular target | One module body per target |
 | Derivation, printing, hashing, serialization | Structural representation ([derivation](derivation.md)) |
-| Generic code | Interfaces |
+| Generic code | Traits |
 
 What is given up: generating code or types from arbitrary computation, and
 checking a format string against its arguments.
@@ -118,7 +118,7 @@ What is unresolved:
 - **Overflow of an intermediate at compile time**: an error, or the
   mathematical value.
 
-A variant writes such functions generically over a numeric interface, used
+A variant writes such functions generically over a numeric trait, used
 at `u32` for run time and at `Nat` for logic. Its members would have to be
 runtime methods at one instance and logic functions at the other, which is
 as large a new idea as the marked function; the link between instances

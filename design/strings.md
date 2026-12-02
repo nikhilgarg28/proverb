@@ -49,7 +49,7 @@ into the fact. A function that truly needs valid text asks for it in
 | `CStr`, `CString` | Borrowed and owned text ending in a zero byte with none inside, as proof fields | The standard library |
 
 **Why `str` and not `[u8]` alone.** They hold the same thing. The
-difference is what interfaces they implement: a `str` displays as text and
+difference is what traits they implement: a `str` displays as text and
 a `[u8]` as a list of numbers, and a signature that says `&str` says what
 its bytes are for. Converting between them is free and total in both
 directions: `s.bytes()` and `str::from(bytes)`.
@@ -60,7 +60,8 @@ freed, so the right to read it can be duplicated: it is a proof, not a
 permission.
 
 ```
-struct StaticStr: Copy { ptr: Ptr<u8>, len: usize, lives: @Static(ptr.addr, len) }
+#[derive(Copy)]
+struct StaticStr { ptr: Ptr<u8>, len: usize, lives: @Static(ptr.addr, len) }
 impl StaticStr { fn get(&self) -> &str }           // no permission needed
 ```
 

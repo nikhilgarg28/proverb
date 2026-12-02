@@ -83,7 +83,7 @@ impl ItemKind {
             Kind::StructItem => ItemKind::Struct,
             Kind::EnumItem => ItemKind::Enum,
             Kind::UnionItem => ItemKind::Union,
-            Kind::InterfaceItem => ItemKind::Interface,
+            Kind::TraitItem => ItemKind::Interface,
             Kind::TypeItem => ItemKind::Type,
             Kind::ConstItem => ItemKind::Const,
             Kind::StaticItem => ItemKind::Static,
@@ -226,7 +226,7 @@ impl PackageSource {
         let valid = parsed.diags.is_empty()
             && parsed.tree.root().children().count() == 1
             && parsed.tree.root().children().next().is_some_and(|n| {
-                n.kind() == Kind::ImportItem
+                n.kind() == Kind::UseItem
                     && n.children().filter(|c| c.kind() == Kind::Ident).count() == 1
                     && n.children()
                         .find(|c| c.kind() == Kind::Ident)

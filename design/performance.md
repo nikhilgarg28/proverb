@@ -13,7 +13,7 @@ have or the specification already rules out.
 
 | Cause | Proverb |
 |---|---|
-| Generic code compiled again in every user | A development build passes interface dictionaries; a generic function is compiled once |
+| Generic code compiled again in every user | A development build passes trait dictionaries; a generic function is compiled once |
 | Macros that run before anything else | None |
 | Facts about an item inferred from its body | Everything another item depends on is in the declaration (`mod.declaration.complete`) |
 | A solver for implementations and inference across items | Resolution is a lookup |

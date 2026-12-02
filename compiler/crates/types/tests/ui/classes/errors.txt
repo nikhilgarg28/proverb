@@ -67,3 +67,12 @@ help: declare `Wrapped` linear too
 29 | struct Wrapped: !Discard { held: Generic<Ticket> }
 help: or implement `Drop` for `Wrapped` and consume `held` there
 
+error[P0223]: `Copy` is derived, not implemented
+  --> app/main.prvb:39:6
+   |
+39 | impl Copy for Hand { }
+   |      ^^^^ a class
+   |
+   = the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields
+help: write `#[derive(Copy)]` on the type's declaration
+

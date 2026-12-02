@@ -406,7 +406,7 @@ partial def notTypes (w : World) (fi : Nat) (n : Nat) : Array Nat := Id.run do
       match tf.names[last]? with
       | some (.item key) =>
         if !w.adts.contains key && w.kinds[key]? != some "TypeItem" &&
-           w.kinds[key]? != some "InterfaceItem" && w.kinds[key]? != some "PermItem" &&
+           w.kinds[key]? != some "TraitItem" && w.kinds[key]? != some "PermItem" &&
            w.kinds[key]? != some "PropItem" then out := out.push last
       | some (.variant _ _) => out := out.push last
       | _ => pure ()
@@ -571,7 +571,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
            logic := f.has n "Logic", owner }
 
 def itemKinds : List String :=
-  ["FnItem", "StructItem", "EnumItem", "UnionItem", "InterfaceItem", "TypeItem",
+  ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
    "ConstItem", "StaticItem", "PropItem", "PermItem", "ImplItem"]
 
 /-- Named functions inside lexical blocks, independently collected before bodies. -/

@@ -214,7 +214,7 @@ Only B iterates by reference with ordinary control flow, and it is verbose.
 But it is a fixed pattern, so it can be what `for x in &xs` means:
 
 ```
-interface Walk {
+trait Walk {
     type Slot: Copy;
     type Item;
     fn first_slot(&self) -> Option<Slot>;
@@ -265,7 +265,7 @@ Make B the convention of the standard library: a function that would
 return `Option<&T>` in Rust returns a handle or a fact, and a second
 accessor yields the place. Offer A beside it where a closure reads well
 (`with_mut`, `each`). Do not add C. Define `for x in &xs` over a handle
-interface.
+trait.
 
 ## Not done
 

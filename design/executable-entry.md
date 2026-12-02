@@ -63,7 +63,7 @@ future target or backend.
 ## Alternatives
 
 Accepting only unit results gives a smaller launcher but requires another
-interface for failure statuses. Allowing `u32` makes that status explicit
+trait for failure statuses. Allowing `u32` makes that status explicit
 without introducing process APIs. Accepting arbitrary contracts and
 synthesizing validations would reopen the foreign-entry problem; the
 launcher instead has the same conservative absence of caller obligations.

@@ -96,12 +96,15 @@ def classes(t):
         if t[line:start].strip() == "":
             indent = t[line:start]
             head = t[pos:line]
-            prev = re.search(r"(^|\n)([ \t]*)#\[derive\(([^)\n]*)\)\]\n$", head)
+            # the attributes just above the declaration, which may hold a derive
+            attrs = re.search(r"((?:[ \t]*#\[[^\n]*\]\n)+)$", head)
+            block = attrs.group(1) if attrs else ""
+            keep = head[: len(head) - len(block)]
+            prev = re.search(r"(?m)^([ \t]*)#\[derive\(([^)\n]*)\)\]$", block)
             if prev:
-                merged = prev.group(3).strip()
-                merged = (merged + ", " if merged else "") + ", ".join(names)
-                head = head[: prev.start(2)] + f"{prev.group(2)}#[derive({merged})]\n"
-                out.append(head + indent)
+                merged = ", ".join(names) + (", " + prev.group(2).strip() if prev.group(2).strip() else "")
+                block = block[: prev.start()] + f"{prev.group(1)}#[derive({merged})]" + block[prev.end():]
+                out.append(keep + block + indent)
             else:
                 out.append(head + f"{indent}#[derive({', '.join(names)})]\n{indent}")
         else:
