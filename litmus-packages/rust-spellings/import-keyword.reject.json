@@ -6,7 +6,8 @@
   "rfc": "0004",
   "entry": "app",
   "files": {
-    "app/main.prvb": "import std::net::http;\n\nfn port() -> u16 { http::DEFAULT_PORT }\n"
+    "app/math/ops.prvb": "pub(pkg) fn one() -> u32 { 1 }\n",
+    "app/main.prvb": "import app::math;\n\nfn two() -> u32 { math::one() + math::one() }\n"
   },
   "error": {
     "path": "app/main.prvb",

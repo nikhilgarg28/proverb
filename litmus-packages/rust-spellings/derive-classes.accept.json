@@ -1,5 +1,5 @@
 {
-  "question": "Are `Copy`, `Logical` and `!Discard` declared in `#[derive(..)]`, alone and beside a derived trait?",
+  "question": "Are `Copy`, `Logical` and `!Discard` declared in `#[derive(..)]`, alone and beside derived traits?",
   "spec": [
     "types.class.derive",
     "types.class.derive.compiler"
@@ -7,6 +7,6 @@
   "rfc": "0004",
   "entry": "app",
   "files": {
-    "app/main.prvb": "#[derive(Copy, PartialEq)]\nstruct Point { x: i32, y: i32 }\n\n#[derive(Logical)]\nstruct Tally { n: Nat }\n\n#[derive(!Discard)]\nstruct Ticket { id: u32 }\n\nfn twice(p: Point) -> (Point, Point) { (p, p) }\n"
+    "app/main.prvb": "#[derive(Copy, Model, Clone)]\nstruct Point { x: i32, y: i32 }\n\n#[derive(Logical)]\nstruct Tally { n: Nat }\n\n#[derive(!Discard)]\nstruct Ticket { id: u32 }\n\nfn redeem(t: Ticket) -> u32 {\n    let Ticket { id } = t;\n    id\n}\n"
   }
 }

@@ -22,6 +22,7 @@ now, and that rule ids are renamed now. These are left.
 | S5 | Do the eleven `trust.import` rule ids change? | No: they are about importing C declarations, and the word is meant to return. Or they become `trust.use` | No |
 | S6 | Rule ids are described as permanent (`AGENTS.md`). What is the rule after this? | An RFC may rename ids until the first alpha, listing each old id beside its new one; from then they are permanent. Or this RFC is a single exception | The first |
 | S7 | When does it land? The change touches about 135 files of the specification, library and examples, and every open pull request. | After the open design pull requests, each of which is then untouched. Or first, with each open pull request rebased over it | After |
+| S8 | A rejection of an old spelling stops parsing once the parser rejects it, and every fixture must parse. How does a fixture say it expects a syntax error? | A field of the fixture, which the repository check then requires to hold: the source does not parse and the first diagnostic matches. Or the cases move to the parser's own tests under `compiler/crates/syntax/tests/ui`, which are given rule ids | A field of the fixture |
 
 ## Least committal choice
 
@@ -42,3 +43,22 @@ The parser was tried on each spelling. `#[derive(Copy)]`,
 `use` are rejected with an error that names Proverb's word, so no example
 in the new spelling can be a checked fixture yet; the RFC's examples for
 those two are rejections written in the old spelling.
+
+### 2026-12-02, review of pull request 48
+
+A review on the owner's account asked for four corrections, and all four
+were made.
+
+- The build plan named only the parser. A class is read from a
+  declaration's bounds by name resolution and type checking, in Rust and
+  in their Lean references, and the plan now says where it is read from
+  instead and what must be shown unchanged. Six examples were added for
+  the three behaviours that fail if a class is not read.
+- The rejections of old spellings cannot stay fixtures once the parser
+  rejects them. [syntax-reject-fixtures](syntax-reject-fixtures.md) is the
+  task, the order of work puts it first, and S8 is the choice of form.
+- The accepted example derived `PartialEq` without the relation on its
+  model that the trait requires. It now derives `Model` and `Clone`,
+  which need none.
+- The rejection of `import` named a module that does not exist. It now
+  has its own module in the fixture, so that only the keyword is wrong.

@@ -1,0 +1,12 @@
+{
+  "question": "Is a value of a type that derives `!Discard` accepted once it is taken apart?",
+  "spec": [
+    "types.class.derive.compiler",
+    "types.class.discard"
+  ],
+  "rfc": "0004",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "#[derive(!Discard)]\nstruct Ticket { id: u32 }\n\nfn redeem(t: Ticket) -> u32 {\n    let Ticket { id } = t;\n    id\n}\n"
+  }
+}
