@@ -7,5 +7,5 @@ fn redeem(t: Ticket) { let Ticket {} = t; }
 fn twice(f: ||) { f(); f(); }
 
 fn bad(t: Ticket) {
-    twice(|| redeem(t)); //~ error: the body moves out of a captured place
+    twice(|| redeem(t)); //~ error[P0317]: the body moves out of a captured place
 }

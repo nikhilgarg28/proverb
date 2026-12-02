@@ -6,5 +6,5 @@ use std::mem::{cell_mut, PointsTo};
 fn set(p: Ptr<u8>, x: u8)
     needs(half: &mut PointsTo<u8>(p.addr, 1/2))
 {
-    cell_mut(p) = x; //~ error: cell_mut needs a full fraction
+    cell_mut(p) = x; //~ error[P0224]: cell_mut needs a full fraction
 }

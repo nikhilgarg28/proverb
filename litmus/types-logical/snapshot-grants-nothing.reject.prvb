@@ -8,5 +8,5 @@ fn read_twice(p: Ptr<u8>) -> u8
 {
     let s = snap(cell);                 // a description of the permission
     take(p) # (cell);
-    cell_ref(p) # (&s)                  // s is not a permission
+    cell_ref(p) # (&s) //~ error[P0200]: a snapshot is not a permission
 }

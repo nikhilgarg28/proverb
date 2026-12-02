@@ -8,4 +8,4 @@ impl Area for geo::Rect { fn area(&self) -> u32 { self.w * self.h } }
 // another package; this file imports geo and not shapes::area
 use geo;
 
-fn bad(r: &geo::Rect) -> u32 { r.area() } //~ error: Area is implemented outside geo; its module is not imported
+fn bad(r: &geo::Rect) -> u32 { r.area() } //~ error[P0203]: Area is implemented outside geo; its module is not imported

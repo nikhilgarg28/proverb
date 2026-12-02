@@ -4,4 +4,4 @@
 #[derive(!Discard)]
 struct Ticket {}
 
-static T: Ticket = Ticket {}; //~ error: nothing could ever consume it
+static T: Ticket = Ticket {}; //~ error[P0227]: nothing could ever consume it

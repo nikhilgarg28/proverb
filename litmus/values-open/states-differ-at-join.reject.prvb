@@ -4,6 +4,6 @@
 struct Pair { a: Vec<u8>, b: Vec<u8> }
 
 fn f(p: Pair, c: bool) {
-    if c { consume(p.a); } //~ error: p.a is moved on one path only
+    if c { consume(p.a); } //~ error[P0305]: p.a is moved on one path only
     consume(p.b);
 }

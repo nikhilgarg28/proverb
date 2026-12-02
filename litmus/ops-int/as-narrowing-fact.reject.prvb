@@ -2,5 +2,5 @@
 //~ spec: ops.int.convert
 
 fn bad(x: u32) -> (r: u8) gives(@(r === x % 256)) {
-    x as u8 //~ error: as aborts when x > 255; truncate is the low bits
+    x as u8 //~ error[P0312]: as aborts when x > 255; truncate is the low bits
 }

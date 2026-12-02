@@ -4,4 +4,4 @@
 #[derive(!Discard)]
 struct Ticket { id: u32 }
 
-fn lose(t: Ticket) { } //~ error: t is never consumed
+fn lose(t: Ticket) { } //~ error[P0311]: t is never consumed

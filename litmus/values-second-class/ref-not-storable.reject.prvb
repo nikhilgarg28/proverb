@@ -1,4 +1,4 @@
 //~ question: Is this rejected: ref not storable?
 //~ spec: values.second-class
 
-struct Holder { r: &u32 } //~ error: no type contains a reference
+struct Holder { r: &u32 } //~ error[P0217]: no type contains a reference

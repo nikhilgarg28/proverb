@@ -8,5 +8,5 @@ prop Among(x: Int, s: Seq<Int>) {
 // With s = [5, 5], At(0) and At(1) are one proof. This would return both.
 logic fn index_of(x: Int, s: Seq<Int>, found: @Among(x, s)) -> Nat {
     let Among::At(i) @ here = found;
-    i //~ error: a witness does not leave the match as a value
+    i //~ error[P0232]: a witness does not leave the match as a value
 }

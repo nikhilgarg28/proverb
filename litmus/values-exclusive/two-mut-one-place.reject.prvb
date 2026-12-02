@@ -5,5 +5,5 @@ fn both(a: &mut Vec<u32>, b: &mut Vec<u32>) {}
 
 fn main() {
     let mut v = Vec::new();
-    both(&mut v, &mut v);
+    both(&mut v, &mut v); //~ error[P0307]: v is held by &mut for the call
 }

@@ -7,7 +7,7 @@ fn count_up(n: u32) -> (r: u32)
     let mut i = 0u32;
     let mut le: @(i <= n) = _;
     while i < n {
-        i += 1; //~ error: le still speaks of the old i at the back edge
+        i += 1; //~ error[P0313]: le still speaks of the old i at the back edge
     }
     i
 }

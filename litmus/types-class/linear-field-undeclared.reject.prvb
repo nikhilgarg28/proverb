@@ -4,4 +4,4 @@
 #[derive(!Discard)]
 struct Ticket { id: u32 }
 
-struct Wallet { t: Ticket } //~ error: neither declared !Discard nor implementing Drop
+struct Wallet { t: Ticket } //~ error[P0216]: neither declared !Discard nor implementing Drop

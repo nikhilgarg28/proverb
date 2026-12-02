@@ -3,4 +3,4 @@
 
 struct Hidden {}
 
-pub fn bad() -> Hidden { Hidden {} } //~ error: a pub function cannot mention a file-private type
+pub fn bad() -> Hidden { Hidden {} } //~ error[P0105]: a pub function cannot mention a file-private type

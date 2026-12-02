@@ -11,5 +11,5 @@ impl Resource for Impossible {
     logic fn assoc(a: Impossible, b: Impossible, c: Impossible) -> @(join(join(a, b), c) === join(a, join(b, c))) { _ }
     logic fn unit(a: Impossible) -> @(join(a, empty()) === a) { _ }
     logic fn valid_part(a: Impossible, b: Impossible, v: @(valid(join(a, b)))) -> @(valid(a)) { v }
-    logic fn valid_empty() -> @(valid(empty())) { _ } //~ error: cannot prove False
+    logic fn valid_empty() -> @(valid(empty())) { _ } //~ error[P0312]: cannot prove False
 }

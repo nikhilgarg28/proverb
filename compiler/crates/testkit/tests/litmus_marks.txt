@@ -1,0 +1,141 @@
+conservative-extern/alias-target.reject.prvb:6 P0222: reported
+conservative-extern/borrow.reject.prvb:4 P0221: reported
+conservative-extern/elided-gives.reject.prvb:4 P0221: reported
+conservative-extern/elided-needs.reject.prvb:4 P0221: reported
+conservative-extern/extern-enum.reject.prvb:5 P0222: reported
+conservative-extern/extern-union.reject.prvb:4 P0222: reported
+conservative-extern/input-proof.reject.prvb:4 P0221: reported
+conservative-extern/linear-value.reject.prvb:5 P0222: reported
+conservative-extern/needs-proof.reject.prvb:4 P0221: reported
+conservative-extern/nested-logical.reject.prvb:5 P0222: reported
+conservative-extern/nested-opt-in.reject.prvb:7 P0222: reported
+conservative-extern/ordinary-callback.reject.prvb:7 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+conservative-extern/ordinary-type.reject.prvb:6 P0221: reported
+core-semantics/empty-linear-discard.reject.prvb:5 P0311: core rejects
+core-semantics/incomplete-whole.reject.prvb:4 P0205: reported
+core-semantics/integer-out-of-range.reject.prvb:3 P0207: reported
+core-semantics/linear-double-move.reject.prvb:8 P0310: core rejects
+core-semantics/linear-field-write-discard.reject.prvb:8 P0311: core rejects
+core-semantics/permission-struct-reuse.reject.prvb:8 P0310: not yet: a field of a type the core cannot hold yet
+core-semantics/plain-join-read.reject.prvb:7 P0310: core rejects
+core-semantics/resource-no-valid-value.reject.prvb:14 P0312: stopped: P0100 on line 9
+fn-accessor/accessor-no-yield-fact.reject.prvb:6 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+fn-accessor/accessor-returns-local.reject.prvb:6 P0315: not yet: an accessor, a function that returns by `&` or `&mut`
+fn-accessor/alias-of-local-returned.reject.prvb:7 P0315: not yet: an accessor, a function that returns by `&` or `&mut`
+fn-closure/closure-consumes-capture.reject.prvb:10 P0317: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+fn-closure/closure-needs-kept.reject.prvb:6 P0225: stopped: P0100 on line 4
+fn-closure/move-closure-called-twice.reject.prvb:8 P0310: not yet: a trait
+fn-closure/move-closure-captures-borrow.reject.prvb:8 P0233: not yet: a trait
+fn-contract/perm-ambiguous.reject.prvb:15 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: not yet: this operation in a proposition
+fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+gen-trait/default-body-not-known.reject.prvb:9 P0312: not yet: a trait
+gen-trait/interface-keyword.reject.prvb:4 P0017: reported
+logic-facts/negated-condition-after-break.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+logic-fn/create-is-not-a-term.reject.prvb:8 P0230: not yet: a logic fn
+logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+logic-prop/witness-leaves-proof.reject.prvb:11 P0232: not yet: a proposition
+mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: a generic function
+mem-cell/cell-freed-with-value-inside.reject.prvb:12 P0200: not yet: a generic function
+mem-containers/container-not-released.reject.prvb:10 P0311: not yet: a generic function
+mem-containers/deinit-nonempty.reject.prvb:13 P0312: not yet: a generic function
+mem-frac/write-with-half.reject.prvb:9 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+mod-method/method-clash.reject.prvb:8 P0219: wrong: reports P0100
+mod-method/method-outside-not-imported.reject.prvb:11 P0203: stopped: P0100 on line 6
+mod-prelude/memory-primitive-needs-import.reject.prvb:5 P0100: reported
+mod-std/body-to-come-outside-std.reject.prvb:4 P0111: reported
+mod-std/impl-on-primitive-outside-std.reject.prvb:4 P0109: reported
+mod-std/package-named-std.reject.prvb:5 P0110: reported
+mod-use/import-keyword.reject.prvb:7 P0017: reported
+mod-vis/field-other-file.reject.prvb:8 P0204: reported
+mod-vis/signature-leaks-private.reject.prvb:6 P0105: reported
+name-binding/alias-does-not-own-type.reject.prvb:7 P0109: reported
+name-binding/block-scope-ended.reject.prvb:4 P0100: reported
+name-binding/constant-call.reject.prvb:5 P0209: reported
+name-binding/contract-output.reject.prvb:7 P0100: reported
+name-binding/direct-private-import.reject.prvb:7 P0102: reported
+name-binding/duplicate-import.reject.prvb:8 P0104: reported
+name-binding/entry-alias-collision.reject.prvb:5 P0104: reported
+name-binding/generic-outside.reject.prvb:5 P0100: reported
+name-binding/generic-repeated.reject.prvb:4 P0101: reported
+name-binding/impl-other-package.reject.prvb:8 P0109: reported
+name-binding/import-one-namespace-collision.reject.prvb:8 P0104: reported
+name-binding/interface-extra-member.reject.prvb:8 P0112: reported
+name-binding/interface-impl-visibility.reject.prvb:6 P0112: reported
+name-binding/interface-member-visibility.reject.prvb:4 P0112: reported
+name-binding/let-later.reject.prvb:4 P0100: reported
+name-binding/missing-payload.reject.prvb:4 P0108: reported
+name-binding/module-type-collision.reject.prvb:7 P0104: reported
+name-binding/named-result-body.reject.prvb:4 P0100: reported
+name-binding/namespace-wrong-kind.reject.prvb:5 P0100: reported
+name-binding/nearest-call.reject.prvb:5 P0209: reported
+name-binding/ordinary-method-other-file.reject.prvb:8 P0204: reported
+name-binding/own-module-import.reject.prvb:5 P0104: reported
+name-binding/parameter-later.reject.prvb:4 P0100: reported
+name-binding/pattern-repeated.reject.prvb:4 P0101: reported
+name-binding/proof-field-private-sibling.reject.prvb:4 P0105: reported
+name-binding/public-field-private-type.reject.prvb:5 P0105: reported
+name-binding/selected-not-module.reject.prvb:8 P0100: reported
+name-binding/signature-private-predicate.reject.prvb:5 P0105: reported
+name-binding/static-pattern.reject.prvb:5 P0108: reported
+name-binding/struct-field-hidden.reject.prvb:7 P0204: reported
+name-binding/whole-list-alias.reject.prvb:7 P0103: reported
+name-binding/widened-helper.reject.prvb:7 P0101: reported
+ops-deref/deref-argument.reject.prvb:7 P0200: wrong: reports P0100
+ops-for/for-lend-holds.reject.prvb:6 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+ops-int/as-narrowing-fact.reject.prvb:5 P0312: not yet: this operation in a proposition
+ops-int/shift-by-usize.reject.prvb:5 P0200: reported
+ops-int/shift-on-bool.reject.prvb:5 P0206: reported
+ops-precedence/subtraction-groups-left.reject.prvb:5 P0312: core rejects
+ops-split/divide-without-fact.reject.prvb:5 P0312: core rejects
+ops-split/index-without-fact.reject.prvb:5 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+ops-try/try-past-linear.reject.prvb:8 P0311: wrong: reports P0100
+ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
+ops-using/token-hidden-in-struct.reject.prvb:10 P0316: not yet: a struct or enum with generic parameters
+ops-using/token-to-helper.reject.prvb:10 P0316: not yet: a generic function
+ops-using/using-enter-called.reject.prvb:7 P0229: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+ops-using/using-place-held.reject.prvb:6 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+ops-using/using-token-ended.reject.prvb:8 P0316: wrong: reports P0100
+static-class/static-linear.reject.prvb:7 P0227: not yet: a static
+static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: a static
+static-mut/static-mut-no-permission.reject.prvb:6 P0224: not yet: a static
+static-mut/static-mut-not-released.reject.prvb:8 P0311: not yet: a static
+static-read/static-written.reject.prvb:7 P0228: not yet: a static
+trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+trust-conditional/conditional-result-perm-unmatched.reject.prvb:11 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+trust-import/import-without-trusted.reject.prvb:5 P0231: not yet: a function whose body is not checked
+types-class/class-after-colon.reject.prvb:4 P0017: reported
+types-class/linear-field-undeclared.reject.prvb:7 P0216: reported
+types-class/not-discard-dropped.reject.prvb:7 P0311: core rejects
+types-class/use-handle-after-remove.reject.prvb:7 P0310: stopped: P0100 on line 4
+types-float/float-arithmetic-fact.reject.prvb:6 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+types-param/generic-discards-param.reject.prvb:5 P0311: not yet: a generic function
+types-param/linear-in-unmarked-param.reject.prvb:8 P0225: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+types-primitive/unfixed-number-out-of-i32.reject.prvb:5 P0207: reported
+values-alias/alias-left-moved-out.reject.prvb:10 P0309: reported
+values-alias/alias-root-read-in-proof.reject.prvb:7 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+values-alias/alias-root-used.reject.prvb:6 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+values-alias/alias-shared-moved-out.reject.prvb:9 P0308: reported
+values-alias/alias-shared-root-changed.reject.prvb:9 P0307: reported
+values-alias/alias-twice.reject.prvb:8 P0307: reported
+values-drop/not-discard-with-drop.reject.prvb:7 P0216: wrong: reported on line 4
+values-element/assign-linear-element.reject.prvb:8 P0311: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+values-element/fact-about-old-version.reject.prvb:10 P0312: core rejects
+values-element/move-out-of-element.reject.prvb:7 P0314: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+values-exclusive/two-mut-one-place.reject.prvb:8 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+values-hold/nested-alias-outer-used.reject.prvb:10 P0307: not yet: a field of a field
+values-local/assigned-twice.reject.prvb:7 P0302: reported
+values-local/read-before-assigned.reject.prvb:7 P0303: reported
+values-open/nested-stale-field.reject.prvb:8 P0313: not yet: proof or permission fields in a source struct
+values-open/open-at-end-of-borrow.reject.prvb:7 P0306: stopped: P0100 on line 4
+values-open/stale-field.reject.prvb:12 P0313: not yet: a struct or enum with generic parameters
+values-open/states-differ-at-join.reject.prvb:7 P0305: wrong: reports P0100
+values-second-class/ref-not-storable.reject.prvb:4 P0217: reported
