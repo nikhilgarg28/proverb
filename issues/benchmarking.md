@@ -28,3 +28,7 @@ Benchmarking built in, at least as good as Go's.
 ### 2026-11-30, conversation with the owner
 
 Raised by the owner.
+
+### 2026-12-02, Scope Needs companion
+
+The current work is deliberately narrowed to a block timer and an allocation-counting wrapper using Scope::Needs (RFC 0005 companion patch). Broader benchmark scheduling, profiles and hardware counters remain deferred. Counts cover only operations through the wrapper, not all process allocations.

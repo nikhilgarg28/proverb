@@ -1,0 +1,13 @@
+{
+  "question": "Does Needs=() leave ordinary lending free of new requirements?",
+  "spec": [
+    "perm.tuple",
+    "life.lend"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::LendMut;\nfn f() { let mut n = 1u32; using r = n.lend_mut(); *r = 2u32; }\n"
+  }
+}

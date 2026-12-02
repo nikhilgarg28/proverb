@@ -1,0 +1,14 @@
+{
+  "question": "Can ordinary runtime work remain between two effectful scope calls?",
+  "spec": [
+    "ops.using.storage",
+    "core.dyn.steps"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn run<S: Scope>(s: &S, counter: &mut u32) needs(&mut S::Needs) { using x = s; *counter = 2u32; }\n",
+    "app/scenario.txt": "Instantiate S with a checked scope whose shared descriptor points to separately owned storage authorized by indexed Needs. Enter and exit each change a runtime counter through that authority; a run must observe both effects. Erasing permissions must not erase either call. The descriptor may not be mutated. Counter and collector implementation/execution await the build work.\n"
+  }
+}

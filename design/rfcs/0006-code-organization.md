@@ -358,7 +358,12 @@ trait Scope {
 }
 ```
 
-Needs is available before entry and again at every inserted exit. Each mutable
+Needs is available before entry and again at every inserted exit.
+The requirement is resolved from the current permission context at each call;
+it does not pin an entry-time binding or assume its old snapshot. Missing or
+ambiguous implicit lookup rejects. A library needing one specific store indexes
+both its scope type and Needs by that stable identity, rather than capturing
+self or a runtime local in an associated type. Each mutable
 borrow lasts for the call only. The body can borrow it between those calls; the
 scope's descriptor itself remains shared-held. No mutation through a shared
 receiver and no stored second-class borrow is authorized. The entered token
@@ -453,6 +458,18 @@ an error through the fixed exit signature. Abort need not produce a report.
 | `test.selection` | `litmus-packages/code-organization/workflow.accept.json` |
 | `test.cache` | `litmus-packages/code-organization/workflow.accept.json` |
 
+| `ops.using` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json` |
+| `ops.using.needs` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json`, `litmus-packages/scope-needs/entry-shared.reject.json`, `litmus-packages/scope-needs/exit-present.accept.json`, `litmus-packages/scope-needs/exit-missing.reject.json`, `litmus-packages/scope-needs/exit-return.accept.json`, `litmus-packages/scope-needs/exit-return.reject.json`, `litmus-packages/scope-needs/nested.accept.json`, `litmus-packages/scope-needs/break.accept.json`, `litmus-packages/scope-needs/continue.accept.json`, `litmus-packages/scope-needs/propagate.accept.json` |
+| `core.syntax.statements` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json` |
+| `core.check.enter` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json`, `litmus-packages/scope-needs/entry-shared.reject.json`, `litmus-packages/scope-needs/nested.accept.json` |
+| `elab.table` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json` |
+| `elab.hold` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json`, `litmus-packages/scope-needs/exit-missing.reject.json`, `litmus-packages/scope-needs/exit-return.accept.json`, `litmus-packages/scope-needs/exit-return.reject.json`, `litmus-packages/scope-needs/break.accept.json`, `litmus-packages/scope-needs/continue.accept.json`, `litmus-packages/scope-needs/propagate.accept.json` |
+| `core.check.enter.token` | `litmus-packages/scope-needs/exit-present.accept.json`, `litmus-packages/scope-needs/exit-missing.reject.json` |
+| `perm.tuple` | `litmus-packages/scope-needs/empty.accept.json`, `litmus-packages/scope-needs/empty-call.accept.json`, `litmus-packages/scope-needs/nonempty-tuple.reject.json` |
+| `life.lend` | `litmus-packages/scope-needs/empty.accept.json`, `litmus-packages/scope-needs/lending-held.reject.json` |
+| `ops.using.storage` | `litmus-packages/scope-needs/lending-held.reject.json`, `litmus-packages/scope-needs/receiver-stable.reject.json`, `litmus-packages/scope-needs/separate-storage.accept.json` |
+| `core.dyn.steps` | `litmus-packages/scope-needs/separate-storage.accept.json` |
+
 The fixtures are design cases. In particular cfg/cache, harness isolation and
 selection cases include `scenario.txt` observations for a future runner; they
 are accepted source programs even when a test execution is expected to fail.
@@ -461,8 +478,10 @@ wrong boundary. They intentionally have acceptance scenarios and explicit
 negative runtime/cache observations rather than reject-source pairs. Every
 other missing-pair warning must be resolved or explained before acceptance.
 
-The companion Scope PR extends this table with the precise scope/core changes;
-there is no scope rule change in this PR alone.
+The Scope companion patch extends this table with its permission/call rules.
+`core.dyn.steps` has an accepted runtime-observation scenario: the negative
+boundary is erasing an effectful call, not a fabricated source rejection.
+The Scope changes can be inspected separately from the code-organization base.
 
 ## Interactions
 

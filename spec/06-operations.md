@@ -370,28 +370,56 @@ that must keep a fact about its position is written over a range.
 
 ## Scopes
 
+The Needs changes here are the separate Scope companion patch of
+[RFC 0005](../design/rfcs/0005-code-organization.md), requested by the owner.
+They specify the contract; they do not claim frontend implementation.
+
 r[ops.using]
 `using name = e;` enters a scope that lasts to the end of the enclosing
 block. `e` is a place whose type implements `Scope`. The statement
 
 1. evaluates `e`;
-2. calls `enter` on it, binds `name` to the value `enter` returns, and
+2. borrows its associated `Needs` permission mutably for the `enter` call,
+   calls `enter` on it, binds `name` to the value `enter` returns, and
    brings the key and the permission `enter` gives into scope;
 3. holds the place `e` shared for the rest of the block, as `let _ = &e;`
    would ([values.alias](03-values-and-places.md));
-4. calls `exit` on the place at the end of the block and before every
-   `return`, `break`, `continue` and `?` that leaves the block.
+4. borrows `Needs` mutably again and calls `exit` on the place at the end
+   of the block and before every `return`, `break`, `continue` and `?`
+   that leaves the block.
 
 ```
 trait Scope {
+    type Needs;                       // a permission required for each call
     type Key: Logical;                 // names one entry
     type Inside<k: Key>;               // what the name is bound to
     type Token<k: Key>;                // the permission held while inside
 
-    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Token<k>);
-    fn exit<k: Key>(&self) needs(Token<k>);
+    fn enter(&self) -> (k: Key, x: Inside<k>)
+        needs(&mut Needs) gives(Token<k>);
+    fn exit<k: Key>(&self) needs(&mut Needs, Token<k>);
 }
 ```
+
+r[ops.using.needs]
+Scope::Needs is an associated permission type, or the empty tuple (). Its
+implementation definition is normalized before permission lookup at entry
+and each inserted exit. A nonempty requirement must have one matching,
+mutably borrowable permission at each such call. Its mutable borrow ends
+when that call returns: the body may borrow, move or temporarily consume
+that permission under ordinary rules, provided every reaching exit again
+satisfies the requirement. Needs is not pinned for the block. Missing,
+ambiguous, shared-only or still-borrowed authority is an error at the using
+or at the control-flow edge whose inserted exit cannot be satisfied.
+
+r[ops.using.storage]
+Adding Needs does not permit changing the shared-held scope place. Mutation
+through an accessor still requires its ordinary exclusive authority over a
+separate referent. Any storage identity required by a scope must appear in
+its declared types/contracts; associated Needs cannot capture a runtime
+local or the value of self. Scope implementations that require a particular
+store use stable logical indices in the scope type and permission type.
+A permission is erased and cannot itself store runtime observations.
 
 r[ops.using.block]
 `using name = e { body }` means `{ using name = e; body }` and has the

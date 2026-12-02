@@ -165,7 +165,11 @@ r[perm.tuple]
 Permission types form tuples. `&(A, B)` is satisfied by `&A` and `&B`, and
 a borrowed `&(A, B)` may be used as `&A` and as `&B`. `()` is the empty
 tuple and is always satisfied. One shared permission may satisfy several
-positions of a tuple. A tuple of permissions is needed shared only.
+positions of a tuple. A nonempty tuple of permissions is needed shared only. The empty tuple
+may also be needed as `&mut ()`: it is discharged without finding, borrowing
+or creating a permission, and two such empty requirements never overlap.
+This exception does not split `&mut (A, B)` into component borrows and does
+not create a general mutable-tuple permission rule.
 
 r[perm.lookup.normalize]
 When a call needs a permission whose type is an associated type of a known

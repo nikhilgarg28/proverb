@@ -1,0 +1,13 @@
+{
+  "question": "Does a return borrow Needs and consume the entered token before release?",
+  "spec": [
+    "ops.using.needs",
+    "elab.hold"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn touch<S: Scope>() needs(&mut S::Needs) {}\nfn run<S: Scope>(s: &S) -> u32 needs(&mut S::Needs) { using x = s; touch<S>(); return 1u32; }\n"
+  }
+}

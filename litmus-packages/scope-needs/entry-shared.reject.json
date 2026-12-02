@@ -1,0 +1,17 @@
+{
+  "question": "Does a shared Needs borrow fail to authorize mutable entry?",
+  "spec": [
+    "ops.using.needs",
+    "core.check.enter"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn run<S: Scope>(s: &S) needs(&S::Needs) { using x = s; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Scope::Needs is available only shared"
+  }
+}

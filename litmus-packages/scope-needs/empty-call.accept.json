@@ -1,0 +1,12 @@
+{
+  "question": "Is an empty mutable permission requirement discharged without a token?",
+  "spec": [
+    "perm.tuple"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "fn empty() needs(&mut ()) {}\nfn call() { empty(); empty(); }\n"
+  }
+}

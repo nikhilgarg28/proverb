@@ -127,7 +127,7 @@ s ::= var x: T; s                             declare a place, uninitialized
     | hold x = f(arg..; a..) -> (y..) apart (t..); s
                                               hold the place an accessor call yields; y.. are its facts on entry
     | release x -> (z..); s                   end the hold x; z.. are the `final` facts of a `&mut` accessor
-    | enter v := f(&x) -> (y..); s            enter the scope of the held place x (core.check.enter)
+    | enter v := f(&x; a..) -> (y..); s            enter the scope of the held place x (core.check.enter)
 
 r ::= o                                       a moved or copied value, or a constant
     | op(o..; t..)                            a primitive operation; t.. are its proof arguments
@@ -541,11 +541,17 @@ with those final contents, and the caller releases the transferred holds
 by [core.check.release](#checking-statements).
 
 r[core.check.enter]
-`enter v := f(&x) -> (ys)` calls `f`, which must be the function an
+`enter v := f(&x; a..)` with results `(ys)` calls `f`, which must be the function an
 implementation of the trait `Scope` ([ops.using](06-operations.md))
 names for `enter`, for the type of `x`. `x` must be a name bound by a hold
 of mode `&`, and the hold must not have been entered before. `v` is bound to
-the runtime result, and `ys` to the key and the token, as for a call. A
+the runtime result, and `ys` to the key and the token, as for a call.
+The explicit logical arguments `a..` discharge the instantiated enter
+contract by `core.check.call`, including exact types, mutable permission
+borrow checks and fresh post-call snapshots. Those borrows last only for
+this call and are not attached to the hold. Empty Needs is represented by
+no permission argument after normalization. This RFC 0005 extension does
+not create a permission or waive an entry precondition. A
 function that implements `Scope::enter` is called only by `enter`. That the
 key is new on every entry is a promise of the implementation's contract
 ([life.rules](10-lifetimes.md) for lending), not of the names `ys`.
@@ -556,7 +562,11 @@ by `&` or `&mut`. It is passed by value only to the function the same
 implementation names for `exit`, called with `&x`, and that is the only way
 a function implementing `Scope::exit` is called. It is never an argument of
 a `jump`, `continue`, `break`, `return` or `step`, and it is never put in a
-place. `release x` requires that it has been passed to `exit`.
+place. `release x` requires that it has been passed to `exit`. In addition to the
+pinned token, the exit call must satisfy its instantiated Needs contract
+under `core.check.call`. The token alone is insufficient. Needs is not
+another pinned token; borrowing it must neither consume nor unpin the
+entered token.
 
 The rule is stricter than "the token is back before the scope ends". A
 helper that takes the token by value and gives it back is rejected; a
@@ -783,7 +793,7 @@ The remaining forms step as follows.
 | A call | Push a frame; bind `val` parameters to fresh blocks holding the argument values and `&`/`&mut` parameters to the argument places' addresses |
 | `hold x = M p` | Bind `x` to the address of `p` |
 | `hold x = f(..)` | Call the accessor; bind `x` to the address it returns |
-| `enter v := f(&x)` | A call |
+| `enter v := f(&x; a..)` | A call; logical needs arguments erase, but runtime effects of the call remain |
 | `p[o; t]`, `p[o1..o2; t]` | The address of `p` plus `o` (or `o1`) times the size of the element; a range also has the length `o2 - o1` |
 | `&p` or `&mut p` of a place of type `[T]` or `str` | Pass its address and its length |
 | `len(&p)` | The length passed with `p` |
