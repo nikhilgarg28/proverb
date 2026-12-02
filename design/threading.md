@@ -1,15 +1,15 @@
 # Threads, access permissions, and shared ownership
 
 - **Status:** study
-- **Related draft:** [draft RFC 0001: storage and owner lifetimes](rfcs/0001-threading-storage-and-lifetimes.md)
 - **Tracks:** [native threads](../issues/threads.md)
 - **Open decisions:** listed separately in [Options and decisions](#options-and-decisions)
 
-This study inventories design options and implementation obligations for
-per-slice RFCs. RFC 0001 records current contract boundaries and open
-mechanisms; it remains draft. Neither document is a complete native-thread
-admission RFC or admits rules or trusted declarations. Each admission slice
-needs exact proposed rules and registered boundary examples.
+This study inventories design options, contract boundaries, open questions,
+and implementation obligations for future per-slice RFCs. It is not a
+native-thread admission RFC and introduces no rules or trusted declarations.
+Each admission slice needs exact proposed rules and registered boundary
+examples. The [next promotable slice](#the-next-promotable-slice) identifies
+the first such deliverable.
 
 ## Problem and scope
 
@@ -101,14 +101,54 @@ accessor, cleanup path, and foreign binding must respect this discipline.
 Moving a reference still requires its backing storage to remain alive.
 Thread safety cannot be obtained by erasing a hidden obligation.
 
+### Shared borrows remain read-only
+
+Existing values.modes.meaning and the ownership rules require an ordinary &
+borrow to protect the borrowed place and its value from writes. No library may
+turn &value into permission to alter value's own bytes. Existing snapshot
+stability, fractional agreement, and mem.cell.owns remain intact.
+This includes erased permission fields and the holdings reached through a
+shared-borrowed value. Moving a payload out of line does not make it mutable
+while an ordinary &Box or its still-owned read authority freezes that payload.
+
+Shared-mutable storage is reached through a pointer handle, with actual
+memory authority deposited separately. It originates either from owned
+allocated storage or from a place exclusively held by with_cell/with_raw
+or an equivalent admitted borrowing API. The original place is inaccessible
+for the entire hold; merely copying its address does not establish this.
+In particular no ordinary read fraction of a changing lock word or count
+may survive its deposit. Immutable payload fractions are separate and may
+remain with Rc/Arc handles where the protocol justifies them.
+
+An operation taking &handle may mutate pointed-to storage only under its
+separate access or protocol authority. It cannot mutate the handle itself.
+An accessor into the target must retain every required borrow for the
+result's whole use. A backend may treat the shared-borrowed handle's own
+bytes as stable; it may not infer that all memory reachable through its
+pointer is frozen independently of the target's permissions.
+
+The proposed keyed cell is named AccessCell<d, T>. It is a handle to such
+storage. It is not chapter 9's Cell<T>(addr) lending permission. Its write
+contract needs &mut Access(d); read access needs &Access(d). If it is backed
+by inline storage, the containing place is held exclusively during sharing.
+The exclusive borrow of Access still blocks other group operations while
+an exclusive target accessor is live.
+
+These requirements preserve the read-only-place argument in chapter 12.
+The deferred-feature list will change when features are admitted; enabling
+threads does not by itself weaken ordinary & or mem.frac. Foreign contracts
+and newly admitted primitives must respect this same boundary.
+
 ### Root authority and runtime services
 
-The [capability proposal](https://github.com/nikhilgarg28/proverb/pull/37)
+The [contracts/capability proposal](https://github.com/nikhilgarg28/proverb/pull/46)
 defines Abort, Heap, Host, and Globals as stateless roots. It remains
-proposed. Under that design, ThreadRuntime owns Host; allocating completion
+draft. One service sketch has ThreadRuntime own Host; allocating completion
 storage requires the supplied allocator's associated Needs (Heap for the
 system allocator). Globals gates static-mut acquisition but does not provide
-exclusion. An aborting operation requires reachable Abort authority.
+exclusion. An aborting operation requires reachable Abort authority. The
+root/service construction is still under review in #46; these sketches must
+be reconciled with its selected contracts, not treated as implicit grants.
 
 A worker receives no root merely because an OS thread was created. An owned
 root packaged in the job transfers in the ordinary way, leaving its sender
@@ -227,6 +267,35 @@ establish this rule here. General logical packaging also raises positivity
 and universe/recursive-type questions; neither an impossibility theorem nor
 a completed library construction is claimed. These alternatives belong to
 the [ledger decision](../issues/threading-erased-ledger.md).
+
+### One storage representation, distinct protocols
+
+Investigate a common typed deposit/lease/retirement model for AccessCell and
+atomic-backed shared ownership. A typed handle retains T and cell identity;
+actual cell and payload authority resides in an interpreted store rather
+than in a source-level existential collection of arbitrary payload types.
+
+| Operation obligation | Access-controlled protocol | Atomic protocol |
+|---|---|---|
+| Deposit | Consume exclusive cell authority and establish the access-group membership | Consume exclusive cell authority and establish the invariant state |
+| Obtain access | Borrow matching Access shared or exclusive and retain that borrow | Use the actual atomic result to justify the permitted branch transfer |
+| Restore | Return the lease before the controlling borrow ends | Restore the closed invariant before the atomic step returns; long guard leases are recorded in its state |
+| Retire | End all access, discharge membership and return real authority | Prove no handle, waiter, guard, or step can access it, then return real authority |
+
+This can unify representation without making opening rules interchangeable.
+In particular, the atomic case must not expose a standalone logical
+withdraw operation. A proof that the word was unlocked earlier cannot grant
+the payload, and a failing CAS cannot return the successful branch's lease.
+The store's interpretation still must address recursive payloads, nested
+ownership, framing, and lifetime. Keeping T at a pointer avoids one source
+representation problem; it does not prove the semantic model sound.
+
+Recommend specifying this common representation first while retaining two
+protocol derivations and their acceptance criteria. The checked erased
+ledger is an alternative implementation or later discharge experiment, not
+a prerequisite for owned threads. Track the representation in the existing
+ledger issue and atomic opening in its existing issue, with this dependency
+explicit rather than duplicating the storage question.
 
 ### Non-atomic reference counting
 
@@ -422,10 +491,59 @@ The inferred positive fraction f follows range_at's convention. If two
 matching fractions are in scope after join, pass r explicitly with
 `# {r: &left}` or `# {r: &right}` and pass both explicitly when merging.
 No automatic selection between agreeing permissions is assumed; that
-possible general extension has its own
-[decision](../issues/permission-interchangeability.md).
+possible general extension is tracked in
+[contracts/fungibility PR #46](https://github.com/nikhilgarg28/proverb/pull/46),
+with [threading integration](../issues/permission-interchangeability.md)
+tracked separately. Until accepted, explicit selection remains the baseline.
 
 ## Scoped work and retirement
+
+### One retirement requirement, several possible witnesses
+
+The common requirement is: before an enclosing owner or lending hold ends,
+all authority temporarily issued from it must be restored or validly
+retired, and no outstanding operation may still access its storage. This
+is an ownership-conservation and lifetime requirement, not three proposed
+core mechanisms. Completion is additional where work may still be running.
+
+| Use | Authority to restore | Additional condition before return |
+|---|---|---|
+| Scoped threads | Every lent payload/context permission | Every child has terminated and its result/completion obligation is handled |
+| Inline mutex sharing | Complete current word and payload authority | Handles, guards, waiters, and in-flight operations can no longer use storage |
+| Local scheduler | Owned stacks, results, and scheduler storage | Fibers are retired and notification delivery cannot reach freed state |
+
+A synchronous closure can hold the lender until its owned protocol state is
+consumed and the original authority returns. A counted root plus an exit
+predicate is another possible witness. Neither is automatically supplied by
+naming a function with_mutex or by an integer field called live_fibers.
+Each admitted API must give its actual restoration/exit contract.
+
+Key-branded linear shares could be a common library encoding if a complete
+nonescape argument is established. ops.using.key rejects visible key escape;
+core.check.enter.token forbids packing the pinned token itself. They do not
+by themselves settle movable fragments whose key is hidden in a dependent
+field, stored behind an opaque wrapper, or sealed in an invariant. In the
+schematic package { key: Lifetime, share: Share<key> }, the outer type need
+not visibly mention the local key. The
+[hidden-key probes](threading-confinement/README.md) exercise this shape and
+its controls; they do not yet establish an ownership verdict. A Discard
+wrapper with linear fields and checked Drop must also preserve the relevant
+restoration obligation; leak authority cannot bypass a live lender.
+
+A value being consumed by value is not necessarily its authority returning
+to the lender: it may have moved into another owner. A sufficient theorem
+must track reachable holdings and all eventual retirement paths. Test it
+with direct escape, dependent packaging, invariant storage, foreign calls,
+leak-capable wrappers, and early return/?. Keep the pinned-token tests and
+ordinary owned packages valid; do not globally ban dependent fields.
+
+Even a successful scope-nonescape theorem would not prove OS-thread affinity:
+a share can visit a child thread and return before the scope ends. Likewise,
+returning borrowed access does not prove a child has terminated. Those are
+separate operation/completion contracts. The existing scope decision tracks
+this common proof question; no new no-escape rule is assumed here.
+
+### Scope API alternatives
 
 One candidate for direct using-based sharing has a root tied to its hold.
 The core already pins the token: it may be borrowed, but only the matching exit may consume
@@ -555,6 +673,57 @@ strategies; neither is the access model. Freeing a region's bytes does not
 consume arbitrary linear payloads, revoke live read authority, or correctly
 finish suspended fibers. Automatic cycle reclamation is excluded from v1.
 
+## Homogeneous graphs as the library baseline
+
+A single-node-type graph needs no heterogeneous store or separate Access:
+Graph<a, T>: !Discard owns a VecIn<a, T> (or another homogeneous container), and edges
+are inert Copy node IDs. Access borrows the graph owner itself. For example,
+these paper signatures require a validated index before lending:
+
+```proverb
+// Methods of Graph<a, T>, with T: ?Discard.
+fn get(&self, node: usize) -> &T needs(@(node < self.len()));
+fn get_mut(&mut self, node: usize) -> &mut T needs(@(node < self.len()));
+fn drain_one(&mut self) -> Option<T>;
+fn deinit<A: Allocator<a>>(self, allocator: &mut A)
+    needs(@(self.len() === 0));
+```
+
+A concrete minimal version uses append-only indices until final draining,
+so vector reallocation moves storage without invalidating stored IDs. A
+returned borrow keeps the owner borrowed, preventing mutation, draining,
+or deinit while it is live. An ID carries no permission and cannot be
+used after the graph owner is consumed. An unbranded index from a different
+graph is interpreted as an index in the supplied graph; validated bounds make
+that memory-safe but do not prove intended graph identity. If that stronger
+API guarantee is wanted, add a fresh graph brand or a checked runtime graph
+ID. Removal/reuse while edges remain needs generations or another validity
+protocol. Those are library contract choices, not new threading primitives.
+
+The container owns all nodes regardless of cycles among their IDs. It can
+therefore enumerate and drain nodes at runtime. For Discard payloads a
+clear operation may actually run their destructors. Linear payloads must
+be moved out and consumed before empty-container deinit. Discard does not
+mean that cleanup may be skipped: a checked Drop can consume linear fields.
+Returning bytes without running required cleanup remains invalid. A special
+bulk-only form instead needs a real no-runtime-cleanup discharge, such as
+Copy or Dissolve<a> under its existing restrictions.
+
+This baseline needs one owner borrow per read and no Access identity. It
+keeps nodes until group end, supports one payload type, and serializes
+mutation through &mut Graph. It does not offer concurrent mutation while an
+ordinary &Graph is held. A node enum can cover a finite family of payloads.
+These are ordinary ownership/container techniques, not a compiler-checked
+implementation supplied by this study.
+
+If a later use case needs one access group to govern multiple independently
+retired heterogeneous allocation groups, GraphGroup<a, d, g> with
+GroupPtr<g, T> is an extension to consider. Its live-group borrow and Access
+borrow serve distinct purposes; dropping either without replacing its role
+would be unsound. That extension depends on storage/lifetime decisions.
+It is not needed for the homogeneous graph or the first threading slice,
+and must not recouple erased Access(d) to allocation as its default model.
+
 ## Atomic operations and shared invariants
 
 The initial atomic surface supplies aligned boolean/word load, store,
@@ -610,13 +779,41 @@ unexplained duplicable permission is unnecessary.
 
 ### Mutex
 
-Inline MutexStorage is exclusively held while MutexHandles are in use;
-locking an ordinary &MutexStorage must not mutate its bytes. Heap-backed
-sharing instead deposits owned storage authority. The unlocked protocol
-owns the payload; an acquired guard temporarily owns it. Retirement restores
-complete current authority only after all handles, guards, waiters, and
-in-flight operations are done, as specified by the common requirement in
-[RFC 0001](rfcs/0001-threading-storage-and-lifetimes.md).
+
+Distinguish MutexStorage<T>, which can be inline, from a MutexHandle<T> used
+by workers. The names are proposed library names, not core-recognized types.
+
+For inline sharing, with_mutex exclusively holds MutexStorage<T>, obtains
+its pointer and full storage authority through the lending discipline,
+deposits that authority, and hands out protocol handles. It returns only
+after all handles, guards, waiters, and in-flight accesses are discharged
+and the complete current storage permission is restored. This instantiates
+the common retirement requirement above; it does not yet choose a branded
+share or counted-root implementation. Its returning paths, including errors,
+must satisfy that condition. The hold makes the
+storage stationary; a shared borrow of the original storage does not.
+
+A heap-backed constructor instead consumes the allocated storage authority
+and retains the matching allocator/liveness obligations. The heap and inline
+forms may share the access protocol while differing at creation/retirement.
+
+| Protocol state | Where actual authority is |
+|---|---|
+| Before sharing | Ordinary exclusive owner of lock storage and payload |
+| Unlocked | Protocol owns lock-word authority, full payload authority, and retirement obligations |
+| Locked | Protocol owns the word and records the unique outstanding guard; guard holds full payload access and its return ticket |
+| After unlock | Payload authority and ticket have returned to the protocol |
+| Retired | No handle/guard/waiter can access the storage; complete current authority returns to the lender or allocator owner |
+
+An outstanding guard does not leave a second payload permission behind.
+The protocol's locked state records an obligation, not a duplicate of the
+guard's authority. A handle carries appropriate liveness, not an ordinary
+fraction that asserts the changing lock word has a fixed value.
+
+Assuming lock/unlock first must state the same deposit, lease, restoration,
+and retirement contracts. A trusted operation cannot conceal a write to
+an ordinary shared-borrowed MutexStorage. RwLock has the same boundary,
+substituting compatible reader fractions or one writer for the mutex guard.
 
 A successful acquisition transfers the full payload authority and a unique
 release ticket to a guard. The invariant is closed in a locked state before
@@ -639,11 +836,13 @@ must be handled explicitly. The guard cannot unlock while an access borrow
 remains live. A fact about the current payload does not remain current after
 unlock; historical receipts may persist without conferring access.
 
-The target implementation is an inline atomic lock word with a checked
-library protocol. A separately admitted trusted lock/unlock contract could
-precede that derivation, as described below. It allocates no control block
-merely to construct the mutex. The word remains stationary while borrowed
-by users or waiters.
+MutexStorage contains the inline atomic lock word and payload; operations
+use MutexHandle values created during its exclusive lending hold. The word
+stays stationary for that whole hold, including waiters and in-flight uses.
+The storage can move again only after restoration. No control-block allocation
+is needed merely to construct the inline storage. A separately admitted
+trusted lock/unlock protocol could precede its checked derivation, but must
+preserve exactly this storage/handle and retirement boundary.
 OS-thread and fiber waiting are explicit adapters. Contention on an OS
 adapter blocks that worker; a fiber adapter parks the fiber instead.
 
@@ -732,30 +931,56 @@ protocol; erased logical freshness does not distinguish runtime messages.
 
 ## Fibers and shared I/O services
 
-A fiber executes only on its creating thread. The current draft recommends
-that a local scheduler retain owning handles, stacks, and cleanup and export
-wake handles only. A complete library/confinement contract must cover first-
-class references to the scheduler, borrowed Needs, and movement of the
-scheduler itself; saying handles are local is not such a proof. Local exit
-must retire stacks and results and make delayed notification delivery safe.
-See [RFC 0001](rfcs/0001-threading-storage-and-lifetimes.md) for the common
-restoration requirement and the separate wake-endpoint lifetime boundary.
 
-Owner-checked resume is an execution-safety candidate: compare a fresh,
-non-reusable owner identity before switching or any affine access, aborting
-under &Abort or returning the unchanged handle on mismatch. It also needs
-exclusive resume authority and protection against reentrancy. A pinned
-using token alone does not supply static execution confinement: its borrows
-may reach jobs through Needs or a first-class Ref. These remain alternatives
-in the [affinity decision](../issues/threading-fiber-affinity.md).
+Recommend a local-scheduler API for the first fiber/thread integration:
+stacks, resume authority, results, and cleanup remain owned by the scheduler;
+other threads receive wake handles only. Cross-thread movement of owning
+fiber handles and off-thread finish are not requirements of this slice.
+There is no demonstrated use case here that justifies making remote
+retirement receipts part of every ThreadJob contract.
 
-Movable owning fiber handles and off-thread finish are optional extensions,
-not baseline requirements. If admitted, an authoritative owner obligation
-must remain until actual retirement, including acknowledgement of remote
-cleanup receipts, and block premature owner exit. A runtime owner check
-alone does not provide that lifetime guarantee. The base native-thread
-slice must state its fiber admission/gating boundary rather than silently
-making every Worker fiber-capable.
+This is an API and proof target, not a new static !Send class or a claim that
+an ordinary permission confines execution. A public first-class reference
+to the scheduler or its permission may still reach a child through Needs.
+The concrete API must account for those borrowed paths and moving the whole
+scheduler, as well as individual handles. Until that confinement argument
+exists, do not expose an unrestricted movable owner and label it local.
+A dynamic owner check rejects execution on the wrong thread but does not
+prove that ownership or cleanup stayed there.
+
+The local run/close operation must restore the same scheduler ownership,
+retire every stack and handle every result before normal return. Body
+completion alone is not stack retirement. Any operation charged to this
+owner must be covered by that teardown; a detached registration or a swapped
+empty scheduler cannot erase an outstanding obligation. A closure hold or
+explicit owned-state restoration can witness this contract. An authoritative
+count is one possible implementation if needed, not a mandatory new root
+for every native thread. Locality alone does not drain a queue or guarantee
+progress, termination, or freedom from deadlock.
+
+Resume must execute on the creating thread. Runtime checking of a fresh,
+non-reusable owner identity remains a candidate, with Abort authority for
+an aborting wrapper or a fallible operation returning unchanged ownership.
+Static execution confinement is a separate alternative. Both also need
+exclusive resume authority and rejection of reentrant resume.
+
+Wake handles do not own a stack and cannot resume one inline. They either
+retain a scoped endpoint until all senders and notifications are drained,
+or use an independently live endpoint whose closure synchronizes with
+in-flight delivery. The latter rejects retired targets and reused slots
+without touching reclaimed Worker storage. Generation checks distinguish
+targets; they do not by themselves keep endpoint storage alive. This wake
+lifetime problem remains even when all owning fiber handles stay local.
+
+An optional later API may allow owning fiber handles to travel. That API
+needs the stronger accounting candidate recorded in the affinity issue:
+a fresh authoritative owner root covering every registration, a lease per
+fiber, and zero outstanding obligations before the same owner root can be
+retired. Remote finish would additionally retain a linear cleanup receipt
+and a live endpoint until acknowledgement. Do not infer zero obligations
+from a runtime done flag or from counting only locally visible handles.
+Foreign-thread registration needs the same boundary. These are conditional
+requirements of that extension, not dependencies of owned spawn/join.
 
 Functions receive I/O and scheduling services explicitly. Shared file/timer
 operations should expose ownership, readiness/completion, and notification
@@ -858,6 +1083,52 @@ this is not permission to insert assumptions into this PR. Generic invariant
 semantics is required before claiming the checked derivations, not before
 writing an owned-thread implementation or accepting a separately trusted lock.
 
+### Implementation dependencies
+
+The owned-thread slice includes the root-authority decision and reach
+theorem if it promises that parent and child retain Abort/Heap/Host/Globals.
+Without that decision, a closed job can still compute with owned data and
+proved operations or receive an owned root at its parent's expense. It
+cannot silently acquire the conventional checked-arithmetic/allocation/OS
+bundle. A raw pointer to a borrowed root does not solve its lifetime.
+
+A synchronous closure scope may instead supply shared context through
+Needs, including root authority, while the outer call holds those borrows.
+It needs no child-root grant for that case, but must account for concurrent
+borrow use, every child's completion, and result/handle confinement. Only
+shared-safe uses of that context are allowed; this does not create an
+exclusive borrow of a shared allocator or runtime object.
+
+Thus scoped work can be the first useful library slice without waiting for
+new root-grant machinery. The owned and scoped entry designs can progress
+independently; neither requires accepting the general shared-store or
+atomic-callback model. The root-authority and scope issues retain the choice.
+
+### The next promotable slice
+
+Write the native-thread admission RFC separately, starting with owned
+spawn/join and disjoint/read-fraction handoff. A closure-scoped front end is
+an option when useful root access can be borrowed through Needs. It must
+specify, rather than inherit from this study:
+
+1. Job/result ownership, fresh completion identity, startup failure, join
+   failure, exactly-once completion, and matching-allocator cleanup.
+2. Publication on spawn/join, the concurrent frame, treatment of existing
+   foreign calls and static mutation, and the precise trusted boundaries.
+3. Root/service supply: owned transfer for the minimal unscoped form, or
+   held shared Needs and completed children for a scoped form. No default
+   root grants and no fiber-capable Worker are implied by thread creation.
+4. Proposed spec rule IDs and paired registered examples, including
+   cross-module use of result facts and failures returning actual ownership.
+
+A base thread API that excludes fiber integration must say how existing
+fiber constructors and foreign registration are gated; merely omitting
+Worker from a signature is not a confinement proof. The affinity decision
+must provide that admission boundary before claiming fibers remain safe.
+Do not hold the thread slice for generalized storage, heterogeneous graphs,
+remote fiber cleanup, or a new Scope exit predicate. Do not call it complete
+until its own remaining contracts and trust choices are specified and reviewed.
+
 ## Verification and implementation order
 
 | Area | Required checks |
@@ -894,6 +1165,27 @@ Prepare separate admission RFCs before implementing these slices:
 6. Local-fiber scheduling and wait/wake integration. Direct using-based
    sharing and its exit predicate can proceed independently of closure scopes.
 
+### Boundary examples to register on admission
+
+These are paper acceptance criteria, not executed programs or normative
+litmus outcomes. The required primitive interfaces and lifetime encoding
+must be fixed before adding decided fixtures; do not use unknown library
+names as the intended rejection reason.
+
+| Boundary | Expected acceptance | Expected rejection |
+|---|---|---|
+| Read-only place | Borrow a pointer handle and mutate its target with separate exclusive authority | Mutate a lock word inside ordinary &MutexStorage |
+| Deposit | Transfer full authority from a heap block or an exclusive inline hold | Keep an ordinary read fraction while depositing the changing cell |
+| Inline retirement | Return all handles/guards/waiters and restore complete storage | Move or access the original storage during sharing; exit before restoration |
+| Scope confinement | Restore authority after local or scoped-child use | Hide an outstanding share in a dependent package, invariant, or leak wrapper and end its lender |
+| Local fiber exit | Drain owned stacks/results and restore scheduler ownership | End the scheduler with unfinished cleanup or bypass locality through a borrowed scheduler |
+| Optional remote fiber extension | Return the matching lease/receipt to the same owner root | Lose an exported handle, acknowledge twice, swap roots, or count body completion as cleanup |
+| Late wake | Retain owner authority or close an independently live endpoint before exit | Deliver a delayed wake into retired Worker state or a reused fiber slot |
+| Graph lifetime | Copy cyclic indices, borrow the owner, drain nodes, deinit with its allocator | Keep an accessor across mutation/deinit; dereference without a live owner; reuse stale IDs without validation |
+| Group payload | Erased discharge under a valid bound, or actual runtime draining | Bulk-free a Discard wrapper whose Drop still owes consumption of a linear field |
+| Storage protocols | Shared representation with separate valid lease rules | Logic-only atomic withdrawal, stale observation, or success authority from failed CAS |
+| Root borrowing | Scope holds shared Needs until all child use ends | Use that borrowed root from an unscoped job after its lender returns |
+
 Runtime performance and memory-order optimizations follow measured,
 verified implementations. General heterogeneous pools, Weak, automatic
 cycle collection, and stackless lowering remain separate work.
@@ -915,7 +1207,7 @@ cycle collection, and stackless lowering remain separate work.
 | Leak-mode payloads | Specify actual cleanup/holdings admissibility | Discard can hide linear fields behind Drop; neither Discard nor ?Discard alone is a leak rule | [payloads](../issues/threading-leak-payloads.md) |
 | Cleanup | Explicit allocator identity and capability | Stored cleanup authority or a retirement package | [reclamation](../issues/threading-reclamation.md) |
 | Foreign code | Explicit concurrent admission before threaded use | Serialized default or stronger existing trust statement; neither a string nor per-function tokens suffice | [foreign imports](../issues/threading-foreign-imports.md) |
-| Matching permissions | Keep explicit selection when ambiguous | An agreement law could permit selection; this is a separate general language decision | [selection](../issues/permission-interchangeability.md) |
+| Matching permissions | Keep current explicit selection until the contracts decision is accepted | PR #46 owns the fungibility/lookup decision; reconcile this study with its eventual rules | [integration](../issues/permission-interchangeability.md) |
 
 ## Rules
 

@@ -1,42 +1,42 @@
-# Choosing between permissions with agreeing snapshots
+# Reconcile threading with the contracts and fungibility decision
 
-- **Kind:** decision
-- **Status:** open
-- **Blocks:** Any relaxation of exact-type permission lookup ambiguity
+- **Kind:** task
+- **Status:** later
+- **Blocks:** adopting new permission lookup or entry restrictions in threading contracts
 - **Rules:** `fn.contract.discharge`, `perm.find`, `perm.state.choose`, `perm.rules.validate-two`
 
-## Question
+## Goal
 
-May implicit lookup choose among several permissions of one type when a
-checked law proves that coexisting values have equal snapshots?
+Keep a single owner decision for fungibility, permission selection, and
+what needs/gives may contain. It is tracked by
+[issues/fungible-contracts.md in PR #46](https://github.com/nikhilgarg28/proverb/blob/fungible-contracts-design/issues/fungible-contracts.md).
+This file preserves its path/history and tracks threading integration only;
+it is not a second decision or an acceptance of that RFC.
 
-## Options
+## Required behavior
 
-1. Keep the current rule: ambiguous matches require an explicit argument.
-   This is sufficient for threading and remains the baseline.
-2. Admit an Interchangeable law for selected types and teach lookup to apply
-   its equality evidence when selecting a candidate. Investigate separately;
-   it changes elaboration and proof obligations, not just library spelling.
-3. Require every implicitly selected permission type to satisfy that law,
-   passing other permission-bearing data explicitly. This is a wider change
-   to existing APIs, including Budget in perm.state.choose.
+Until that decision is accepted, keep the current exact-type ambiguity
+rules and explicit arguments. Do not infer adoption from an open PR.
+After a decision, reconcile the threading sketches with the selected rules:
 
-## Boundaries
+- Entry types and indices must meet the adopted determination requirements.
+  This includes Access, weighted shares, ranges, and Scope tokens.
+- Nonfungible state moves to ordinary parameters/results if that is selected.
+  General ledger entries are still selected and unpacked explicitly.
+- If lookup chooses among agreeing candidates, distinguish selection from
+  proof transport; do not invent equality facts or an implicit lemma call.
+- Snapshot equality never duplicates ownership, proves token distinctness,
+  or authorizes consuming the same permission twice.
+- Root/allocator contracts follow the accepted capability portion of #46,
+  including how services can obtain authority without duplicating a root.
 
-Exclusive roots need fresh identities and an exclusivity proof. Share-like
-permissions put weight in their indices and prove agreement of any remaining
-state. Pure duplicable knowledge is a proposition. General existential ledger
-entries are selected explicitly by index/membership and unpacked first.
+## Verification
 
-Snapshot equality does not duplicate ownership, discharge a distinctness
-condition, or authorize consuming one token twice. A law over shared borrows
-must work for the actual coexistence/aliasing conditions the checker uses.
-If a candidate is chosen, facts about another candidate must be transported
-by the proved equality; merely choosing a different symbolic value is wrong.
-
-The existing ambiguity examples retain their verdicts in this PR. Test the
-new rule, if accepted, with agreeing fractions, unequal Budget states,
-explicit choice, aliased borrows, and duplicate consumption.
+Check agreeing shares, unequal Budget states, explicit selection, aliases,
+duplicate consumption, and cross-module proof use against the accepted
+version of #46. Preserve current decided examples until their changes are
+authorized there. This task does not implement lookup, alter the normative
+rules, or decide any of #46's open options.
 
 ## Log
 
@@ -44,3 +44,10 @@ explicit choice, aliased borrows, and duplicate consumption.
 
 Recorded this question separately after reviewing the threading proposal.
 No normative rule or trust entry changes here.
+
+### 2026-12-02, structural consolidation
+
+Verified that PR #46 explicitly covers this issue's alternatives, including
+its third option. Redirected the owner decision there and retained this path
+as a later threading-integration task, preserving the original log. This is
+administrative deduplication, not acceptance or rejection of fungibility.

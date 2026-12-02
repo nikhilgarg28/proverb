@@ -29,7 +29,7 @@ more than a homogeneous owner-borrowed container with inert node IDs?
 
 ## Group retirement
 
-[RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md) describes
+[threading study](../design/threading.md#homogeneous-graphs-as-the-library-baseline) describes
 an ordinary homogeneous container owning all nodes. Copy indices can form
 cycles without cyclic ownership. Live accessors borrow the owner; it cannot
 be mutated or retired while they live. Runtime draining enumerates nodes,

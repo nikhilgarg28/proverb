@@ -10,7 +10,7 @@
 Should thread safety be enforced by operation contracts alone, or by
 structural transfer/sharing classes in addition?
 
-[Draft RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md)
+[threading study](../design/threading.md#shared-borrows-remain-read-only)
 preserves ordinary shared places as read-only while specifying the storage
 boundary that the operation-contract approach must maintain.
 
@@ -44,14 +44,12 @@ Use AccessCell for the proposed access-group handle, avoiding the existing
 Cell<T>(addr) lending permission. New trusted primitives must preserve
 snapshot stability, fractional agreement, and the ownership of stored values.
 
-The threading study was added in this PR and is not grandfathered legacy
-history. It now has study status; RFC 0001 carries current boundary work.
-Neither is a complete first native-thread admission RFC. That separate
-slice needs exact spawn/join ownership and failure contracts, publication,
+The threading study consolidates the contract boundaries without claiming
+a complete first native-thread admission RFC. That separate slice needs exact spawn/join ownership and failure contracts, publication,
 root/service supply, foreign/static safety, fiber gating, and paired cases.
 Generalized stores, graph groups, and remote fiber ownership do not gate it.
 
-The RFC remains draft until its selected primitive contracts have exact
+A native-thread admission RFC still needs exact primitive contracts,
 proposed spec text, rule/example traceability, and the required review.
 
 ## Log
@@ -72,3 +70,11 @@ Corrected the preceding log's migration interpretation: threading.md never
 existed on main and did not qualify as a preserved legacy proposal. Changed
 it to an updated study and identified the missing first-slice deliverable.
 No owner decision or normative rule is recorded by this correction.
+
+### 2026-12-02, structural consolidation
+
+Folded the unaccepted RFC 0001 draft into the threading study. Its contents
+were contract requirements without proposed rules or registered fixtures;
+adding generic read-only/deposit wording would not complete a primitive
+contract. This PR now adds no numbered RFC and has no RFC-number collision.
+The future native-thread admission RFC remains the deliverable above.

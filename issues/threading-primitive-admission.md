@@ -29,7 +29,7 @@ No assumption is added in this PR. A keyed-cell assumption cannot be presented
 as an ordinary checked permission ledger. Runtime tests do not discharge its
 semantic obligation.
 
-The [storage RFC](../design/rfcs/0001-threading-storage-and-lifetimes.md)
+The [threading study](../design/threading.md#mutex)
 requires the same ownership placement in either policy. Before sharing,
 consume full storage authority from allocation or an exclusive inline hold.
 While unlocked the protocol owns the payload; while locked its unique guard

@@ -14,7 +14,7 @@ collection hiding different payload types and value indices; permission
 fields and dependent value fields settle only parts of that construction.
 
 The common representation and separate access protocols are set out in
-[draft RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md).
+[threading study](../design/threading.md#one-storage-representation-distinct-protocols).
 
 An entry needs count-cell authority, a payload reserve fraction, allocation
 and layout authority, and accounting evidence. The payload type can differ

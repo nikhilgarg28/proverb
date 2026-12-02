@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (28)
+## Decisions (27)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -15,12 +15,6 @@ Questions only you can answer. Each issue has the options and what each costs.
 An implementation's member must satisfy the interface's contract (`gen.interface.contract`). An implementation may say more: `impl Ord for u32` may give facts that `Ord::cmp` does not promise, and a caller that knows the type is `u32` may use them.
 
 **Blocks:** implementations whose own contract is stronger than the interface's · **Raised:** 2026-12-01, core revision
-
-### [Choosing between permissions with agreeing snapshots](issues/permission-interchangeability.md)
-
-May implicit lookup choose among several permissions of one type when a checked law proves that coexisting values have equal snapshots?
-
-**Blocks:** Any relaxation of exact-type permission lookup ambiguity · **Raised:** 2026-12-01, threading review
 
 ### [Qualification when a proposition and a type share a name](issues/proposition-namespace-qualification.md)
 

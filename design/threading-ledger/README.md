@@ -2,7 +2,7 @@
 
 These are open source-level probes for the
 [erased-ledger decision](../../issues/threading-erased-ledger.md), accompanying
-the [threading proposal](../threading.md). They add no normative expectation
+the [threading study](../threading.md). They add no normative expectation
 and are not part of the registered `litmus/` corpus. Each file is a separate
 package; do not typecheck this directory as one package with repeated names.
 

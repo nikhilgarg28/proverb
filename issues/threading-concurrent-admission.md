@@ -27,7 +27,7 @@ handle or scope share and is not implied by knowing the invariant's name.
 
 The underlying cell-store representation is shared with the
 [storage decision](threading-erased-ledger.md), as proposed by
-[RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md). This issue
+[threading study](../design/threading.md#one-storage-representation-distinct-protocols). This issue
 owns the atomic protocol and proof-step mechanism, not a second independent
 choice of heterogeneous storage representation. A common store must not
 grant an atomic lease by the borrow-only rule used for AccessCell.

@@ -32,7 +32,7 @@ and what checks that resume executes on the actual owner thread?
 
 ## Shared boundaries
 
-[RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md) states one
+[threading study](../design/threading.md#fibers-and-shared-io-services) states one
 restoration requirement for scopes, inline mutex holds, and local schedulers.
 Local teardown must retire each stack and result, restore the same owner,
 and cover every registration. Body completion is not stack retirement;

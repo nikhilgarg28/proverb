@@ -9,9 +9,8 @@ Native threads with explicit ownership handoff, synchronized sharing, and
 local-fiber integration. The proposed model separates allocator identity
 from erased access authority and uses runtime owner checks for fiber resume.
 
-The background is in the [threading study](../design/threading.md), and
-[draft RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md)
-collects current boundary requirements. The first native-thread admission
+The [threading study](../design/threading.md) consolidates the background
+and current boundary requirements. The first native-thread admission
 RFC, with exact proposed rules and registered examples, remains to be written.
 
 Owned spawn/join and read-fraction handoff can proceed independently of the

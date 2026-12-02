@@ -37,7 +37,7 @@ The native-thread admission contract must specify its fiber gating boundary,
 including constructors reachable outside a Worker parameter. A later local-
 scheduler entry owns and retires stacks/results before normal return and
 makes notification teardown safe, as described in
-[RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md).
+[threading study](../design/threading.md#fibers-and-shared-io-services).
 Only an API admitting movable owning fiber handles additionally needs the
 same-root lease/remote-receipt protocol. Do not impose that extension on all
 jobs. All forms still need a precise owner-lifetime boundary for any fiber

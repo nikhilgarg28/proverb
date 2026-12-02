@@ -34,7 +34,7 @@ No choice is accepted here, and no automatic graph-reclamation theorem is
 assumed. An erased ledger cannot enumerate runtime garbage.
 Include a Discard wrapper that owns a Join or scope-restoration obligation
 and would consume it in Drop. Passing the wrapper into a permanent cycle
-must not bypass that obligation. [RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md)
+must not bypass that obligation. [threading study](../design/threading.md#cycles-and-the-leak-boundary)
 distinguishes actual dropping, erased discharge, and permitted leaking.
 
 ## Log

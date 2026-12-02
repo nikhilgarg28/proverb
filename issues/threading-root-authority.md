@@ -35,7 +35,7 @@ allocator/runtime values whose own methods require &mut.
 The owned-thread slice includes this decision and the reach theorem if it
 promises simultaneous root use by parent and child. Without that promise,
 owned rootless work with proved operations, or owned transfer of a root,
-is still meaningful. [RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md)
+is still meaningful. [threading study](../design/threading.md#implementation-dependencies)
 makes these dependencies explicit so a closure-scoped implementation may
 proceed first without implicitly settling unscoped root grants.
 

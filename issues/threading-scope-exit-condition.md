@@ -74,6 +74,24 @@ thread and returning before exit can satisfy nonescape. Nor does return of
 borrowed data imply OS-thread termination. Resume-owner conditions and Join
 completion remain separate even if all three uses share one retirement lemma.
 
+## Concrete hidden-key probes
+
+[Three open source probes](../design/threading-confinement/README.md) compare
+ordinary owned packing/unpacking, returning a linear Inside wrapper whose
+key is stored in a field, and packing the pinned token itself. Packed<S>
+has no index for the fresh scope key; Share<S>(key) inside it does. This is
+not the existing Stash<k> example with k in the outer type.
+
+All three parse and pass name/type-only checking at compiler/model 9c54b96.
+All full checks stop at P0300 for unsupported generic elaboration, including
+the pinned-token negative control. There is no ownership verdict yet.
+Inside may be an inert reference; this probe introduces no trusted liveness
+share, and an accepted hidden package alone would not prove unsafe access.
+A concrete share-mint/retire interpretation is still required for that test.
+The common restoration obligation may also be witnessed by complete
+ownership return or count conservation; this particular theorem does not
+gate every possible encoding.
+
 ## Required examples
 
 Show one returned share, one missing share, early return/?, nested scopes,
@@ -109,3 +127,10 @@ Made the common retirement requirement explicit and added the hidden-key
 boundary to the same decision instead of inventing separate core mechanisms.
 Recorded why pinned-token rejection, key spelling, and Discard alone do not
 prove it, and why lifetime confinement does not establish execution affinity.
+
+### 2026-12-02, hidden-key probes
+
+Added the dependent-field return probe and owned/pinned-token controls.
+Recorded actual parser/type-only passes and full-check P0300 limitations;
+no claim that a missing core-stage implementation rejects hidden escape.
+The study now contains the former RFC's common restoration discussion.
