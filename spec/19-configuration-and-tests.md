@@ -65,12 +65,13 @@ work only after those dependencies are established equal.
 
 r[test.declaration]
 `#[test]` marks a named module-level non-generic function with no ordinary
-parameters and exact result `std::test::TestResult`, an alias of
-`Result<(), std::test::TestFailure>`. Imports and aliases preserve that type's
-identity; a lookalike does not qualify. A test cannot be an associated method,
-a nested local function, logical function or foreign declaration. Tests may
-be placed in any module of a test-enabled target. No visibility modifier,
-filename or mandatory `&mut Test` parameter is required.
+parameters and a concrete result implementing the designated
+`std::test::Termination` trait. An omitted result means `()`, which implements
+it. A method merely named report or a lookalike trait does not qualify.
+A test cannot be an associated method, a nested local function, logical
+function or foreign declaration. Tests may be placed in any module of a
+test-enabled target. No visibility modifier, filename or mandatory mutable
+Test parameter is required.
 
 r[test.inclusion]
 A test attribute implies cfg(test) for that function. It is absent from a
@@ -81,17 +82,47 @@ and assertion helpers are ordinary explicitly imported `std::test` library
 APIs available in normal code; using them does not enroll a function as a test.
 
 r[test.result]
-Normal return of Ok(()) passes; Err(TestFailure) fails. Assertion helpers
-such as `expect_eq(&actual, &expected, "message")` return TestResult and
-neither implicitly abort nor accumulate failures. `?` transfers an error
-using ordinary Result/Try semantics. Ignoring an error does not change the
-harness's final verdict: only the function's return does. A TestFailure
-owns its diagnostic information, including custom message and call-site
-source location, with expected/actual diagnostics when formatting is
-available. Failure construction must not retain a borrow of test locals.
+Assertion helpers such as `expect_eq(&actual, &expected, "message")` return
+TestResult and neither implicitly abort nor accumulate failures. `?` transfers
+an error using ordinary Result/Try semantics. Ignoring an error does not change
+the harness's final verdict: a normal return is interpreted through Termination.
+A TestFailure owns its custom message, call-site source location and available
+expected/actual diagnostic renderings. It never retains a borrow of test locals.
 The compiler supplies caller-location metadata to the designated std::test
-helpers; ordinary wrappers must explicitly forward a location to preserve
-the original site. This is not a general macro or implicit capture facility.
+helpers; ordinary wrappers must explicitly forward a location to preserve the
+original site. These functions do not capture caller expression text.
+Owned diagnostics use bounded storage with explicit truncation in the initial
+library, including a no-needs `TestFailure::message(&str)` copying constructor.
+They require no ambient allocator. More capable constructors must declare their
+resource requirements. Helpers cannot grant an equality fact on an Err path.
+
+r[test.termination]
+The designated trait has `fn report(self) -> Report`, with no needs and no
+additional gives. Report is the ordinary std::test enum `Passed` or
+`Failed(TestFailure)`. The harness invokes report exactly once on the returned
+value. The implementation for () returns Passed. Result<T, E> implements
+Termination when T implements Termination and E implements the designated
+`IntoTestFailure` trait: Ok(t) delegates to t.report(), while Err(e) returns
+Failed(e.into_test_failure()). IntoTestFailure has the consuming, no-needs
+method `fn into_test_failure(self) -> TestFailure`. Both protocols permit
+linear implementing types, but their checked bodies must consume all their
+resources. TestFailure's conversion is identity; std also supplies a u32
+error-code conversion with bounded owned diagnostics. Other error conversions
+are explicit implementations, not an overlapping blanket Debug implementation.
+There is no implicit discard of an error. TestResult is the ordinary alias
+Result<(), TestFailure>. Custom implementations obey ordinary coherence and
+may choose their own verdict; a passing report is not a proof of correctness.
+This protocol does not change executable main signatures.
+
+r[test.report]
+Returning from the test is followed by checked report conversion, cleanup and
+consumption/serialization of the owned Report by the child runner. Only then
+may it emit a final outcome. No borrow of a test local may escape in the report.
+The runner owns its transport resources; it grants no reporting or allocation
+permission to the test or its report method. Abort, timeout or failure during
+conversion, formatting, cleanup or transport cannot count as a passing test.
+Structured error fields survive the TestFailure identity conversion. Failure
+reporting is enabled in every build profile, independently of debug elision.
 
 r[test.permissions]
 A generated test entry may supply only runtime root permissions allowed by
@@ -111,7 +142,7 @@ establish no proof of equality on failure, and successful checks grant only
 their specified continuing-path contracts.
 
 r[test.isolation]
-The default host harness runs each selected test in a fresh child process,
+The initial host harness runs each selected test in a fresh child process,
 up to a configurable jobs bound, reusing built executables. Each child
 executes exactly one selected test and reports a framed outcome separate
 from captured stdout/stderr. A parent declares success only after a valid
@@ -121,6 +152,7 @@ implicit expected-abort tests. A failing child cannot prevent scheduling
 other selected tests unless fail-fast was requested. The timeout covers
 child startup and execution. Isolation covers process state, not files,
 network services or subprocesses intentionally left running by a test.
+Process pools that reuse a worker for multiple tests are deferred.
 
 r[test.integration]
 Unit-test mode sets test only for the crate under test. Integration tests

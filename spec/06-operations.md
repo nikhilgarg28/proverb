@@ -76,7 +76,7 @@ r[ops.assert]
 `fn assert(c: bool) gives(@c)` is a library function that aborts when `c` is
 false. It turns a run-time test into a fact. There are no checked variants
 of proved operations; `assert` before the operation is the checked form.
-Its body is ordinary checked code that branches on `c` and calls `abort`,
+Its body is ordinary checked code that branches on `c` and calls `abort!()`,
 so it adds nothing to what is trusted.
 
 r[ops.checked.option]
@@ -439,5 +439,6 @@ fn pick(xs: &Vec<User>, allowed: &Set<Id>) -> u32 {
 ## Termination and abort
 
 r[ops.abort]
-`fn abort() -> !` terminates the process. Nothing is unwound and no
-destructor runs.
+`abort!()` has type ! and terminates the process. Nothing is unwound and no
+destructor or using exit runs. Its bang spelling grants no permission and
+does not change the separately governed abort-capability policy.

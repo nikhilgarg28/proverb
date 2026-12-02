@@ -34,8 +34,8 @@ predate numbered RFCs without changing their status.
 | [15-text](15-text.md) | Strings, characters, literals, formatting |
 | [16-modules](16-modules.md) | Modules, packages, visibility |
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
-
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Proposed target layout, cfg and testing (RFC 0006) |
+| [20-builtin-forms](20-builtin-forms.md) | Proposed reserved bang syntax and assertion wrappers (RFC 0006) |
 
 ## Conventions
 

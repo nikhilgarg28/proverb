@@ -1,14 +1,13 @@
 # RFC 0006: Code organization, configuration and tests
 
-- **Status:** proposed
+- **Status:** draft
 - **Issue:** issues/code-organization.md
 - **Supersedes:** none
 
 ## Summary
 
 Use explicit modules, descendant privacy and distinct package/crate identities.
-Add whole-declaration conditional compilation and ordinary Result-returning
-tests, with a process-isolated harness and fast incremental edit/run workflow.
+Add whole-declaration conditional compilation and ordinary tests with a return-value protocol, with a process-isolated harness and fast incremental edit/run workflow.
 A module remains separately compilable; items remain independently checked
 and cached inside it. File layout does not make a crate a body-compilation unit.
 
@@ -203,63 +202,180 @@ is checked and lowered. A failed proof in excluded code is not a failed build;
 a failed proof in included code is. No assurance over all flag combinations is
 claimed. CI should select the configurations a project supports.
 
-### Test functions and failure values
+### Test functions and return values
 
-The initial function shape is:
+Both styles are ordinary checked code:
 
 ```proverb
 use std::test::{TestResult, expect_eq};
 
 #[test]
-fn detects_regression() -> TestResult {
+fn simple() {
+    assert_eq!(actual(), expected(), "regression in decoder");
+}
+
+#[test]
+fn fallible() -> TestResult {
     expect_eq(&actual(), &expected(), "regression in decoder")?;
     Ok(())
 }
 ```
 
-TestResult is exactly `Result<(), TestFailure>`, exported by ordinary `std::test`.
-It need not be in the global prelude and remains usable outside test builds.
-Helpers are ordinary functions returning TestResult. Failed checks return errors;
-`?` stops the test. No automatic accumulation and no mandatory mutable Test
-parameter. A user can match the result, combine errors explicitly, or use a local
-`try` block to run necessary cleanup before returning it.
+`#[test]` means discovery, shape validation and test-only inclusion. It requires
+a named module-level function, no ordinary parameters, no type parameters and
+a concrete result implementing the designated `std::test::Termination` trait.
+Methods, local nested functions, logic functions and foreign declarations do
+not qualify. Any module of the selected target can contain tests. An ordinary
+helper needs its own cfg or a gated containing module to disappear in production.
+`#[ignore("reason")]` changes scheduling, not checking.
 
-A TestFailure owns its message, location and available expected/actual diagnostic
-renderings. It never stores borrowed views into the failed test's stack. The
-library may use bounded owned diagnostics with explicit truncation or an explicit
-allocator-backed constructor; it must not invent an ambient allocation capability.
-The first implementation must document its limits and test allocation failure if
-it allocates. Assertion helpers borrow inputs so they cannot silently consume a
-linear operand. Their Eq/Debug bounds and any capabilities are ordinary declared
-library requirements. Source locations are supplied to designated std::test helpers
-at their call site; wrapper helpers can explicitly forward a SourceLocation value.
-This is a narrow compiler/library convention, not a macro system or arbitrary
-caller-expression capture. Do not promise textual expressions such as `a + b`
-unless the source metadata actually supplies them.
+The library protocol is schematically:
 
-`#[test]` means discovery, shape validation and test-only inclusion. It accepts
-no generic functions, ordinary parameters, methods or local nested functions.
-Tests may be in any module of the selected target, including private child modules.
-A test helper without #[test] is ordinary code; gate it or its module if it should
-be absent in production. `#[ignore("reason")]` changes scheduling, not checking.
-Parameterized test registration, fixtures injected as parameters, async test
-adapters and expected-abort annotations are deferred.
+```proverb
+pub enum Report { Passed, Failed(TestFailure) }
+
+pub trait Termination {
+    fn report(self) -> Report;
+}
+
+pub trait IntoTestFailure {
+    fn into_test_failure(self) -> TestFailure;
+}
+```
+
+Both traits permit linear Self; their methods have no ambient needs or extra
+gives. Each implementation must consume its receiver and all owned resources
+through checked code. The standard conditional Result implementation likewise
+allows potentially linear T and E; default Discard bounds must not sneak in.
+
+| Returned type | Interpretation |
+|---|---|
+| `()` | Passed |
+| `Result<T, E>` where T: Termination and E: IntoTestFailure | Ok(t) calls t.report(); Err(e) becomes Failed(e.into_test_failure()) |
+| `TestResult = Result<(), TestFailure>` | Structured failure data preserved by identity conversion |
+| User-defined type implementing Termination | Its checked report method chooses the verdict |
+
+This is nominal trait selection, not recognition of variant names or a method
+named report. The trait does not prove that a test is meaningful: an implementation
+can deliberately report Passed, just as a unit-returning test can assert nothing.
+The protocol applies to tests; sharing it with main is a separate future decision.
+
+IntoTestFailure is needed to consume errors safely. There is no blanket
+Debug-based conversion that silently drops a linear error, and no overlapping
+specialization for TestFailure. The initial std implementations are identity for
+TestFailure and bounded formatting for u32 error codes. A custom error can
+implement the consuming conversion explicitly, releasing its resources before
+returning a failure. An error that requires an external permission must be handled
+inside the test while that permission is available, or carry the required resource
+in its owning return value. The harness grants none to report conversion.
+
+TestResult, Report, Termination and the helpers are ordinary explicitly imported
+std::test APIs, available outside test builds. They need not enter the global
+prelude. expect_eq borrows its operands and returns TestResult; it neither aborts
+on unequal values nor accumulates failures. `?` is ordinary propagation. Ignoring
+an error does not secretly mark the test failed. A custom message is stored in
+TestFailure along with location and available expected/actual renderings.
+
+The first library uses bounded owned diagnostic storage, records truncation and
+needs no ambient allocator. `TestFailure::message(&str)` copies a message into it.
+More capable constructors must expose their allocation requirements. Reports
+cannot retain references to test locals. Caller locations are supplied to designated
+expect helpers; wrapper functions must forward SourceLocation explicitly. Ordinary
+helpers do not capture expression text. Assertions below do so through fixed syntax.
+
+A returned value is consumed by report exactly once. After conversion and cleanup,
+the child runner consumes/serializes the Report using its own transport resources
+and emits the final outcome. Aborting during report, error conversion, formatting
+or cleanup fails the test. The parent additionally requires a normal successful
+child exit. Returning Ok before cleanup is never enough to count as success.
+Failure reporting remains enabled in release and when debug output is disabled.
 
 The entry wrapper cannot fabricate permissions or facts. Today the accepted
 executable-entry policy supplies no nonempty needs at all. Tests start with that
 same restriction. If the separate root-capability design is accepted, test entries
-may declare its allowed roots explicitly and receive exactly those. No `@(false)`,
-PointsTo token or arbitrary resource is granted just because this is a test.
+may declare its allowed roots explicitly and receive exactly those. No false
+proposition, PointsTo token or arbitrary resource is granted because this is a test.
 
-Ordinary ownership/proof rules apply. An assertion using ? cannot jump over a live
-linear value. RFC 0002's local try destination can retain an outer resource long
-enough for explicit cleanup, but that RFC remains proposed and is a dependency for
-that convenience. No test-only unwinding or implicit linear disposal is introduced.
-Abort still ends the process without running using exits.
+An early return or ? must satisfy ordinary linear cleanup and using exits. RFC
+0002's local try destination can retain an outer resource for explicit cleanup,
+but remains a proposed dependency for that convenience. Test failure never
+authorizes unwinding or implicit linear disposal. Abort ends the process without
+running using exits. Parameterized registration, injected contexts, async test
+adapters and expected-abort annotations remain deferred.
+
+### Reserved built-in syntax and assertions
+
+Reserve `name!(...)` for a fixed set of built-ins. This leaves room for a later
+macro design without implementing one or giving user functions special powers.
+Only bare identifiers and parentheses are supported initially; unknown names,
+qualified forms and user definitions in the bang namespace are errors. An ordinary
+function named assert or snap may coexist and cannot hijack a bang form.
+
+| Form | Meaning |
+|---|---|
+| `snap!(x)`, `model!(x)` | Observe a runtime place without moving it |
+| `final!(x)` | Name the value at the end of an exclusive borrow; existing pending-value restrictions apply |
+| `held!(x)` | Consume an owned value into Held, with existing erasure semantics |
+| `prove!(P)`, including `by e`, `by compute`, `by linear` | Existing checked proof forms |
+| `debug!(f"...")` | Removable diagnostic output from observational place captures |
+| `abort!()` | Terminate the process without unwinding |
+| `assert!(condition[, message])`, `assert_eq!(a, b[, message])` | Checked library behavior with call-site diagnostics and controlled evaluation |
+
+Bang denotes special syntax/capture/evaluation, not runtime effects, unsafety or
+trust. Snapshots still grant no permission. held! still moves. prove! still needs
+a proof. This is a spelling migration for those forms, not new logical power.
+
+The ordinary library assert remains useful and has a checked body:
+
+```proverb
+fn assert(c: bool) gives(@c) {
+    if !c { abort!(); }
+}
+```
+
+The sketch follows today's abort policy; an accepted Abort capability would
+appear in the ordinary signature and every wrapper would preserve that requirement.
+The wrappers lower to checked branches/comparisons and library calls, never a
+trusted proof-producing assertion primitive. Equality gives the comparison's
+declared relation rather than snapshot identity.
+
+Evaluate the condition once, or equality operands once left to right. Borrow
+place operands for comparison and diagnostics; do not move a user's linear value
+to print it. Temporaries still have ordinary cleanup obligations. Capture caller
+location and operand text. A message is an f-literal or a StaticStr expression
+(including a string literal); dynamic text can be captured by the f-literal.
+Evaluate an optional message only on the failure path;
+its expression still has to type/proof check there and satisfy the usual ownership
+and permission requirements. Shared input borrows remain active until formatting
+finishes. If diagnostics themselves abort, the test still fails.
+
+debug! retains the existing f-literal grammar with place captures: it does not
+accept an arbitrary statement block or side-effecting source expression. When
+disabled, its formatting and output do not run, but the form is still checked.
+It exports no proofs, ownership discharge or control-flow assumptions. This keeps
+elision from accepting an otherwise invalid program. Assertions and failure
+reporting always run, regardless of release/debug settings.
+
+Fatal assertion diagnostics use an always-enabled adapter over the existing
+diagnostic-output boundary, never removable debug! call sites. This extends the
+use of that ambient diagnostic channel to failures; it is not permission for
+ordinary program I/O and does not alter program-owned state. No trust table or
+trusted declaration is changed in this proposed PR. On acceptance, reconcile the
+debug naming in design/TRUST.md and the printing record explicitly; implementation
+must audit the fatal-output adapter and harness protocol. No new proof axiom is
+needed, and no allocation permission may be hidden in either adapter.
+
+The affected rule patches use the new spellings. Other existing examples and
+historical records retain their old syntax until the accepted migration; they are
+not evidence of compatibility aliases. The mod.prelude table remains the
+current compiler inventory, with its proposed removal stated explicitly; the
+repository checks that inventory against the unchanged compiler. Plain model/snap/final/prove/debug/abort
+calls cease to be built-ins under this proposal, but ordinary user functions with
+those names remain legal. This PR does not rewrite main's decided fixtures.
 
 ### Harness, modes and CLI
 
-Default isolation is a bounded set of fresh child processes, one test per child.
+Initial isolation is a bounded set of fresh child processes, one test per child.
 Reuse compiled executables, not dirty process state. A unit-test executable
 contains a private generated dispatch table keyed by test identity; the harness
 invokes one entry, so test functions need not be public or foreign exports.
@@ -304,7 +420,8 @@ never inherit test. A default run checks production-selected declarations too,
 so cfg(test)/cfg(not(test)) cannot silently hide a broken normal build. Narrow
 commands select targets, not exemptions from checking active bodies in them.
 
-A fresh process costs more startup than a thread. Measure that cost before adding
+Worker process reuse is deferred. A fresh process costs more startup than a thread.
+Measure that cost before adding
 an explicitly weaker shared-process mode or worker reuse. On systems without a
 process execution adapter, checking and no-run remain usable; running diagnoses
 unsupported execution rather than silently switching to threads. Remote/device
@@ -424,7 +541,7 @@ an error through the fixed exit signature. Abort need not produce a report.
 | `mod.use.clash` | `litmus-packages/code-organization/module-import.accept.json`, `litmus-packages/code-organization/module-import.reject.json` |
 | `mod.vis.local` | `litmus-packages/code-organization/re-export.accept.json`, `litmus-packages/code-organization/re-export.reject.json` |
 | `mod.vis.signature` | `litmus-packages/code-organization/public-contract.accept.json`, `litmus-packages/code-organization/public-contract.reject.json` |
-| `mod.prelude` | `litmus-packages/code-organization/prelude-shadow.accept.json`, `litmus-packages/code-organization/prelude-shadow.reject.json` |
+| `mod.prelude` | `litmus-packages/code-organization/prelude-shadow.accept.json`, `litmus-packages/code-organization/prelude-shadow.reject.json`, `litmus-packages/code-organization/bang-namespace.accept.json`, `litmus-packages/code-organization/builtin-import.reject.json` |
 | `mod.vis.trait` | `litmus-packages/code-organization/trait-visibility.accept.json`, `litmus-packages/code-organization/trait-visibility.reject.json` |
 | `mod.package` | `litmus-packages/code-organization/targets.accept.json`, `litmus-packages/code-organization/crate-privacy.accept.json`, `litmus-packages/code-organization/crate-privacy.reject.json` |
 | `mod.package.name` | `litmus-packages/code-organization/targets.accept.json`, `litmus-packages/code-organization/crate-privacy.accept.json`, `litmus-packages/code-organization/crate-privacy.reject.json` |
@@ -443,20 +560,45 @@ an error through the fixed exit signature. Abort need not produce a report.
 | `cfg.placement` | `litmus-packages/code-organization/cfg-placement.accept.json`, `litmus-packages/code-organization/cfg-placement.reject.json`, `litmus-packages/code-organization/cfg-unopened.accept.json` |
 | `cfg.selection` | `litmus-packages/code-organization/cfg-selection.accept.json`, `litmus-packages/code-organization/cfg-selection.reject.json`, `litmus-packages/code-organization/cfg-unopened.accept.json` |
 | `cfg.identity` | `litmus-packages/code-organization/cfg-cache.accept.json` |
-| `test.declaration` | `litmus-packages/code-organization/test-signature.accept.json`, `litmus-packages/code-organization/test-signature.reject.json`, `litmus-packages/code-organization/wrong-result.reject.json` |
+| `test.declaration` | `litmus-packages/code-organization/test-signature.accept.json`, `litmus-packages/code-organization/test-signature.reject.json`, `litmus-packages/code-organization/wrong-result.reject.json`, `litmus-packages/code-organization/termination.accept.json` |
 | `test.inclusion` | `litmus-packages/code-organization/test-inclusion.accept.json`, `litmus-packages/code-organization/test-inclusion.reject.json`, `litmus-packages/code-organization/result-normal-code.accept.json` |
-| `test.result` | `litmus-packages/code-organization/test-result.accept.json`, `litmus-packages/code-organization/result-normal-code.accept.json`, `litmus-packages/code-organization/wrong-result.reject.json` |
+| `test.result` | `litmus-packages/code-organization/test-result.accept.json`, `litmus-packages/code-organization/result-normal-code.accept.json`, `litmus-packages/code-organization/expect-failure-fact.reject.json` |
 | `test.permissions` | `litmus-packages/code-organization/test-entry-needs.accept.json`, `litmus-packages/code-organization/test-entry-needs.reject.json` |
-| `test.cleanup` | `litmus-packages/code-organization/test-cleanup.accept.json`, `litmus-packages/code-organization/test-cleanup.reject.json` |
-| `test.isolation` | `litmus-packages/code-organization/process-isolation.accept.json` |
+| `test.cleanup` | `litmus-packages/code-organization/test-cleanup.accept.json`, `litmus-packages/code-organization/test-cleanup.reject.json`, `litmus-packages/code-organization/linear-error.accept.json`, `litmus-packages/code-organization/linear-error.reject.json` |
+| `test.isolation` | `litmus-packages/code-organization/process-isolation.accept.json`, `litmus-packages/code-organization/report-abort.accept.json` |
 | `test.integration` | `litmus-packages/code-organization/integration.accept.json`, `litmus-packages/code-organization/integration.reject.json` |
 | `test.selection` | `litmus-packages/code-organization/workflow.accept.json` |
 | `test.cache` | `litmus-packages/code-organization/workflow.accept.json` |
 
+| `test.termination` | `litmus-packages/code-organization/termination.accept.json`, `litmus-packages/code-organization/wrong-result.reject.json`, `litmus-packages/code-organization/linear-error.accept.json`, `litmus-packages/code-organization/linear-error.reject.json` |
+
+| `test.report` | `litmus-packages/code-organization/report-abort.accept.json`, `litmus-packages/code-organization/test-result.accept.json` |
+
+| `ops.abort` | `litmus-packages/code-organization/report-abort.accept.json`, `litmus-packages/code-organization/assert-evaluation.accept.json` |
+
+| `builtin.syntax` | `litmus-packages/code-organization/bang-namespace.accept.json`, `litmus-packages/code-organization/bang-namespace.reject.json` |
+
+| `mod.std.builtin` | `litmus-packages/code-organization/bang-namespace.accept.json`, `litmus-packages/code-organization/builtin-import.reject.json` |
+
+| `logic.forms` | `litmus-packages/code-organization/logical-capture.accept.json`, `litmus-packages/code-organization/logical-held.accept.json`, `litmus-packages/code-organization/logical-held.reject.json` |
+
+| `logic.capture` | `litmus-packages/code-organization/logical-capture.accept.json`, `litmus-packages/code-organization/logical-capture.reject.json` |
+
+| `logic.prove` | `litmus-packages/code-organization/logical-prove.accept.json`, `litmus-packages/code-organization/logical-prove.reject.json` |
+
+| `ops.assert` | `litmus-packages/code-organization/assert-library.accept.json`, `litmus-packages/code-organization/assert-library.reject.json` |
+
+| `builtin.assert` | `litmus-packages/code-organization/assert-evaluation.accept.json`, `litmus-packages/code-organization/assert-borrow.accept.json`, `litmus-packages/code-organization/assert-borrow.reject.json` |
+
+| `text.debug` | `litmus-packages/code-organization/debug-elision.accept.json`, `litmus-packages/code-organization/debug-elision.reject.json`, `litmus-packages/code-organization/debug-proof.reject.json` |
+
 The fixtures are design cases. In particular cfg/cache, harness isolation and
 selection cases include `scenario.txt` observations for a future runner; they
 are accepted source programs even when a test execution is expected to fail.
-For those operational rules a fabricated compile-time rejection would test the
+This also applies to test.report and ops.abort: report-abort and assertion
+scenarios require actual execution/fault injection. test.result supplies failure
+values rather than a new rejection rule; test.cleanup provides the early-return
+rejection boundary. For those operational rules a fabricated compile-time rejection would test the
 wrong boundary. They intentionally have acceptance scenarios and explicit
 negative runtime/cache observations rather than reject-source pairs. Every
 other missing-pair warning must be resolved or explained before acceptance.
@@ -468,14 +610,14 @@ there is no scope rule change in this PR alone.
 
 | Area | Effect |
 |---|---|
-| Types and traits | Nominal identities survive re-exports; owner-crate coherence and indexed lookup; TestResult is an ordinary alias |
+| Types and traits | Nominal identities survive re-exports; owner-crate coherence and indexed lookup; Termination/IntoTestFailure are nominal checked protocols; TestResult remains an alias |
 | Contracts, logic and proofs | Selected config only; no test exemptions; descendant visibility does not reveal logical bodies; proof dependencies recorded |
 | Ownership and permissions | ? follows ordinary cleanup; entry roots follow accepted policy; Scope::Needs borrows are call-scoped in the companion change |
-| Erasure/runtime | Inactive declarations absent from core; tests ordinary code with private generated dispatch; failures returned as values |
+| Erasure/runtime | Inactive declarations absent from core; tests ordinary code with private generated dispatch; return values converted to owned reports; fatal assertions abort |
 | Modules/compilation/cache | Module signatures and item artifacts; cycles resolved through declarations; explicit cfg/index fingerprints |
 | C interop | Source pub/re-exports do not create C exports; cfg selects extern declarations as whole entities; foreign publication rules persist |
 | Diagnostics | Show defining and use modules, inaccessible segment, cfg reason, test identity, missing cleanup permission; no unsupported diagnostic counts as a passing case |
-| Trust/Lean | No new trusted function or proof axiom; mirror resolver/privacy/coherence changes in the Lean reference before compiler builds; harness protocol cannot skip checking |
+| Trust/Lean | No new trust added by this proposal; audit always-enabled diagnostic adapter on acceptance; checked wrappers add no proof axiom; model resolver/privacy/coherence before compiler builds |
 
 ## Alternatives
 
@@ -491,6 +633,11 @@ there is no scope rule change in this PR alone.
   not the selected-program contract the owner chose.
 - Threads or recycled worker processes: lower startup cost, but abort containment
   or clean process state is lost. Keep as a measured opt-in future proposal.
+- TestResult-only returns or a raw exit-code protocol: simpler harness entry, but
+  excludes unit/custom return types or loses structured diagnostics. A consuming
+  report protocol keeps extensibility without silently disposing of linear errors.
+- Ordinary functions for every built-in: hides non-moving capture and lazy messages;
+  fixed bang forms make those semantics explicit without a general macro engine.
 - Mandatory Test context and soft expectations: useful for injected services or
   collecting failures, but not required for discovery or ordinary early-return
   assertions. Library helpers can supply explicit aggregation later.
@@ -514,7 +661,7 @@ fallible control flow. [Go testing](https://pkg.go.dev/testing) provides integra
 selection and benchmarks but uses testing context methods and test-specific file
 organization. [pytest assertions](https://docs.pytest.org/en/stable/how-to/assert.html)
 show the value of detailed operand/location diagnostics; Proverb proposes checked
-library values and limited caller-location metadata, not expression rewriting.
+library values plus fixed assertion wrappers that capture expressions and locations.
 [Swift Testing](https://developer.apple.com/documentation/testing) and
 [Kotlin tests](https://kotlinlang.org/api/core/kotlin-test/) illustrate annotation
 metadata and explicit test discovery across tooling. None determines Proverb's
@@ -523,7 +670,7 @@ process isolation or linear cleanup rules.
 ## Unresolved questions
 
 The decision table in [code-organization](../../issues/code-organization.md)
-records O1–O10. The recommendations above are complete choices for this RFC,
+records O1–O12. The recommendations above are complete choices for this RFC,
 not silent acceptance of other package/root-capability proposals. Exact manifest
 integration with the independent package-management work must be reconciled before
 its parser build; these fixtures specify the subset this proposal needs.
@@ -534,8 +681,10 @@ Implementation sequence after acceptance:
    migrate old name-binding/privacy fixtures explicitly with owner authorization.
 2. Implement module/target discovery, complete signatures and selected cfg; extend
    the virtual-package runner and prove mutations fail relevant cases.
-3. Implement std::test, bounded owned diagnostics/caller locations and test entry
-   checking; ordinary Result support first, local try cleanup after RFC 0002.
+3. Implement the fixed bang grammar and checked lowering, with explicit migration
+   of old spellings and a diagnostic-adapter trust audit. Implement std::test,
+   Termination/IntoTestFailure, bounded owned reports and entry checking; local
+   try cleanup follows RFC 0002.
 4. Add harness dispatch, process protocol, abort/timeout/malformed-report tests and
    normal/unit/integration build selection. Never mark unsupported targets passing.
 5. Add precise item/discovery caching, watch and timings; exercise cold/warm edits,

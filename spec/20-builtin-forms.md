@@ -1,0 +1,41 @@
+# 20. Built-in forms (proposed)
+
+Proposed by [RFC 0006](../design/rfcs/0006-code-organization.md).
+These are syntax and lowering rules, not a macro implementation.
+
+r[builtin.syntax]
+The bare forms snap!(...), model!(...), final!(...), held!(...), prove!(...),
+debug!(...), abort!(), assert!(...) and assert_eq!(...) are fixed compiler-known
+syntax. Parentheses are required. Unknown names, qualified paths and user
+definitions in this bang namespace are rejected. Ordinary bindings with the
+same name neither shadow nor implement a bang form. Their checked lowerings
+refer to designated standard-library declarations, independently of imports.
+Bang marks special capture/evaluation syntax; it says nothing about whether
+the form runs, has effects or is logical. No general macro facility is provided.
+Logical forms and debug/abort use these spellings; a plain call resolves only
+as an ordinary function call. The library assert remains an ordinary function.
+
+r[builtin.assert]
+assert!(condition[, message]) and assert_eq!(left, right[, message]) lower to
+ordinary checked comparisons, branches, diagnostic code and the library assert
+behavior. The condition is evaluated once; equality operands are evaluated once
+in left-to-right order. Place operands are borrowed for comparison and diagnostic
+formatting rather than consumed; temporaries retain ordinary lifetime and linear
+cleanup obligations. Successful equality asserts the selected comparison's
+specified relation, not snapshot identity. Continuing-path facts follow only
+from the checked library contracts and branches. There is no new proof axiom.
+Wrappers capture caller location and operand source text. The optional message
+is an f-literal or an expression expected to have type std::text::StaticStr
+(including an ordinary string literal). Runtime text can be captured in an
+f-literal. Optional message
+expressions are checked in the failure branch and evaluated only there; input
+borrows remain valid until diagnostics finish. Message evaluation, comparisons
+and formatting obey ordinary permission, ownership and control-flow rules.
+The wrapper requires the chosen comparison/diagnostic traits. It may not hide a
+move from a borrowed place or manufacture a permission. On failure it emits
+bounded diagnostics through the fatal diagnostic adapter and aborts. If message
+evaluation or formatting aborts first, that remains an abort, never success.
+Neither assertion checks nor fatal diagnostics are removed by release builds or
+debug elision. The adapter uses the existing diagnostic-output trust boundary;
+it exposes no logical facts and must not mutate program-owned state. The separate
+Abort-capability policy, if adopted, applies equally to this lowering.
