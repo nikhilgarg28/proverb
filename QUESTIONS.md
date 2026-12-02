@@ -122,9 +122,9 @@ Programs accepted that should not be, or holes in the trust model. Each needs a 
 
 **Raised:** 2026-11-30, restructure
 
-### [A core program's trusted declaration is not checked against its rule](issues/trusted-declaration-not-checked-against-its-rule.md)
+### [A core program's function with no body is accepted whether or not it is an assumption](issues/trusted-declaration-not-checked-against-its-rule.md)
 
-A core program may declare a function with no body and any contract. The model and the compiler's reference checker accept it without comparing it with a rule of the trust model (`check_fn` returns when there is no body).
+A core program may declare a function with no body and any contract. The model and the compiler's reference checker accept it (`check_fn` returns when there is no body).
 
 **Raised:** 2026-12-01, review of PR #35
 

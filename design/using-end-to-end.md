@@ -139,7 +139,8 @@ parameters. Three ways to connect them:
   [the compiler plan](compiler.md) rules out, so it has to be shown
   harmless case by case, below; it does nothing for a generic function of
   a program; and the instances must be told apart from a program's own
-  declarations and checked against what the library is approved to say.
+  declarations, and what elaboration writes for a trusted declaration is
+  believed, not checked.
 - **B. Implement `core.syntax.decls` and `core.check.interface` first**:
   type parameters, interfaces and implementations in the model, both
   checkers, the format and erasure. Then `std::lifetime` goes into the
@@ -162,7 +163,7 @@ has.
 
 | Kind | Declarations | In the core |
 |---|---|---|
-| Trusted, no body | `lend`, `lend_mut`, the two `enter`s, the accessors of `Ref` and `RefMut`; the types `Lending`, `LendingMut`, `Ref`, `RefMut` | One declaration per type lent, checked for admission (below) |
+| Trusted, no body | `lend`, `lend_mut`, the two `enter`s, the accessors of `Ref` and `RefMut`; the types `Lending`, `LendingMut`, `Ref`, `RefMut` | One declaration per type lent, marked `trusted`, with its intrinsic |
 | Checked, with a body | The two `exit`s | One function per type lent, with its body, checked as any function is |
 
 `exit` is not trusted. Its body is `end(alive)`, and it is generic in the
@@ -193,87 +194,29 @@ No source declaration has a core name that contains `<`, so a program's
 `struct Ref_u32` or `fn lend_u32` cannot be one. The model's type names
 (`Ref_u32`, `Lending_u32`) are legal source identifiers, and are replaced.
 
-### What runs, and what is admitted
+### What runs, and what is assumed
 
-A trusted declaration has no body, so something must say what it does at
-run time, and something must check that an instance elaboration wrote is
-the declaration the trust model approved. Elaboration is not trusted
-([trust model](TRUST.md)). Today the eraser and the model's interpreter
-choose the runtime behaviour by the function's name, and the core checker
-accepts any function with no body without looking at its contract. An
-instance of `Ref::deref` written without `needs(&Alive(k))` would be
-accepted and given the pointer load, and nothing in the core would miss
-the precondition.
+A trusted declaration has no body. Two things follow: something must say
+what it does at run time, and the core must be able to tell an assumption
+from a function whose body is missing.
 
-Two ways to say what runs:
+**What runs.** Today the eraser and the model's interpreter choose the
+runtime behaviour by the function's name. Two ways:
 
 - **A. Keep the names.** Cost: representation and behaviour depend on
   spelling, and the model's convention becomes an interface of the source
   compiler.
-- **B. Data in the format.** A function with no body may carry
-  `trusted: { rule, types }`, and a type `builtin: { name, types }`: an
-  entry of a fixed table and the types it is instantiated at. The
-  interpreter, the eraser and the checker read the entry; none reads the
-  name. Cost: a schema change, made in the model first, and the eraser's
-  tests of names rewritten.
+- **B. Data in the format.** A trusted function may carry
+  `intrinsic: { name, types }`, and a type the same: which primitive of
+  the backend it is, and the types it is instantiated at. The interpreter
+  and the eraser read that; none reads the declaration's name. Cost: a
+  schema change, made in the model first, and the eraser's tests of names
+  rewritten.
 
 B is recommended, now: this is the point where the convention would
 otherwise become an interface.
 
-A tag selects behaviour; it checks nothing. And checking the tagged
-declarations is not enough either. A function with no body, no tag and no
-runtime parameters, with the contract `needs(&Alive(k)) gives(Alive(k))`,
-borrows a scope's pinned token, which `core.check.enter.token` allows, and
-hands back a second one. The program passes the first to `exit`, releases
-the hold, and reads through a reference with the second. Every lifetime
-declaration in it is the approved one, and erasure never asks what the
-helper does, because nothing of it runs. Any assumption a program can
-state freely undoes the lifetime rules.
-
-So the core checker gains an admission check on every function with no
-body, at the boundary of declarations; its statement rules still know
-nothing of lifetimes. A function with no body is exactly one of two
-things, and is otherwise rejected:
-
-1. **A table entry.** It carries a tag, the tag names an entry of the
-   checker's table, and the declaration equals that entry instantiated at
-   the types given: the parameters with their modes and types, the
-   logical parameters and results, the `needs` and `gives`, the result's
-   type and mode. A tagged type likewise: `Copy`, plain or linear, and its
-   layout. A missing tag, an unknown tag and a declaration that differs
-   are all rejected, before any body is checked.
-2. **An import.** It has C linkage, and is believed under
-   `assumed.c-contracts` as now. Its signature and contract mention no
-   type and no permission or proposition family that the table defines,
-   so an import cannot give, take or duplicate an `Alive`.
-
-Only an admitted table entry gets a runtime behaviour from the table.
-`scopes` may name as an `enter` only an admitted `enter`, paired with the
-`exit` instance for the same type.
-
-What the table holds in this slice:
-
-- the lifetime declarations the slice uses, from `life.types`,
-  `life.rules` and `life.lend`;
-- the memory primitives the model already declares for its one-cell
-  blocks (`alloc`, `init`, `read`, `take`, `free`), with the contracts
-  they have today. Nothing about them changes but the tag. They keep
-  their present runtime treatment; a general table for memory, ranges,
-  fractions and the token rules comes when those declarations move to
-  `std`.
-
-The model's litmus and random programs declare a few other functions with
-no body as test assumptions (`mint`, `redeem`, `consume`, `spend` and the
-like). Each is given a body, or the program is rewritten without it; one
-that cannot be is a question for the owner, not a third class.
-
-The table is written in the Lean model and again in the compiler's core
-crate. `diff-core` compares verdicts on: declarations mutated one field at
-a time (a mode, an index, a dropped `needs`, a `Copy` flag); a tag
-removed; an unknown tag; the token-duplicating helper above; an import
-that gives an `Alive`.
-
-| Entry | At run time |
+| Intrinsic | At run time |
 |---|---|
 | `lend`, `lend_mut` | The place given |
 | `Lending::enter`, `LendingMut::enter` | The address of the held place |
@@ -282,12 +225,51 @@ that gives an `Alive`.
 | `Lending<T>`, `LendingMut<T>` | The layout of `T` |
 | `Ref<k, T>`, `RefMut<k, T>` | One pointer |
 
-This is a rule of the core, proposed below as `core.check.trusted`. The
-trust does not move to elaboration: what is trusted is the eleven rules,
-as now, and that the checker's table states them, which is part of
-`trusted.core-checker` and `trusted.model`. The gap this closes is
-recorded as
-[a soundness issue](../issues/trusted-declaration-not-checked-against-its-rule.md).
+This is the backend's business. The core checker does not look at it.
+
+**What is assumed.** The core checker's job is to check the program it is
+given. It knows nothing of lifetimes or of `std`, and it does not need to.
+Today it accepts any function with no body, so an assumption and an
+omission look alike. The rule proposed is small:
+
+- A function of a core program with no body is either marked `trusted`
+  or is an import. Any other is rejected.
+- A build's trust report is printed from the core program that was
+  checked: every trusted declaration and import, with its contract as the
+  checker used it and its reason. Instances written per type are listed
+  as instances.
+
+A trusted declaration is an assumption, whoever wrote it. Those of `std`
+are the rules the trust model lists and the project answers for; an
+import's contract is the programmer's and they answer for it. The checker
+treats them alike. A program that assumes something false, such as a
+function that takes `&Alive(k)` and gives a second `Alive(k)`, is unsound
+by its own assumption, and the report shows the assumption.
+
+What the checker cannot do is tell whether elaboration carried an
+assumption into the core faithfully. A wrong body is rejected, or is safe
+and not what was meant; a wrong assumption is neither. An instance of
+`Ref::deref` written without `needs(&Alive(k))` would be accepted. Three
+ways to deal with that:
+
+- **A. Say so in the trust model.** Elaboration is untrusted, except for
+  carrying a trusted declaration's contract and intrinsic into the core,
+  instantiation per type included. This is already the case for an
+  import's contract and is not written down. It is detected by comparison
+  with the Lean reference for elaboration, by tests that instantiate each
+  declaration and compare it with the source, and by the report above.
+- **B. A table in the checker** of the approved declarations of `std`,
+  against which each instance is compared. Cost: the core checker holds
+  the signatures of a library and the logic to instantiate them; a
+  programmer's import gets no such check, so the two kinds of assumption
+  are treated differently for no reason of principle.
+- **C. Type parameters in the core**, so each trusted declaration goes in
+  once, as written. It makes what is carried smaller, one signature for
+  each declaration with nothing fabricated, but elaboration still
+  carries it. It is wanted for other reasons and is separate work.
+
+A is recommended, and was chosen by the owner. The core stays a checker of
+core programs.
 
 ### Access through a `RefMut`
 
@@ -384,8 +366,8 @@ The module declares, as chapter 10 gives them: `Lifetime`, `Alive`,
 `LendingMut`; the two implementations of `Scope`; `deref` on `Ref`;
 `deref` and `deref_mut` on `RefMut`; `end`. Of the eleven rules, the first
 slice needs *Lend held*, *Read*, *Open* and *End*. The other seven are
-declared with their contracts and have no entry in the checker's table
-until a slice needs one, so no core program can use them yet.
+declared with their contracts and reach no core program until a program
+calls one.
 
 A trusted one cannot be written until
 [std-trusted-declarations](../issues/std-trusted-declarations.md) is
@@ -395,8 +377,7 @@ declaration the trust model lists; the reasons are printed in a build's
 trust report beside the C ones. It cannot be confused with a body still to
 be written.
 
-No trusted rule is added. `core.check.trusted` narrows what the trusted
-rules leave to belief.
+No trusted rule is added.
 
 ### Errors
 
@@ -493,19 +474,19 @@ before a program runs from source.
 
 | | Work | Depends on |
 |---|---|---|
-| 1 | Model: the format's tags, the table of approved declarations and the admission check on every function with no body, with the test assumptions given bodies; `exit` as a checked instance over a trusted `end`; `RefMut`'s accessors by borrow; the new names; lending a struct with fields and a field place; random programs with `lend_mut`, a `using` in a loop and mutated declarations; litmus programs for the three rules no program rejects alone (an outer hold released while an inner one keeps it, a scope exited by another implementation's `exit`, a `case` on a `bool` with an arm missing) | – |
-| 2 | Compiler core: the same format, table and admission check in the checker; the eraser reading tags; both backends; `diff-core` on the mutated declarations | 1 |
+| 1 | Model: the `trusted` mark and the rule that rejects any other function with no body, with the model's own assumptions marked; intrinsics as data in the format; `exit` as a checked instance over a trusted `end`; `RefMut`'s accessors by borrow; the new names; lending a struct with fields and a field place; random programs with `lend_mut` and a `using` in a loop; litmus programs for the three rules no program rejects alone (an outer hold released while an inner one keeps it, a scope exited by another implementation's `exit`, a `case` on a `bool` with an arm missing) | – |
+| 2 | Compiler core: the same format and rule in the checker; the eraser reading intrinsics; both backends; the trust report printed from the core | 1 |
 | 3 | `std::lifetime` written; its names leave `PLANNED` | The trusted-declaration decision |
 | 4 | Type check: permission types, lifetime parameters, `using`, `Deref`, the key's scope; the Lean reference for types kept in step | 3 |
-| 5 | Elaboration: logical parameters and results, permission parameters and arguments, accessor calls as holds, the stack entry for a scope, the instances per type lent, the checks of the token and of held places. With it, tests from source: each accepted example of the slice elaborates to core the checker accepts, and runs | 2, 4 |
+| 5 | Elaboration: logical parameters and results, permission parameters and arguments, accessor calls as holds, the stack entry for a scope, the instances per type lent, each compared in a test with the declaration of `std` it instantiates, the checks of the token and of held places. With it, tests from source: each accepted example of the slice elaborates to core the checker accepts, and runs | 2, 4 |
 | 6 | The full table of source examples above under `litmus/ops-using/` and `litmus/life-lend/`, with `run` lines, built by both backends and compared with the model's interpreter | 5 |
 
 **A gate on merging.** A core program with a scope is checked by the
 reference checker today; the checker the compiler uses covers no hold and
 no scope. From step 2 on, no pull request of this plan merges, and the
 reference checker is not removed, unless a checker in the compiler that
-covers `hold`, `release`, `enter`, the pinned token and the admission
-check is on `main`. Either the reference checker stays until the fast one
+covers `hold`, `release`, `enter`, the pinned token and the rule for
+functions with no body is on `main`. Either the reference checker stays until the fast one
 covers them, or covering them in the fast one becomes a step before 2.
 This is coordinated with whoever removes it.
 
@@ -517,15 +498,15 @@ an issue of its own.
 
 | # | Decision | Recommendation |
 |---|---|---|
-| E1 | How the generic `std::lifetime` reaches a core with no type parameters | A: a bounded bridge. Elaboration writes, per type lent, instances of the trusted lifetime declarations and of the two `exit`s, the latter with their bodies and checked. Names are keyed by the resolved type and are outside what a program can declare. Type parameters in the implemented core are separate, later work |
-| E2 | What says how a trusted lifetime declaration runs | B: a tag in the format naming a table entry and its types; nothing reads a name |
+| E1 | How the generic `std::lifetime` reaches a core with no type parameters | A: a bounded bridge. Elaboration writes, per type lent, instances of the trusted lifetime declarations, marked `trusted`, and of the two `exit`s, the latter with their bodies and checked. Names are keyed by the resolved type and are outside what a program can declare. Type parameters in the implemented core are separate, later work |
+| E2 | What says how a trusted lifetime declaration runs | B: an intrinsic and its types as data in the format, read by the interpreter and the eraser; nothing reads a name |
 | E3 | How `using` is typed without associated types | A, for a scope of a concrete type: from the implementation's own `enter`, the implementation checked as a whole, projections in programs rejected. `S: Scope` waits for associated types |
 | E4 | How `std` writes a trusted declaration ([std-trusted-declarations](../issues/std-trusted-declarations.md)) | Its option A, `trusted "reason" fn ..;`, only for declarations the trust model lists, the reasons in the trust report |
 | E5 | Where a use of a held place is rejected | A: in elaboration, by mode and overlap as tabled; the core's check stays the authority |
 | E6 | The first slice | As listed. Several independent scopes in one statement are in; several places under one key are out |
 | E7 | The order of work | Six stacked build pull requests, model first, tests in each, tests from source with elaboration; the merge gate on a checker that covers holds and scopes |
-| E8 | What the core admits as a function with no body | `core.check.trusted`: a tagged entry of a table in the model and the checker, equal to its entry, or a C import that mentions nothing the table defines. Anything else is rejected |
-| E9 | How a `RefMut` is read and written through, and whether its binding is `mut` | A and A1: `deref(&self)` and `deref_mut(&mut self)`, the reference kept; `using mut r` to write through it, by `values.local`. The decided example `using-lend-mut` changes to `using mut r` |
+| E8 | What the core admits as a function with no body, and who answers for what elaboration writes for one | Decided: A. `core.check.trusted`: marked `trusted` or an import, else rejected; the trust report printed from the core. The trust model says that carrying a trusted contract into the core is trusted. No table of `std` in the checker |
+| E9 | How a `RefMut` is read and written through, and whether its binding is `mut` | Decided: A and A1. `deref(&self)` and `deref_mut(&mut self)`, the reference kept; `using mut r` to write through it, by `values.local`. The decided example `using-lend-mut` changes to `using mut r` |
 
 ## Rules
 
@@ -533,19 +514,23 @@ To be added to the specification if this record is accepted.
 
 | Rule | Says |
 |---|---|
-| `core.check.trusted` | A function with no body is a tagged entry of the checker's table of trusted declarations, equal to the entry instantiated at the types given, or an import that mentions no type or family the table defines. Only an entry has the entry's runtime behaviour; a scope's `enter` is one |
+| `core.check.trusted` | A function of a core program with no body is marked `trusted` or is an import; any other is rejected |
 | `life.types` (extended) | `RefMut` has `deref(&self) -> &T` and `deref_mut(&mut self) -> &mut T`, each needing `&Alive(k)` |
 | `ops.using` (extended) | The names a `using` binds are locals under `values.local`: immutable unless the pattern says `mut` |
 
 One decided example changes with E9: `life-lend/using-lend-mut.accept`
 binds `using mut r`. Its present text becomes a rejected example of
 `values.local`. That is an expectation change, made only if the owner
-accepts A1.
+accepts the record; A1 is chosen.
 
-On acceptance, `trusted.lifetimes` and `trusted.memory` in the trust model
-name the admission check as what detects a declaration that differs from
-its rule. The rest
-of the work implements `ops.using` and its sub-rules, `elab.hold`,
+On acceptance the trust model changes in one place. "Not trusted" keeps
+elaboration, with an exception stated: carrying a trusted declaration's
+contract and intrinsic into the core, instantiation per type included, and
+an import's contract likewise. It gets a row among the trusted components,
+detected by the Lean reference for elaboration, the instance tests and the
+trust report.
+
+The rest of the work implements `ops.using` and its sub-rules, `elab.hold`,
 `life.types`, `life.alive-explicit`, `life.lend`, `life.lend.final`,
 `ops.deref`, `ops.deref.dot` and `mod.std.trusted`, against
 `core.check.hold`, `core.check.release`, `core.check.enter` and

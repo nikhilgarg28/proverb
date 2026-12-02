@@ -20,7 +20,7 @@ of the same name; the record's recommendation is given here.
 | E5 | Where is a use of a held place rejected with a message of its own? | A: in elaboration, by mode and overlap. B: left to the core, reported as P0301 | A |
 | E6 | Is the first slice the one listed? | The record's list, or another | As listed |
 | E7 | Is the order of work, and the gate on a checker that covers holds and scopes, as listed? | The record's six steps, or another | As listed |
-| E8 | What does the core admit as a function with no body (`core.check.trusted`)? | Only a tagged entry of an approved table, equal to its entry, or a C import that mentions nothing the table defines. Or: check tagged lifetime declarations only. Or: trust what elaboration writes, as a new entry of the trust model | The first |
+| E8 | What does the core admit as a function with no body, and who answers for what elaboration writes for a trusted declaration? | A: marked `trusted` or an import, else rejected; the report printed from the core; the trust model names the carrying of trusted contracts as trusted. B: a table of `std`'s declarations in the checker. C: wait for type parameters in the core | A (decided) |
 | E9 | How is a `RefMut` read and written through, and must its binding be `mut`? | A: `deref(&self)`, `deref_mut(&mut self)`; with A1, `using mut r` by `values.local`, changing the decided example `life-lend/using-lend-mut.accept`; or A2, a rule letting `deref_mut` borrow a binding that is not `mut`. B: by value, a new reference given back | A with A1 |
 
 E4, how `std` writes a trusted declaration, is
@@ -62,3 +62,20 @@ The owner chose A with A1: `deref(&self)` and `deref_mut(&mut self)`, and
 `using mut r` to write through the reference. The decided example
 `life-lend/using-lend-mut.accept` changes when the record is accepted and
 its rules are added. E1 to E3 and E5 to E8 remain open.
+
+### 2026-12-01, E8 decided
+
+The owner chose A. The core checks the program it is given and knows
+nothing of `std`; a trusted declaration of `std` and one a programmer
+writes are both assumptions and are treated alike; any layer above the
+core can produce a wrong program, and a table for one library does not
+change that. The table of the previous revision and the restriction on
+what an import may mention are withdrawn. This differs from the second
+review's request that the checker reject or validate assumptions against
+an approved schema; it takes the alternative that review named, an
+explicit decision in the trust model.
+
+The owner also asked for type parameters in the implemented core, as
+separate work after this. Whether it comes before the build steps here,
+which would replace E1's bridge, is not yet settled. E1 to E3 and E5 to
+E7 remain open.
