@@ -72,6 +72,7 @@ pub struct Function {
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Program {
+    pub target: Option<proverb_target::Target>,
     pub statics: Vec<Static>,
     pub type_exports: Vec<(String, Option<TypeId>)>,
     pub types: Vec<Type>,

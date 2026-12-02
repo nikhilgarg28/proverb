@@ -19,3 +19,10 @@ expectation-change guards still apply; this does not implement a grammar.
 errors always fail, even with `--allow-expectation-changes`. That flag
 allows only the separately reported expectation changes; CI supplies it
 when the owner's `expectation-change` label is present.
+
+Type-reference comparison runs the same corpus at pointer widths 32 and 64
+in separate batches. Each input serializes the selected standard libraries
+once, not once per program. Skip entries retain signature comparison by
+default; an optional `include_root` flag reports a signature that is itself
+unsupported. All omissions are counted. This comparison is not a proof of
+source-to-core preservation.

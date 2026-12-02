@@ -16,7 +16,8 @@ and, on the Lean side, in `lean/Proverb/Syntax.lean` with the writer in
 | A pair | An array of two |
 | A list | An array |
 | An absent optional value | `null` |
-| A number | An unsigned integer that fits in 64 bits |
+| A structural number | An unsigned integer that fits in 64 bits |
+| A logical natural | `{"Nat": n}` for a small value; `{"BigNat": "decimal digits"}` for an unbounded one |
 
 Constructor names are those of `src/syntax.rs`. A record's keys are its
 field names there.
@@ -51,9 +52,9 @@ entry obligations for the core checker and publication metadata for the backend.
 
 - The Lean model has a binary `seq` and a `skip`. The writer flattens every
   chain of `seq` into one `Block`. An empty block and `Skip` mean the same.
-- The Lean model's numbers are unbounded. A core file's numbers fit in 64
-  bits, and the compiler's evaluation of closed arithmetic leaves a term
-  unevaluated where the result would not.
+- Both evaluators use unbounded logical naturals. The writer uses `BigNat`
+  above 2^64-1; the compiler normalizes both encodings into the same value.
+  The separate bounded `linear` procedure still declines oversized coefficients.
 
 ## Files
 
@@ -98,3 +99,11 @@ This is a development format, not a compatibility promise for old checker
 binaries. Legacy forms remain readable; revised programs require this
 checker. In particular, an older reader must not ignore the new ownership
 metadata and claim to have checked the revised program.
+
+## Target metadata
+
+Source-produced core includes `target` with `pointer_width` (`W32` or `W64`)
+and `endian` (`Little` or `Big`). Integer types are already concrete: this
+metadata records assumptions, not a request to reinterpret their widths.
+Legacy target-independent core fixtures may omit it. Erasure retains it;
+C emits target assertions and native emission rejects a different host.

@@ -659,7 +659,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if n.kind() == K::Lit
             && let Some(tok) = n.child(K::Int)
             && let Some((value, Some(Suffix::Int(_)))) = int_value(tok.text(self.text))
-            && (to.min()..=to.max()).contains(&value)
+            && (to.min(self.cx.sigs.target)..=to.max(self.cx.sigs.target)).contains(&value)
         {
             let text = tok.text(self.text);
             // the suffix starts at its letter; no digit of any radix is `i` or `u`
@@ -670,7 +670,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 format!("{}{name}", &text[..cut]),
             );
         }
-        let always = from.min() >= to.min() && from.max() <= to.max();
+        let always = from.min(self.cx.sigs.target) >= to.min(self.cx.sigs.target)
+            && from.max(self.cx.sigs.target) <= to.max(self.cx.sigs.target);
         let text = if always {
             format!(
                 "convert it with `as {name}`; every `{}` is a `{name}`",
@@ -810,7 +811,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (span, ty, value) in std::mem::take(&mut self.literals) {
             // a negative unsigned number is reported as a negation
             if let Kind::Int(t) = self.kind(ty)
-                && (value < t.min() || value > t.max())
+                && (value < t.min(self.cx.sigs.target) || value > t.max(self.cx.sigs.target))
                 && !(value < 0 && !t.signed())
             {
                 let text = &self.text[span.start as usize..span.end as usize];
@@ -823,17 +824,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .note(format!(
                     "the values of `{}` are {} to {}",
                     t.name(),
-                    t.min(),
-                    t.max()
+                    t.min(self.cx.sigs.target),
+                    t.max(self.cx.sigs.target)
                 ));
                 // its type was taken because nothing fixed one
                 if self.was_defaulted(ty, &defaulted) {
                     d = d.note(
                         "nothing in the function says which integer type it is, so it is an `i32`",
                     );
-                    if let Some(wider) = [IntTy::U32, IntTy::I64, IntTy::U64]
-                        .into_iter()
-                        .find(|w| (w.min()..=w.max()).contains(&value))
+                    if let Some(wider) =
+                        [IntTy::U32, IntTy::I64, IntTy::U64].into_iter().find(|w| {
+                            (w.min(self.cx.sigs.target)..=w.max(self.cx.sigs.target))
+                                .contains(&value)
+                        })
                     {
                         d = d.fix(
                             format!("give it a type that holds it, such as `{}`", wider.name()),
@@ -1845,6 +1848,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         d => Some(d),
                     })
                     .flatten();
+                if let Some(t) = std_name(base).and_then(|(name, _, _)| IntTy::from_name(name)) {
+                    return match self.find_integer_method(t, &name, last) {
+                        Method::Fn(fid) => self.call_fn(n, fid, last, &args, None),
+                        Method::Unknown => self.unchecked_args(&args),
+                        Method::Missing => {
+                            self.unchecked_args(&args);
+                            self.error_ty()
+                        }
+                    };
+                }
                 if names.len() >= 2
                     && let Some(Def::Item(id)) = base
                     && self.cx.sigs.adts.contains_key(&id)
@@ -2226,6 +2239,61 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// Concrete integer members use the same declarations for both call forms.
+    fn find_integer_method(&mut self, t: IntTy, name: &str, at: Node<'r>) -> Method {
+        let methods = self
+            .cx
+            .sigs
+            .integer_methods
+            .get(&t)
+            .and_then(|m| m.get(name));
+        let Some(methods) = methods else {
+            // RFC 0003 conversions and universal place/static accessors are
+            // outside this stage's concrete declaration coverage.
+            if matches!(
+                name,
+                "truncate" | "narrow" | "try_from" | "lend" | "lend_mut" | "acquire" | "release"
+            ) {
+                return Method::Unknown;
+            }
+            self.report(Diagnostic::new(
+                codes::NO_MEMBER,
+                format!("`{}` has no method `{name}`", t.name()),
+                at.span(),
+                "no such integer method",
+            ));
+            return Method::Missing;
+        };
+        if methods.len() != 1 {
+            self.report(Diagnostic::new(
+                codes::METHOD_CLASH,
+                format!(
+                    "`{}` has {} methods named `{name}`",
+                    t.name(),
+                    methods.len()
+                ),
+                at.span(),
+                "which method is meant is not known",
+            ));
+            return Method::Missing;
+        }
+        let fid = methods[0];
+        let f = &self.cx.sigs.fns[fid.0 as usize];
+        if !self.visible(f.vis, f.visibility_file) {
+            self.report(Diagnostic::new(
+                codes::MEMBER_NOT_VISIBLE,
+                format!(
+                    "the method `{name}` of `{}` is visible only in {}",
+                    t.name(),
+                    f.vis.reach()
+                ),
+                at.span(),
+                "used here, outside it",
+            ));
+        }
+        Method::Fn(fid)
+    }
+
     fn method_call(&mut self, n: Node<'r>) -> Ty {
         let parts: Vec<Node<'r>> = n.children().collect();
         let Some(recv) = parts.iter().copied().find(|c| is_expr(c.kind())) else {
@@ -2243,6 +2311,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let name = name_tok.text(self.text).to_string();
         match self.kind(rty) {
+            Kind::Int(t) => {
+                let fid = match self.find_integer_method(t, &name, name_tok) {
+                    Method::Fn(fid) => fid,
+                    Method::Unknown => return self.unchecked_args(&args),
+                    Method::Missing => {
+                        self.unchecked_args(&args);
+                        return self.error_ty();
+                    }
+                };
+                let f = &self.cx.sigs.fns[fid.0 as usize];
+                if f.receiver.is_none() {
+                    self.report(
+                        Diagnostic::new(
+                            codes::NO_MEMBER,
+                            format!("`{name}` takes no `self`, so it is not called on a value"),
+                            name_tok.span(),
+                            "an associated function",
+                        )
+                        .help(format!("call it as `{}::{name}(..)`", t.name())),
+                    );
+                    self.unchecked_args(&args);
+                    return self.error_ty();
+                }
+                self.call_fn(n, fid, name_tok, &args, Some((rty, recv)))
+            }
+
             Kind::Adt(id, _) => match self.find_method(id, &name, name_tok, false) {
                 Method::Fn(fid) => {
                     let f = &self.cx.sigs.fns[fid.0 as usize];
@@ -2507,28 +2601,41 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .get(&adt)
             .into_iter()
             .flatten()
-            .any(|i| matches!(&sigs.impls[i.0 as usize].interface, Some((_, n)) if n == iface))
+            .any(|i| matches!(&sigs.impls[i.0 as usize].interface, Some((Def::Item(id), _)) if self.cx.reader.resolved.world.is_std_item(*id, "cmp", iface)))
     }
 
     fn comparable(&self, t: Ty, ordered: bool) -> bool {
         match self.kind(t) {
             Kind::Int(_) | Kind::Float(_) | Kind::Char => true,
-            Kind::Bool | Kind::Str => !ordered,
+            Kind::Bool => true,
+            Kind::Str => !ordered,
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) | Kind::Param(_) => true,
-            Kind::Std(Std::Ptr, _) => !ordered,
+            Kind::Std(Std::Ptr, _) => true,
             Kind::Tuple(l) => self
                 .tys
                 .list(l)
                 .iter()
                 .all(|t| self.comparable(*t, ordered)),
-            Kind::Adt(id, _) => {
+            Kind::Adt(id, args) => {
+                let world = &self.cx.reader.resolved.world;
+                let standard_aggregate = world.is_std_item(id, "option", "Option")
+                    || world.is_std_item(id, "result", "Result");
+                if standard_aggregate
+                    && !self
+                        .tys
+                        .list(args)
+                        .iter()
+                        .all(|t| self.comparable(*t, ordered))
+                {
+                    return false;
+                }
                 if ordered {
                     self.implements(id, "PartialOrd") || self.implements(id, "Ord")
                 } else {
                     self.implements(id, "PartialEq") || self.implements(id, "Eq")
                 }
             }
-            Kind::Array(..) | Kind::Slice(_) => false,
+            Kind::Array(t, _) | Kind::Slice(t) => self.comparable(t, ordered),
         }
     }
 
@@ -2550,7 +2657,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "PartialOrd"
             };
             let name = &self.cx.sigs.adts[&id].name;
-            d = d.help(format!("implement `{iface}` for `{name}`"));
+            let world = &self.cx.reader.resolved.world;
+            if world.is_std_item(id, "option", "Option")
+                || world.is_std_item(id, "result", "Result")
+            {
+                d = d.help(format!(
+                    "each component type of `{shown}` must support `{iface}`"
+                ));
+            } else {
+                d = d.help(format!("implement `{iface}` for `{name}`"));
+            }
         }
         self.report(d);
     }
@@ -2713,16 +2829,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Kind::Int(_) | Kind::Unknown | Kind::Error | Kind::Never
             ) || matches!(s.kind(t), Kind::Var(i) if s.vars[i as usize].kind == VarKind::Int)
         };
-        if !ok(self, from) || !ok(self, to) {
+        let char_to_u32 = self.kind(from) == Kind::Char && self.kind(to) == Kind::Int(IntTy::U32);
+        if !char_to_u32 && (!ok(self, from) || !ok(self, to)) {
             let (a, b) = (self.show(from), self.show(to));
             self.report(
                 Diagnostic::new(
                     codes::NO_OPERATOR,
                     format!("`as` does not convert `{a}` to `{b}`"),
                     n.span(),
-                    "not a conversion between integers",
+                    "not an admitted conversion pair",
                 )
-                .note("`as` converts between integer types; other conversions are functions, such as `f32::from_bits`"),
+                .note("`as` converts between integer types, or from `char` to `u32`; other conversions use explicit functions"),
             );
             return to;
         }
@@ -2939,11 +3056,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
         }
-        // every runtime field is given; a proof or permission is the logic's
+        // Every field is explicit, including proofs, permissions and witnesses.
         let missing: Vec<&str> = adt
             .fields
             .iter()
-            .filter(|f| !f.logical && !given.iter().any(|(g, _)| *g == f.name))
+            .filter(|f| !given.iter().any(|(g, _)| *g == f.name))
             .map(|f| f.name.as_str())
             .collect();
         if !missing.is_empty() {

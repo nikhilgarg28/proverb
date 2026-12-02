@@ -103,6 +103,11 @@ fn emit_impl(
     }
     let started = Instant::now();
     let p = prepared.program();
+    if p.target
+        .is_some_and(|t| t != proverb_target::Target::host())
+    {
+        return Err("core target assumptions do not match the native backend; use C emission with a matching target toolchain".into());
+    }
     let layouts = layout::layouts(p)?;
     let mut flags = settings::builder();
     for (name, value) in [

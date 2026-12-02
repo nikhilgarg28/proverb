@@ -109,6 +109,8 @@ def eval : Term → Term
       | "ne", nat m, nat n => bool (m != n)
       | "eq", nat m, nat n => bool (m == n)
       | "eq", bool m, bool n => bool (m == n)
+      | "lt", bool m, bool n => bool (!m && n)
+      | "ne", bool m, bool n => bool (m != n)
       | "eq", a, b => if a == b then bool true else mk2 "eq" a b
       | "index", t, i => indexOf t i
       | _, _, _ => mk2 op x' y'

@@ -185,7 +185,10 @@ pub fn load(
             standard.standard = true;
             sources.push(standard);
         }
-        Ok(proverb_resolve::with_std(sources))
+        Ok(proverb_resolve::with_std_for_target(
+            sources,
+            options.target,
+        ))
     })?;
     let inputs = sources
         .iter()
@@ -211,7 +214,7 @@ pub fn load(
         return Err(Failure::reported());
     }
     let checked = timings.measure("typecheck", || {
-        proverb_types::check_with_locals(&resolved, options.threads)
+        proverb_types::check_for_target(&resolved, options.threads, true, options.target)
     });
     if options.types {
         print!("{}", checked.dump(&resolved));

@@ -155,9 +155,25 @@ pub fn standard() -> PackageSource {
 
 /// Packages, with the standard library after them unless one of them is
 /// it: every package is resolved against `std`.
-pub fn with_std(mut sources: Vec<PackageSource>) -> Vec<PackageSource> {
+pub fn with_std(sources: Vec<PackageSource>) -> Vec<PackageSource> {
+    // A caller may already have selected another target's standard sources.
+    // Resolution supplies a missing library; it must not retarget one.
+    if sources.iter().any(|s| s.standard) {
+        sources
+    } else {
+        with_std_for_target(sources, proverb_target::Target::host())
+    }
+}
+
+pub fn with_std_for_target(
+    mut sources: Vec<PackageSource>,
+    target: proverb_target::Target,
+) -> Vec<PackageSource> {
     if !sources.iter().any(|s| s.standard) {
         sources.push(standard());
+    }
+    for p in sources.iter_mut().filter(|p| p.standard) {
+        proverb_std::specialize(&mut p.files, target);
     }
     sources
 }

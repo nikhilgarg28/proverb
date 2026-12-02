@@ -471,3 +471,23 @@ each caught by a litmus program or a test of the limit; taking a difference
 to be exact below zero is caught by the test that tries what `linear`
 proves at every small assignment, on the naturals and on the integers.
 
+
+## Accepted type/numeric foundations, 2026-12-02
+
+The existing unbounded Nat model is now serialized using a decimal BigNat
+form above u64. Its Rust counterpart interns large naturals separately and
+keeps small term nodes compact. Search generation no longer excludes large
+products or equalities; the bounded linear coefficient limit is unchanged.
+Seven closed-arithmetic cases distinguish unbounded evaluation from wrapping.
+
+Boolean comparison is supported in the core checker/interpreter and the
+Rust/IR/backends, with all four order pairs. IntegerModel.lean gives explicit
+Int.tdiv/Int.tmod logical operations, separate Euclidean finite-bit encoding,
+shift/count/truncation/rotation/byte definitions and an executable width/sign
+matrix. It is a mathematical model for the method contracts, not integration
+of arbitrary integer methods into core dispatch or a preservation theorem.
+
+A separate author derived the widened frontend reference from the accepted
+spec, without reading the Rust-stage implementation. Its target matrix and
+reported omissions are documented by the implementation task; generic bounds,
+logical type-index identity and full proof/permission checking remain gaps.

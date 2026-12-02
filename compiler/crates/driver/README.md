@@ -94,3 +94,18 @@ They do not implement N16's normal manifest-backed package build. That
 entry awaits the exact package-formats decision in package-management PR
 #36; the frontend's `PackageSource::read_named` API already accepts explicit
 names and rejects invalid naming metadata independently of physical paths.
+
+## Selected target assumptions
+
+`--pointer-width 32|64` and `--endian little|big` select source-checking
+assumptions (defaults: host). These options also apply to `typecheck` and
+`elab`. Size literals and generated library declarations use that target;
+size types become concrete integers during elaboration. `--core` rejects
+retargeting options because the serialized artifact already records its
+assumptions. C and public headers assert the selected width/byte order at
+C compilation; Cranelift currently requires the host assumptions.
+
+This is not a cross-toolchain installer or a new Rust backend. `--emit c`
+can produce source for a different supported target, but compiling it needs
+a matching C toolchain. Artifacts carry the assumptions; no persistent
+proof/build cache is implemented. Any future cache must key them too.

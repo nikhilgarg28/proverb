@@ -1,5 +1,7 @@
 // `Result`: a value, or an error (`types.class.discard.param`).
 
+use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+
 pub enum Result<T: ?Discard, E: ?Discard> {
     Ok(T),
     Err(E),
@@ -25,4 +27,38 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
     pub fn or_abort(self) -> (x: T)
         gives(@(self === Ok(x)))
     { .. }
+}
+
+impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E> {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    {
+        match &self {
+            Ok(a) => match &other { Ok(b) => a == b, Err(_) => false },
+            Err(a) => match &other { Ok(_) => false, Err(b) => a == b },
+        }
+    }
+}
+
+impl<T: ?Discard + Eq, E: ?Discard + Eq> Eq for Result<T, E> {
+}
+
+impl<T: ?Discard + PartialOrd, E: ?Discard + PartialOrd> PartialOrd for Result<T, E> {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+    {
+        match &self {
+            Ok(a) => match &other { Ok(b) => a.partial_cmp(&b), Err(_) => Some(Ordering::Less) },
+            Err(a) => match &other { Ok(_) => Some(Ordering::Greater), Err(b) => a.partial_cmp(&b) },
+        }
+    }
+}
+
+impl<T: ?Discard + Ord, E: ?Discard + Ord> Ord for Result<T, E> {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+    {
+        match &self {
+            Ok(a) => match &other { Ok(b) => a.cmp(&b), Err(_) => Ordering::Less },
+            Err(a) => match &other { Ok(_) => Ordering::Greater, Err(b) => a.cmp(&b) },
+        }
+    }
 }

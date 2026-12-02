@@ -30,6 +30,7 @@ fn param(name: &str, ty: Ty) -> Param {
 }
 fn abi_program() -> (Program, String) {
     let mut p = Program {
+        target: None,
         scopes: vec![],
         statics: vec![],
         type_exports: vec![],
@@ -194,6 +195,7 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
         );
         imported.linkage = Linkage::Internal;
         let p = Program {
+            target: None,
             scopes: vec![],
             statics: vec![],
             type_exports: vec![],

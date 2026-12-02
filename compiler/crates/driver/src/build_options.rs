@@ -15,6 +15,8 @@ Aliases: b = build, c = check, r = run.
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
   --core                      read core JSON instead of source (explicit file required)
   --std <directory>           replace the built-in standard library
+  --pointer-width 32|64       selected target pointer width (default: host)
+  --endian little|big          selected target byte order (default: host)
   --threads <N>               worker count; 0 uses available cores (default: 0)
   --executable                check the executable entry as well (`check` only)
   --types                     print local types while checking source
@@ -78,6 +80,8 @@ impl Emit {
 }
 pub struct Options {
     pub mode: Mode,
+    pub target: proverb_target::Target,
+    pub target_given: bool,
     pub paths: Vec<PathBuf>,
     pub release: bool,
     pub backend: Backend,
@@ -106,6 +110,8 @@ impl Options {
         }
         let mut result = Self {
             mode,
+            target: proverb_target::Target::host(),
+            target_given: false,
             paths: vec![],
             release: false,
             backend: Backend::C,
@@ -132,6 +138,22 @@ impl Options {
                     .ok_or_else(|| format!("{a} needs a value"))
             };
             match a.as_str() {
+                "--pointer-width" => {
+                    result.target_given = true;
+                    result.target.pointer_width = value()?
+                        .parse()
+                        .ok()
+                        .and_then(proverb_target::PointerWidth::from_bits)
+                        .ok_or("--pointer-width needs 32 or 64")?;
+                }
+                "--endian" => {
+                    result.target_given = true;
+                    result.target.endian = match value()? {
+                        "little" => proverb_target::Endian::Little,
+                        "big" => proverb_target::Endian::Big,
+                        _ => return Err("--endian needs little or big".into()),
+                    };
+                }
                 "--profile" => {
                     result.release = match value()? {
                         "dev" => false,
@@ -191,6 +213,9 @@ impl Options {
                 return Err("--core requires an explicit JSON file path".into());
             }
             result.paths.push(".".into());
+        }
+        if result.core && result.target_given {
+            return Err("core input already carries target assumptions; select the target when compiling source".into());
         }
         if result.core && (result.paths.len() != 1 || result.standard.is_some() || result.types) {
             return Err(

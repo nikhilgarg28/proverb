@@ -43,17 +43,33 @@ pub struct Checked {
 /// Check the bodies of every function of the packages on `threads` threads
 /// (0: as many as the machine has).
 pub fn check(resolved: &Resolved, threads: usize) -> Checked {
-    run(resolved, threads, false)
+    run(resolved, threads, false, proverb_target::Target::host())
 }
 
 /// `check`, keeping the type found for each expression and local: for
 /// `Checked::dump` and for elaboration.
 pub fn check_with_locals(resolved: &Resolved, threads: usize) -> Checked {
-    run(resolved, threads, true)
+    run(resolved, threads, true, proverb_target::Target::host())
 }
 
-fn run(resolved: &Resolved, threads: usize, locals: bool) -> Checked {
-    let sigs = items::collect(resolved, threads);
+/// Check with explicit target assumptions; the result retains them for elaboration.
+pub fn check_for_target(
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+) -> Checked {
+    run(resolved, threads, locals, target)
+}
+
+fn run(
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+) -> Checked {
+    let mut sigs = items::collect(resolved, threads);
+    sigs.target = target;
     let reader = Reader { resolved };
     let foreign = foreign::Values::new(&sigs);
     let cx = check::Cx {

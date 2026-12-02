@@ -14,6 +14,8 @@ use crate::intern::{
     ADD, ARR, DIV, EQ, FxMap, INDEX, LE, LEN, LT, MUL, NE, NONE, NOT, Name, SLICE, SUB, UPDATE,
 };
 use crate::syntax::{Mode, Term, Ty};
+use num_bigint::BigUint;
+use num_traits::ToPrimitive;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TermId(pub(crate) u32);
@@ -29,6 +31,7 @@ pub struct G<T>(pub T);
 pub enum Node {
     Var(Name),
     Nat(u64),
+    BigNat(u32),
     Bool(bool),
     Const(Name),
     App(TermId, TermId),
@@ -137,6 +140,8 @@ impl TyNode {
 
 pub struct Store {
     nodes: Vec<Node>,
+    big_nats: Vec<BigUint>,
+    big_nat_ids: FxMap<BigUint, u32>,
     ids: FxMap<Node, u32>,
     tys: Vec<TyNode>,
     ty_ids: FxMap<u128, u32>,
@@ -150,6 +155,8 @@ impl Default for Store {
     fn default() -> Store {
         let mut st = Store {
             nodes: Vec::new(),
+            big_nats: Vec::new(),
+            big_nat_ids: FxMap::default(),
             ids: FxMap::default(),
             tys: Vec::new(),
             ty_ids: FxMap::default(),
@@ -166,6 +173,8 @@ impl Store {
     /// Forget everything, keeping the memory.
     pub fn clear(&mut self) {
         self.nodes.clear();
+        self.big_nats.clear();
+        self.big_nat_ids.clear();
         self.ids.clear();
         self.tys.clear();
         self.ty_ids.clear();
@@ -301,6 +310,39 @@ impl Store {
         self.term(Node::Nat(n))
     }
 
+    /// Large values are interned separately, keeping common term nodes Copy.
+    pub fn big_nat(&mut self, n: BigUint) -> TermId {
+        if let Some(n) = n.to_u64() {
+            return self.nat(n);
+        }
+        let id = match self.big_nat_ids.get(&n) {
+            Some(&id) => id,
+            None => {
+                let id = self.big_nats.len() as u32;
+                self.big_nats.push(n.clone());
+                self.big_nat_ids.insert(n, id);
+                id
+            }
+        };
+        self.term(Node::BigNat(id))
+    }
+
+    pub fn is_nat(&self, t: TermId) -> bool {
+        matches!(self.node(t), Node::Nat(_) | Node::BigNat(_))
+    }
+
+    fn natural(&self, t: TermId) -> Option<BigUint> {
+        match self.node(t) {
+            Node::Nat(n) => Some(n.into()),
+            Node::BigNat(i) => Some(self.big_nats[i as usize].clone()),
+            _ => None,
+        }
+    }
+
+    pub fn big_nat_text(&self, i: u32) -> String {
+        self.big_nats[i as usize].to_str_radix(10)
+    }
+
     pub fn boolean(&mut self, b: bool) -> TermId {
         self.term(Node::Bool(b))
     }
@@ -354,6 +396,7 @@ impl Store {
                 self.var(x)
             }
             Term::Nat(n) => self.nat(*n),
+            Term::BigNat(n) => self.big_nat(n.clone()),
             Term::Bool(b) => self.boolean(*b),
             Term::Const(c) => {
                 let c = name(c);
@@ -436,6 +479,7 @@ impl Store {
         f: &mut impl FnMut(Name) -> Option<TermId>,
     ) -> TermId {
         match from.node(t.0) {
+            Node::BigNat(i) => self.big_nat(from.big_nats[i as usize].clone()),
             Node::Var(y) => match f(y) {
                 Some(u) => u,
                 None => self.var(y),
@@ -630,12 +674,25 @@ impl Store {
                     EQ => Some(Node::Bool(m == n)),
                     _ => None,
                 },
-                (Node::Bool(m), Node::Bool(n)) if op == EQ => Some(Node::Bool(m == n)),
+                (Node::Bool(m), Node::Bool(n)) => match op {
+                    EQ => Some(Node::Bool(m == n)),
+                    LT => Some(Node::Bool(!m && n)),
+                    NE => Some(Node::Bool(m != n)),
+                    _ => None,
+                },
                 _ if op == EQ => (x == y).then_some(Node::Bool(true)),
                 _ => None,
             };
             return match value {
                 Some(v) => self.term(v),
+                None if (matches!(op, ADD | MUL)
+                    || matches!(self.node(x), Node::BigNat(_))
+                    || matches!(self.node(y), Node::BigNat(_)))
+                    && self.is_nat(x)
+                    && self.is_nat(y) =>
+                {
+                    self.eval_big(op, x, y)
+                }
                 None if op == INDEX => self.index_of(x, y),
                 None => self.mk2(op, x, y),
             };
@@ -664,6 +721,24 @@ impl Store {
                 self.app(f2, x2)
             }
             _ => t,
+        }
+    }
+
+    /// Slow path only for overflow or a large operand. The bounded linear
+    /// procedure remains separate from this unbounded closed evaluation.
+    fn eval_big(&mut self, op: Name, x: TermId, y: TermId) -> TermId {
+        let m = self.natural(x).unwrap();
+        let n = self.natural(y).unwrap();
+        match op {
+            ADD => self.big_nat(m + n),
+            MUL => self.big_nat(m * n),
+            SUB if n <= m => self.big_nat(m - n),
+            DIV if n != BigUint::default() => self.big_nat(m / n),
+            LT => self.boolean(m < n),
+            LE => self.boolean(m <= n),
+            NE => self.boolean(m != n),
+            EQ => self.boolean(m == n),
+            _ => self.mk2(op, x, y),
         }
     }
 
@@ -698,7 +773,7 @@ impl Store {
                 return v;
             }
             return match (self.node(j), self.node(i)) {
-                (Node::Nat(_), Node::Nat(_)) => self.index_of(u, i),
+                _ if self.is_nat(j) && self.is_nat(i) => self.index_of(u, i),
                 _ => self.mk2(INDEX, t, i),
             };
         }
@@ -709,8 +784,15 @@ impl Store {
                         let n = self.nat(n);
                         self.index_of(u, n)
                     }
-                    None => self.mk2(INDEX, t, i),
+                    None => {
+                        let n = self.big_nat(BigUint::from(l) + k);
+                        self.index_of(u, n)
+                    }
                 },
+                _ if self.is_nat(lo) && self.is_nat(i) => {
+                    let n = self.big_nat(self.natural(lo).unwrap() + self.natural(i).unwrap());
+                    self.index_of(u, n)
+                }
                 (Node::Nat(0), _) => self.index_of(u, i),
                 _ => self.mk2(INDEX, t, i),
             };
@@ -734,6 +816,7 @@ impl Store {
         if let Some((_, lo, hi)) = self.as_ternary(t, SLICE) {
             return match (self.node(lo), self.node(hi)) {
                 (Node::Nat(l), Node::Nat(h)) if l <= h => self.nat(h - l),
+                _ if self.is_nat(lo) && self.is_nat(hi) => self.eval_big(SUB, hi, lo),
                 (Node::Nat(0), _) => hi,
                 _ => self.mk2(SUB, hi, lo),
             };

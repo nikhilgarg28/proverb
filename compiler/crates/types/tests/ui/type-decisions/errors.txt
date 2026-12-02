@@ -1,0 +1,53 @@
+error[P0205]: `Evidence` is built without its field `fact`
+ --> app/main.prvb:2:34
+  |
+2 | fn missing_proof() -> Evidence { Evidence { value: 0u32 } }
+  |                                  ^^^^^^^^ a field missing
+
+error[P0206]: `==` is not defined for `[NoEq; 0]`
+ --> app/main.prvb:5:68
+  |
+5 | fn missing_component_bound(a: [NoEq; 0], b: [NoEq; 0]) -> bool { a == b }
+  |                                                                    ^^ `==` on `[NoEq; 0]`
+  |
+  = equality is defined on primitive types, and on types that implement `PartialEq`
+
+error[P0206]: `==` is not defined for `Option<NoEq>`
+ --> app/main.prvb:6:69
+  |
+6 | fn missing_optional_bound() -> bool { let x: Option<NoEq> = None; x == x }
+  |                                                                     ^^ `==` on `Option<NoEq>`
+  |
+  = equality is defined on primitive types, and on types that implement `PartialEq`
+help: each component type of `Option<NoEq>` must support `PartialEq`
+
+error[P0200]: expected `Ptr<u32>`, found `Ptr<u8>`
+ --> app/main.prvb:9:63
+  |
+9 | fn wrong_pointer_type(a: Ptr<u32>, b: Ptr<u8>) -> bool { a == b }
+  |                                                          - the other operand
+  |                                                               ^ this is `Ptr<u8>`
+
+error[P0206]: `-` is not defined for the unsigned type `u32`
+  --> app/main.prvb:10:38
+   |
+10 | fn unsigned_negative_zero() -> u32 { -0u32 }
+   |                                      ^ negation of an unsigned value
+help: use a signed type, or subtract from a larger value
+
+error[P0206]: `as` does not convert `char` to `u64`
+  --> app/main.prvb:12:40
+   |
+12 | fn invalid_char_cast(c: char) -> u64 { c as u64 }
+   |                                        ^^^^^^^^ not an admitted conversion pair
+   |
+   = `as` converts between integer types, or from `char` to `u32`; other conversions use explicit functions
+
+error[P0206]: `as` does not convert `bool` to `u32`
+  --> app/main.prvb:13:32
+   |
+13 | fn bool_cast(c: bool) -> u32 { c as u32 }
+   |                                ^^^^^^^^ not an admitted conversion pair
+   |
+   = `as` converts between integer types, or from `char` to `u32`; other conversions use explicit functions
+

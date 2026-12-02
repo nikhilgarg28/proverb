@@ -60,10 +60,10 @@ impl Types<'_> {
     /// The core's type for a type, if the slice covers it.
     pub fn core_ty(&self, t: Ty) -> Option<CTy> {
         match self.kind(t) {
-            Kind::Int(t) if !matches!(t, IntTy::Isize | IntTy::Usize) => Some(if t.signed() {
-                CTy::SInt(t.bits())
+            Kind::Int(t) => Some(if t.signed() {
+                CTy::SInt(t.bits(self.sigs.target))
             } else {
-                CTy::Int(t.bits())
+                CTy::Int(t.bits(self.sigs.target))
             }),
             Kind::Bool => Some(CTy::Bool),
             Kind::Tuple(l) if self.list_empty(l) => Some(CTy::Unit),
@@ -1002,7 +1002,11 @@ impl<'a> Lw<'a> {
             };
             let n = i128::from_str_radix(digits, radix)
                 .map_err(|_| ny(e.span(), "here", "this integer literal"))?;
-            return Ok(Operand::Integer(t.bits(), t.signed(), (-n).to_string()));
+            return Ok(Operand::Integer(
+                t.bits(self.checked.sigs.target),
+                t.signed(),
+                (-n).to_string(),
+            ));
         }
         if e.kind() == K::Lit {
             return self.literal(e);
@@ -1057,7 +1061,11 @@ impl<'a> Lw<'a> {
                 if t == IntTy::U32 {
                     Ok(Operand::Nat(n))
                 } else {
-                    Ok(Operand::Integer(t.bits(), t.signed(), n.to_string()))
+                    Ok(Operand::Integer(
+                        t.bits(self.checked.sigs.target),
+                        t.signed(),
+                        n.to_string(),
+                    ))
                 }
             }
             _ => Err(ny(

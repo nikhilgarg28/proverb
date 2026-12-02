@@ -1,0 +1,13 @@
+struct Evidence { value: u32, fact: @(value < 100) }
+fn missing_proof() -> Evidence { Evidence { value: 0u32 } }
+fn supplied_proof() -> Evidence { Evidence { value: 0u32, fact: _ } }
+struct NoEq {}
+fn missing_component_bound(a: [NoEq; 0], b: [NoEq; 0]) -> bool { a == b }
+fn missing_optional_bound() -> bool { let x: Option<NoEq> = None; x == x }
+fn boolean_order(a: bool, b: bool) -> bool { a < b }
+fn pointer_order(a: Ptr<u32>, b: Ptr<u32>) -> bool { a < b }
+fn wrong_pointer_type(a: Ptr<u32>, b: Ptr<u8>) -> bool { a == b }
+fn unsigned_negative_zero() -> u32 { -0u32 }
+fn char_scalar(c: char) -> u32 { c as u32 }
+fn invalid_char_cast(c: char) -> u64 { c as u64 }
+fn bool_cast(c: bool) -> u32 { c as u32 }

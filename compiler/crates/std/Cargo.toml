@@ -6,3 +6,4 @@ publish = false
 build = "build.rs"
 
 [dependencies]
+proverb-target = { path = "../target_config" }

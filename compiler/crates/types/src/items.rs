@@ -146,6 +146,7 @@ pub struct ImplSig {
 
 #[derive(Default)]
 pub struct Sigs {
+    pub target: proverb_target::Target,
     /// Resolved targets of nongeneric extern aliases, for checking/publication.
     pub foreign_aliases: FastMap<ItemId, Ty>,
     pub interner: Interner,
@@ -158,6 +159,7 @@ pub struct Sigs {
     pub values: FastMap<ItemId, Ty>,
     /// the impls whose type is an ADT of the program, by the ADT
     pub impls_of: FastMap<ItemId, Vec<ImplId>>,
+    pub integer_methods: FastMap<IntTy, FastMap<String, Vec<FnId>>>,
     /// the names of the functions each trait of the program declares
     pub interface_fns: FastMap<ItemId, Vec<String>>,
     /// each type alias, by where it is declared
@@ -987,6 +989,18 @@ fn merge(parts: Vec<Sigs>, aliases: FastMap<ItemId, (FileId, u32)>) -> Sigs {
     for (i, imp) in out.impls.iter().enumerate() {
         if let Kind::Adt(adt, _) = out.interner.global_kind(imp.self_ty) {
             out.impls_of.entry(adt).or_default().push(ImplId(i as u32));
+        }
+    }
+    for imp in &out.impls {
+        if let Kind::Int(t) = out.interner.global_kind(imp.self_ty) {
+            for &f in &imp.methods {
+                out.integer_methods
+                    .entry(t)
+                    .or_default()
+                    .entry(out.fns[f.0 as usize].name.clone())
+                    .or_default()
+                    .push(f);
+            }
         }
     }
     out.aliases = aliases;

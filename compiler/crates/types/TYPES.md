@@ -3,10 +3,9 @@
 This is a description of `proverb-types`. It checks the runtime code of
 each function body: what type each expression has, and whether each value
 is used as its type and its mode allow. Logical code, ownership and
-contracts are later stages'. Where the specification is silent the crate
-had to choose; each choice is listed under [Choices](#choices) and put to
-the owner in
-[issues/type-checking-choices.md](../../../issues/type-checking-choices.md).
+contracts are later stages'. The accepted choices are recorded in
+[issues/type-checking-choices.md](../../../issues/type-checking-choices.md);
+this document distinguishes implemented checks from later-stage gaps.
 
 ## Input and output
 
@@ -68,7 +67,7 @@ does not know, as the iterator's items do.
 | an argument is written with its parameter's mode; an accessor's result is borrowed as it returns it (`values.modes.call-site`) | P0202 |
 | a field or method exists on the type | P0203 |
 | a field or method is used where its visibility reaches (`mod.vis.fields`) | P0204 |
-| a struct is built with each runtime field once; a struct pattern names every field or ends with `..` | P0205 |
+| a struct is built with every declared field once, including logical fields; a struct pattern names every field or ends with `..` | P0205 |
 | an operator is defined on its operands' type; a shift amount is a `u32` (`ops.int.bits`, `ops.int.convert`) | P0206, P0200 |
 | an integer literal is a value of its type (`types.primitive`) | P0207 |
 | a name used as a value is a value, and one used as a type is a type | P0209 |
@@ -89,9 +88,10 @@ tree may be the parser's guess.
 
 ## Not checked yet
 
-- Methods of the standard types, of the primitive types and of generic
-  parameters' bounds, and the signatures of trait methods called
-  through a default body: they are not declared to this stage.
+- General generic-bound method/implementation resolution and trait
+  default-body dispatch remain unsupported. Concrete integer instance
+  methods use their declared signatures. Deferred generic conversions
+  (`truncate`, `try_from`, `narrow`) still have no checked call machinery.
 - Whether a trait's methods are callable where the call is
   (`mod.method.outside`): a method of a trait implemented in another
   module is called as if it were imported.
@@ -114,38 +114,44 @@ that cannot be changed through says how to make it changeable, by what
 declared it: a `let`, a parameter, `self`, an alias, a `match` on a
 borrow.
 
-## Choices
+## Accepted type and numeric checks
 
-1. **Equality** is defined on the primitive types and `Ptr`, on tuples,
-   `Option` and `Result` whose parts have it, and on a type of the program
-   that implements `PartialEq` or `Eq`. **Ordering** is defined on numbers
-   and `char`, on tuples whose parts have it, and on a type of the program
-   that implements `PartialOrd` or `Ord`. Neither is defined on arrays or
-   slices until the library says so.
-2. **`as` converts between integer types only**, as `ops.int.convert`
-   says: not between floats and integers, nor from `bool` or `char`.
-3. **Unary `-` on an unsigned type is an error**, a literal's included:
-   `-1u32`.
-4. **A struct is built without its logical fields**: a proof, a
-   permission or a logical value is the logic's to supply.
-5. **A method with no visibility keyword is visible only in its file**, as
-   any declaration with none is (`mod.vis.default`). Name resolution left
-   this open (its choice 9).
-6. **A call is a place when the function returns by `&` or `&mut`**, or
-   when this stage does not know the function; a method call always is,
-   until the methods of the standard types are declared.
-7. **A named result of a logical type is a part of the result's tuple**,
-   of a type this stage does not know: `-> (found: bool, i: Nat)` returns
-   a pair.
-8. **`isize` and `usize` are 64 bits wide** for the range of a literal.
-9. **A `loop`, `while`, `for`, `if` or `match` written as a statement,
-   before the last, has the value `()`**, `;` or not.
+Equality and ordering are available componentwise for tuples, arrays and
+slices, with no tuple arity cap. Option/Result comparisons require their
+components' comparison support even for None or a payloadless variant.
+The library has explicit conditional implementations; their generic bodies
+are not yet verified through core. User aggregates still require explicit
+implementations, identified by the resolved standard comparison trait,
+not its local spelling. Boolean and same-type pointer ordering are admitted;
+this source availability check does not implement pointer address semantics.
 
-What the owner has decided is in the specification, not here: a number
-nothing fixes is an `i32` or an `f64`; `&`, `|` and `^` are defined on
-`bool`; a shift amount is a `u32`; and `let x;` declares a local with no
-value. This stage lets such a local be assigned without `mut`; holding it
-to one assignment is for the stage that tracks moves.
+Every struct-literal field is explicit, including logical values, proofs
+and permissions. This stage checks presence, duplicates and visibility;
+proof-hole solving and lawful permission transfer remain later-stage work.
+Non-tail block statements without a semicolon must have unit type; a
+semicolon does not establish that a linear value may be discarded.
+
+Integer literals and cast diagnostics use `Checked.sigs.target`, including
+32/64-bit size-type bounds. Source size types stay nominally distinct from
+fixed-width types. Elaboration resolves them before core validation, and
+core/erased artifacts retain target assumptions. Integer casts retain the
+existing baseline; char-to-u32 is the one extra admitted pair. Unsigned
+negation rejects even negative zero after inference settles.
+
+Concrete integer instance and declared associated calls use the selected library declarations,
+including argument modes/counts/types, visibility and result types. Removed
+saturating shifts report P0203. Unknown/inference-variable receivers and
+general generic conversion calls retain the unsupported boundary. Universal
+place methods (`lend`, `lend_mut`) and static acquisition/release also
+remain unchecked when no concrete declaration exists. These
+must not be described as complete integer method elaboration.
+
+The independent Lean comparison runs separately at both target widths and
+includes P0205/P0207. It reports omitted constant/static initializer checks,
+logical type-index identity, generic comparison bounds and conversion calls.
+A body-only omission retains signature comparison; an explicitly unsupported
+signature has its own reported skip flag. Agreement is regression evidence,
+not proof of source-to-core preservation.
 
 ## Defined extern traits
 

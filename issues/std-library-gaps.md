@@ -165,3 +165,17 @@ Cross-recorded accepted T21 option A. The reviewed numeric choices are
 settled; precise contracts, byte/bit definitions and implementation remain
 in the type-checking reconciliation task. The other library gaps remain
 open, including comparison-interface laws and associated bounds.
+
+### 2026-12-02, type/numeric build progress
+
+The integer template now instantiates selected pointer width and native
+byte order. It states finite-bit shifts, counts, rotations, byte conversion
+and signed wrapping contracts, with explicit Euclidean normalization that
+does not change truncating logical `%`. Saturating shifts are removed.
+Option and Result have conditional ordinary comparison bodies.
+
+The independent mathematical integer model exercises these contracts at
+8/16/32/64 bits. Frontend checking of declarations is not verification of
+their contracts or runtime bodies: generic core, proof checking, intrinsic
+dispatch and RFC 0003 conversion declarations/calls remain prerequisites.
+The wider library gaps and this issue remain open.

@@ -3,7 +3,7 @@
 // The methods of `u32`, a 32-bit integer (`types.primitive`). `u32` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow2, shl, shr};
+use std::logical::{pow2, shl, shr, count_finite};
 
 impl u32 {
     pub const MIN: u32 = 0u32;
@@ -83,17 +83,29 @@ impl u32 {
     pub fn overflowing_shr(self, n: u32) -> (r: u32, o: bool)
         gives(@(r === shr(self, n % 32) && (o <==> n >= 32)))
     { .. }
-    pub fn saturating_shl(self, n: u32) -> (r: u32) { .. }
-    pub fn saturating_shr(self, n: u32) -> (r: u32) { .. }
 
     // Bits (`ops.int.bit-methods`).
-    pub fn count_ones(self) -> (r: u32) { .. }
-    pub fn count_zeros(self) -> (r: u32) { .. }
-    pub fn leading_zeros(self) -> (r: u32) { .. }
-    pub fn trailing_zeros(self) -> (r: u32) { .. }
-    pub fn rotate_left(self, n: u32) -> (r: u32) { .. }
-    pub fn rotate_right(self, n: u32) -> (r: u32) { .. }
-    pub fn swap_bytes(self) -> (r: u32) { .. }
+    pub fn count_ones(self) -> (r: u32)
+        gives(@(r === count_finite(self, 32)))
+    { .. }
+    pub fn count_zeros(self) -> (r: u32)
+        gives(@(r === 32 - count_finite(self, 32)))
+    { .. }
+    pub fn leading_zeros(self) -> (r: u32)
+        gives(@(r <= 32 && (self === 0 ==> r === 32) && (self > 0 ==> r < 32 && pow2(32 - r - 1) <= self && self < pow2(32 - r))))
+    { .. }
+    pub fn trailing_zeros(self) -> (r: u32)
+        gives(@(r <= 32 && (self === 0 ==> r === 32) && (self > 0 ==> r < 32 && self % pow2(r) === 0 && (self / pow2(r)) % 2 === 1)))
+    { .. }
+    pub fn rotate_left(self, n: u32) -> (r: u32)
+        gives(@(forall |i: Nat| i < 32 ==> (r / pow2(i)) % 2 === (self / pow2((i + 32 - n % 32) % 32)) % 2))
+    { .. }
+    pub fn rotate_right(self, n: u32) -> (r: u32)
+        gives(@(forall |i: Nat| i < 32 ==> (r / pow2(i)) % 2 === (self / pow2((i + n % 32) % 32)) % 2))
+    { .. }
+    pub fn swap_bytes(self) -> (r: u32)
+        gives(@(forall |i: Nat| i < 4 ==> (r / pow2(8 * i)) % 256 === (self / pow2(8 * (4 - 1 - i))) % 256))
+    { .. }
 
     // The same bits read with the other sign (`ops.int.convert`).
     pub fn cast_signed(self) -> (r: i32)
@@ -101,8 +113,22 @@ impl u32 {
     { .. }
 
     // Bytes, least significant first or last (`ops.int.bytes`).
-    pub fn from_le_bytes(b: [u8; 4]) -> (r: u32) { .. }
-    pub fn from_be_bytes(b: [u8; 4]) -> (r: u32) { .. }
-    pub fn to_le_bytes(self) -> (b: [u8; 4]) { .. }
-    pub fn to_be_bytes(self) -> (b: [u8; 4]) { .. }
+    pub fn from_le_bytes(b: [u8; 4]) -> (r: u32)
+        gives(@(forall |i: Nat| i < 4 ==> b[i] === (r / pow2(8 * i)) % 256))
+    { .. }
+    pub fn from_be_bytes(b: [u8; 4]) -> (r: u32)
+        gives(@(forall |i: Nat| i < 4 ==> b[i] === (r / pow2(8 * (4 - 1 - i))) % 256))
+    { .. }
+    pub fn to_le_bytes(self) -> (b: [u8; 4])
+        gives(@(forall |i: Nat| i < 4 ==> b[i] === (self / pow2(8 * i)) % 256))
+    { .. }
+    pub fn to_be_bytes(self) -> (b: [u8; 4])
+        gives(@(forall |i: Nat| i < 4 ==> b[i] === (self / pow2(8 * (4 - 1 - i))) % 256))
+    { .. }
+    pub fn from_ne_bytes(b: [u8; 4]) -> (r: u32)
+        gives(@(forall |i: Nat| i < 4 ==> b[i] === (r / pow2(8 * (i))) % 256))
+    { .. }
+    pub fn to_ne_bytes(self) -> (b: [u8; 4])
+        gives(@(forall |i: Nat| i < 4 ==> b[i] === (self / pow2(8 * (i))) % 256))
+    { .. }
 }

@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+proverb-target = { path = "../target_config" }
 proverb-erase = { path = "../erase" }
 proverb-codegen = { path = "../codegen" }
 cranelift-codegen = "=0.138.0"

@@ -1,0 +1,315 @@
+import ReferenceMain
+
+/-!
+Independent reference regressions for the frontend slice of RFC 0005.
+Run after `lake build reference` with:
+  lake env lean Reference/TypeDecisionsTests.lean
+
+Trees below are constructed directly from the documented CST vocabulary;
+no Rust type checker produces the expected verdicts. These are type-stage
+checks, not proof, ownership, comparison-result, or backend executions.
+-/
+namespace Reference.TypeDecisionsTests
+
+open Lean Reference Reference.Types
+
+inductive Tree where
+  | token (kind text : String)
+  | node (kind : String) (children : List Tree)
+  deriving Inhabited
+
+structure Flat where
+  text : String := ""
+  elems : Array Elem := #[]
+
+partial def flatten : Tree → StateM Flat Unit
+  | .token kind text => do
+    let st ← get
+    let start := st.text.toUTF8.size
+    let elem : Elem := { kind := kind, token := true, start := start, stop := start + text.toUTF8.size, next := st.elems.size + 1 }
+    set ({ text := st.text ++ text ++ " ", elems := st.elems.push elem } : Flat)
+  | .node kind children => do
+    let st ← get
+    let index := st.elems.size
+    let start := st.text.toUTF8.size
+    modify fun s => { s with elems := s.elems.push { kind, token := false, start, stop := start, next := index + 1 } }
+    for child in children do flatten child
+    modify fun s => { s with elems := s.elems.set! index { kind, token := false, start, stop := s.text.toUTF8.size, next := s.elems.size } }
+
+def tok := Tree.token
+def node := Tree.node
+def ty (name : String) : Tree := node "PathType" [node "PathSeg" [tok "Ident" name]]
+def path (name : String) : Tree := node "PathExpr" [node "PathSeg" [tok "Ident" name]]
+def lit (text : String) : Tree := node "Lit" [tok "Int" text]
+def neg (e : Tree) : Tree := node "PrefixExpr" [tok "Minus" "-", e]
+def stmt (e : Tree) (semi : Bool := false) : Tree :=
+  node "ExprStmt" ([e] ++ if semi then [tok "Semi" ";"] else [])
+def block (stmts : List Tree) : Tree := node "Block" ([tok "LBrace" "{"] ++ stmts ++ [tok "RBrace" "}"])
+def fnTree (result : Option Tree) (stmts : List Tree) : Tree :=
+  node "FnItem" ([tok "Fn" "fn", tok "Ident" "test", node "Params" []] ++
+    (result.toList.map fun t => node "Ret" [t]) ++ [block stmts])
+def letTree (name : String) (e : Tree) (ann : Option Tree := none) : Tree :=
+  node "LetStmt" ([node "IdentPat" [tok "Ident" name]] ++ ann.toList ++ [e, tok "Semi" ";"])
+
+def sourceFile (items : List Tree) : TFile := Id.run do
+  let (_, flat) := (flatten (node "File" items)).run {}
+  let bytes := flat.text.toUTF8
+  let f : SFile := { path := "main.prvb", bytes, elems := flat.elems, lines := lineStarts bytes }
+  let mut names : Std.HashMap Nat RDef := {}
+  let mut declarations : Std.HashMap String String := {}
+  let mut bindings : Std.HashMap String Nat := {}
+  for n in f.nodes 0 do
+    if f.kind n == "StructItem" then
+      if let some ident := f.child n "Ident" then
+        declarations := declarations.insert (f.text ident) s!"app/main.prvb#{n}"
+  for n in [:f.elems.size] do
+    if f.kind n == "IdentPat" then
+      if let some ident := f.child n "Ident" then
+        bindings := bindings.insert (f.text ident) ident
+  for n in [:f.elems.size] do
+    if f.kind n != "Ident" then continue
+    let name := f.text n
+    if intNames.contains name || ["bool", "char", "f32", "f64"].contains name then
+      names := names.insert n (.builtin "prim" name)
+    else if name == "Nat" then names := names.insert n (.builtin "logical" name)
+    else if let some key := declarations[name]? then names := names.insert n (.item key)
+    else if let some binding := bindings[name]? then names := names.insert n (.loc binding "binding")
+  return { pkg := "app", path := "main.prvb", standard := false, src := f, names }
+
+def check (label : String) (items : List Tree) (expected : List String)
+    (pointerBits : Nat := 64) : IO Unit := do
+  let (files, unavailable) := checkAll #[sourceFile items] false pointerBits
+  let errors := files.toList.flatMap fun f => f.errors.toList.map Prod.fst
+  if !unavailable.isEmpty || files.any (fun f => !f.skipped.isEmpty) then
+    throw (IO.userError s!"{label}: unexpectedly unsupported")
+  if errors != expected then
+    throw (IO.userError s!"{label}: expected {expected}, got {errors}")
+
+def checkExpr (label result : String) (e : Tree) (expected : List String)
+    (pointerBits : Nat := 64) : IO Unit :=
+  check label [fnTree (some (ty result)) [stmt e]] expected pointerBits
+
+def evalBody (b : B α) : α :=
+  ((b { w := build #[], fi := 0, sig := default, sc := default }).run {}).1
+
+def evalWorld (w : World) (b : B α) : α :=
+  ((b { w, fi := 0, sig := default, sc := default }).run {}).1
+
+def named (f : TFile) (name : String) (d : RDef) : TFile := Id.run do
+  let mut names := f.names
+  for n in [:f.src.elems.size] do
+    if f.src.kind n == "Ident" && f.src.text n == name then names := names.insert n d
+  return { f with names }
+
+def comparisonWorld (actual written : String) (standard : Bool := true) : World × String := Id.run do
+  let raw := sourceFile [node "TraitItem" [tok "Trait" "trait", tok "Ident" actual]]
+  let iface : TFile := { raw with pkg := if standard then "std" else "counterfeit", path := "cmp/cmp.prvb", standard }
+  let ifaceKey := keyOf iface (iface.src.nodes 0)[0]!
+  let app := sourceFile [node "StructItem" [tok "Ident" "Sample"],
+    node "ImplItem" [ty written, tok "For" "for", ty "Sample", node "ItemList" []]]
+  return (build #[iface, named app written (.item ifaceKey)], keyOf app (app.src.nodes 0)[0]!)
+
+def integerMethods : Tree := node "ImplItem" [ty "u8", node "ItemList"
+  [node "FnItem" [tok "Ident" "rotate_left", node "Params"
+    [node "SelfParam" [tok "SelfLower" "self"], node "Param" [tok "Ident" "n", ty "u32"]],
+    node "Ret" [ty "u8"]],
+   node "FnItem" [tok "Ident" "count_ones", node "Params" [node "SelfParam" [tok "SelfLower" "self"]],
+    node "Ret" [ty "u32"]],
+   node "FnItem" [tok "Ident" "overflowing_shl", node "Params"
+    [node "SelfParam" [tok "SelfLower" "self"], node "Param" [tok "Ident" "n", ty "u32"]],
+    node "Ret" [node "TupleType" [ty "u8", ty "bool"]]],
+   node "FnItem" [tok "Ident" "borrow", node "Params"
+    [node "SelfParam" [tok "SelfLower" "self"], node "Param" [tok "Ident" "n", node "RefType" [tok "Amp" "&", ty "u32"]]],
+    node "Ret" [ty "u8"]],
+   node "FnItem" [tok "Ident" "mutate", node "Params"
+    [node "SelfParam" [tok "Amp" "&", tok "Mut" "mut", tok "SelfLower" "self"]],
+    node "Ret" [ty "u8"]],
+   node "FnItem" [tok "Ident" "from_le_bytes", node "Params"
+    [node "Param" [tok "Ident" "bytes", node "ArrayType" [ty "u8", lit "1"]]],
+    node "Ret" [ty "u8"]]]]
+
+def method (name : String) (args : List Tree) : Tree :=
+  node "MethodCall" [lit "1u8", tok "Ident" name, node "Args" args]
+
+def checkMethod (label name result : String) (args : List Tree) (expected : List String) : IO Unit :=
+  check label [integerMethods, fnTree (some (ty result)) [stmt (method name args)]] expected
+
+def assertThat (label : String) (condition : Bool) : IO Unit :=
+  unless condition do throw (IO.userError label)
+
+def field (name : String) (t : Tree) : Tree := node "Field" [tok "Ident" name, t]
+def init (name : String) (e : Tree) : Tree := node "FieldInit" [tok "Ident" name, e]
+def sampleStruct : Tree := node "StructItem"
+  [tok "Ident" "Sample", node "FieldList"
+    [field "value" (ty "u32"), field "witness" (ty "Nat"), field "proof" (node "ProofType" [])]]
+def sample (fields : List Tree) : Tree := node "StructExpr" (path "Sample" :: fields)
+def completeFields : List Tree := [init "value" (lit "1u32"), init "witness" (lit "0"), init "proof" (node "Hole" [])]
+def checkFields (label : String) (fields : List Tree) (expected : List String) : IO Unit :=
+  check label [sampleStruct, fnTree (some (ty "Sample")) [stmt (sample fields)]] expected
+
+def fieldPat (name : String) : Tree := node "FieldPat" [tok "Ident" name, node "WildPat" []]
+def checkPattern (label : String) (fields : List Tree) (expected : List String) : IO Unit :=
+  let pat := node "StructPat" ([tok "Ident" "Sample", tok "LBrace" "{"] ++ fields ++ [tok "RBrace" "}"])
+  check label [sampleStruct, fnTree none [node "LetStmt" [pat, sample completeFields]]] expected
+
+/-- RFC 0004's parser exposes `#[derive(..)]` as Bounds/Bound, including
+the attribute tokens. The class reader must keep using resolved class
+identity on that shape; no separate DeriveAttr node is introduced. -/
+def deriveBounds (name : String) : Tree := node "Bounds"
+  [tok "Hash" "#", tok "LBracket" "[", tok "Ident" "derive", tok "LParen" "(",
+   node "Bound" [ty name], tok "RParen" ")", tok "RBracket" "]"]
+
+def run : IO Unit := do
+  for marker in ["Copy", "Logical"] do
+    let declaration := node "StructItem" [deriveBounds marker, tok "Struct" "struct", tok "Ident" "Sample",
+      node "FieldList" [field "value" (ty (if marker == "Logical" then "Nat" else "u32"))]]
+    let f := named (sourceFile [declaration]) marker (.builtin "class" marker)
+    let w := build #[f]
+    let declarationNode := (f.src.nodes 0)[0]!
+    assertThat s!"derived {marker} class from Bounds" (hasClass w 0 declarationNode marker)
+    if marker == "Copy" then
+      assertThat "derived Copy reaches type metadata" w.adts[(keyOf f declarationNode)]!.copy
+    else
+      assertThat "derived Logical qualifies a logical index"
+        (logicalBound w (.item (keyOf f declarationNode)) (w.kinds.size + 1))
+    let counterfeit := build #[named f marker .unresolved]
+    assertThat s!"unresolved {marker} spelling grants no class" (!(hasClass counterfeit 0 declarationNode marker))
+  checkExpr "32-bit usize maximum" "usize" (lit "4294967295") [] 32
+  checkExpr "32-bit usize overflow" "usize" (lit "4294967296") ["P0207"] 32
+  checkExpr "64-bit usize same literal" "usize" (lit "4294967296") [] 64
+  checkExpr "signed minimum" "i8" (neg (lit "128i8")) []
+  checkExpr "positive signed boundary" "i8" (lit "128i8") ["P0207"]
+  checkExpr "below signed minimum" "i8" (neg (lit "129i8")) ["P0207"]
+  checkExpr "32-bit isize minimum" "isize" (neg (lit "2147483648")) [] 32
+  checkExpr "32-bit isize overflow" "isize" (neg (lit "2147483649")) ["P0207"] 32
+  checkExpr "64-bit isize same literal" "isize" (neg (lit "2147483649")) [] 64
+  checkExpr "unbounded literal magnitude" "u64" (lit "18446744073709551616u64") ["P0207"]
+  checkExpr "unsigned negative zero" "u32" (neg (lit "0u32")) ["P0206"]
+  check "late unsigned negation" [fnTree none
+    [letTree "x" (neg (lit "0")), letTree "y" (path "x") (some (ty "u32"))]] ["P0206"]
+  check "late target type" [fnTree none
+    [letTree "x" (lit "4294967296"), letTree "y" (path "x") (some (ty "usize"))]] ["P0207"] 32
+  check "default i32 range" [fnTree none [letTree "x" (lit "2147483648")]] ["P0207"]
+  let castTo (e : Tree) (name : String) := node "CastExpr" [e, tok "As" "as", ty name]
+  checkExpr "character cast" "u32" (castTo (node "Lit" [tok "Char" "'A'"]) "u32") []
+  checkExpr "other character cast" "u64" (castTo (node "Lit" [tok "Char" "'A'"]) "u64") ["P0206"]
+  checkExpr "Boolean cast" "u8" (castTo (node "Lit" [tok "True" "true"]) "u8") ["P0206"]
+  checkExpr "checked narrowing remains admitted" "u8" (castTo (lit "300u16") "u8") []
+  checkExpr "cast-directed target literal" "usize" (castTo (lit "4294967296") "usize") ["P0207"] 32
+  checkExpr "cast-directed wide target literal" "usize" (castTo (lit "4294967296") "usize") [] 64
+  assertThat "source identities remain nominal" (!(evalBody (unify (.int "usize") (.int "u64"))))
+  let genericState := ((hasEq (.param 0) { w := build #[], fi := 0, sig := default, sc := default }).run {}).2
+  assertThat "generic comparison-bound gap explicitly reported" genericState.unsupported.isSome
+  for t in [Ty.bool, .ptr (.adt "NoEq" []), .array .bool (some 0), .slice .bool,
+      .tuple (List.replicate 24 (.ptr (.adt "NoEq" [])))] do
+    assertThat s!"equality on {t.text}" (evalBody (hasEq t))
+    assertThat s!"ordering on {t.text}" (evalBody (hasOrd t))
+  for t in [Ty.array (.adt "NoEq" []) (some 0), .slice (.adt "NoEq" []),
+      .tuple [.bool, .adt "NoEq" []]] do
+    assertThat s!"missing equality bound on {t.text}" (!(evalBody (hasEq t)))
+    assertThat s!"missing ordering bound on {t.text}" (!(evalBody (hasOrd t)))
+  for (actual, checkComparison) in [("Eq", hasEq), ("PartialEq", hasEq),
+      ("Ord", hasOrd), ("PartialOrd", hasOrd)] do
+    let (aliased, key) := comparisonWorld actual "Alias"
+    assertThat s!"canonical aliased {actual}" (evalWorld aliased (checkComparison (.adt key [])))
+    let (counterfeit, key) := comparisonWorld actual actual false
+    assertThat s!"counterfeit {actual}" (!(evalWorld counterfeit (checkComparison (.adt key []))))
+  for (name, modulePath, components) in [("Option", "option/option.prvb", [Ty.bool]),
+      ("Result", "result/result.prvb", [Ty.bool, .int "i8"])] do
+    let raw := sourceFile [node "EnumItem" [tok "Ident" name]]
+    let sf : TFile := { raw with pkg := "std", path := modulePath, standard := true }
+    let key := keyOf sf (sf.src.nodes 0)[0]!
+    let w := build #[sf]
+    assertThat s!"standard {name} equality" (evalWorld w (hasEq (.adt key components)))
+    assertThat s!"standard {name} ordering" (evalWorld w (hasOrd (.adt key components)))
+    assertThat s!"standard {name} missing component bound"
+      (!(evalWorld w (hasOrd (.adt key (.adt "NoEq" [] :: components)))))
+    let localFile := { sf with standard := false }
+    assertThat s!"user {name} receives no privilege"
+      (!(evalWorld (build #[localFile]) (hasEq (.adt key components))))
+  checkMethod "rotation signature" "rotate_left" "u8" [lit "3u32"] []
+  checkMethod "rotation argument type" "rotate_left" "u8" [lit "3u64"] ["P0200"]
+  checkMethod "rotation arity" "rotate_left" "u8" [] ["P0201"]
+  checkMethod "count result type" "count_ones" "u8" [] ["P0200"]
+  checkMethod "count signature" "count_ones" "u32" [] []
+  checkMethod "absent saturating left shift" "saturating_shl" "u8" [lit "1u32"] ["P0203"]
+  checkMethod "absent saturating right shift" "saturating_shr" "u8" [lit "1u32"] ["P0203"]
+  checkMethod "primitive method argument mode" "borrow" "u8" [lit "1u32"] ["P0202"]
+  check "overflowing shift tuple result" [integerMethods,
+    fnTree (some (node "TupleType" [ty "u8", ty "bool"])) [stmt (method "overflowing_shl" [lit "3u32"])]] []
+  check "primitive mutable receiver" [integerMethods, fnTree (some (ty "u8"))
+    [letTree "x" (lit "1u8"), stmt (node "MethodCall" [path "x", tok "Ident" "mutate", node "Args" []])]] ["P0210"]
+  let lib := { (sourceFile [integerMethods]) with pkg := "lib" }
+  let caller := sourceFile [fnTree (some (ty "u32")) [stmt (method "count_ones" [])]]
+  let (visibilityFiles, _) := checkAll #[lib, caller] false
+  assertThat "private primitive method visibility"
+    (visibilityFiles.toList.flatMap (fun f => f.errors.toList.map Prod.fst) == ["P0204"])
+  let conversion := checkAll #[sourceFile [fnTree none [stmt (method "truncate" []) true]]] false
+  assertThat "deferred integer conversion is reported" (conversion.1.any (fun f => !f.skipped.isEmpty))
+  for name in ["lend", "lend_mut", "acquire", "release"] do
+    let placeCall := checkAll #[sourceFile [fnTree none [stmt (method name []) true]]] false
+    assertThat s!"universal {name} omission is explicit" (placeCall.1.any (fun f => !f.skipped.isEmpty))
+  let ifaceMethods := match integerMethods with
+    | .node k children => node k (ty "Halve" :: children)
+    | other => other
+  check "concrete primitive trait method" [ifaceMethods,
+    fnTree (some (ty "u32")) [stmt (method "count_ones" [])]] []
+  let associated := node "PathExpr" [node "PathSeg" [tok "Ident" "u8"], node "PathSeg" [tok "Ident" "from_le_bytes"]]
+  for (bytes, errors) in [([lit "1u8"], []), ([lit "1u8", lit "2u8"], ["P0200"])] do
+    let callTree := node "CallExpr" [associated, node "Args" [node "ArrayExpr" bytes]]
+    let input := named (sourceFile [integerMethods, fnTree (some (ty "u8")) [stmt callTree]]) "from_le_bytes" .member
+    let (results, _) := checkAll #[input] false
+    assertThat "primitive associated byte constructor signature"
+      (results.toList.flatMap (fun f => f.errors.toList.map Prod.fst) == errors && results.all (fun f => f.skipped.isEmpty))
+  let indexed := node "StructItem" [tok "Ident" "Sample", node "Generics"
+    [node "GenericParam" [tok "Ident" "k", node "Bounds" [node "Bound" [ty "Nat"]]]]]
+  let indexedTy := node "PathType" [node "PathSeg" [tok "Ident" "Sample", node "GenericArgs" [lit "0"]]]
+  let sigOnly := node "FnItem" [tok "Ident" "test", node "Params" [], node "Ret" [indexedTy]]
+  let (indexedFiles, _) := checkAll #[sourceFile [indexed, sigOnly]] false
+  assertThat "logical-index declaration signature explicitly skipped"
+    ((indexedFiles[0]!.skipped.any (fun (_, _, _, _, _, root) => root)) && indexedFiles[0]!.uses.isEmpty)
+  let unsupportedBody := checkAll #[sourceFile [fnTree none [stmt (node "UnknownExpr" [])]]] false
+  assertThat "body-only skip retains signature coverage"
+    (unsupportedBody.1[0]!.uses.size == 1 && unsupportedBody.1[0]!.skipped.any (fun (_, _, _, _, _, root) => !root))
+  let branch := node "IfExpr" [node "Lit" [tok "True" "true"], block [stmt (lit "1u32")], block [stmt (lit "2u32")]]
+  check "non-tail non-unit block" [fnTree none [stmt branch, letTree "x" (lit "0u32")]] ["P0200"]
+  check "explicit discard" [fnTree none [stmt branch true, letTree "x" (lit "0u32")]] []
+  check "diverging non-tail block" [fnTree none [stmt (node "LoopExpr" [block []]), letTree "x" (lit "0u32")]] []
+  checkFields "all logical fields explicit" completeFields []
+  checkFields "missing runtime field" (completeFields.drop 1) ["P0205"]
+  checkFields "missing logical witness" [completeFields[0]!, completeFields[2]!] ["P0205"]
+  checkFields "missing proof field" (completeFields.take 2) ["P0205"]
+  checkFields "duplicate field" (completeFields ++ [init "value" (lit "2u32")]) ["P0205"]
+  checkFields "unknown field" (completeFields ++ [init "extra" (lit "2u32")]) ["P0205"]
+  let allFields := [fieldPat "value", fieldPat "witness", fieldPat "proof"]
+  checkPattern "complete struct pattern" allFields []
+  checkPattern "incomplete struct pattern" (allFields.take 2) ["P0205"]
+  checkPattern "rest pattern" [fieldPat "value", node "RestPat" []] []
+  checkPattern "duplicate pattern field" (allFields ++ [fieldPat "value"]) ["P0205"]
+  checkPattern "unknown pattern field" (allFields ++ [fieldPat "extra"]) ["P0205"]
+  let emptyStd : SPackage := { name := "std", standard := true, files := #[] }
+  let base := [("name", Json.str "target"), ("packages", Json.arr #[]), ("names", Json.arr #[])]
+  for bits in [Json.num 0, Json.num 16, Json.num 128, Json.str "32", Json.null] do
+    assertThat "invalid explicit target was accepted"
+      (!(typesCase #[] #[] emptyStd (Json.mkObj (("pointer_bits", bits) :: base))).isOk)
+  for fields in [base, ("pointer_bits", toJson (32 : Nat)) :: base,
+      ("pointer_bits", toJson (64 : Nat)) :: base] do
+    assertThat "valid or legacy target was rejected"
+      ((typesCase #[] #[] emptyStd (Json.mkObj fields)).isOk)
+  let emptySource := (sourceFile []).src
+  let std64 : SPackage := { emptyStd with files := #[{ emptySource with path := "64.prvb" }] }
+  let std32 : SPackage := { emptyStd with files := #[{ emptySource with path := "32.prvb" }] }
+  for (bits, expected) in [(32, "32.prvb"), (64, "64.prvb")] do
+    let selected := typesCase #[] #[] std64 (Json.mkObj (("pointer_bits", toJson bits) :: base)) (some std32)
+    let path := selected >>= fun j => do
+      let files ← (← j.getObjVal? "files").getArr?
+      files[0]!.getObjValAs? String "path"
+    assertThat "shared target-specialized standard library selection" (path.toOption == some expected)
+  let hidden := typesCase #[] #[] std64 (Json.mkObj (("alone", Json.bool false) :: base)) (some std32)
+  assertThat "explicit non-standalone case excludes standard output"
+    ((hidden >>= fun j => (j.getObjVal? "files" >>= Json.getArr?).map Array.isEmpty).toOption == some true)
+  IO.println "RFC 0005 reference regressions passed"
+
+#eval run
+
+end Reference.TypeDecisionsTests

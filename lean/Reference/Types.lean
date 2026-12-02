@@ -3,8 +3,8 @@ import Reference.Cst
 
 /-!
 Type checking of runtime code, written from chapters 2 to 7 of the
-specification and the choices `compiler/crates/types/TYPES.md` lists where
-the specification is silent. It reads the parse trees and what the
+specification and the accepted type/numeric decisions in RFC 0005.
+It reads the parse trees and what the
 compiler's name resolution made of them, as each stage's reference reads
 the output of the compiler's stage before.
 
@@ -53,14 +53,25 @@ def intNames : List String :=
 
 def signed (n : String) : Bool := n.startsWith "i"
 
-/-- The width of an integer type; `isize` and `usize` are 64 bits wide
-(choice 8). -/
-def width (n : String) : Nat :=
+/-- Representation width under the selected target. Nominal source type
+identity remains the integer's name (`types.primitive`, T12/T12b). -/
+def width (n : String) (pointerBits : Nat := 64) : Nat :=
   match n with
   | "i8" | "u8" => 8
   | "i16" | "u16" => 16
   | "i32" | "u32" => 32
+  | "isize" | "usize" => pointerBits
   | _ => 64
+
+/-- Literal admission uses unbounded magnitudes and treats a directly
+negated literal as one signed value (`types.literal.range`). Unsigned
+negation is a separate operator error, even for zero. -/
+def literalFits (name : String) (magnitude : Nat) (negative : Bool)
+    (pointerBits : Nat := 64) : Bool :=
+  if signed name then
+    let limit := 2 ^ (width name pointerBits - 1)
+    if negative then magnitude ≤ limit else magnitude < limit
+  else !negative && magnitude < 2 ^ width name pointerBits
 
 partial def Ty.text : Ty → String
   | .int n => n
@@ -211,6 +222,7 @@ structure FnSig where
 
 structure World where
   files : Array TFile
+  pointerBits : Nat := 64
   byPath : Std.HashMap String Nat
   adts : Std.HashMap String Adt
   fns : Array FnSig
@@ -225,6 +237,11 @@ structure World where
   /-- the interfaces each type of the program implements, by the last name
   of each -/
   ifaces : Std.HashMap String (Array String)
+  /-- Resolved standard comparison traits, separately from the general
+  trait names retained for existing method-lookup coverage. -/
+  comparisonIfaces : Std.HashMap String (Array String) := {}
+  intMethods : Std.HashMap String (Array Nat) := {}
+  intIfaceMethods : Std.HashMap String (Array Nat) := {}
   /-- constants and statics -/
   values : Std.HashMap String Ty
   /-- declarations by key, for what is neither of these -/
@@ -237,6 +254,39 @@ def World.locate (w : World) (key : String) : Option (Nat × Nat) := do
   let node ← parts.getLast!.toNat?
   let fi ← w.byPath[("#".intercalate (parts.take (parts.length - 1)))]?
   return (fi, node)
+
+/-- Comparison traits are the declarations of std::cmp, not any trait
+whose local spelling happens to be Eq or PartialOrd. Resolution preserves
+that identity through a `use` alias. -/
+def comparisonTraitName (w : World) (d : RDef) : Option String := do
+  let .item key := d | none
+  let (fi, n) ← w.locate key
+  let tf := w.files[fi]!
+  if !tf.standard || tf.path != "cmp/cmp.prvb" || tf.src.kind n != "TraitItem" then none else do
+    let token ← tf.src.child n "Ident"
+    let name := tf.src.text token
+    if ["PartialEq", "Eq", "PartialOrd", "Ord"].contains name then some name else none
+
+/-- Logical value indices are not runtime type parameters. The reference's
+current `Ty` representation cannot compare their identities. -/
+partial def hasLogicalIndices (w : World) : Ty → Bool
+  | .adt key args =>
+    ((w.adts[key]?).map (fun a => a.generics.any (·.kind == .logical))).getD false ||
+      args.any (hasLogicalIndices w)
+  | .tuple parts => parts.any (hasLogicalIndices w)
+  | .array t _ | .slice t | .ptr t => hasLogicalIndices w t
+  | _ => false
+
+/-- Only the declarations in the standard option/result modules receive
+the specified aggregate implementations. Aliases already resolve to their
+declaration keys; a user's same-spelled type receives no special behavior. -/
+def standardComparisonAggregate (w : World) (key : String) : Bool :=
+  match w.adts[key]? with
+  | none => false
+  | some a =>
+    let f := w.files[a.file]!
+    f.standard && ((f.path == "option/option.prvb" && a.name == "Option") ||
+      (f.path == "result/result.prvb" && a.name == "Result"))
 
 def keyOf (f : TFile) (node : Nat) : String := s!"{f.pkg}/{f.path}#{node}"
 
@@ -582,8 +632,8 @@ partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false) : Arr
     out := out ++ nestedFunctions f child (inside || f.kind child == "Block")
   return out
 
-def build (files : Array TFile) : World := Id.run do
-  let mut w : World := { files, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, localFns := {}, fnOf := {},
+def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
+  let mut w : World := { files, pointerBits, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, localFns := {}, fnOf := {},
                          ifaces := {}, values := {}, kinds := {} }
   for fi in [0:files.size] do
     w := { w with byPath := w.byPath.insert s!"{files[fi]!.pkg}/{files[fi]!.path}" fi }
@@ -626,6 +676,9 @@ def build (files : Array TFile) : World := Id.run do
           if let (.adt k _, some i) := (selfTy, tys[0]?) then
             if let some last := (segments f i).1.back? then
               w := { w with ifaces := w.ifaces.insert k ((w.ifaces[k]?.getD #[]).push (f.text last)) }
+              if let some d := tf.names[last]? then
+                if let some name := comparisonTraitName w d then
+                  w := { w with comparisonIfaces := w.comparisonIfaces.insert k ((w.comparisonIfaces[k]?.getD #[]).push name) }
         let some l := f.child n "ItemList" | continue
         for m in f.nodes l do
           if f.kind m != "FnItem" then continue
@@ -643,6 +696,11 @@ def build (files : Array TFile) : World := Id.run do
               w := { w with ifaceMethods := w.ifaceMethods.insert k ((w.ifaceMethods[k]?.getD #[]).push id) }
             else
               w := { w with methods := w.methods.insert k ((w.methods[k]?.getD #[]).push id) }
+          if let .int name := selfTy then
+            if iface then
+              w := { w with intIfaceMethods := w.intIfaceMethods.insert name ((w.intIfaceMethods[name]?.getD #[]).push id) }
+            else
+              w := { w with intMethods := w.intMethods.insert name ((w.intMethods[name]?.getD #[]).push id) }
       | "ForeignBlock" =>
         let some l := f.child n "ItemList" | continue
         for m in f.nodes l do
@@ -673,8 +731,10 @@ structure FileResult where
   path : String
   uses : Array (Nat × String)
   errors : Array (String × Nat)
-  /-- bodies not checked: from and to in the tree, the lines, and why -/
-  skipped : Array (Nat × Nat × Nat × Nat × String)
+  /-- Bodies not checked: from and to in the tree, the lines, and why.
+  The final flag includes the declaration root when its signature,
+  rather than only its body, is outside the reference's representation. -/
+  skipped : Array (Nat × Nat × Nat × Nat × String × Bool)
   deriving Inhabited
 
 def FnSig.text (s : FnSig) : String :=

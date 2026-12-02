@@ -38,3 +38,35 @@ app/main.prvb:
   81:9 chars: [char; 2]
   82:9 label: str
   83:9 neg: i8
+std/option/option.prvb:
+  33:12 self: Option<T>, held by `&`
+  33:18 other: Option<T>, held by `&`
+  38:18 a: T, held by `&`
+  38:59 b: T, held by `&`
+  47:21 self: Option<T>, held by `&`
+  47:27 other: Option<T>, held by `&`
+  51:18 a: T, held by `&`
+  51:77 b: T, held by `&`
+  57:13 self: Option<T>, held by `&`
+  57:19 other: Option<T>, held by `&`
+  61:18 a: T, held by `&`
+  61:71 b: T, held by `&`
+std/result/result.prvb:
+  33:12 self: Result<T, E>, held by `&`
+  33:18 other: Result<T, E>, held by `&`
+  37:16 a: T, held by `&`
+  37:40 b: T, held by `&`
+  38:17 a: E, held by `&`
+  38:58 b: E, held by `&`
+  47:21 self: Result<T, E>, held by `&`
+  47:27 other: Result<T, E>, held by `&`
+  50:16 a: T, held by `&`
+  50:40 b: T, held by `&`
+  51:17 a: E, held by `&`
+  51:76 b: E, held by `&`
+  57:13 self: Result<T, E>, held by `&`
+  57:19 other: Result<T, E>, held by `&`
+  60:16 a: T, held by `&`
+  60:40 b: T, held by `&`
+  61:17 a: E, held by `&`
+  61:70 b: E, held by `&`

@@ -574,7 +574,7 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       if tyx != tyy then err s!"{op}: operands differ in type" else
       let res ← match op, tyx with
         | "add", .int 32 | "sub", .int 32 | "mul", .int 32 | "div", .int 32 => pure (.int 32)
-        | "eq", .int 32 | "eq", .bool | "lt", .int 32 | "ne", .int 32 => pure Ty.bool
+        | "eq", .int 32 | "eq", .bool | "lt", .int 32 | "lt", .bool | "ne", .int 32 | "ne", .bool => pure Ty.bool
         | _, _ => err s!"{op}: unsupported primitive or operand type"
       -- a proved operation (ops.split): the obligation is discharged here
       if op == "div" && !Term.provable s2.facts (Term.mk2 "ne" ty_ (.nat 0)) then

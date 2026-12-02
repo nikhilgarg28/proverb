@@ -249,6 +249,8 @@ def evalPrim (op : String) (a b : Val) : Run Val :=
   | "mul", .int x, .int y => if x * y < 4294967296 then pure (.int (x * y)) else .error .abort
   | "eq", .int x, .int y => pure (.bool (x == y))
   | "eq", .bool x, .bool y => pure (.bool (x == y))
+  | "lt", .bool x, .bool y => pure (.bool (!x && y))
+  | "ne", .bool x, .bool y => pure (.bool (x != y))
   | "lt", .int x, .int y => pure (.bool (x < y))
   | "ne", .int x, .int y => pure (.bool (x != y))
   -- a proved operation: no check is emitted, so a zero divisor is undefined behaviour
