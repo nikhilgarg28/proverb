@@ -1,0 +1,11 @@
+{
+  "question": "Is a permission found when two of the needed type are in scope?",
+  "spec": [
+    "fn.contract.find"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::mem::{PointsTo, cell_ref};\n\nfn read_one(p: Ptr<u8>) -> u8\n    needs(&PointsTo<u8>(p.addr, f))\n{\n    cell_ref(p)\n}\n\nfn either(p: Ptr<u8>) -> u8\n    needs(a: &PointsTo<u8>(p.addr, 1/2), b: &PointsTo<u8>(p.addr, 1/2))\n{\n    read_one(p)                        // two candidates, one type: f is 1/2\n}\n"
+  }
+}

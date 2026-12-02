@@ -1,0 +1,11 @@
+{
+  "question": "May a permission that is not `Fungible` be an ordinary parameter, with a proposition about its state in `needs`?",
+  "spec": [
+    "fn.contract.fungible"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::perm::{Loc, Resource, Token};\n\nstruct Credits: Logical { n: Nat }\n\nimpl Resource for Credits { .. }\n\nstruct Budget(pool: Loc<Credits>): Logical {\n    left: Nat,\n    tok: Token<Credits>(pool, Credits { n: left }),\n}\n\n// Budget is not Fungible, so it is a parameter and every caller names the one it means.\nlogic fn spend<pool: Loc<Credits>>(b: &mut Budget(pool), k: Nat)\n    needs(@(b.left >= k))\n    gives(@(final(b).left === b.left - k))\n{ .. }\n\nlogic fn spend_ten<pool: Loc<Credits>>(big: &mut Budget(pool), small: &mut Budget(pool))\n    needs(@(big.left >= 10))\n{\n    spend(&mut big, 5);\n    spend(&mut big, 5);\n}\n"
+  }
+}

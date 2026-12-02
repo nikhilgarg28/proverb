@@ -1,0 +1,15 @@
+{
+  "question": "Is an associated permission type with no `Fungible` bound rejected as an entry of `needs`?",
+  "spec": [
+    "fn.contract.fungible"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "interface Pred<T> {\n    type Needs;\n    fn test(&self, x: &T) -> bool needs(&Needs);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Needs is not bounded by Fungible"
+  }
+}
