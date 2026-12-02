@@ -116,7 +116,7 @@ Programs accepted that should not be, or holes in the trust model. Each needs a 
 
 **Raised:** 2026-11-30, restructure
 
-## Design work with questions in it (4)
+## Design work with questions in it (5)
 
 Pieces of design not yet done; the questions each must answer are listed in it.
 
@@ -131,6 +131,12 @@ Pieces of design not yet done; the questions each must answer are listed in it.
 A rule is a statement an example program could show to be false. Many of the 435 markers are on definitions, terminology and library conventions.
 
 **Raised:** 2026-11-30, restructure
+
+### [Expressions as generic arguments](issues/generic-argument-expressions.md)
+
+A generic argument that is an expression cannot be written bare: `read_one<1/2>(p)` is read as two comparisons and rejected.
+
+**Raised:** 2026-12-01, RFC 0003
 
 ### [Iteration: what is left](issues/iteration-leftovers.md)
 

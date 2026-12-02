@@ -1,0 +1,52 @@
+# Expressions as generic arguments
+
+- **Kind:** design
+- **Status:** open
+- **Rules:** `types.param.const`, `types.param.logical`, `types.param.perm`
+
+## Scope
+
+A generic argument that is an expression cannot be written bare:
+`read_one<1/2>(p)` is read as two comparisons and rejected. The parser
+accepts a name or a literal bare, as `<f>`, `<N>` and `<1>`, and any
+expression in braces, as `<{1/2}>`, `<{n + 1}>`, `<{a.len}>`, `<{x < y}>`
+and `<{g(a, b)}>`. It also accepts a block with statements there. No rule
+of the specification gives the braced form or says what may stand in it.
+
+The work is the rules and examples for a generic argument that is not a
+name or a literal.
+
+## Questions it must answer
+
+1. Is the braced form the language's form? The owner leans to it.
+2. Which expressions may stand in the braces, for each kind of parameter?
+   A const parameter takes literals, constants, const parameters and
+   operators over them (`types.param.const`). A logical parameter of a
+   runtime type takes a variable or a named constant only, so that
+   comparing two types needs no arithmetic (`types.param.logical`). A
+   logical parameter of a function that ends as a permission index could
+   take what an index takes, which is already an expression
+   (`types.param.perm`).
+3. Is a block with statements rejected there?
+4. Is any bare form accepted beyond a name and a literal, such as a field
+   path?
+5. What does the error for `read_one<1/2>(p)` say? Today it is the error
+   for a chained comparison.
+
+## Where
+
+[spec/02-types.md](../spec/02-types.md), type parameters; the parser in
+`compiler/crates/syntax`.
+
+## Log
+
+### 2026-12-01, RFC 0003
+
+Found while writing the examples of RFC 0003, under which a call may have
+to write a fraction. The owner thought the braced form could work, asked
+whether it works for other kinds of expression, and asked for this to be
+tracked on its own. The parser was tried on the forms listed under Scope;
+nothing past parsing was run.
+
+It does not block RFC 0003: that RFC's examples write names and literals,
+and otherwise pass the permission with `#`.

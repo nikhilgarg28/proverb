@@ -251,12 +251,21 @@ range_at(self.buf, i) # (&self.init)    // the permission fixes lo, hi and f
 
 The weight falls on code that works with raw memory, and not on code that
 uses a container or a reference, whose arguments already fix every index.
-A library may also offer a primitive at a fixed fraction, as `cell_mut`
-is at 1.
 
-How an index that is an expression is written as an argument is not
-settled: `read_one<1/2>(p)` does not parse. The examples write variables
-and literals and otherwise pass the permission. This is F7.
+The commonest such call reads a cell that is wholly owned. It need not
+name the fraction. The library can fix `cell_ref` at 1, as `cell_mut` is,
+and give the read through a fraction a name of its own; the first is then
+a checked function over the second, and nothing is added to what is
+trusted. Or the language could let a generic parameter declare a default,
+`f: Frac = 1`, which it does not have today. Either keeps the type known
+before the scope is read, since the 1 is in the signature. This is F7.
+
+An index that is an expression is not written bare: `read_one<1/2>(p)`
+does not parse. The parser accepts `read_one<{1/2}>(p)`, and no rule says
+so. That is a separate question,
+[generic-argument-expressions](../../issues/generic-argument-expressions.md),
+and this RFC does not wait for it: its examples write names and literals
+and otherwise pass the permission.
 
 ### Which one is taken
 
@@ -348,6 +357,10 @@ owner to approve (F6).
   becomes `*cell_ref<1>(p)`. Verdict unchanged.
 - `litmus/static-mut/static-mut-initial-value.reject.prvb`: the same.
   Verdict and error unchanged.
+
+With the library's answer to F7 the last two stay as they are, and
+`litmus/mem-cell/nested-ownership.accept.prvb`, which reads through two
+halves, calls the read through a fraction by its own name instead.
 
 No other decided example leaves a parameter to the scope: every other call
 of a memory primitive under `litmus/` passes its permission with `#`, and
@@ -456,7 +469,7 @@ build work. In short, with the recommendation:
 | F4 | Which candidate is taken | No name first, then the last to come into scope |
 | F5 | Whether elaboration calls `same` | No |
 | F6 | One decided example retired, four with a call rewritten, and `perm.state.choose` withdrawn | Approve all |
-| F7 | How an index that is an expression is written as an argument | Not recommended here; until decided, such a call passes the permission |
+| F7 | How a wholly owned cell is read without naming the fraction | `cell_ref` at 1 in the library, and the read through a fraction under its own name |
 
 Acceptance criteria: each rule's examples have the verdicts given once
 moved to `litmus/`; the five existing examples are changed as listed
