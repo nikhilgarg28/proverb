@@ -1,0 +1,6 @@
+//~ question: Does the existing accessor place rule admit this form?
+//~ spec: values.place
+//~ rfc: 0005
+
+fn at(x: &mut u32) -> &mut u32 { x }
+fn f(x: &mut u32) { at(&mut x) = 7u32; }

@@ -1,0 +1,7 @@
+//~ question: Is an incorrect result of signed wrapping rejected?
+//~ spec: ops.int.variants
+//~ rfc: 0005
+
+fn wrong() -> (r: i8) gives(@(r === -1)) {
+    (-128i8).wrapping_sub(1i8) //~ error: wrapped result is 127
+}

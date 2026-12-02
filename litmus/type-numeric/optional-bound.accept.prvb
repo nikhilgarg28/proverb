@@ -1,0 +1,5 @@
+//~ question: Does optional equality require its payload bound?
+//~ spec: gen.std.equality
+//~ rfc: 0005
+
+fn eq<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool { a == b }

@@ -4,6 +4,21 @@ Proverb is a small systems language with proofs. This file is the map, the
 rules and the commands. Read it in full; read other files only as the task
 needs them.
 
+## Language design priorities
+
+Proverb is a language for AI agents. Extra source boilerplate is acceptable;
+source brevity is not the main goal. Evaluate language and implementation
+choices against these priorities:
+
+- Fast runtime execution.
+- Fast compilation.
+- Strong guarantees available from signatures.
+
+Convenience features should justify their cost against these priorities.
+Explicit syntax is a good trade when it makes checking simpler or contracts
+clearer. These priorities guide decisions; they do not replace accepted
+language rules or authorize agents to settle open semantics.
+
 ## The map
 
 | Path | What it holds | Authority |

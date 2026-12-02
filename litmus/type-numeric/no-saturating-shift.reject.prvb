@@ -1,0 +1,5 @@
+//~ question: Is the invalid variant of no saturating shift rejected?
+//~ spec: ops.int.variants
+//~ rfc: 0005
+
+fn f(x: u8) -> u8 { x.saturating_shl(8u32) } //~ error: no method saturating_shl

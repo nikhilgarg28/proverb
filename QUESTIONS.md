@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (18)
+## Decisions (17)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -30,7 +30,7 @@ N1 separates type and value names. A proposition family evaluates to a `Prop` (`
 
 ### [What the standard library cannot be written without](issues/std-library-gaps.md)
 
-The first files of `std` are written: `Option`, `Result`, `Drop`, the comparison interfaces, `Clone`, `Model`, `assert`, and the methods of the integer types.
+The first files of `std` are written: `Option`, `Result`, `Drop`, the comparison traits, `Clone`, `Model`, `assert`, and the methods of the integer types.
 
 **Blocks:** `std::mem`, `std::alloc`, `std::vec`, `std::iter`, `std::lifetime`, and the contracts the integer methods leave out · **Raised:** 2026-11-30, the standard library's first files
 
@@ -111,12 +111,6 @@ Work that builds on an unmerged pull request is opened as a branch on top of it.
 The compiler now reads `std` with every program and takes the prelude from it. Doing so needed three choices that no rule or record makes.
 
 **Raised:** 2026-11-30, the compiler reads the prelude from `std`
-
-### [Choices type checking made where the specification is silent](issues/type-checking-choices.md)
-
-Type checking checks the runtime code of each body. Where the specification does not say, it chose. [compiler/crates/types/TYPES.md](../compiler/crates/types/TYPES.md) lists the choices still open.
-
-**Raised:** 2026-11-30, type checking
 
 ## Soundness problems (2)
 

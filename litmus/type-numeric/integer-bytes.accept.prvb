@@ -1,0 +1,7 @@
+//~ question: Are byte conversions inverse two-complement value conversions?
+//~ spec: ops.int.bytes
+//~ rfc: 0005
+
+fn round(x: i16) -> (r: i16) gives(@(r === x)) { i16::from_le_bytes(x.to_le_bytes()) }
+fn signed() -> (r: i16) gives(@(r === -1)) { i16::from_le_bytes([255u8, 255u8]) }
+fn big() -> (r: u16) gives(@(r === 258)) { u16::from_be_bytes([1u8, 2u8]) }

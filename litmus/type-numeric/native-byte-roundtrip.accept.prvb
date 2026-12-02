@@ -1,0 +1,5 @@
+//~ question: Are native byte conversions inverses independently of target byte order?
+//~ spec: ops.int.bytes
+//~ rfc: 0005
+
+fn round(x: isize) -> (r: isize) gives(@(r === x)) { isize::from_ne_bytes(x.to_ne_bytes()) }

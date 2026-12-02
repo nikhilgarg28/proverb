@@ -1,0 +1,5 @@
+//~ question: Is the invalid variant of signed shift rejected?
+//~ spec: ops.int.bits
+//~ rfc: 0005
+
+fn wrong() -> (r: i8) gives(@(r === -1)) { -3i8 >> 1u32 } //~ error: cannot prove the result contract

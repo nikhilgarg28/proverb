@@ -1,0 +1,5 @@
+//~ question: Is false ordered before true?
+//~ spec: gen.std.bool
+//~ rfc: 0005
+
+fn order() -> (r: bool) gives(@r) { false < true }

@@ -1,0 +1,6 @@
+//~ question: Do signed runtime division and remainder truncate toward zero?
+//~ spec: ops.int.div, logic.ops.total
+//~ rfc: 0005
+
+fn div() -> (r: i8) gives(@(r === -2)) { -7i8 / 3i8 }
+fn rem() -> (r: i8) gives(@(r === -1)) { -7i8 % 3i8 }

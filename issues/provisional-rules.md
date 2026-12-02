@@ -22,23 +22,18 @@ been confirmed.
 | `ops.using.order` | Exits and drops interleaved in reverse order of declaration |
 | `ops.using.key` | The key named by a tuple pattern, `using (k, name) = e;` |
 | `life.lend` | `lend` and `lend_mut` trusted rather than written with one-field views; the rule *Lend held* is stated in words |
-| `gen.trait.assoc-bound` | A bound on an associated type of an interface built on |
+| `gen.trait.assoc-bound` | A bound on an associated type of a trait built on |
 | `gen.derive.shape` | The shape types and the view of a value as its shape |
 | `const.expr` | What a constant's initializer may contain |
 | `core.ctx.own.cell` | An initialized cell is the home of what its value holds |
 | `core.check.drop-def` | A destructor is checked as taking `self` by value |
 | `core.check.accessor.pass` | Returning a yielded place passes the access to the caller |
 | `values.alias.exclusive` | The root of a `&mut` alias is unreadable in logical code too |
-| `values.alias.tuple` | Tuple patterns for an alias of a tuple of places |
 | `logic.eq.use` | Equalities are used through `sym`, `trans`, `congr`, `subst`; a hole does not rewrite |
 | `logic.match.refine` | A `match` on a logical variable replaces it in the goal and in the facts in scope |
 | `logic.rewrite.compare` | The order of evaluation and replacement when comparing under active rewrites |
 | `logic.unreachable` | Callable from runtime code |
-| `types.param.logical` | A user-declared opaque logical type qualifies; a logical type argument is a variable |
-| `values.modes.operators` | Comparison operators borrow; arithmetic operators take by value |
-| `values.match.assign` | Assigning a `&mut` scrutinee in an arm that binds nothing |
 | `fn.contract.return` | An explicit proof for a `gives` entry is attached to the returned expression with `#` |
-| `fn.accessor.one` | A tuple of places as an accessor result |
 | `ops.checked.elide` | Dropping overflow checks that `linear` proves dead |
 | `ops.result-facts` | Built-in operators give facts about their results |
 | `ops.index` | The shape of `Index`: a permission parameter and a logic member for the bound |
@@ -55,3 +50,39 @@ been confirmed.
 ### 2026-11-30, restructure
 
 Moved here from the list of open questions.
+
+### 2026-12-01, owner, type-checking review (T8)
+
+Confirmed `fn.accessor.one` and `values.alias.tuple` with the checked
+restoration requirements in [type-checking-choices](type-checking-choices.md).
+Accessor results remain places; the parent hold ends only after all views
+and nested holds are restored and the parent's requirements are met.
+Removed these two rules from the undecided list. Implementation remains
+deferred with the rest of the type-checking section; the other entries
+remain open.
+
+### 2026-12-01, owner, type-checking review (T9)
+
+Confirmed `values.match.assign` as recorded in
+[type-checking-choices](type-checking-choices.md): an arm with no pattern
+bindings may replace the matched place under ordinary assignment and
+ownership rules. Named pattern borrows remain lexical, even when unused;
+the rule does not adopt non-lexical lifetime analysis. Removed this rule
+from the undecided list. Implementation remains deferred.
+
+### 2026-12-01, owner, type-checking review (T10)
+
+Confirmed `types.param.logical` as recorded in
+[type-checking-choices](type-checking-choices.md): user-defined logical
+structs made opaque by privacy qualify, and arguments remain variables or
+named constants. Logical indices are erased and do not themselves confer
+freshness. Removed this rule from the undecided list. Implementation
+remains deferred.
+
+### 2026-12-01, owner, type-checking review (T11)
+
+Confirmed `values.modes.operators` as recorded in
+[type-checking-choices](type-checking-choices.md): comparisons borrow;
+arithmetic takes operands by value with the ordinary `Copy`/move behavior.
+Removed this rule from the undecided list. No additional operator
+overloading or implicit cloning is introduced; implementation is deferred.

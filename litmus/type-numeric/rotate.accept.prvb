@@ -1,0 +1,7 @@
+//~ question: Do rotations accept full turns and preserve signed finite bits?
+//~ spec: ops.int.rotate
+//~ rfc: 0005
+
+fn full() -> (r: u8) gives(@(r === 129)) { 129u8.rotate_left(8u32) }
+fn extra() -> (r: u8) gives(@(r === 3)) { 129u8.rotate_left(9u32) }
+fn signed() -> (r: i8) gives(@(r === 1)) { (-128i8).rotate_left(1u32) }

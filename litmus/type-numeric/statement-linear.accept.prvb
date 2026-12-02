@@ -1,0 +1,9 @@
+//~ question: Must a discarded result still satisfy its linear obligation?
+//~ spec: ops.statement.result
+//~ rfc: 0005
+
+#[derive(!Discard)]
+struct Ticket { n: u32 }
+fn make() -> Ticket { Ticket { n: 0u32 } }
+fn consume(t: Ticket) { let Ticket { n } = t; }
+fn f() { consume(make()); }

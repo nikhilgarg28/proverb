@@ -1,0 +1,7 @@
+//~ question: Is the invalid variant of target proof rejected?
+//~ spec: types.target.proofs, elab.target-width
+//~ rfc: 0005
+
+fn wrong() -> (r: usize) gives(@(r > usize::MAX)) {
+    0usize //~ error: cannot prove the result contract
+}

@@ -1,0 +1,18 @@
+//~ question: Can two actual accessor splits restore the inner parent before the outer parent?
+//~ spec: fn.accessor.restore, values.alias.tuple, core.check.release, elab.accessor-extent
+//~ rfc: 0005
+
+struct Pair { a: u32, b: u32 }
+struct Group { left: Pair, right: Pair }
+fn outer(p: &mut Group) -> (&mut Pair, &mut Pair) { (p.left, p.right) }
+fn inner(p: &mut Pair) -> (&mut u32, &mut u32) { (p.a, p.b) }
+
+fn update(p: &mut Group) {
+    {
+        let (left, right) = &mut outer(&mut p);
+        { let (a, b) = &mut inner(&mut left); a = 1u32; b = 2u32; }
+        left.a = 3u32;
+        right.b = 4u32;
+    }
+    p.left.a = 5u32;
+}

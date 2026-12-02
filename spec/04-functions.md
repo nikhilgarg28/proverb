@@ -155,6 +155,28 @@ fn pick(p: &Pair, first: bool) -> &u32 {
 r[fn.accessor.one]
 An accessor yields one place, or a tuple of places:
 `fn split_at_mut(&mut self, mid: usize) -> (&mut [T], &mut [T])`.
+Every component has its signature's mode and satisfies the origin and
+exclusivity rules. Coexisting exclusive results must be disjoint. The
+results remain second-class places; this rule does not admit mixed
+owned-value/place result forms.
+
+r[fn.accessor.restore]
+One parent hold connects all results of an accessor invocation to its
+borrowed arguments. Before it ends, every derived hold has ended, every
+exclusive result is whole, and all yielded parts and retained remainder
+are accounted for, with origins and extents preserved. The accessor's
+checked restoration re-establishes every borrowed parent's required type,
+permissions and invariants from final contents. Only then are the parent
+arguments available and the accessor's final facts established. Its body
+must justify this restoration for every mutation its result types and
+modes permit; disjointness alone does not preserve a cross-field invariant.
+No hidden caller obligation or stale proof may justify restoration.
+
+Nested accessors restore their inner views before their parent view.
+Restoring a slice split returns access to the original storage, not a
+concatenated copy. If an accessor passes a yielded place to its caller,
+the dependent restoration obligations pass with the hold. Hold bookkeeping
+and restoration evidence are static and introduce no runtime borrow flags.
 
 ## Methods
 

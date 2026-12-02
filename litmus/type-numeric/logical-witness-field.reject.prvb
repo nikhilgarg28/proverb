@@ -1,0 +1,6 @@
+//~ question: Is an omitted non-proof logical field rejected?
+//~ spec: types.struct.literal
+//~ rfc: 0005
+
+struct Witness { n: Nat }
+fn make() -> Witness { Witness { } } //~ error: missing field n

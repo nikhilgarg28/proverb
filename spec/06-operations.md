@@ -46,16 +46,16 @@ is not an operand of a range.
 ## Proved and checked operations
 
 r[ops.split]
-A built-in operation that can fail is one of two kinds. If its precondition
-is about the shape of its operands, it is *proved*: the precondition is an
-obligation at the use, discharged as a hole, and no run-time check is
-emitted. If it is about the magnitude of a result, it is *checked*: it tests
-at run time and aborts.
+A built-in operation that can fail is either *proved*, requiring its
+precondition at the use as a hole with no runtime check, or *checked*,
+testing at runtime and aborting on failure. The table assigns each case;
+the extra signed-remainder precondition is proved even though the
+mathematical remainder would fit.
 
 | Proved | Checked |
 |---|---|
 | Index `v[i]` and slice `v[a..b]` | `+`, `-`, `*`, negation |
-| Division and remainder: divisor is not zero | Narrowing integer conversion |
+| Division and remainder: divisor is not zero; signed remainder also excludes `MIN % -1` | Narrowing integer conversion |
 | Shifts: amount is less than the width | Signed `MIN / -1`, as an overflow |
 | `unwrap` and `expect` on `Option` and `Result` | |
 | `split_at`, `swap(i, j)`, `first`, `last` | |
@@ -124,9 +124,43 @@ permissions that `deref` needs are found as for any call.
 In this section an unsigned integer is read as its model, a `Nat`, and a
 signed one as an `Int`. `W` is the width in bits of the type concerned.
 
+r[ops.statement.result]
+A non-tail block-form expression used as a statement without `;` has
+unit result on every normally completing path. With `;`, it may produce
+a value only if ordinary discard/drop rules permit discarding it. A tail
+expression supplies the block's result; a divergent path need not produce
+unit. A semicolon never abandons a linear obligation.
+
+r[ops.int.neg]
+Bare unary `-` rejects a runtime unsigned integer operand, including
+`usize` and the literal `0u32`, regardless of available proofs. It does
+not infer a wider signed result. Explicit negation methods retain their
+own contracts; converting to a suitable signed type permits negation.
+
+r[ops.int.div]
+For admitted runtime signed operands, `/` rounds toward zero and `%` is
+zero or has the dividend's sign. Their results agree with unbounded
+logical `Int` division and remainder. Both require a nonzero divisor;
+signed `%` additionally requires `!(a == T::MIN && b == -1)`, including
+constant operands and `%=`. That extra condition is proved at the use,
+not tested at runtime. Signed `MIN / -1` retains its overflow rule in
+[ops.split](#proved-and-checked-operations). Unsigned division is unchanged.
+
+In the mathematical descriptions below, `U_W(x)` is the unique integer in
+`[0, 2^W)` congruent to `x` modulo `2^W`. `D_W(u)` is `u` for unsigned
+results; for signed results it is `u` below `2^(W-1)` and `u - 2^W`
+otherwise. These are explanatory notation, not public function spellings.
+Logical definitions use an explicit Euclidean remainder to compute
+`U_W` for negative inputs, not the truncating `%` on `Int`.
+
 r[ops.int.variants]
-Each of `add`, `sub`, `mul`, `neg`, `shl` and `shr` has four methods that
-do not abort.
+Each of `add`, `sub`, `mul` and `neg` has four methods that do not abort.
+Wrapping returns `D_W(U_W(x))` for the mathematical result `x`; checked
+returns `Some(x)` exactly when it fits; overflowing pairs the wrapping
+result with whether `x` does not fit; saturating clamps to the type's
+nearest bound. Unsigned negation methods apply these contracts to the
+mathematical negative as well. Shifts have the three families below and
+no `saturating_shl` or `saturating_shr`.
 
 | Method | Result |
 |---|---|
@@ -145,32 +179,71 @@ fn checked_add(self, b: u32) -> (r: Option<u32>)
 There are no wrapping operators.
 
 r[ops.int.bits]
-`&`, `|`, `^` and unary `!` are defined on integers of one type, bit by
-bit, and on `bool`, where `&` and `|` evaluate both operands. `<<` and `>>`
-shift an integer by an amount that is a `u32`, whatever the integer's type;
-`>>` on a signed integer copies the sign. Their results are stated by the
-logic functions `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl` and `shr`
-on `Nat`, and `bit(n, i)` gives one bit.
+`&`, `|`, `^` and unary `!` act on the `W` bits of same-type integer
+operands, interpreted by `D_W` afterwards, and on `bool`, where `&` and
+`|` evaluate both operands. `<<` and `>>` take a `u32` count `n` and
+require proof that `n < W`. Left shift keeps the low `W` bits of
+`U_W(x) * 2^n` and inserts zero low bits. Unsigned right shift inserts
+zeros; signed right shift copies the sign, giving floor division by
+positive `2^n`, not truncating signed division. Losing bits imposes no
+additional obligation. Compound shifts have the same contracts. The
+logical bit functions operate on finite representations of runtime values;
+logical `Int` itself remains unbounded.
+
+r[ops.int.shift-methods]
+`checked_shl(n)` and `checked_shr(n)` return `Some` of the ordinary shift
+exactly when `n < W`, otherwise `None`. `wrapping_shl(n)` and
+`wrapping_shr(n)` shift by `n % W`. `overflowing_shl(n)` and
+`overflowing_shr(n)` return that wrapping result and the flag `n >= W`.
+Discarded bits do not set the flag or make a checked result `None`.
+All counts are `u32` and all returned integers have the input's type.
 
 r[ops.int.bit-methods]
-Every integer type has `count_ones`, `count_zeros`, `leading_zeros`,
-`trailing_zeros`, `rotate_left`, `rotate_right` and `swap_bytes`, each with
-a contract over the same logic functions.
+Every integer type has total `count_ones`, `count_zeros`, `leading_zeros`,
+`trailing_zeros`, `rotate_left`, `rotate_right` and `swap_bytes` methods,
+with contracts over its finite `W`-bit representation `U_W(x)`. Population
+counts return `u32`: the number of one or zero bits, summing to `W`.
+Leading/trailing counts return `u32` in `0..=W`, counting from the respective
+end until the first one; either equals `W` exactly for zero. These methods
+need no nonzero proof. `swap_bytes` reverses the `W/8` bytes and decodes
+with `D_W`; it is the identity at width eight.
+
+r[ops.int.rotate]
+`rotate_left(n)` and `rotate_right(n)` accept every `u32` count, cyclically
+permuting the `W` bits by `n % W`, then decoding in the input's signedness.
+Zero and full turns are identities; opposite rotations by the same count
+are inverses and preserve population count. No count proof or abort
+permission is required. The result has the input's type. Signed rotation
+permutes the sign bit as a bit and does not sign-extend.
 
 r[ops.int.convert]
-`x as T` between integer types always succeeds when every value of the
-source type is a value of `T`, and otherwise is checked
+`x as T` admits integer pairs, including selected-target `usize`/`isize`,
+and the `char`-to-`u32` case of [text.char](15-text.md). It admits no other
+float, Boolean, character or pointer conversion. Between integers it
+preserves the mathematical value, always succeeding when every source
+value fits the destination, and otherwise is checked
 ([ops.split](#proved-and-checked-operations)). Three conversions do not
 abort:
 
 | Written | Result |
 |---|---|
-| `T::truncate(x)` | The low `W` bits: `x % pow2(W)` for unsigned `x` |
-| `T::try_from(x)` | `Some` if `x` is a value of `T`, else `None` |
+| `T::truncate(x)` | `D_W(U_W(x))` for the source mathematical value and destination width `W` |
+| `T::try_from(x)` | `Some(x)` exactly when the mathematical value fits `T`, else `None` |
 | `x.cast_signed()`, `x.cast_unsigned()` | The integer of the same width and other signedness with the same bits, in two's complement |
 
+`truncate` and `try_from` cover all integer source/destination pairs.
+`truncate` sign-extends signed inputs on widening, zero-extends unsigned
+inputs and keeps low bits on narrowing; if the mathematical value fits,
+it is preserved. It needs no range check or fit proof. Its mathematical
+contract does not require runtime arbitrary-precision or modulo arithmetic.
+
 r[ops.int.bytes]
-Every integer type converts to and from an array of its bytes.
+Every integer type of width `W` converts to and from `[u8; W/8]`.
+`from_le_bytes(b)` decodes `sum(b[i] * 256^i)` with `D_W`;
+`to_le_bytes(x)[i]` is byte `i` of `U_W(x)`, least significant first.
+The two conversions are inverses on both integers and byte arrays.
+Signed inputs use two's complement. The selected target supplies `W`
+for `usize`/`isize`.
 
 ```
 fn from_le_bytes(b: [u8; 4]) -> (r: u32)

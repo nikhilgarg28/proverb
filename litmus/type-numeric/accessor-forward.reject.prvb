@@ -1,0 +1,10 @@
+//~ question: Is the invalid variant of accessor forward rejected?
+//~ spec: core.syntax.statements, core.check.return, fn.accessor.one, core.check.accessor.pass, core.check.accessor-def, core.syntax.places, core.syntax.functions
+//~ rfc: 0005
+
+struct Pair { a: u32, b: u32 }
+fn split(p: &mut Pair) -> (&mut u32, &mut u32) { (p.a, p.b) }
+fn local() -> (&mut u32, &mut u32) {
+    let mut p = Pair { a: 0u32, b: 0u32 };
+    split(&mut p) //~ error: returned places are rooted in a local
+}

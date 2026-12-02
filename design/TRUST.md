@@ -45,9 +45,23 @@ body.
 |---|---|---|---|
 | `assumed.c-contracts` | Every imported C function does what its declared contract says, and touches nothing else the program owns | C code is not checked | Listing every such contract in a build's report; testing bindings against the library |
 | `assumed.c-headers` | An import block agrees with its header | A wrong prototype or layout is undefined behaviour | The generated assertions of `trust.import.check` |
-| `assumed.target` | The target's C types, alignment and calling convention are as the compiler believes | Layout and ABI are computed by the compiler | Assertions compiled against the target's headers |
+| `assumed.target` | The selected target's integer/pointer widths, byte order, C types, alignment and calling convention are as the compiler believes | Numeric bounds, proofs, concrete-width lowering, layout and ABI must agree; cached artifacts retain these assumptions | Target-specific checks and assertions compiled against the target's headers |
 | `assumed.logic` | Lean's type theory, with the axioms the logic uses, is consistent | Every proof rests on it | – |
 
 ## Open questions about soundness
 
 Recorded as [issues](../issues/README.md) of kind `soundness`.
+
+## Type and numeric reconciliation obligations
+
+[RFC 0005](rfcs/0005-type-and-numeric-decisions.md) adds no trusted rule or
+proof shortcut. Generated tuple comparisons and accessor restoration are
+checked; address comparisons must retain the distinction between physical
+addresses and erased cell identity, including zero-sized cells and reuse.
+The existing backend obligation includes defined C address ordering and
+finite-bit operations without undefined shifts or remainder. The target
+assumption above applies before proofs and remains part of artifact/cache
+identity. Logical signed division/remainder use explicit checked definitions
+corresponding to Lean `Int.tdiv`/`Int.tmod`, not ambient notation or a new
+axiom. Differential tests are evidence, not a preservation proof. These
+obligations are not claimed discharged by the specification PR.

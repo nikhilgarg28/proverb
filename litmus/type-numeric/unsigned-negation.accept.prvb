@@ -1,0 +1,5 @@
+//~ question: Is negation admitted after an explicit lossless signed conversion?
+//~ spec: ops.int.neg
+//~ rfc: 0005
+
+fn neg(x: u32) -> i64 { -(x as i64) }

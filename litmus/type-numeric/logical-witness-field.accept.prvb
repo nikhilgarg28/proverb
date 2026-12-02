@@ -1,0 +1,6 @@
+//~ question: Can a logical witness be explicitly supplied by field shorthand?
+//~ spec: types.struct.literal
+//~ rfc: 0005
+
+struct Witness { n: Nat }
+fn make(n: Nat) -> Witness { Witness { n } }

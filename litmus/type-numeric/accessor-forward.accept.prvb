@@ -1,0 +1,10 @@
+//~ question: Can a tuple accessor pass its hold and restoration obligations to its caller?
+//~ spec: core.syntax.statements, core.check.return, fn.accessor.one, core.check.accessor.pass, core.check.accessor-def, core.syntax.places, core.syntax.functions
+//~ rfc: 0005
+
+struct Pair { a: u32, b: u32 }
+fn split(p: &mut Pair) -> (&mut u32, &mut u32) { (p.a, p.b) }
+fn forward(p: &mut Pair) -> (&mut u32, &mut u32) {
+    let (a, b) = &mut split(&mut p);
+    (a, b)
+}

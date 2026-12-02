@@ -1,0 +1,7 @@
+//~ question: Does rotation handle the maximum u32 count and both directions?
+//~ spec: ops.int.rotate
+//~ rfc: 0005
+
+fn left() -> (r: u8) gives(@(r === 192)) { 129u8.rotate_left(4294967295u32) }
+fn right() -> (r: u8) gives(@(r === 3)) { 129u8.rotate_right(4294967295u32) }
+fn inverse(x: i16, n: u32) -> (r: i16) gives(@(r === x)) { x.rotate_left(n).rotate_right(n) }

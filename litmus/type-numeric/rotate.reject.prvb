@@ -1,0 +1,5 @@
+//~ question: Is the invalid variant of rotate rejected?
+//~ spec: ops.int.rotate
+//~ rfc: 0005
+
+fn wrong() -> (r: u8) gives(@(r === 0)) { 129u8.rotate_left(8u32) } //~ error: a full rotation preserves the input

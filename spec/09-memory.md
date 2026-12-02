@@ -6,7 +6,13 @@ r[mem.model]
 Memory is a set of allocation blocks. An address (`Addr`, opaque) is a block
 and a byte offset within it. A pointer never leaves its block by
 arithmetic. There are no casts between pointers and integers. `Addr::NULL`
-is an address that no pointer has.
+is an address that no pointer has. Allocation locations and cell identities
+are distinct from their placement at observable target addresses. Distinct
+zero-sized cells, and old and new allocations after address reuse, may
+have equal runtime addresses without equal logical identities. Pointer
+comparison observes that placement; the model and backend must agree on
+its address equivalence and order without exposing an integer cast or
+using logical allocation order as physical address order.
 
 r[mem.cell.identity]
 A pointer's logical description also carries a cell identity: an opaque

@@ -1,0 +1,10 @@
+//~ question: Does explicit permission construction reject a second move of the same permission?
+//~ spec: types.struct.literal
+//~ rfc: 0005
+
+use std::lifetime::{Lifetime, Alive};
+struct Holder<k: Lifetime> { alive: Alive(k) }
+fn duplicate<k: Lifetime>(alive: Alive(k)) {
+    let a = Holder { alive };
+    let b = Holder { alive }; //~ error: alive has already moved
+}

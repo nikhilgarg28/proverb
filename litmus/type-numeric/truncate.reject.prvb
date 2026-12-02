@@ -1,0 +1,5 @@
+//~ question: Is the invalid variant of truncate rejected?
+//~ spec: ops.int.convert
+//~ rfc: 0005
+
+fn wrong() -> (r: i16) gives(@(r === 255)) { i16::truncate(-1i8) } //~ error: signed widening preserves -1

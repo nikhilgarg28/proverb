@@ -1,0 +1,6 @@
+//~ question: Does signed wrapping normalize negatives with Euclidean remainder?
+//~ spec: ops.int.variants, logic.ops.total
+//~ rfc: 0005
+
+fn below() -> (r: i8) gives(@(r === 127)) { (-128i8).wrapping_sub(1i8) }
+fn above() -> (r: i8) gives(@(r === -128)) { 127i8.wrapping_add(1i8) }

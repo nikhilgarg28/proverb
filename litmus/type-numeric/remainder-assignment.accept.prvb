@@ -1,0 +1,5 @@
+//~ question: Does compound remainder use the same proof conditions as remainder?
+//~ spec: ops.int.div
+//~ rfc: 0005
+
+fn rem(x: i8) -> i8 { let mut n = x; n %= 3i8; n }

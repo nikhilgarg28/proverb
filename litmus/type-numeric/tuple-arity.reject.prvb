@@ -1,0 +1,6 @@
+//~ question: Is the invalid variant of tuple arity rejected?
+//~ spec: gen.std.tuple-impl
+//~ rfc: 0005
+
+struct NoEq { n: u32 }
+fn eq(a: &(NoEq,), b: &(NoEq,)) -> bool { a == b } //~ error: NoEq does not implement PartialEq

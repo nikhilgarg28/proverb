@@ -1,0 +1,6 @@
+//~ question: Can a target-relative bound justify a target-sized integer result?
+//~ spec: types.target.proofs, elab.target-width
+//~ rfc: 0005
+
+fn add(a: usize, b: usize) -> (r: usize)
+    needs(@(a + b <= usize::MAX)) gives(@(r === a + b)) { a + b }

@@ -1,0 +1,8 @@
+//~ question: Is the invalid variant of tuple accessor rejected?
+//~ spec: fn.accessor.one, fn.accessor.restore, values.place.tuple, values.alias.tuple, core.check.accessor, core.check.accessor-def, core.check.release, elab.accessor-extent, core.syntax.places, core.syntax.functions
+//~ rfc: 0005
+
+struct Pair { a: u32, b: u32 }
+fn split(p: &mut Pair) -> (&mut u32, &mut u32) {
+    (p.a, p.a) //~ error: exclusive results overlap
+}

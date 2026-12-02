@@ -1,0 +1,5 @@
+//~ question: Is the invalid variant of unsigned negation rejected?
+//~ spec: ops.int.neg
+//~ rfc: 0005
+
+fn neg() -> u32 { -0u32 } //~ error: unary minus is not defined on unsigned integers
