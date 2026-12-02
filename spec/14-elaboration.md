@@ -153,7 +153,7 @@ end of the enclosing block. Each is released at the end of the block and
 before every `return`, `break`, `continue` and `?` that leaves it, after
 the locals declared since have been dropped and ended. For `using`, the
 call of the scope's `exit` with the token comes just before the release.
-For Scope::Needs (RFC 0005), elaboration normalizes the associated type
+For Scope::Needs (RFC 0006), elaboration normalizes the associated type
 and supplies an ordinary mutable permission borrow separately at enter
 and at each exit. It retains no Needs borrow across the body. Empty ()
 requirements emit no logical argument. Nonempty calls use the permission

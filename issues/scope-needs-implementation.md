@@ -7,7 +7,7 @@
 
 ## Goal
 
-Implement the Scope Needs companion of RFC 0005 after the rules are accepted.
+Implement the Scope Needs companion of RFC 0006 after the rules are accepted.
 This PR changes the specification and paper cases, not executable support.
 The owner requested the change separately, without a second RFC.
 

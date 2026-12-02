@@ -8,7 +8,7 @@
     "elab.table",
     "elab.hold"
   ],
-  "rfc": "0005",
+  "rfc": "0006",
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n",

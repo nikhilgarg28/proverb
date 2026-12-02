@@ -25,4 +25,4 @@ Raised by the owner.
 
 ### 2026-12-02, Scope Needs companion
 
-The owner chose stored reports for the timer/allocation-counter cases: Scope gains call-scoped mutable Needs while exit continues to return unit. The companion RFC 0005 patch records that choice. General value-producing/fallible exits remain outside this work; this issue is not closed.
+The owner chose stored reports for the timer/allocation-counter cases: Scope gains call-scoped mutable Needs while exit continues to return unit. The companion RFC 0006 patch records that choice. General value-producing/fallible exits remain outside this work; this issue is not closed.

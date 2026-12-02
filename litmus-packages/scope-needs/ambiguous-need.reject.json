@@ -1,0 +1,16 @@
+{
+  "question": "Does implicit entry reject two matching Needs providers?",
+  "spec": [
+    "ops.using.needs"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Scope, Alive};\nfn run<S: Scope>(s: &S) needs(a: S::Needs, b: S::Needs) { using x = s; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "ambiguous Scope::Needs"
+  }
+}

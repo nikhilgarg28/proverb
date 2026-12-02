@@ -145,7 +145,7 @@ let mut n = 5u32;
 
 Both Lending and LendingMut define `Needs = ()`; the empty requirement adds
 no token, runtime argument or extra condition to the trusted lending rules.
-This is the Scope companion change of RFC 0005.
+This is the Scope companion change of RFC 0006.
 
 `Lend` and `LendMut` are derived traits
 ([gen.impl.no-blanket](07-generics.md)). `lend`, `lend_mut` and the two

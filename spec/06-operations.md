@@ -373,7 +373,7 @@ that must keep a fact about its position is written over a range.
 r[ops.using]
 `using name = e;` enters a scope that lasts to the end of the enclosing
 block. `e` is a place whose type implements `Scope`. This is the Scope
-companion revision of [RFC 0005](../design/rfcs/0005-code-organization.md);
+companion revision of [RFC 0006](../design/rfcs/0006-code-organization.md);
 frontend support is not implemented by the spec patch. The statement
 
 1. evaluates `e`;

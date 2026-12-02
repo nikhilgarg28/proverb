@@ -550,7 +550,7 @@ The explicit logical arguments `a..` discharge the instantiated enter
 contract by `core.check.call`, including exact types, mutable permission
 borrow checks and fresh post-call snapshots. Those borrows last only for
 this call and are not attached to the hold. Empty Needs is represented by
-no permission argument after normalization. This RFC 0005 extension does
+no permission argument after normalization. This RFC 0006 extension does
 not create a permission or waive an entry precondition. A
 function that implements `Scope::enter` is called only by `enter`. That the
 key is new on every entry is a promise of the implementation's contract

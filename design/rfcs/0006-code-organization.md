@@ -459,7 +459,7 @@ an error through the fixed exit signature. Abort need not produce a report.
 | `test.cache` | `litmus-packages/code-organization/workflow.accept.json` |
 
 | `ops.using` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json` |
-| `ops.using.needs` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json`, `litmus-packages/scope-needs/entry-shared.reject.json`, `litmus-packages/scope-needs/exit-present.accept.json`, `litmus-packages/scope-needs/exit-missing.reject.json`, `litmus-packages/scope-needs/exit-return.accept.json`, `litmus-packages/scope-needs/exit-return.reject.json`, `litmus-packages/scope-needs/nested.accept.json`, `litmus-packages/scope-needs/break.accept.json`, `litmus-packages/scope-needs/continue.accept.json`, `litmus-packages/scope-needs/propagate.accept.json` |
+| `ops.using.needs` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json`, `litmus-packages/scope-needs/entry-shared.reject.json`, `litmus-packages/scope-needs/exit-present.accept.json`, `litmus-packages/scope-needs/exit-missing.reject.json`, `litmus-packages/scope-needs/exit-return.accept.json`, `litmus-packages/scope-needs/exit-return.reject.json`, `litmus-packages/scope-needs/nested.accept.json`, `litmus-packages/scope-needs/break.accept.json`, `litmus-packages/scope-needs/continue.accept.json`, `litmus-packages/scope-needs/propagate.accept.json`, `litmus-packages/scope-needs/indexed-need.accept.json`, `litmus-packages/scope-needs/indexed-need.reject.json`, `litmus-packages/scope-needs/ambiguous-need.reject.json`, `litmus-packages/scope-needs/returned-provider.accept.json` |
 | `core.syntax.statements` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json` |
 | `core.check.enter` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json`, `litmus-packages/scope-needs/entry-shared.reject.json`, `litmus-packages/scope-needs/nested.accept.json` |
 | `elab.table` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json` |
@@ -580,3 +580,10 @@ select unit/integration modes explicitly, count actual child creation for two
 successful tests, and re-export a crate-visible item publicly. These are paper
 boundary corrections, not new execution claims. Repository checks are recorded
 in the PR alongside the pending parser/harness limitations.
+
+
+The separate fresh review of the Scope companion found no blocking semantic
+contradiction. Its coverage recommendation added exact indexed Needs, a wrong
+index, ambiguous lookup, and transfer of a provider through a helper before exit.
+These distinguish Needs from a pinned token. The incidental provenance placement
+that pr-check attributed to the preceding for-loop rule was also corrected.

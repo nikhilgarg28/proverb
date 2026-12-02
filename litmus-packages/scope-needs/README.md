@@ -1,6 +1,6 @@
 # Scope Needs cases
 
-RFC 0005 companion spec patch. These are paper source cases, not compiler
+RFC 0006 companion spec patch. These are paper source cases, not compiler
 passes. Generic functions assume the declared Scope contract so tests of
 call/exit authority need no trusted fake collector. They do not implement a
 timer or allocator. Missing/consumed/shared Needs are independent of the

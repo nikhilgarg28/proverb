@@ -1,0 +1,15 @@
+{
+  "question": "Does an exactly indexed permission satisfy the associated Needs?",
+  "spec": [
+    "ops.using.needs"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Scope, Alive};\nfn run<k: Lifetime, S: Scope<Needs = Alive(k)>>(s: &S) needs(&mut Alive(k)) { using x = s; }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "Associated-type equality in a trait bound is specified by gen.assoc but not parsed yet; paper boundary for normalized Needs."
+  }
+}
