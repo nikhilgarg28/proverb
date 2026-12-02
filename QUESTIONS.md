@@ -52,6 +52,12 @@ Cleanup on early exit: `?` is refused while a linear value is live, so fallible 
 
 **Raised:** 2026-11-30, restructure
 
+### [Whether closures need an `Fn` / `FnMut` / `FnOnce` family](issues/closure-interface-family.md)
+
+Rust types a closure by three interfaces that say how it may be called: by `&self`, by `&mut self`, or once by value. Proverb has no such family.
+
+**Raised:** 2026-12-02, noted by the owner
+
 ### [How the compile-time gate is set](issues/compile-time-gate.md)
 
 Continuous integration fails a pull request if a measured stage executes over 5% more instructions than at the base, unless the pull request has the label `compile-time-change`.
@@ -69,6 +75,12 @@ Functions callable in a constant, and whether one function can serve as both a r
 The compile-time record says of every stage: "State is not copied. The checker's symbolic state is changed in place, with a log to undo to a branch point."
 
 **Raised:** 2026-11-30, the core checker rewrite
+
+### [Whether a closure written without `move` may escape](issues/escaping-closures.md)
+
+A closure written without `move` captures places by `&` or `&mut` and does not escape: it is passed and called, and cannot be stored, returned or kept after the call it was passed to (`fn.closure.second-class`).
+
+**Raised:** 2026-12-02, noted by the owner
 
 ### [Conventions the front end was written to](issues/front-end-conventions.md)
 
@@ -122,7 +134,7 @@ Programs accepted that should not be, or holes in the trust model. Each needs a 
 
 **Raised:** 2026-11-30, restructure
 
-## Design work with questions in it (4)
+## Design work with questions in it (7)
 
 Pieces of design not yet done; the questions each must answer are listed in it.
 
@@ -138,11 +150,29 @@ A rule is a statement an example program could show to be false. Many of the 435
 
 **Raised:** 2026-11-30, restructure
 
+### [Classes written as `#[derive(..)]`](issues/derive-for-classes.md)
+
+A class is declared after a colon today: `struct P: Copy { .. }` (`types.class.syntax`). The owner has decided to drop that form and write classes as Rust does, `#[derive(Copy)] struct P { .. }`.
+
+**Raised:** 2026-12-02, owner's decision
+
 ### [Iteration: what is left](issues/iteration-leftovers.md)
 
 Iteration, what is left: what `next` states about an item, iterators that own a linear buffer, and facts and final values across a `for`
 
 **Raised:** 2026-11-30, restructure
+
+### [Rename `import` to `use`](issues/rename-import-to-use.md)
+
+The owner has decided that `import` is renamed to `use` everywhere, for now. The construct already behaves as Rust's does, and a different word buys nothing where the rest of the language is close to Rust.
+
+**Raised:** 2026-12-02, owner's decision
+
+### [Rename `interface` to `trait`](issues/rename-interface-to-trait.md)
+
+The owner has decided that `interface` is renamed to `trait`. The construct is Rust's trait with laws added, and a different word buys nothing where the rest of the language is close to Rust.
+
+**Raised:** 2026-12-02, owner's decision
 
 ### [The surface grammar is the parser's, not the specification's](issues/surface-grammar.md)
 
