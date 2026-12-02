@@ -1,0 +1,16 @@
+{
+  "question": "Can distinct modules each name a helper (allowed)?",
+  "spec": [
+    "mod.module",
+    "mod.names.collision"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod a { fn helper() {} }\nmod b { fn helper() {} }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

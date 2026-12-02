@@ -1,0 +1,12 @@
+{
+  "question": "Is a test absent from ordinary source builds (allowed)?",
+  "spec": [
+    "test.inclusion"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn sample() -> TestResult { Ok(()) }\nfn normal() -> TestResult { Ok(()) }\n"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "question": "Can cfg select whole modules instead of individual fields (allowed)?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[cfg(test)]\nmod tests { struct S { a: u32 } fn f() {} }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

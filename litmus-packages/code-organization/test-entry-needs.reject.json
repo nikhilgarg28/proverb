@@ -1,0 +1,16 @@
+{
+  "question": "Must test entry needs be satisfiable under ordinary root policy (boundary)?",
+  "spec": [
+    "test.permissions"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn sample() -> TestResult needs(@(false)) { Ok(()) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "harness cannot supply entry requirement"
+  }
+}

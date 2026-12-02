@@ -1,0 +1,17 @@
+{
+  "question": "Does an alias retain identity without allowing repeated bindings (allowed)?",
+  "spec": [
+    "mod.use",
+    "mod.use.namespaces",
+    "mod.use.clash"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod a { pub fn f() {} }\nuse crate::a::f as run;\nfn g() { run(); }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

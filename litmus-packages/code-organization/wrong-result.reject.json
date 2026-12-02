@@ -1,0 +1,17 @@
+{
+  "question": "Does the harness refuse a structural lookalike result?",
+  "spec": [
+    "test.declaration",
+    "test.result"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[test]\nfn sample() -> Result<(), u32> { Err(1u32) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "test result must be TestResult"
+  }
+}

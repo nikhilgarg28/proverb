@@ -1,0 +1,16 @@
+{
+  "question": "Does a discovered test require TestResult and no parameters (boundary)?",
+  "spec": [
+    "test.declaration"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn sample(x: u32) -> TestResult { Ok(()) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "test must take no ordinary parameters"
+  }
+}

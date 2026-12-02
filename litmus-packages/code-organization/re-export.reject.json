@@ -1,0 +1,19 @@
+{
+  "question": "Can a public item escape a private implementation module (boundary)?",
+  "spec": [
+    "mod.vis.local"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod detail { struct S {} }\npub use crate::detail::S;\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot re-export private item"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

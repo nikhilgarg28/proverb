@@ -1,0 +1,22 @@
+{
+  "question": "Can implementations live in a child module of their owning crate (boundary)?",
+  "spec": [
+    "mod.impl.package",
+    "mod.coherence",
+    "gen.impl.coherence",
+    "mod.method.own"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub struct S {}\npub trait T { fn n(&self) -> u32; }\nmod a { impl crate::T for crate::S { fn n(&self) -> u32 { 1u32 } } }\nmod b { impl crate::T for crate::S { fn n(&self) -> u32 { 2u32 } } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "duplicate trait implementation"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

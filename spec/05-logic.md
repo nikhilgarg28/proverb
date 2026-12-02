@@ -57,9 +57,10 @@ the measure must be smaller, and for an `Int` non-negative; both are proof
 obligations. There is no mutual recursion for now.
 
 r[logic.fn.opaque]
-The body of a logic fn is not visible outside its file . Elsewhere
-the function is known by its signature and by the lemmas its file states
-about it.
+Proposed by RFC 0005: a logic fn body may be unfolded only in its defining
+module, not in descendants merely because they can name the declaration.
+Elsewhere it is known by its signature and exported lemmas. Proofs that
+unfold the definition record that body as a dependency (`mod.check`).
 
 r[logic.ops.total]
 Logical operators are total. On unbounded `Int`, for nonzero `b`, `a / b`

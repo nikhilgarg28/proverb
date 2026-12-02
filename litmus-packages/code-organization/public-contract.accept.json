@@ -1,0 +1,12 @@
+{
+  "question": "Must public signatures expose their dependencies (allowed)?",
+  "spec": [
+    "mod.vis.signature"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub struct S {}\npub fn f() -> S { S {} }\n"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "question": "Can a descendant access a private parent field (boundary)?",
+  "spec": [
+    "mod.vis",
+    "mod.vis.default",
+    "mod.vis.fields"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod a { pub struct S { n: u32 } }\nmod b { fn f() -> super::a::S { super::a::S { n: 1u32 } } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "field is private"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

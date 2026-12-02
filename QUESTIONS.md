@@ -6,9 +6,15 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (17)
+## Decisions (18)
 
 Questions only you can answer. Each issue has the options and what each costs.
+
+### [Modules, configuration and testing](issues/code-organization.md)
+
+Adopt the complete recommendations in [RFC 0005](../design/rfcs/0005-code-organization.md)? The owner requested the module/descendant-privacy direction, selected-program cfg semantics, ordinary Result-returning tests, fast iteration, and one RFC.
+
+**Blocks:** source organization migration, cfg implementation and native test harness · **Raised:** 2026-12-02, owner request
 
 ### [How the core checks an implementation's member against its interface](issues/core-impl-member-signature.md)
 

@@ -1,0 +1,15 @@
+{
+  "question": "Are unresolved names allowed only in inactive code (allowed)?",
+  "spec": [
+    "cfg.selection"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[cfg(any())]\nmod unused { fn f() { missing(); } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

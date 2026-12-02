@@ -1,0 +1,15 @@
+{
+  "question": "Must a restricted visibility name an ancestor (allowed)?",
+  "spec": [
+    "mod.vis"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod a { mod child { pub(in crate::a) fn f() {} } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "Does an outside trait require its module import at the call (allowed)?",
+  "spec": [
+    "mod.method.outside"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n[dependencies]\ndep={path=\"../dep\"}\n",
+    "app/src/lib.prvb": "mod ext { pub trait T { fn n(&self) -> u32; } impl T for dep::S { fn n(&self) -> u32 { 1u32 } } }\nmod user { use crate::ext; fn f(s: &dep::S) -> u32 { s.n() } }\n",
+    "dep/proverb.toml": "[package]\nname=\"dep\"\nversion=\"0.1.0\"\n",
+    "dep/src/lib.prvb": "pub struct S {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

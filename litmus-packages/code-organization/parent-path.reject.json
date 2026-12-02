@@ -1,0 +1,20 @@
+{
+  "question": "Are parent names explicit in a child (boundary)?",
+  "spec": [
+    "mod.names.lookup",
+    "mod.use.file"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() -> u32 { 1u32 }\nmod tests { fn g() -> u32 { f() } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "name is not in this module"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

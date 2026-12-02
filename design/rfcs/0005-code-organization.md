@@ -1,0 +1,551 @@
+# RFC 0005: Code organization, configuration and tests
+
+- **Status:** draft
+- **Issue:** issues/code-organization.md
+- **Supersedes:** none
+
+## Summary
+
+Use explicit modules, descendant privacy and distinct package/crate identities.
+Add whole-declaration conditional compilation and ordinary Result-returning
+tests, with a process-isolated harness and fast incremental edit/run workflow.
+A module remains separately compilable; items remain independently checked
+and cached inside it. File layout does not make a crate a body-compilation unit.
+
+The owner requested this direction. This RFC makes the exact rules reviewable;
+it is not an implementation or a claim that the examples compile. It revises
+the directory-module/file-private choices in chapter 16 and name-binding,
+crate ownership for implementations, and the file boundary for logic opacity.
+Existing decided fixtures remain unchanged until an explicitly authorized
+migration reconciles them. The staged rules describe the proposed replacement.
+
+The agreed Scope::Needs extension is included below for one-record traceability.
+Its normative patch and boundary examples are a separate stacked PR, without
+a second RFC. It does not make the whole testing proposal accepted, and the
+module/testing proposal can be reviewed without merging that scope patch.
+
+## Motivation
+
+A small unit test should live beside its implementation without exporting
+internals, repeating cfg on every helper, inventing a testing-only assertion
+language or rebuilding an entire crate after editing one test:
+
+```proverb
+fn answer() -> u32 { 42u32 }
+
+#[cfg(test)]
+mod tests {
+    use std::test::{TestResult, expect_eq};
+
+    #[test]
+    fn answer_is_42() -> TestResult {
+        expect_eq(&super::answer(), &42u32, "answer changed")?;
+        Ok(())
+    }
+}
+```
+
+Moving the child module to `tests.prvb` and replacing its body with `mod tests;`
+must preserve its identity and access. A different sibling module does not
+gain private access merely because it appears in the same file. Production
+compilation excludes the whole tests module before name/type/proof checking.
+
+These are proposed source forms. The examples are paper programs, not evidence
+of parser, resolver, proof, runtime or performance support.
+
+## Design
+
+### Package, crate, module and file
+
+A package is the manifest/version/distribution unit. A crate is one library,
+executable or integration-test root and its explicit module tree. A module is
+a namespace with declarations and a compilation signature. A file is storage
+for one out-of-line module or a tree of inline modules. They are not synonyms.
+
+```text
+proverb.toml
+src/
+  lib.prvb                  library crate root
+  main.prvb                 default executable crate root
+  parser.prvb               loaded by mod parser; in lib.prvb
+  parser/
+    tests.prvb              loaded by mod tests; in parser.prvb
+  net/
+    mod.prvb                alternative directory-module form
+    client.prvb             loaded by mod client; in net/mod.prvb
+  bin/
+    inspect.prvb            additional executable crate root
+    migrate/main.prvb       alternative root for another executable
+tests/
+  public_api.prvb           integration-test crate root
+```
+
+`lib.prvb` and `main.prvb` are the conventional roots; `bin/` contains additional
+executables. There is no special `bin.prvb` root. An explicit manifest path can
+use that spelling if desired. Both `foo.prvb` and `foo/mod.prvb` are supported;
+if both exist for an active `mod foo;`, report ambiguity. An inline module's
+out-of-line children are resolved under its logical name as specified in
+`mod.no-declaration`. Avoid implicit recursive directory scanning and path
+attributes in the first version. Undeclared files contribute nothing.
+
+A package with both lib and main has two crates. `crate::parser` in the binary
+means the binary's parser, not the library's. The binary imports its library by
+its dependency name. `pub(crate)` never crosses that boundary. An integration
+crate likewise sees only the normal library's published API.
+
+`mod`, `crate`, `self`, `super`, the visibility forms and their syntax are fixed
+by this proposal. Item definitions and use bindings share the module's relevant
+namespace. Descendants use parent names through `super`/`crate` or an explicit
+import; access permission does not inject unqualified names.
+
+### Privacy, re-exports and contracts
+
+Unmarked items, fields and ordinary methods are visible in the declaring module
+and descendants. `pub(self)` is explicit default privacy; `pub(super)` and
+`pub(in crate::ancestor)` widen to an ancestor subtree; `pub(crate)` reaches the
+crate; `pub` permits external use through accessible paths. Parent access to a
+child's private fields is not implied. This is module privacy, not file privacy.
+
+Explicit re-exports are proposed so a public API need not expose its file layout:
+
+```proverb
+mod detail { pub struct Parser {} }
+pub use crate::detail::Parser;
+```
+
+The item is public while its defining module is private. The alias exposes one
+identity, not a duplicate type. It cannot widen a private item's own visibility,
+re-export an inaccessible field or create a second impl identity. Every path
+segment must be accessible unless an accessible re-export supplies another path.
+No glob imports or glob re-exports are added. Declared visibility is an upper
+bound; signatures/contracts must use dependencies reachable throughout the API's
+effective audience. A dependency can be reachable by a public re-export even
+when its defining path is private. Signature serialization records identities
+and usable public paths, not a hardcoded inaccessible spelling.
+
+Runtime function bodies are opaque to callers. Logical definitions remain
+unfoldable in their defining module only; descendant access to the declaration
+does not grant unfolding. Proofs using a logical body record its hash. Publishing
+a lemma exposes its contract, not its proof body. This is an intentional limit
+on source-layout-induced proof dependencies.
+
+### Implementation placement and coherence
+
+Moving impls to a child module must not become illegal merely because types and
+traits are organized in different files. An inherent impl stays in the owning
+crate; a trait impl belongs to either the trait's crate or the underlying type's
+crate. Private fields still require normal access. Sharing a package is not
+ownership, and aliases/re-exports do not launder ownership.
+
+This widens the previous defining-module restriction and is decision O5. It
+requires a declaration-only impl index keyed by trait/type identity and bounds.
+Across the resolved dependency graph duplicate/overlapping impls remain errors;
+source order does not choose a winner. Blanket impl and specialization policies
+are unchanged. Lookup caches depend on relevant index buckets, including absence.
+
+For the current own/outside method model, same-defining-crate trait impls become
+own methods. Outside implementations retain the explicit trait-module import
+requirement. This preserves Proverb's lookup model rather than implicitly
+adopting all trait-lookup semantics from another language. Existing collision
+rules remain in force; adding an impl can introduce a diagnosed method collision.
+
+### Conditional compilation
+
+Use Rust-shaped attributes and boolean predicates, but gate complete entities:
+
+```proverb
+#[cfg(all(test, not(target_os = "windows")))]
+mod process_tests;
+
+#[cfg(backend = "vector")]
+mod vector;
+
+#[cfg(not(backend = "vector"))]
+mod scalar;
+```
+
+`all`, `any`, unary `not`, flags and key/value predicates are allowed. A pair of
+cfg attributes means conjunction. Unknown keys/values are errors even when that
+inline declaration is inactive. Compiler-owned target facts describe the target,
+not the host. User-defined options are declared in the package manifest:
+
+```toml
+[package]
+name = "sample"
+version = "0.1.0"
+
+[cfg]
+flags = ["trace"]
+
+[cfg.values]
+backend = ["scalar", "vector"]
+```
+
+A key can have several selected values; predicates test membership, not an
+implicit mutually exclusive enum. Libraries requiring exactly one backend must
+make their selected declaration set reject invalid combinations. The first CLI
+syntax is `--cfg trace` and `--cfg 'backend="vector"'`, scoped to the selected
+package. Dependency tables may specify their own `cfg` list. The resolved graph
+records the selected set for each package; conflicting requests for one package
+identity are errors. This proposal does not silently adopt feature union or
+multiple configured instances. `test` is compiler-owned and cannot be set by a
+user cfg flag to turn dependencies into test builds.
+
+Functions, types/traits, constants/statics, imports, whole impls and module
+containers can be gated. Fields, enum variants, parameters, contract clauses,
+individual members, statements and expressions cannot. To choose a different
+shape, gate whole type declarations. Module grouping supplies the requested
+cfg block without conditional token fragments or a new block-expression form.
+
+A loaded file must parse even where inactive. False out-of-line modules are not
+opened. Selection precedes name/type/proof checking: only the selected program
+is checked and lowered. A failed proof in excluded code is not a failed build;
+a failed proof in included code is. No assurance over all flag combinations is
+claimed. CI should select the configurations a project supports.
+
+### Test functions and failure values
+
+The initial function shape is:
+
+```proverb
+use std::test::{TestResult, expect_eq};
+
+#[test]
+fn detects_regression() -> TestResult {
+    expect_eq(&actual(), &expected(), "regression in decoder")?;
+    Ok(())
+}
+```
+
+TestResult is exactly `Result<(), TestFailure>`, exported by ordinary `std::test`.
+It need not be in the global prelude and remains usable outside test builds.
+Helpers are ordinary functions returning TestResult. Failed checks return errors;
+`?` stops the test. No automatic accumulation and no mandatory mutable Test
+parameter. A user can match the result, combine errors explicitly, or use a local
+`try` block to run necessary cleanup before returning it.
+
+A TestFailure owns its message, location and available expected/actual diagnostic
+renderings. It never stores borrowed views into the failed test's stack. The
+library may use bounded owned diagnostics with explicit truncation or an explicit
+allocator-backed constructor; it must not invent an ambient allocation capability.
+The first implementation must document its limits and test allocation failure if
+it allocates. Assertion helpers borrow inputs so they cannot silently consume a
+linear operand. Their Eq/Debug bounds and any capabilities are ordinary declared
+library requirements. Source locations are supplied to designated std::test helpers
+at their call site; wrapper helpers can explicitly forward a SourceLocation value.
+This is a narrow compiler/library convention, not a macro system or arbitrary
+caller-expression capture. Do not promise textual expressions such as `a + b`
+unless the source metadata actually supplies them.
+
+`#[test]` means discovery, shape validation and test-only inclusion. It accepts
+no generic functions, ordinary parameters, methods or local nested functions.
+Tests may be in any module of the selected target, including private child modules.
+A test helper without #[test] is ordinary code; gate it or its module if it should
+be absent in production. `#[ignore("reason")]` changes scheduling, not checking.
+Parameterized test registration, fixtures injected as parameters, async test
+adapters and expected-abort annotations are deferred.
+
+The entry wrapper cannot fabricate permissions or facts. Today the accepted
+executable-entry policy supplies no nonempty needs at all. Tests start with that
+same restriction. If the separate root-capability design is accepted, test entries
+may declare its allowed roots explicitly and receive exactly those. No `@(false)`,
+PointsTo token or arbitrary resource is granted just because this is a test.
+
+Ordinary ownership/proof rules apply. An assertion using ? cannot jump over a live
+linear value. RFC 0002's local try destination can retain an outer resource long
+enough for explicit cleanup, but that RFC remains proposed and is a dependency for
+that convenience. No test-only unwinding or implicit linear disposal is introduced.
+Abort still ends the process without running using exits.
+
+### Harness, modes and CLI
+
+Default isolation is a bounded set of fresh child processes, one test per child.
+Reuse compiled executables, not dirty process state. A unit-test executable
+contains a private generated dispatch table keyed by test identity; the harness
+invokes one entry, so test functions need not be public or foreign exports.
+There is no executable per test and no proof bypass in the generated entry.
+
+A child reports a framed structured outcome on a dedicated control channel.
+Stdout/stderr are separately captured. Parent success needs both an explicit
+successful outcome and a normal successful exit. Abort, signal, timeout, truncated
+protocol, early process exit or malformed result are failures. Captured output is
+bounded/spooled, so arbitrary printing cannot deadlock the control protocol.
+Process creation failure is an infrastructure error, never a skipped passing test.
+The timeout includes startup, and the harness reaps timed-out children. External
+filesystem/network effects and detached child processes remain the test's problem;
+fresh processes are isolation, not a sandbox or automatic rollback.
+
+```sh
+proverb test                         # normal targets, unit and integration tests
+proverb test --lib parser            # library unit tests matching parser
+proverb test --integration public_api
+proverb test --exact sample::lib::parser::tests::empty
+proverb test --list
+proverb test --no-run
+proverb test --jobs 4 --timeout 30s
+proverb test --ignored
+proverb test --include-ignored
+proverb test --watch --exact sample::lib::parser::tests::empty
+```
+
+Names consist of package, target and module/function path; diagnostics print the
+canonical identity. Substring filters are convenience; exact mode is reliable for
+editor reruns. Explicit filters with zero matches fail. Default command success
+means every selected nonignored test passed, normal selected production targets
+checked, and no infrastructure error occurred. `--no-run` reports build success,
+not passed tests. Machine-readable output should include individual status,
+duration, output/artifact references and stable failure categories; human output
+shows the failure message and source first. JSON schema versioning is an ordinary
+tooling contract, not a language syntax rule.
+
+Unit mode compiles the selected crate with test enabled. Integration tests are
+separate crates depending on the normal library with test disabled. Dependencies
+never inherit test. A default run checks production-selected declarations too,
+so cfg(test)/cfg(not(test)) cannot silently hide a broken normal build. Narrow
+commands select targets, not exemptions from checking active bodies in them.
+
+A fresh process costs more startup than a thread. Measure that cost before adding
+an explicitly weaker shared-process mode or worker reuse. On systems without a
+process execution adapter, checking and no-run remain usable; running diagnoses
+unsupported execution rather than silently switching to threads. Remote/device
+runners are future tooling and must report their actual isolation guarantee.
+
+### Compilation and the edit/run loop
+
+1. Parse changed files; select cfg and collect module declarations/impl indices.
+2. Build signatures independently of runtime bodies, including across module cycles.
+3. Recheck only changed items and dependents of changed declarations/logical bodies.
+4. Generate changed objects using the direct development backend; reuse unchanged
+   code and metadata. Dev inlining/specialization is bounded and records dependencies.
+5. Relink only affected test executables, then run the selected tests in fresh children.
+
+A watch service keeps compiler/query state warm. Discovery has its own cache and
+need not rerun after a body-only edit. Module-private declarations can occur in
+internal signatures needed by descendants without becoming public API. Do not
+hash an entire crate body as the dependency of each item. Lookups, negative
+lookups and impl choices require index dependencies in addition to textual
+signature dependencies.
+
+Configuration and target identity are always part of artifact validation. Identical
+unaffected items can share work after relevant dependencies are established equal;
+blind reuse across test/non-test is unsound. An inline edit still reparses its file,
+but need not reprove unchanged items. An out-of-line excluded test module need not
+be read at all. Execution filtering never means unchecked active test bodies, and
+cached successful runs are not presented as fresh runs.
+
+Performance acceptance measures separate parse/check/proof/codegen/link/startup/run
+costs for: one test-body edit, one helper-body edit, one public-signature edit, one
+cfg change, no-op warm rerun and cold build. Compare one large module with many
+small modules at fixed item count. Report recomputed item counts and dependency
+reasons alongside times; no speedup number is claimed in this RFC.
+
+### Scope::Needs companion change
+
+The agreed API is a call-scoped permission requirement:
+
+```proverb
+trait Scope {
+    type Needs;                       // a permission, or empty ()
+    type Key: Logical;
+    type Inside<k: Key>;
+    type Token<k: Key>;
+
+    fn enter(&self) -> (k: Key, x: Inside<k>)
+        needs(&mut Needs)
+        gives(Token<k>);
+    fn exit<k: Key>(&self)
+        needs(&mut Needs, Token<k>);
+}
+```
+
+Needs is available before entry and again at every inserted exit. Each mutable
+borrow lasts for the call only. The body can borrow it between those calls; the
+scope's descriptor itself remains shared-held. No mutation through a shared
+receiver and no stored second-class borrow is authorized. The entered token
+remains separately pinned until exit. Empty Needs = () keeps ordinary lending
+unencumbered; the companion patch must explicitly define empty mutable requirement
+discharge rather than accidentally generalizing shared tuple decomposition.
+
+Two motivating library sketches are enough; broader benchmarks/profiles are out
+of scope. BlockTimer keeps an immutable clock/handle descriptor and runtime
+snapshots/reports in separately owned stable storage governed by TimerAccess.
+Entry and exit borrow that permission to read a monotonic clock and mutate the
+report. Timestamp bytes are runtime data, never hidden inside an erased token.
+The implementation needs an ordinary checked clock API backed by a platform
+adapter; this record adds no trusted clock declaration.
+
+The allocation scope similarly governs stable storage containing an actual
+TrackingAllocator<A>. It exposes a scoped accessor yielding an ordinary mutable
+view of that wrapper through AllocationAccess. Existing allocator operations
+update wrapper counters. No Allocator trait change is needed and no permission
+by itself contains runtime counters. Count successful allocations, their requested
+bytes, and frees through the wrapper only; no RSS, foreign allocations or
+OS-wide hooks are claimed. Preserve the underlying allocator/block identity.
+Entry snapshots cumulative counters; exit computes deltas. Nesting uses distinct
+snapshots, never counter resets, and reports inclusive activity. Allocation size
+and counter overflow need explicit checked/widened representation in the library.
+
+The intended caller shape, with setup/ownership and clock/allocator types omitted,
+is a library sketch rather than executable source:
+
+```proverb
+using _ = timer {
+    using alloc = allocations {
+        do_work(&mut alloc.allocator());
+    }
+}
+let elapsed = timer.result();
+let counts = allocations.result();
+```
+
+The allocator borrow ends before exit borrows AllocationAccess again. Result
+accessors use the same ordinary permission rules. Outer timing includes inner
+instrumentation overhead. Reports are stored, not returned from exit; the using
+block continues to return its body's value. Fallible initialization happens
+before entry. An exit that cannot obtain a measurement records that condition
+for later result inspection; it cannot replace the body's result or propagate
+an error through the fixed exit signature. Abort need not produce a report.
+
+## Rules
+
+| Rule | Examples |
+|---|---|
+| `mod.module` | `litmus-packages/code-organization/namespaces.accept.json`, `litmus-packages/code-organization/namespaces.reject.json` |
+| `mod.names.collision` | `litmus-packages/code-organization/namespaces.accept.json`, `litmus-packages/code-organization/namespaces.reject.json` |
+| `mod.no-declaration` | `litmus-packages/code-organization/out-of-line.accept.json`, `litmus-packages/code-organization/out-of-line.reject.json`, `litmus-packages/code-organization/nested-directory.accept.json`, `litmus-packages/code-organization/directory-root.accept.json` |
+| `mod.vis` | `litmus-packages/code-organization/descendant-private.accept.json`, `litmus-packages/code-organization/descendant-private.reject.json`, `litmus-packages/code-organization/ancestor-restriction.accept.json`, `litmus-packages/code-organization/ancestor-restriction.reject.json`, `litmus-packages/code-organization/crate-privacy.accept.json`, `litmus-packages/code-organization/crate-privacy.reject.json` |
+| `mod.vis.default` | `litmus-packages/code-organization/descendant-private.accept.json`, `litmus-packages/code-organization/descendant-private.reject.json` |
+| `mod.vis.fields` | `litmus-packages/code-organization/descendant-private.accept.json`, `litmus-packages/code-organization/descendant-private.reject.json` |
+| `mod.vis.method` | `litmus-packages/code-organization/method-private.accept.json`, `litmus-packages/code-organization/method-private.reject.json` |
+| `mod.names.lookup` | `litmus-packages/code-organization/parent-path.accept.json`, `litmus-packages/code-organization/parent-path.reject.json` |
+| `mod.use.file` | `litmus-packages/code-organization/parent-path.accept.json`, `litmus-packages/code-organization/parent-path.reject.json` |
+| `mod.use` | `litmus-packages/code-organization/module-import.accept.json`, `litmus-packages/code-organization/module-import.reject.json` |
+| `mod.use.namespaces` | `litmus-packages/code-organization/module-import.accept.json`, `litmus-packages/code-organization/module-import.reject.json` |
+| `mod.use.clash` | `litmus-packages/code-organization/module-import.accept.json`, `litmus-packages/code-organization/module-import.reject.json` |
+| `mod.vis.local` | `litmus-packages/code-organization/re-export.accept.json`, `litmus-packages/code-organization/re-export.reject.json` |
+| `mod.vis.signature` | `litmus-packages/code-organization/public-contract.accept.json`, `litmus-packages/code-organization/public-contract.reject.json` |
+| `mod.prelude` | `litmus-packages/code-organization/prelude-shadow.accept.json`, `litmus-packages/code-organization/prelude-shadow.reject.json` |
+| `mod.vis.trait` | `litmus-packages/code-organization/trait-visibility.accept.json`, `litmus-packages/code-organization/trait-visibility.reject.json` |
+| `mod.package` | `litmus-packages/code-organization/targets.accept.json`, `litmus-packages/code-organization/crate-privacy.accept.json`, `litmus-packages/code-organization/crate-privacy.reject.json` |
+| `mod.package.name` | `litmus-packages/code-organization/targets.accept.json`, `litmus-packages/code-organization/crate-privacy.accept.json`, `litmus-packages/code-organization/crate-privacy.reject.json` |
+| `org.targets` | `litmus-packages/code-organization/targets.accept.json`, `litmus-packages/code-organization/targets.reject.json` |
+| `mod.cycles` | `litmus-packages/code-organization/targets.accept.json`, `litmus-packages/code-organization/crate-cycle.reject.json`, `litmus-packages/code-organization/module-cycle.accept.json` |
+| `mod.impl.package` | `litmus-packages/code-organization/impl-placement.accept.json`, `litmus-packages/code-organization/impl-placement.reject.json`, `litmus-packages/code-organization/foreign-inherent.reject.json` |
+| `mod.coherence` | `litmus-packages/code-organization/impl-placement.accept.json`, `litmus-packages/code-organization/impl-placement.reject.json` |
+| `gen.impl.coherence` | `litmus-packages/code-organization/impl-placement.accept.json`, `litmus-packages/code-organization/impl-placement.reject.json` |
+| `mod.method.own` | `litmus-packages/code-organization/impl-placement.accept.json`, `litmus-packages/code-organization/impl-placement.reject.json` |
+| `mod.method.outside` | `litmus-packages/code-organization/outside-method.accept.json`, `litmus-packages/code-organization/outside-method.reject.json` |
+| `logic.fn.opaque` | `litmus-packages/code-organization/logic-opacity.accept.json`, `litmus-packages/code-organization/logic-opacity.reject.json` |
+| `mod.check` | `litmus-packages/code-organization/logic-opacity.accept.json`, `litmus-packages/code-organization/logic-opacity.reject.json`, `litmus-packages/code-organization/module-cycle.accept.json` |
+| `mod.signature` | `litmus-packages/code-organization/logic-opacity.accept.json`, `litmus-packages/code-organization/logic-opacity.reject.json`, `litmus-packages/code-organization/module-cycle.accept.json` |
+| `cfg.predicate` | `litmus-packages/code-organization/cfg-predicate.accept.json`, `litmus-packages/code-organization/cfg-predicate.reject.json` |
+| `cfg.inputs` | `litmus-packages/code-organization/cfg-predicate.accept.json`, `litmus-packages/code-organization/cfg-predicate.reject.json` |
+| `cfg.placement` | `litmus-packages/code-organization/cfg-placement.accept.json`, `litmus-packages/code-organization/cfg-placement.reject.json`, `litmus-packages/code-organization/cfg-unopened.accept.json` |
+| `cfg.selection` | `litmus-packages/code-organization/cfg-selection.accept.json`, `litmus-packages/code-organization/cfg-selection.reject.json`, `litmus-packages/code-organization/cfg-unopened.accept.json` |
+| `cfg.identity` | `litmus-packages/code-organization/cfg-cache.accept.json` |
+| `test.declaration` | `litmus-packages/code-organization/test-signature.accept.json`, `litmus-packages/code-organization/test-signature.reject.json`, `litmus-packages/code-organization/wrong-result.reject.json` |
+| `test.inclusion` | `litmus-packages/code-organization/test-inclusion.accept.json`, `litmus-packages/code-organization/test-inclusion.reject.json`, `litmus-packages/code-organization/result-normal-code.accept.json` |
+| `test.result` | `litmus-packages/code-organization/test-result.accept.json`, `litmus-packages/code-organization/result-normal-code.accept.json`, `litmus-packages/code-organization/wrong-result.reject.json` |
+| `test.permissions` | `litmus-packages/code-organization/test-entry-needs.accept.json`, `litmus-packages/code-organization/test-entry-needs.reject.json` |
+| `test.cleanup` | `litmus-packages/code-organization/test-cleanup.accept.json`, `litmus-packages/code-organization/test-cleanup.reject.json` |
+| `test.isolation` | `litmus-packages/code-organization/process-isolation.accept.json` |
+| `test.integration` | `litmus-packages/code-organization/integration.accept.json`, `litmus-packages/code-organization/integration.reject.json` |
+| `test.selection` | `litmus-packages/code-organization/workflow.accept.json` |
+| `test.cache` | `litmus-packages/code-organization/workflow.accept.json` |
+
+The fixtures are design cases. In particular cfg/cache, harness isolation and
+selection cases include `scenario.txt` observations for a future runner; they
+are accepted source programs even when a test execution is expected to fail.
+For those operational rules a fabricated compile-time rejection would test the
+wrong boundary. They intentionally have acceptance scenarios and explicit
+negative runtime/cache observations rather than reject-source pairs. Every
+other missing-pair warning must be resolved or explained before acceptance.
+
+The companion Scope PR extends this table with the precise scope/core changes;
+there is no scope rule change in this PR alone.
+
+## Interactions
+
+| Area | Effect |
+|---|---|
+| Types and traits | Nominal identities survive re-exports; owner-crate coherence and indexed lookup; TestResult is an ordinary alias |
+| Contracts, logic and proofs | Selected config only; no test exemptions; descendant visibility does not reveal logical bodies; proof dependencies recorded |
+| Ownership and permissions | ? follows ordinary cleanup; entry roots follow accepted policy; Scope::Needs borrows are call-scoped in the companion change |
+| Erasure/runtime | Inactive declarations absent from core; tests ordinary code with private generated dispatch; failures returned as values |
+| Modules/compilation/cache | Module signatures and item artifacts; cycles resolved through declarations; explicit cfg/index fingerprints |
+| C interop | Source pub/re-exports do not create C exports; cfg selects extern declarations as whole entities; foreign publication rules persist |
+| Diagnostics | Show defining and use modules, inaccessible segment, cfg reason, test identity, missing cleanup permission; no unsupported diagnostic counts as a passing case |
+| Trust/Lean | No new trusted function or proof axiom; mirror resolver/privacy/coherence changes in the Lean reference before compiler builds; harness protocol cannot skip checking |
+
+## Alternatives
+
+- Keep directory modules and file privacy: cheap discovery, but file movement
+  changes access and grouped child tests do not naturally match privacy.
+- Adopt source organization but compile whole crates: unnecessary coupling and
+  contrary to the existing performance decisions.
+- Keep only canonical public paths: simpler alias resolution, but public API
+  structure forces implementation layout. Explicit re-exports bound the work.
+- Adopt all conditional syntax: flexible field/statement changes but many partial
+  entities and harder diagnostics. Whole modules already provide grouping.
+- Check every cfg combination: stronger claim, exponential/config-dependent work;
+  not the selected-program contract the owner chose.
+- Threads or recycled worker processes: lower startup cost, but abort containment
+  or clean process state is lost. Keep as a measured opt-in future proposal.
+- Mandatory Test context and soft expectations: useful for injected services or
+  collecting failures, but not required for discovery or ordinary early-return
+  assertions. Library helpers can supply explicit aggregation later.
+
+## Prior art
+
+[Rust modules](https://doc.rust-lang.org/reference/items/modules.html) and
+[privacy](https://doc.rust-lang.org/reference/visibility-and-privacy.html) supply
+the source forms, descendant access and explicit re-exports. Its
+[package/crate distinction](https://doc.rust-lang.org/book/ch07-01-packages-and-crates.html)
+is retained. Its crate invocation boundary is not a requirement of that syntax;
+[rustc queries](https://rustc-dev-guide.rust-lang.org/query.html) already cache
+finer computations. Proverb explicitly requires module signatures/item reuse.
+
+[Rust cfg](https://doc.rust-lang.org/reference/conditional-compilation.html) is
+the predicate syntax precedent, not a commitment to Cargo feature unification.
+[Rust test attributes](https://doc.rust-lang.org/reference/attributes/testing.html)
+already permit result-returning tests; this is not a novel error-propagation trick.
+[Zig tests](https://ziglang.org/documentation/master/#Zig-Test) likewise use ordinary
+fallible control flow. [Go testing](https://pkg.go.dev/testing) provides integrated
+selection and benchmarks but uses testing context methods and test-specific file
+organization. [pytest assertions](https://docs.pytest.org/en/stable/how-to/assert.html)
+show the value of detailed operand/location diagnostics; Proverb proposes checked
+library values and limited caller-location metadata, not expression rewriting.
+[Swift Testing](https://developer.apple.com/documentation/testing) and
+[Kotlin tests](https://kotlinlang.org/api/core/kotlin-test/) illustrate annotation
+metadata and explicit test discovery across tooling. None determines Proverb's
+process isolation or linear cleanup rules.
+
+## Unresolved questions
+
+The decision table in [code-organization](../../issues/code-organization.md)
+records O1–O10. The recommendations above are complete choices for this RFC,
+not silent acceptance of other package/root-capability proposals. Exact manifest
+integration with the independent package-management work must be reconciled before
+its parser build; these fixtures specify the subset this proposal needs.
+
+Implementation sequence after acceptance:
+
+1. Model module identities, descendant access, re-exports and impl-index semantics;
+   migrate old name-binding/privacy fixtures explicitly with owner authorization.
+2. Implement module/target discovery, complete signatures and selected cfg; extend
+   the virtual-package runner and prove mutations fail relevant cases.
+3. Implement std::test, bounded owned diagnostics/caller locations and test entry
+   checking; ordinary Result support first, local try cleanup after RFC 0002.
+4. Add harness dispatch, process protocol, abort/timeout/malformed-report tests and
+   normal/unit/integration build selection. Never mark unsupported targets passing.
+5. Add precise item/discovery caching, watch and timings; exercise cold/warm edits,
+   cfg flips, impl additions and negative lookups. Measure process startup separately.
+6. Build the Scope companion model/checker change before frontend lowering and
+   then prototype the two collectors with real runtime storage and platform adapters.
+
+Existing historical fixtures are not quietly reinterpreted by adding these new
+ones. An implementation PR must list the old file-private/implicit-directory
+expectations it migrates and preserve rejection reasons that still apply.
+No compiler/model/library implementation, harness execution or compile-speed
+measurement is included here. Validation results and fresh adversarial review
+will be recorded in the PR; artifact checks alone do not validate semantics.

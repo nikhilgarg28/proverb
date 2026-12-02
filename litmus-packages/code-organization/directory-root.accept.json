@@ -1,0 +1,18 @@
+{
+  "question": "Does a/mod.prvb resolve its child in a/?",
+  "spec": [
+    "mod.no-declaration"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod a;\n",
+    "app/src/a/mod.prvb": "mod b;\n",
+    "app/src/a/b.prvb": "fn value() {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source.",
+    "app/src/a/mod.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

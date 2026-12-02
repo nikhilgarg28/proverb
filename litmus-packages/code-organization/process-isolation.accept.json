@@ -1,0 +1,13 @@
+{
+  "question": "Does a fresh process allow a second test to finish after the first aborts?",
+  "spec": [
+    "test.isolation"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn aborts() -> TestResult { assert(false); Ok(()) }\n#[test]\nfn survives() -> TestResult { Ok(()) }\n",
+    "app/scenario.txt": "With jobs=1 and fail-fast unset: aborts is reported failed, survives is still run and passes, the overall command fails. A zero exit without a framed outcome also fails. Run again to ensure no worker reuse. Not executed.\n"
+  }
+}

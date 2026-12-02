@@ -1,0 +1,13 @@
+{
+  "question": "Does an integration crate depend on the normal library?",
+  "spec": [
+    "test.integration"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[cfg(not(test))]\npub fn production() -> u32 { 1u32 }\n",
+    "app/tests/api.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn api() -> TestResult { expect_eq(&app::production(), &1u32, \"normal library\") }\n"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "Can normal code use std::test without becoming a test?",
+  "spec": [
+    "test.result",
+    "test.inclusion"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\nfn check_value() -> TestResult { expect_eq(&1u32, &1u32, \"same\") }\n"
+  }
+}

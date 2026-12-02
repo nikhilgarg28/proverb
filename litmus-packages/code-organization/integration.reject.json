@@ -1,0 +1,17 @@
+{
+  "question": "Is a library test-only helper absent from an integration dependency?",
+  "spec": [
+    "test.integration"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[cfg(test)]\npub fn helper() -> u32 { 1u32 }\n",
+    "app/tests/api.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn api() -> TestResult { expect_eq(&app::helper(), &1u32, \"helper\") }\n"
+  },
+  "error": {
+    "path": "app/tests/api.prvb",
+    "contains": "unresolved name"
+  }
+}

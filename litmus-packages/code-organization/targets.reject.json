@@ -1,0 +1,18 @@
+{
+  "question": "Do two implicit roots for one named executable conflict?",
+  "spec": [
+    "org.targets"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub fn value() {}\n",
+    "app/src/bin/tool.prvb": "fn main() {}\n",
+    "app/src/bin/tool/main.prvb": "fn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/bin/tool.prvb",
+    "contains": "two roots for target"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "question": "Does method privacy follow the module tree (boundary)?",
+  "spec": [
+    "mod.vis.method"
+  ],
+  "rfc": "0005",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod a { pub struct S {} impl S { fn n(&self) -> u32 { 1u32 } } }\nmod b { fn f(s: &super::a::S) -> u32 { s.n() } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "method is private"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."
+  }
+}
