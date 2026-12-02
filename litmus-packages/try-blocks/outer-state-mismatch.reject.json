@@ -1,12 +1,12 @@
 {
-  "question": "Is an outer linear value rejected if only the success path consumes it?",
+  "question": "Does a try continuation reject incompatible states of an outer nonplain place, even without a later explicit use?",
   "spec": [
     "ops.try.join"
   ],
   "rfc": "0002",
   "entry": "app",
   "files": {
-    "app/main.prvb": "struct Ticket: !Discard { id: u32 }\nfn consume(t: Ticket) { let Ticket { id } = t; }\nfn f(t: Ticket, input: Option<()>) -> Option<()> {\n    let result: Option<()> = try { input?; consume(t); () };\n    consume(t);\n    result\n}\n"
+    "app/main.prvb": "struct Tracked { id: u32 }\nimpl Drop for Tracked { fn drop(&mut self) {} }\nfn consume(t: Tracked) {}\nfn f(t: Tracked, input: Option<()>) -> Option<()> {\n    let result: Option<()> = try { input?; consume(t); () };\n    result\n}\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."

@@ -253,10 +253,10 @@ implementation work, and unsupported diagnostics are not passing tests.
 
 ### Linear cleanup and joining
 
-Every nonlocal exit has a lexical destination. First evaluate its operand,
-call branch once, move the selected payload, and construct the destination
-carrier. Keep that value in a temporary. Then leave precisely the scopes
-between the exit and its destination, performing their existing drops,
+Every nonlocal exit has a lexical destination. For a breaking `?`, first
+evaluate its operand, call branch once, move the selected payload, and
+construct the destination carrier. Keep that value in a temporary. Then
+leave precisely the scopes between the exit and its destination, performing their existing drops,
 Scope::exit calls and hold releases in reverse declaration order. Finally
 transfer the temporary to the destination. A normal block tail evaluates
 once, calls `C::from_output` once, and takes the same cleanup path.
