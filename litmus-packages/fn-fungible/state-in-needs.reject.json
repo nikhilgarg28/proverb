@@ -1,0 +1,15 @@
+{
+  "question": "Is a permission that is not `Fungible` rejected as an entry of `needs`?",
+  "spec": [
+    "fn.contract.fungible"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::perm::{Loc, Resource, Token};\n\nstruct Credits: Logical { n: Nat }\n\nimpl Resource for Credits { .. }\n\nstruct Budget(pool: Loc<Credits>): Logical {\n    left: Nat,\n    tok: Token<Credits>(pool, Credits { n: left }),\n}\n\nlogic fn spend(pool: Loc<Credits>, k: Nat)\n    needs(b: &mut Budget(pool), @(b.left >= k))\n    gives(@(final(b).left === b.left - k))\n{ .. }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Budget is not Fungible"
+  }
+}

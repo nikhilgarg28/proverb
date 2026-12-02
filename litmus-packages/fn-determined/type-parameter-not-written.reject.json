@@ -1,0 +1,15 @@
+{
+  "question": "Is an explicit type parameter worked out when the call does not write it?",
+  "spec": [
+    "fn.contract.determined"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::perm::{Fungible};\n\ninterface Source {\n    type Item;\n    type Needs: Fungible;\n}\n\nfn drain<S: Source>(x: S::Item)\n    needs(&S::Needs)\n{ }\n\nstruct Tape;\nstruct Reading;\n\nimpl Source for Tape {\n    type Item = u8;\n    type Needs = Reading;\n}\n\n// One permission in scope would fit, and it is not used to choose S.\nfn run(x: u8) needs(&Reading) {\n    drain(x)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "write the type argument S"
+  }
+}

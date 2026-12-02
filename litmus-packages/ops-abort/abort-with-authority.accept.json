@@ -1,0 +1,11 @@
+{
+  "question": "Is abort accepted in a function that borrows Abort?",
+  "spec": [
+    "ops.abort.authority"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn stop() needs(&Abort) {\n    abort()\n}\n"
+  }
+}

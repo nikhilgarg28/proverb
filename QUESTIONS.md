@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (13)
+## Decisions (15)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -15,6 +15,12 @@ Questions only you can answer. Each issue has the options and what each costs.
 An implementation's member must satisfy the interface's contract (`gen.interface.contract`). An implementation may say more: `impl Ord for u32` may give facts that `Ord::cmp` does not promise, and a caller that knows the type is `u32` may use them.
 
 **Blocks:** implementations whose own contract is stronger than the interface's · **Raised:** 2026-12-01, core revision
+
+### [Choices for contracts: fungible entries and capabilities](issues/fungible-contracts.md)
+
+RFC 0003 (`design/rfcs/0003-fungible-contracts.md`) proposes that a `needs` or `gives` block may hold only types of which any two values that exist together are the same, that the type of each entry is determined by the function's ordinary parameters and results, and that a call may then take any permission of that type from scope.
+
+**Blocks:** permission lookup in elaboration (`elab.perm-search`); the threading proposal of pull request 39, which rests on calls taking permissions from scope; the contracts of `abort`, `assert`, the integer operators and the containers in `std`; what an entry may need · **Raised:** 2026-12-01, RFC 0003 drafted
 
 ### [Qualification when a proposition and a type share a name](issues/proposition-namespace-qualification.md)
 

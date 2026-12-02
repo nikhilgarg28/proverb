@@ -33,6 +33,7 @@ predate numbered RFCs without changing their status.
 | [14-elaboration](14-elaboration.md) | The translation from the surface language to the core |
 | [15-text](15-text.md) | Strings, characters, literals, formatting |
 | [16-modules](16-modules.md) | Modules, packages, visibility |
+| [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Proposed by RFC 0003, not accepted: which types a contract may hold, and how a call finds a permission |
 
 ## Conventions
 

@@ -1,0 +1,11 @@
+{
+  "question": "Is a tested multiplication written by naming the Asserted assurance?",
+  "spec": [
+    "ops.assurance"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::ops::{Asserted};\n\nfn area(w: u32, h: u32) -> u32 needs(&Abort) {\n    prove(Asserted::exempt()) by Asserted::exempted();\n    w.mul<Asserted>(h)\n}\n"
+  }
+}

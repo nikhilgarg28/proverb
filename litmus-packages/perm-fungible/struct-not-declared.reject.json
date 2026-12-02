@@ -1,0 +1,15 @@
+{
+  "question": "Is a logical struct that keeps no state `Fungible` without an implementation?",
+  "spec": [
+    "perm.fungible.builtin"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::perm::{Loc, Resource, Token};\n\nstruct Credits: Logical { n: Nat }\n\nimpl Resource for Credits { .. }\n\n// No state: the type says everything. It still implements nothing.\nstruct Seat(pool: Loc<Credits>): Logical {\n    tok: Token<Credits>(pool, Credits { n: 1 }),\n}\n\nlogic fn sit(pool: Loc<Credits>)\n    needs(&Seat(pool))\n{ }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Seat is not Fungible"
+  }
+}

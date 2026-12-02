@@ -1,0 +1,254 @@
+# Choices for contracts: fungible entries and capabilities
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** permission lookup in elaboration (`elab.perm-search`); the threading proposal of pull request 39, which rests on calls taking permissions from scope; the contracts of `abort`, `assert`, the integer operators and the containers in `std`; what an entry may need
+- **Rules:** `fn.contract.only`, `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `perm.state.choose`, `elab.perm-search`, `mem.trusted`, `ops.using`, `perm.fungible`, `perm.fungible.builtin`, `fn.contract.fungible`, `fn.contract.determined`, `fn.contract.determined.gives`, `fn.contract.find`, `fn.contract.find.choice`, `overview.rule.signatures`, `ops.split`, `ops.abort`, `ops.assert`, `ops.int.convert`, `mem.containers.sys`, `static.mut.acquire`, `trust.import.all-trusted`, `perm.root`, `fn.entry.roots`, `ops.abort.authority`, `ops.no-test`, `ops.as.value`, `ops.assurance`, `mem.alloc.heap`, `static.mut.globals`, `trust.import.roots`
+
+## Question
+
+RFC 0003 (`design/rfcs/0003-fungible-contracts.md`) proposes that a
+`needs` or `gives` block may hold only types of which any two values that
+exist together are the same, that the type of each entry is determined by
+the function's ordinary parameters and results, and that a call may then
+take any permission of that type from scope. It also proposes that
+authority travels in the same channel: four root permissions granted only
+to an entry, `abort` needing one of them, no built-in operation testing at
+run time, one family of containers that take their allocator, and the
+operating system reached through a value. It leaves these to the owner.
+Each is argued in the RFC. F1 to F9 are the first part and F10 to F25 the
+second.
+
+| # | Question | Options | Recommended |
+|---|---|---|---|
+| F1 | Is there an interface `Fungible`, built on `Logical`, whose law `same` says two values that exist together have one snapshot? | As proposed. Or the stronger property that a type has one value, which puts all state back into indices and reverses `perm.state`. Or another name: `Unique`, `Agree` | As proposed |
+| F2 | Must every entry of `needs` and `gives` be `Fungible`? | Yes: any other permission is an ordinary parameter or result. Or only for lookup: another permission may be an entry, and is then always passed with `#` | Yes |
+| F3 | What may fix the type of a `needs` or `gives` entry? | D: what the call writes, and never the scope. A generic parameter in an entry's type is determined by the type of an ordinary parameter, or for `gives` of a result, or it is explicit (F8). B: a permission in scope may fix it when every one that fits has one type. C: when exactly one fits, as now. (A, as first drafted, is what D now says of an explicit parameter.) | D |
+| F4 | Of several candidates of one type, which is taken? | The one with no name that came into scope last, else the named one that came into scope last. Or the last, named or not. Or the first | The first of these |
+| F5 | Does elaboration call `same` where a lookup had several candidates, so that the equalities are known facts? | No: the programmer calls `same`, or passes a permission with `#`. Or yes | No |
+| F6 | Accepting the RFC retires one decided example, rewrites a call in four and withdraws one rule. Are all approved? | The five examples as the RFC lists them under Rules, and `perm.state.choose` withdrawn with `Budget` passed as a parameter. Or keep them, which means C for F3 and "only for lookup" for F2 | Approve all |
+| F7 | Under D the indices that the memory primitives leave to the permission found are explicit, and a call must fix them. How does each primitive have them written? | The declarations stand, and a call writes a generic argument, `cell_ref<1>(p)`, or passes the permission, `range_at(p, i) # (&r)`. Or `cell_ref(p, f)` and `free(p, n)` take the index as an ordinary parameter and the range primitives take the permission. Or every primitive takes the permission as a parameter | The first, decided by the owner: fewer changes are better |
+| F8 | A generic parameter, logical or type, that no ordinary parameter mentions is fixed by a written generic argument, as in `size_of<T>()`. May it occur in an entry's type? | Yes, as an explicit parameter: a call fixes it with a generic argument or with an entry it passes with `#`, or leaves it to a declared default; a permission found in scope and an expected type never fix it. Or yes, fixed by a generic argument or a default only. Or yes for a type parameter only. Or no: every parameter in an entry is determined by an ordinary parameter, and a declaration that fails is rejected | The first, at the owner's direction |
+| F9 | May an entry's type mention an earlier entry, as a range whose bound is a field of one, and may a `gives` entry mention the `needs` entries? | Yes, with entries taken in order; an earlier entry's state is the same whichever permission is taken (`fn.contract.determined.gives`). Or no | Yes, at the owner's direction |
+| F10 | Does authority start at an entry? | Yes: an executable's `main` and each defined `extern fn` may list root permissions in `needs`, which are granted at the boundary, and an ordinary call discharges them. Or authority stays ambient | Yes |
+| F11 | How are the roots defined? | A closed set of four built-in permission types, `Abort`, `Heap`, `Host`, `Globals`. Or only what the core's own operations take is built in, and the rest is declared in the standard library through a form the entry rule recognizes | The closed set |
+| F12 | Does `abort` take `&Abort`, in the core as in the library, and `assert` with it? | Yes. Or `abort` stays free | Yes |
+| F13 | Does any built-in operation test at run time? | No: arithmetic, the compound assignments, a narrowing `as` and signed `MIN / -1` are proved, and a test is written. Or they stay tested and need `&Abort`. Or the enclosing signature chooses, tested where it lists `Abort`. Or the scope chooses, proved where the bound is a known fact | No |
+| F14 | How is a test written, and how does one function serve a caller with a proof and a caller without? | `Assurance`, a library interface with `Proved` and `Asserted`, named as a type argument, the bound a proof of `A::exempt() \|\| p`, and an `Asserted` caller stating `Asserted::exempt()` once with a lemma. Or the bound as an associated proof type with `intro` and `weaken`, which asks nothing of an `Asserted` caller. Or the assurance as an ordinary argument. Or two functions | The first, at the owner's direction |
+| F15 | What does `as` convert? | Integer types and `char` to `u32`, never changing a value, with no obligation where every source value fits and a proof otherwise; not bound to an interface. Or an interface a program implements | The first |
+| F16 | How are containers given memory? | One family, each taking its allocator at every call; `Allocator` has an associated permission `Needs`, and that of `System` is `Heap`; no container has `Drop`. Or `System` holds `Heap` by value and `Allocator` has no `Needs`. Or the everyday containers stay bound to the system allocator and keep `Drop` | The first, at the owner's direction; its cost is cleanup |
+| F17 | How is the operating system reached? | A runtime value that owns `Host`; a subsystem is an interface, and `Io` builds on all of them. Or a root permission for each subsystem | The first |
+| F18 | May a root permission be stored in a field? | Yes, as `perm.fields` says, with guarantees stated over reach. Or a class of types is barred from holding one | Yes |
+| F19 | Does `acquire` of a `static mut` need `&Globals`? | Yes, as a gate on acquisition. Or `acquire` stays free | Yes |
+| F20 | Does a trusted import list the root of each operation it performs? | Yes. Or its contract says nothing of authority | Yes |
+| F21 | Does `debug` stay ambient? | Yes, as a named diagnostic exception. Or it needs a root | Yes |
+| F22 | May an `extern fn` that lists a root be a callback address? | No: `fn.pointer.from` has no exception. Or an exception at the foreign boundary | No |
+| F23 | The second part changes decided examples that have been counted and not read: up to 42 with arithmetic, 4 with `as`, 6 that call `abort` or `assert`, 15 with a container bound to the system allocator, 3 that `acquire`, 3 with a `main`, and 5 in the core's syntax. Which change, and are the changes approved? | Read each and list the changes in the RFC before it is marked proposed, then approve. Or approve in principle now | Read first |
+| F24 | In a development build, does a function generic in its assurance keep its test when given `Proved`? | Yes: one copy with a dictionary, and a test that cannot fire. Or such functions are specialized in development builds too | Yes |
+| F25 | Is `()` both a logical and a runtime type? | Yes, said in `types.logical`; it has one value and no size. Or a named empty permission, with the existing uses of `()` changed to it | Yes |
+
+## Least committal choice
+
+None is made. No accepted rule's text is changed, no decided example is
+touched and nothing is implemented. The proposed examples are written for
+the recommended options; a different choice for F2, F3, F4 or F7 changes
+them before the RFC is marked proposed.
+
+## Log
+
+### 2026-12-01, RFC 0003 drafted
+
+Raised with the RFC, at the owner's request for a proposal and a pull
+request.
+
+In the conversation that led to it the owner said that `needs` and `gives`
+should hold only types that are both logical, so that they erase, and
+fungible, so that any value of the type may be passed; agreed that the
+interface builds on `Logical`; and preferred the name `Fungible` to
+`Agree`, `Unique`, `Singleton` and `Identical`. These are the recommended
+options of F1 and F2. They are decided when the owner decides this issue.
+
+The threading review raised the same question as
+`permission-interchangeability`, an issue on pull request 39's branch.
+This RFC is its third option. Whichever of the two is merged second closes
+or links the other.
+
+The examples are package cases under `litmus-packages/` and not files
+under `litmus/`, because a new file under `litmus/` changes the recorded
+results in `compiler/crates/*/tests/litmus.txt`, which a design pull
+request may not change. Pull request 39's `design-litmus-registration`
+describes the gap. The cases move to `litmus/` with the build work.
+
+### 2026-12-01, RFC 0003 revised
+
+The first draft recommended B for F3. The owner asked whether that
+defeated the point of the proposal, and then asked for A: the type of an
+entry is fixed before the scope is read. The RFC, the proposed rules and the
+examples now state A, with a new rule `fn.contract.fixed`. A makes four
+more decided examples change a call, listed in the RFC, and raises F7.
+
+The owner also asked that `gives` be treated as `needs` is: every entry
+`Fungible`, and found at a return without being named. Both were already
+proposed (`fn.contract.fungible`, and `fn.contract.find` in place of
+"exactly one" in `fn.contract.return`); three examples for `gives` were
+added.
+
+### 2026-12-01, the expression question moved out
+
+How an index that is an expression is written as a generic argument was F7
+of the revision above. At the owner's request it is tracked on its own, as
+[generic-argument-expressions](generic-argument-expressions.md), and does
+not block this RFC. F7 is now the owner's next question: whether 1 can be
+the fraction `cell_ref` uses when none is written.
+
+### 2026-12-01, the full fraction is written
+
+The owner decided what was F7: a read of a wholly owned cell writes its
+fraction, `*cell_ref<1>(p)`, and the library is not changed for it. An
+example with a written 1 was added. Defaults for generic parameters, which
+would spare the 1, are to come later and are tracked as
+[generic-parameter-defaults](generic-parameter-defaults.md). The owner
+asked that both that and the expression question stay out of RFC 0003. F1
+to F6 remain.
+
+### 2026-12-01, the type of an entry is read from the signature
+
+The owner proposed a stronger form of F3: the type of an entry should be
+derivable from the function's signature without looking at a call, so a
+`needs` or `gives` entry whose type the ordinary parameters and results do
+not determine is disallowed, and what is not determined moves into the
+ordinary inputs and outputs. The owner asked for the pull request to be
+brought up to that discussion. The RFC, the proposed rules and the
+examples now state it as D: `fn.contract.determined` replaces
+`fn.contract.fixed`, and no example writes a generic argument, so the
+written 1 of the entry above is now an ordinary argument, `cell_ref(p,
+1)`.
+
+D rejects the declarations of `cell_ref`, the range primitives, `free` and
+`Scope::exit` as they stand, and changes eight decided examples where A
+changed five. It raises F7, F8 and F9, which the owner has not answered;
+the examples follow the recommended option of each.
+
+### 2026-12-02, the capability proposal folded in
+
+The owner asked that this pull request take in the capability proposal of
+pull request 37 and become a single proposal about `needs` and `gives`.
+The RFC, the proposed rules and the examples now have a second part, with
+nine more rules and thirty more package cases, and F10 to F25.
+
+In the conversations that led to it the owner said: an entry declaring
+what it needs, and being given the language's permissions that way, is
+right (F10); storing a capability is acceptable (F18); the operating
+system has two levels, subsystems and bundles (F17); every built-in
+operation should be proved, with arithmetic and `as` written as the
+proved form and a test always written, so that the compiler has no special
+case for a tested form (F13); the names are `Assurance`, `Asserted` and
+`Proved` (F14); `as` rejects a pair of types outside its set, converts
+directly where every value fits and otherwise means the proved narrowing
+(F15); and every collection takes its allocator, with no separate
+allocator-taking family (F16). The owner was content with `()` either way
+(F25). These are the recommended options, and are decided when the owner
+decides this issue.
+
+Three things in the second part are the writer's and not the owner's. The
+bound is written `A::exempt() || p`, a proposition, where the discussion
+had an associated proof type; that form needs no associated type that
+takes a proposition, and lets `linear` carry a bound through a generic
+function. The assurance is an ordinary argument, where the discussion had
+a type argument, because `fn.contract.determined` with the recommended F8
+rejects the other. And `System` is made from `Heap` and holds it, since
+with one family the allocator argument already says where memory comes
+from.
+
+F11, F12, F19 to F22 and F24 carry over the recommendations of pull
+request 37 as it stood after its review. F23 is new: the decided examples
+the second part changes have been counted and not read.
+
+### 2026-12-02, the owner on type arguments and on `Heap`
+
+The owner was not content with an assurance passed as an ordinary
+argument, and asked for a rule that still fixes each entry's type from the
+call. The rule proposed, and agreed to, is F8's other answer made strict:
+a type parameter in an entry's type that no ordinary parameter determines
+is explicit, written at every call and never inferred. A logical parameter
+is treated as before. `fn.contract.determined`, the RFC and the examples
+now say so. The example `under-associated-type`, which expected a
+declaration to be rejected, is replaced by `type-parameter-written` and
+`type-parameter-not-written`, which accept the declaration and reject the
+call that leaves the type out.
+
+The owner agreed to three things with it. The assurance is a type
+argument: `a.add<Asserted>(b)`, and `a + b` is `a.add<Proved>(b)`. A
+caller that asserts states `Asserted::exempt()` once with a lemma, in
+preference to the associated proof type. And `Allocator` keeps an
+associated permission `Needs`, with `System` of no size and its `Needs`
+being `Heap`. The owner asked what holding `Heap` in `System` bought and
+whether `Needs` should stay on the interface for other allocators; holding
+a root by value does not compose, since a second holder has nothing to
+hold. This reverses the writer's choice recorded in the entry above. That
+a runtime holds `Host` by value has the same fault and is left as it is,
+noted in the RFC.
+
+### 2026-12-02, one rule for both kinds of parameter
+
+The owner asked why a logical parameter was treated differently from a
+type parameter, and on hearing that the difference was one of convenience
+and not of meaning, asked for one rule. `fn.contract.determined` now says
+that a generic parameter of either kind in an entry's type is determined
+by an ordinary parameter or is explicit. The declarations that the
+earlier text rejected, `fn read_one<f: Frac>(p: Ptr<u8>)` and
+`fn touch<k: Lifetime>()`, are accepted, and a call writes `f` or `k`.
+The three examples that expected those declarations to be rejected
+(`undetermined-fraction`, `undetermined-lifetime`, `undetermined-in-gives`)
+are replaced by examples that accept the written call and reject the call
+that leaves the parameter out.
+
+The owner added two things. A parameter that is not written and has a
+default is taken to be the default, unless the call states otherwise; the
+rule says so, and which parameters may declare a default stays with
+[generic-parameter-defaults](generic-parameter-defaults.md). And a `gives`
+entry may draw on the `needs` entries as well as on parameters and
+results; this is the new rule `fn.contract.determined.gives`, which also
+answers F9 as recommended.
+
+Two readings here are the writer's. A permission passed with `#` still
+fixes no parameter: the same permission taken as an ordinary parameter
+does that already. And F7 keeps its recommendation, ordinary parameters
+for the memory primitives, since the uniform rule permits the generic form
+and the ordinary one takes any expression today.
+
+### 2026-12-02, a passed entry fixes a parameter
+
+The entry above records, as the writer's reading, that a permission
+passed with `#` fixes no parameter. The owner disagreed: an entry the
+caller passes explicitly should discharge the obligation, and a generic
+parameter should be derivable from it. `fn.contract.determined` now says
+that a call fixes an explicit parameter with a generic argument or with a
+passed entry whose type shows it, that the two must agree where both are
+given, and that only what the call does not write, a permission found in
+scope or an expected type, is never used. Two examples were added,
+`entry-passed` and `entry-passed-disagrees`.
+
+This applies to an entry a call passes. At a return the function's
+parameters are already fixed, so a `gives` entry that the body gives
+explicitly has nothing to fix. With it the declarations of the memory
+primitives could stand as they are; F7 now lists that option and keeps
+its earlier recommendation for the owner to revisit.
+
+### 2026-12-02, F7 decided; the design locked; the build to start
+
+The owner decided F7: the declarations of the memory primitives stand,
+and a call writes a generic argument or passes the permission, because
+fewer changes are better. `Scope::exit` is treated the same way. Five
+decided examples change where eight did; three that pass their permission
+with `#` are untouched. Four package cases that called a primitive with an
+ordinary index now write a generic argument or pass the permission.
+
+The owner said the proposal is to be considered locked, asked for the
+build to start in a separate pull request, and said the RFC will be marked
+accepted once the implementation is trusted, the two then landing one
+after the other. The RFC's status is left `draft`: no fresh-session
+adversarial review has been done, and F23, the reading of the decided
+examples that the second part changes, is still owed. The build pull
+request is stacked on this one and says that it implements rules that are
+not yet accepted.

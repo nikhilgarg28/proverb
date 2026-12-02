@@ -1,0 +1,16 @@
+{
+  "question": "Does an extern fn that lists a root permission give a function pointer?",
+  "spec": [
+    "fn.entry.roots",
+    "fn.pointer.from"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "pub extern fn on_event(x: u32) -> u32 needs(Abort) {\n    x\n}\n\nfn handler() -> extern fn(u32) -> u32 {\n    on_event\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "on_event has a needs block"
+  }
+}

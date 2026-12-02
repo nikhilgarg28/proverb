@@ -1,0 +1,11 @@
+{
+  "question": "May the permission be an ordinary parameter instead, its type determining the fraction?",
+  "spec": [
+    "fn.contract.determined"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::mem::{Frac, PointsTo, cell_ref};\n\n// The permission is an ordinary parameter, and its type says what f is.\nfn read_one<f: Frac>(p: Ptr<u8>, c: &PointsTo<u8>(p.addr, f)) -> u8 {\n    *cell_ref<f>(p)\n}\n\nfn either(p: Ptr<u8>) -> u8\n    needs(a: &PointsTo<u8>(p.addr, 1/2), b: &PointsTo<u8>(p.addr, 1/4))\n{\n    read_one(p, &b)\n}\n"
+  }
+}
