@@ -1,5 +1,9 @@
 # 6. Operations and control flow
 
+The Error propagation section contains three proposed revisions from
+[RFC 0002](../design/rfcs/0002-try-blocks.md). Their accepted predecessors
+remain on the base branch until owner acceptance.
+
 ## Precedence
 
 r[ops.precedence]
@@ -220,10 +224,7 @@ let x = match replace(&mut self.slots[n], Empty) {
 };
 ```
 
-## Error propagation (proposed revisions)
-
-The following three revisions are proposed by [RFC 0002](../design/rfcs/0002-try-blocks.md).
-Their accepted predecessor remains on the base branch until owner acceptance.
+## Error propagation
 
 r[ops.try]
 Postfix `?` uses the designated Try implementation of its operand. It
