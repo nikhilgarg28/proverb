@@ -11,6 +11,7 @@ pub mod decls;
 pub mod foreign;
 pub mod intern;
 pub mod ir;
+pub mod linear;
 pub mod search;
 pub mod store;
 pub mod syntax;
@@ -65,6 +66,24 @@ pub struct FuzzCase {
 
 impl FuzzCase {
     pub fn from_json(text: &str) -> Result<FuzzCase, String> {
+        serde_json::from_str(text).map_err(|e| e.to_string())
+    }
+}
+
+/// One random question for the proof search with the model's answers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchCase {
+    pub seed: u64,
+    pub facts: Vec<Term>,
+    pub goal: Term,
+    /// whether the model's search proves the goal from the facts
+    pub proved: bool,
+    /// whether its procedure `linear` does, taken alone
+    pub linear: bool,
+}
+
+impl SearchCase {
+    pub fn from_json(text: &str) -> Result<SearchCase, String> {
         serde_json::from_str(text).map_err(|e| e.to_string())
     }
 }

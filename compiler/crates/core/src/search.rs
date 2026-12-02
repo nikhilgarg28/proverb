@@ -5,7 +5,8 @@
 //! evaluating, it is `true`, or is a known fact so rewritten, or is `t != 0`
 //! where a fact `n < t` is known; inequality from a negated equality, either
 //! way round, or from a known `y != x`; `a <= b` from a known `a < b`; or if
-//! the goal as written is a known fact.
+//! the goal as written is a known fact; or, last, if the procedure `linear`
+//! proves it from the facts so rewritten (`crate::linear`).
 //!
 //! Done as written, each obligation rewrites every known fact with every
 //! known equality. This module gives the same answers while doing work in
@@ -28,6 +29,7 @@
 //! as terms from the elaborator, the checker will check them and not search.
 
 use crate::intern::{EQ, LE, LT, NE, NONE};
+use crate::linear::linear;
 use crate::store::{Node, Ops, Store, TermId};
 
 enum Undo {
@@ -94,7 +96,7 @@ impl Search {
         if st.node(q) == Node::Bool(true) || facts.contains(&p) || self.form.contains(&q) {
             return true;
         }
-        match st.as_binary(q) {
+        let direct = match st.as_binary(q) {
             Some((NE, x, y)) => {
                 if st.node(y) == Node::Nat(0) && self.bound.contains(&x.0) {
                     return true;
@@ -113,7 +115,9 @@ impl Search {
                 x == y || self.form.contains(&lt)
             }
             _ => false,
-        }
+        };
+        // last, and only for a goal nothing cheaper proves
+        direct || linear(st, &self.form, q)
     }
 
     /// Make `seen` equal to `facts`.
@@ -280,6 +284,22 @@ impl Search {
     }
 }
 
+/// The search on terms of the serialized form, outside any program:
+/// whether it proves `goal` from `facts`, and whether `linear` taken alone
+/// does. For comparison with the model.
+pub fn answer(facts: &[crate::syntax::Term], goal: &crate::syntax::Term) -> (bool, bool) {
+    let mut names = crate::intern::Names::default();
+    let mut st = Store::default();
+    let ops = Ops::default();
+    let mut name = |s| names.intern(s);
+    let facts: Vec<TermId> = facts.iter().map(|f| st.lower_term(f, &mut name)).collect();
+    let goal = st.lower_term(goal, &mut name);
+    let mut search = Search::default();
+    let proved = search.provable(&mut st, &ops, &facts, goal);
+    let q = search.norm(&mut st, &ops, goal);
+    (proved, linear(&st, &search.form, q))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,7 +333,7 @@ mod tests {
         if known.contains(&q) {
             return true;
         }
-        match st.as_binary(q) {
+        let direct = match st.as_binary(q) {
             Some((NE, x, y)) => {
                 let a = st.mk2(EQ, x, y);
                 let a = st.negated(a);
@@ -333,7 +353,8 @@ mod tests {
                 x == y || known.contains(&lt)
             }
             _ => false,
-        }
+        };
+        direct || linear(st, &known, q)
     }
 
     /// A small deterministic generator.

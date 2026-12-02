@@ -26,6 +26,7 @@ mem.trusted	proved	Memory.lean alloc_ok, init_ok, read_ok, take_ok, free_ok (one
 ops.split	modelled	Check.lean evalR (division)
 ops.assert	modelled	Check.lean checkStmt
 logic.prove	modelled	Check.lean checkStmt
+logic.hole.linear	modelled	Syntax.lean Lin.linear
 ops.using	modelled	Check.lean lend, unlend
 ops.using.token	modelled	Check.lean unlend, checkReturn
 ops.using.key	modelled	Check.lean lend
