@@ -109,6 +109,44 @@ static-read/static-written.reject.prvb:7 P0228: not yet: a static
 trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 trust-conditional/conditional-result-perm-unmatched.reject.prvb:11 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 trust-import/import-without-trusted.reject.prvb:5 P0231: not yet: a function whose body is not checked
+type-numeric/accessor-dependent-parent.reject.prvb:7 P0313: stopped: P0217 on line 6
+type-numeric/accessor-forward.reject.prvb:9 P0315: stopped: P0217 on line 6
+type-numeric/accessor-place.reject.prvb:6 P0220: reported
+type-numeric/accessor-replacement.reject.prvb:13 P0309: wrong: reports P0220
+type-numeric/aggregate-equality.reject.prvb:7 P0206: reported
+type-numeric/bool-order.reject.prvb:5 P0312: not yet: a permission in a contract
+type-numeric/cast-domain.reject.prvb:5 P0206: reported
+type-numeric/explicit-proof-field.reject.prvb:6 P0205: reported
+type-numeric/false-proof-hole.reject.prvb:6 P0312: not yet: proof or permission fields in a source struct
+type-numeric/integer-bytes.reject.prvb:5 P0200: reported
+type-numeric/lexicographic.reject.prvb:6 P0312: not yet: a permission in a contract
+type-numeric/logical-division.reject.prvb:5 P0312: not yet: a logic fn
+type-numeric/logical-result.reject.prvb:5 P0200: reported
+type-numeric/logical-witness-field.reject.prvb:6 P0205: reported
+type-numeric/match-replace.reject.prvb:9 P0307: not yet: a `match` on a borrow
+type-numeric/nested-accessor.reject.prvb:13 P0307: stopped: P0217 on line 7
+type-numeric/no-saturating-right.reject.prvb:5 P0203: reported
+type-numeric/no-saturating-shift.reject.prvb:5 P0203: reported
+type-numeric/optional-bound.reject.prvb:9 P0206: reported
+type-numeric/permission-field.reject.prvb:9 P0310: not yet: a struct or enum with generic parameters
+type-numeric/pointer-identity.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+type-numeric/pointer-order.reject.prvb:6 P0200: reported
+type-numeric/remainder-assignment.reject.prvb:7 P0312: not yet: the operator `%=`
+type-numeric/remainder-min.reject.prvb:5 P0312: not yet: an operator on a type other than `u32` and `bool`
+type-numeric/rotate.reject.prvb:5 P0312: not yet: a method of a type other than the program's structs and enums
+type-numeric/shift-families.reject.prvb:6 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+type-numeric/signed-division.reject.prvb:6 P0312: not yet: an operator on a type other than `u32` and `bool`
+type-numeric/signed-shift.reject.prvb:5 P0312: not yet: this part of a proposition
+type-numeric/signed-wrapping.reject.prvb:6 P0312: not yet: this part of a proposition
+type-numeric/statement-linear.reject.prvb:8 P0311: core rejects
+type-numeric/statement-result.reject.prvb:6 P0200: reported
+type-numeric/target-proof.reject.prvb:6 P0312: not yet: this path in a proposition
+type-numeric/target-type-identity.reject.prvb:5 P0200: reported
+type-numeric/truncate.reject.prvb:5 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+type-numeric/tuple-accessor.reject.prvb:7 P0307: stopped: P0217 on line 6
+type-numeric/tuple-arity.reject.prvb:6 P0206: reported
+type-numeric/unsigned-negation.reject.prvb:5 P0206: reported
+type-numeric/zero-counts.reject.prvb:5 P0312: not yet: a method of a type other than the program's structs and enums
 types-class/class-after-colon.reject.prvb:4 P0017: reported
 types-class/linear-field-undeclared.reject.prvb:7 P0216: reported
 types-class/not-discard-dropped.reject.prvb:7 P0311: core rejects

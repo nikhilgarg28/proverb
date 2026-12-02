@@ -3,4 +3,4 @@
 //~ rfc: 0005
 
 struct Witness { n: Nat }
-fn make() -> Witness { Witness { } } //~ error: missing field n
+fn make() -> Witness { Witness { } } //~ error[P0205]: missing field n

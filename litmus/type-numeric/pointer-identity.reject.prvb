@@ -5,5 +5,5 @@
 fn wrong(a: Ptr<u32>, b: Ptr<u32>) -> bool
     needs(@(a == b)) gives(@(a === b))
 {
-    true //~ error: address equality does not establish logical cell identity
+    true //~ error[P0312]: address equality does not establish logical cell identity
 }

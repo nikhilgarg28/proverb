@@ -2,4 +2,4 @@
 //~ spec: ops.int.rotate
 //~ rfc: 0005
 
-fn wrong() -> (r: u8) gives(@(r === 0)) { 129u8.rotate_left(8u32) } //~ error: a full rotation preserves the input
+fn wrong() -> (r: u8) gives(@(r === 0)) { 129u8.rotate_left(8u32) } //~ error[P0312]: a full rotation preserves the input

@@ -6,5 +6,5 @@ struct NoEq { n: u32 }
 fn eq() -> bool {
     let a: Option<NoEq> = None;
     let b: Option<NoEq> = None;
-    a == b //~ error: NoEq does not implement PartialEq
+    a == b //~ error[P0206]: NoEq does not implement PartialEq
 }

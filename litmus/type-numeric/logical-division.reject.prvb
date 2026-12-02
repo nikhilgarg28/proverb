@@ -2,4 +2,4 @@
 //~ spec: logic.ops.total
 //~ rfc: 0005
 
-logic fn wrong() -> @(-7 % 3 === 2) { _ } //~ error: cannot prove the Euclidean remainder result
+logic fn wrong() -> @(-7 % 3 === 2) { _ } //~ error[P0312]: cannot prove the Euclidean remainder result

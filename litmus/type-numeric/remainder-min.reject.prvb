@@ -2,4 +2,4 @@
 //~ spec: ops.int.div, ops.split
 //~ rfc: 0005
 
-fn rem() -> i8 { -128i8 % -1i8 } //~ error: signed remainder requires excluding MIN and -1
+fn rem() -> i8 { -128i8 % -1i8 } //~ error[P0312]: signed remainder requires excluding MIN and -1

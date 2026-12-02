@@ -6,5 +6,5 @@ struct Pair { a: u32, b: u32 }
 fn split(p: &mut Pair) -> (&mut u32, &mut u32) { (p.a, p.b) }
 fn local() -> (&mut u32, &mut u32) {
     let mut p = Pair { a: 0u32, b: 0u32 };
-    split(&mut p) //~ error: returned places are rooted in a local
+    split(&mut p) //~ error[P0315]: returned places are rooted in a local
 }
