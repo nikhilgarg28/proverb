@@ -44,6 +44,13 @@ Use AccessCell for the proposed access-group handle, avoiding the existing
 Cell<T>(addr) lending permission. New trusted primitives must preserve
 snapshot stability, fractional agreement, and the ownership of stored values.
 
+The threading study was added in this PR and is not grandfathered legacy
+history. It now has study status; RFC 0001 carries current boundary work.
+Neither is a complete first native-thread admission RFC. That separate
+slice needs exact spawn/join ownership and failure contracts, publication,
+root/service supply, foreign/static safety, fiber gating, and paired cases.
+Generalized stores, graph groups, and remote fiber ownership do not gate it.
+
 The RFC remains draft until its selected primitive contracts have exact
 proposed spec text, rule/example traceability, and the required review.
 
@@ -58,3 +65,10 @@ No normative rule or trust entry changes here.
 
 Linked RFC 0001 and recorded the read-only place and storage-deposit boundary.
 Kept the legacy threading record in place under the newly adopted RFC process.
+
+### 2026-12-02, scope and library simplification review
+
+Corrected the preceding log's migration interpretation: threading.md never
+existed on main and did not qualify as a preserved legacy proposal. Changed
+it to an updated study and identified the missing first-slice deliverable.
+No owner decision or normative rule is recorded by this correction.

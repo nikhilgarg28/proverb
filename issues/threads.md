@@ -9,14 +9,17 @@ Native threads with explicit ownership handoff, synchronized sharing, and
 local-fiber integration. The proposed model separates allocator identity
 from erased access authority and uses runtime owner checks for fiber resume.
 
-The full contract proposal is in [threading](../design/threading.md).
+The background is in the [threading study](../design/threading.md), and
+[draft RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md)
+collects current boundary requirements. The first native-thread admission
+RFC, with exact proposed rules and registered examples, remains to be written.
 
 Owned spawn/join and read-fraction handoff can proceed independently of the
 [erased ledger](threading-erased-ledger.md),
 [scope alternatives](threading-scope-exit-condition.md), and
 [invariant interpretation](threading-concurrent-admission.md). Their first
 admission instead needs the transfer, root-authority, foreign, and static-mut
-contracts listed in the proposal, plus the concurrent model and checks.
+contracts, explicit fiber admission/gating, and the concurrent model/checks.
 Threads remain deferred in the normative specification until acceptance.
 
 ## Where
@@ -42,3 +45,9 @@ and an atomic static-mut flag. The proposal retains the atomic flag and
 offers runtime owner checks instead of a structural transfer marker; a
 confined execution witness remains an explicit alternative. Corrected the
 claim that all implementation waits on ledger/scope/invariant research.
+
+### 2026-12-02, scope and library simplification review
+
+Corrected the background record to study status and made the missing
+native-thread admission RFC explicit. Local scheduler ownership and simple
+homogeneous graphs narrow later work without claiming new confinement rules.

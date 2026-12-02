@@ -1,15 +1,17 @@
-# Scoped-thread retirement and the Scope exit contract
+# Scoped retirement, hidden keys, and the Scope exit contract
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** using-based scoped thread sharing with outstanding-share accounting
-- **Rules:** `ops.using`, `ops.using.token`, `ops.using.key`, `core.check.enter.token`, `life.rules`, `logic.fn.opaque`, `logic.hole`, `fn.closure.move.needs`
+- **Blocks:** a common nonescape/restoration contract for scoped work, inline sharing, and local schedulers
+- **Rules:** `ops.using`, `ops.using.token`, `ops.using.key`, `core.check.enter.token`, `life.rules`, `logic.fn.opaque`, `logic.hole`, `fn.closure.move.needs`, `types.struct.dependent`, `values.drop.discharges`
 
 ## Question
 
 Should scoped work use a closure-held borrow, key-branded linear shares,
 or an authoritative share count with a state-dependent Scope exit predicate?
-An exit predicate is not a prerequisite for every form of scoped threads.
+The common property is restoration/retirement of all issued authority before
+the owner or lending hold ends. An exit predicate is one witness, not a
+prerequisite for every form of scoped threads, inline mutexes, or schedulers.
 
 The existing token may be borrowed by &mut, but cannot be passed by value
 to a split helper, stored in an entry, or consumed by anything except the
@@ -47,6 +49,31 @@ module. Coordinate with [using PR #35](https://github.com/nikhilgarg28/proverb/p
 its token-only exits can land first; this extension changes their call
 contract afterward. Do not silently change logic-function opacity globally.
 
+## Common nonescape argument
+
+ops.using.key covers visible key escape, and core.check.enter.token forbids
+packing the pinned token. A movable fragment is not that pinned token. Test
+whether a dependent package with fields key: Lifetime and share: Share<key>
+can leave a scope without its outer type visibly mentioning the local key.
+No accepted/rejected verdict for that case is claimed; the existing pinned-
+token rejection does not decide it. Cover opaque wrappers, invariants,
+foreign storage, and leak paths, including Discard wrappers with linear
+fields whose Drop must run. Moving a share into an inaccessible owner is not
+restoring it to the lender. A theorem must cover reachable holdings, not
+only source spelling or ordinary unused-variable checks.
+
+If a scoped share scheme establishes this full argument, reuse it across
+scoped threads, inline mutex holds, and local scheduler restoration. Until
+then their contract must specify how real authority comes back; with_mutex
+is not an implicit trusted answer. A count/exit predicate is an alternative
+witness and must be justified by conservation. Preserve ordinary owned
+packages and established pinned-token verdicts.
+
+Scope confinement does not imply execution confinement: visiting a child
+thread and returning before exit can satisfy nonescape. Nor does return of
+borrowed data imply OS-thread termination. Resume-owner conditions and Join
+completion remain separate even if all three uses share one retirement lemma.
+
 ## Required examples
 
 Show one returned share, one missing share, early return/?, nested scopes,
@@ -75,3 +102,10 @@ generic exit precondition. No Scope rule or implementation is changed.
 Added the borrowed-Needs closure and branded-share alternatives, corrected
 the blanket claim that closure scopes require lifetime splitting, and
 recorded the cross-file opacity, diagnostics, and nonescape obligations.
+
+### 2026-12-02, scope and library simplification review
+
+Made the common retirement requirement explicit and added the hidden-key
+boundary to the same decision instead of inventing separate core mechanisms.
+Recorded why pinned-token rejection, key spelling, and Discard alone do not
+prove it, and why lifetime confinement does not establish execution affinity.

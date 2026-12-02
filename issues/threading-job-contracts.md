@@ -32,12 +32,16 @@ the live handle. ThreadRuntime and Worker supply no implicit roots.
 Recommend validating a named wrapper first; do not present an unchecked
 closure adapter as existing syntax.
 
-A fiber-capable fresh entry also needs the Worker retirement contract in
-[RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md): authoritative
-fiber obligations return before normal thread teardown, including handles
-or cleanup receipts exported to another thread. An Out containing an
-unretired fiber does not satisfy that contract. The zero/zero entry sketch
-does not constrain every nested helper to start with an empty scheduler.
+A base ThreadJob need not create a fiber scheduler or expose registration.
+The native-thread admission contract must specify its fiber gating boundary,
+including constructors reachable outside a Worker parameter. A later local-
+scheduler entry owns and retires stacks/results before normal return and
+makes notification teardown safe, as described in
+[RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md).
+Only an API admitting movable owning fiber handles additionally needs the
+same-root lease/remote-receipt protocol. Do not impose that extension on all
+jobs. All forms still need a precise owner-lifetime boundary for any fiber
+operations they actually permit.
 
 ## Log
 
@@ -49,3 +53,9 @@ No normative rule or trust entry changes here.
 ### 2026-12-01, storage and owner-lifetime review
 
 Added the worker-lifetime condition to the job-contract acceptance cases.
+
+### 2026-12-02, scope and library simplification review
+
+Separated base native-thread jobs, optional local-scheduler entries, and the
+later movable-fiber extension. Kept explicit fiber registration gating as
+an admission requirement instead of equating absence of Worker with safety.

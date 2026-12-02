@@ -50,3 +50,10 @@ Withdrew the earlier claim that Discard excludes linear holdings. The RFC's
 fresh review identified the Drop exception; a payload-only bound is not yet
 a complete leak-admission rule. The predecessor remains a preserved proposal,
 not an accepted change to Discard or mandatory cleanup.
+
+### 2026-12-02, scope and library simplification review
+
+The earlier log's preserved-proposal description no longer applies:
+threading.md was introduced in the same PR, not inherited from main. It is
+now a study, and the incorrect Discard claim has been corrected in its body
+as well as in RFC 0001. Historical log entries are retained.

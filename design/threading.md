@@ -1,14 +1,15 @@
 # Threads, access permissions, and shared ownership
 
-- **Status:** proposed
-- **Follow-up:** [draft RFC 0001: storage and owner lifetimes](rfcs/0001-threading-storage-and-lifetimes.md)
+- **Status:** study
+- **Related draft:** [draft RFC 0001: storage and owner lifetimes](rfcs/0001-threading-storage-and-lifetimes.md)
 - **Tracks:** [native threads](../issues/threads.md)
 - **Open decisions:** listed separately in [Options and decisions](#options-and-decisions)
 
-This record is preserved as the predecessor proposal. RFC 0001 carries the
-current draft revisions to storage placement, fiber-owner lifetime, and
-group reclamation. It also corrects the claim below that Discard excludes
-linear holdings: a checked Drop implementation can consume linear fields.
+This study inventories design options and implementation obligations for
+per-slice RFCs. RFC 0001 records current contract boundaries and open
+mechanisms; it remains draft. Neither document is a complete native-thread
+admission RFC or admits rules or trusted declarations. Each admission slice
+needs exact proposed rules and registered boundary examples.
 
 ## Problem and scope
 
@@ -17,7 +18,7 @@ same immutable data, or update a shared queue without duplicating memory
 authority. A local fiber scheduler also needs notifications from other
 threads without allowing those threads to resume its stacks.
 
-The proposal separates storage allocation, access authority, execution
+The study separates storage allocation, access authority, execution
 affinity, and retirement. The following sketch illustrates the boundary;
 the APIs in this record are proposed contracts, not implemented declarations.
 
@@ -39,8 +40,8 @@ adapter. ThreadRuntime is an explicit, concurrently callable native-thread
 service value. Its own contract supplies OS authority; it is not one global
 mutable scheduler borrowed until every child completes.
 
-This record specifies the intended native-thread model, its library
-contracts, and the work needed to admit it. It proposes no coroutine
+This study surveys a native-thread model, candidate library contracts,
+and the work needed to admit each slice. It specifies no coroutine
 transformation, suspension effect, Migration capability, or general Pin
 facility. Fibers execute only on their creating OS thread. Transferable
 stackless computations remain separate future work.
@@ -49,8 +50,8 @@ Nothing here adds a trusted declaration or changes an accepted rule. The
 current specification remains authoritative. In particular, the erased
 ledger, concurrent invariant interpretation, and scoped-work alternatives
 must be resolved before their respective implementations are claimed sound.
-They do not block owned spawn/join or read-fraction handoff. This is a staged
-proposal: acceptance must identify the slice, its exact contracts, its trust
+They do not block designing owned spawn/join or read-fraction handoff. Each
+admission RFC must identify its slice, exact contracts, trust
 entries, and its rule/example changes. Accepting the native-thread slice
 does not accept an unspecified invariant callback or heterogeneous ledger.
 
@@ -215,10 +216,12 @@ a proof of the whole. The [ledger probes](../issues/threading-erased-ledger.md)
 separate these requirements. A new trusted permission-pool rule is not
 assumed as a shortcut.
 
-A second candidate keeps payload ownership in a typed Cell<d, T> and admits
-one keyed-access rule: borrowing the cell together with Access(d) yields
-temporary shared or exclusive payload access. That avoids a heterogeneous
-erased payload store, at the cost of a new trusted rule and its lifetime,
+A second candidate uses a typed AccessCell<d, T> handle to separately
+deposited storage authority. The handle does not retain ordinary ownership
+that would freeze the target through &handle. Borrowing it together with
+Access(d) yields temporary shared or exclusive target access under a keyed
+rule. An interpreted typed store could avoid a source-level heterogeneous
+permission collection, at the cost of a new trusted rule and its lifetime,
 cleanup, and fraction contracts. A model of another type system would not
 establish this rule here. General logical packaging also raises positivity
 and universe/recursive-type questions; neither an impossibility theorem nor
@@ -272,7 +275,7 @@ The clone wrapper may abort under &Abort before publishing an invalid state.
 ### Interior mutation
 
 ```proverb
-// Proposed methods of Cell<d, T>.
+// Proposed methods of AccessCell<d, T>.
 fn get(&self) -> T where T: Copy
     needs(&Access(d));
 
@@ -311,7 +314,8 @@ interface ThreadJob {
 }
 ```
 
-The worker is an explicit runtime service context. A borrowed service cannot
+The worker is an explicit runtime service context, not automatic admission
+to fiber registration. A borrowed service cannot
 escape its call as an ordinary stored borrow. Thread-affine operations on
 it retain their owner checks even if a first-class reference reaches it.
 
@@ -516,20 +520,19 @@ cleanup obligations but cannot manufacture the permissions needed to free
 live referenced storage.
 
 The admissible payload is a separate
-[decision](../issues/threading-leak-payloads.md). Requiring T: Discard is the
-conservative candidate: arbitrary Join, fiber, scope-restoration, or other
-linear obligations cannot enter a leakable payload through checked fields.
-The library's own allocation authority still needs an explicit leak rule;
-Discard does not prove lifetime safety for every admitted handle type.
-Allowing T: ?Discard instead requires a precise account of which mandatory
-obligations may be abandoned and which cannot. No such global weakening of
-linearity is accepted by this record.
+[decision](../issues/threading-leak-payloads.md). T: Discard is not sufficient
+to exclude mandatory linear holdings: a Discard wrapper may own such fields
+and consume them in Drop. Skipping that destructor can abandon obligations.
+The library's allocation authority and the payload's holdings therefore
+need a precise leak-admission contract; neither Discard nor arbitrary
+?Discard admits that contract by itself. No global weakening of linearity
+is justified by this study.
 
-The payload bound and handle class must be chosen together: if every Rc/Arc
-handle remains !Discard, a node storing one cannot satisfy T: Discard, so
-that restriction would also exclude ordinary cycles of those handles. A
-separate leak-admitted handle would need its own ownership/abandonment rule;
-it cannot acquire Discard merely by wrapping mandatory linear holdings.
+The payload bound and handle class must be chosen together. A node storing
+a !Discard handle must itself be !Discard or implement a checked Drop that
+consumes it. That destructor may make the node Discard, but does not authorize
+skipping its cleanup in a leakable cycle. A separate leak-admitted handle
+needs its own ownership/abandonment contract covering the actual holdings.
 
 Scoped ownership cannot have its mandatory root laundered through the leak
 path. Precisely which obligations may be admitted into leak-permitting
@@ -606,6 +609,14 @@ unexplained duplicable permission is unnecessary.
 ## Mutex, RwLock, and Arc
 
 ### Mutex
+
+Inline MutexStorage is exclusively held while MutexHandles are in use;
+locking an ordinary &MutexStorage must not mutate its bytes. Heap-backed
+sharing instead deposits owned storage authority. The unlocked protocol
+owns the payload; an acquired guard temporarily owns it. Retirement restores
+complete current authority only after all handles, guards, waiters, and
+in-flight operations are done, as specified by the common requirement in
+[RFC 0001](rfcs/0001-threading-storage-and-lifetimes.md).
 
 A successful acquisition transfers the full payload authority and a unique
 release ticket to a guard. The invariant is closed in a locked state before
@@ -721,27 +732,30 @@ protocol; erased logical freshness does not distinguish runtime messages.
 
 ## Fibers and shared I/O services
 
-A fiber executes only on its creating thread. Its handle may travel as inert
-data. resume checks a non-reusable owner identity before any context switch
-or thread-affine access and aborts on mismatch. Numeric OS thread-ID reuse
-must not satisfy this check. Exclusive resume authority and running-state
-checks still prevent simultaneous or reentrant resume.
+A fiber executes only on its creating thread. The current draft recommends
+that a local scheduler retain owning handles, stacks, and cleanup and export
+wake handles only. A complete library/confinement contract must cover first-
+class references to the scheduler, borrowed Needs, and movement of the
+scheduler itself; saying handles are local is not such a proof. Local exit
+must retire stacks and results and make delayed notification delivery safe.
+See [RFC 0001](rfcs/0001-threading-storage-and-lifetimes.md) for the common
+restoration requirement and the separate wake-endpoint lifetime boundary.
 
-Under the capability proposal, this aborting resume requires &Abort. A
-fallible try_resume could preserve the handle and return WrongOwner without
-switching. The alternative static design is an execution-bound witness
-OnThread(t). An ordinary pinned using token alone does not supply it:
-borrows can still reach jobs through Needs or a first-class Ref. Static
-affinity needs an additional restriction on those paths and a rule tying
-the witness to the executing thread. Compare this with runtime checking
-in the [affinity decision](../issues/threading-fiber-affinity.md); this
-record recommends the checked policy without claiming it is already an
-exception admitted by the proved-precondition rules.
+Owner-checked resume is an execution-safety candidate: compare a fresh,
+non-reusable owner identity before switching or any affine access, aborting
+under &Abort or returning the unchanged handle on mismatch. It also needs
+exclusive resume authority and protection against reentrancy. A pinned
+using token alone does not supply static execution confinement: its borrows
+may reach jobs through Needs or a first-class Ref. These remain alternatives
+in the [affinity decision](../issues/threading-fiber-affinity.md).
 
-A transferable wake handle queues notification to the owner and never
-resumes a foreign fiber inline. finish of a completed fiber need not be
-affine when its result and remaining stack/cleanup contracts permit it.
-Normal thread completion must not abandon live fibers and linear stacks.
+Movable owning fiber handles and off-thread finish are optional extensions,
+not baseline requirements. If admitted, an authoritative owner obligation
+must remain until actual retirement, including acknowledgement of remote
+cleanup receipts, and block premature owner exit. A runtime owner check
+alone does not provide that lifetime guarantee. The base native-thread
+slice must state its fiber admission/gating boundary rather than silently
+making every Worker fiber-capable.
 
 Functions receive I/O and scheduling services explicitly. Shared file/timer
 operations should expose ownership, readiness/completion, and notification
@@ -867,7 +881,7 @@ evidence. Available C sanitizers do not validate Cranelift instrumentation
 or erased resource accounting. Negative tests must fail for the intended
 rule, not for unsupported syntax or an unrelated missing declaration.
 
-Implement in independently admitted slices:
+Prepare separate admission RFCs before implementing these slices:
 
 1. Owned spawn/join and patterns 1–3, with the concurrent transfer model,
    root-authority contract, foreign admission, and static-mut changes.
@@ -896,17 +910,17 @@ cycle collection, and stackless lowering remain separate work.
 | First lock/count implementation | Narrow assumed contracts with discharge obligations | Derive-first delays shared mutation; no new trust is accepted in this record | [primitives](../issues/threading-primitive-admission.md) |
 | Shared invariants | Restricted bodies and atomic proof steps | Mechanism and spinlock derivation still to specify; unrestricted opening excluded | [invariants](../issues/threading-concurrent-admission.md) |
 | Initial ordering | SC only | Weaker ordering needs separate source/backend semantics | [ordering](../issues/threading-memory-order.md) |
-| Fiber execution | Owner-checked resume with &Abort | Fallible resume or a newly confined execution witness; pinning alone is insufficient | [affinity](../issues/threading-fiber-affinity.md) |
+| Fiber execution | Local scheduler ownership and transferable wakes; specify the confinement boundary | Owner checking addresses execution, not lifetime; remote owning handles need additional accounting | [affinity](../issues/threading-fiber-affinity.md) |
 | Unscoped cycles | Explicit leak capability at mode entry and abandonment | Capability source must be specified; no automatic collector | [leak authority](../issues/threading-leak-capability.md) |
-| Leak-mode payloads | Conservative T: Discard candidate | Broader linear payloads need explicit exceptions and confinement; possible separate admissibility property | [payloads](../issues/threading-leak-payloads.md) |
+| Leak-mode payloads | Specify actual cleanup/holdings admissibility | Discard can hide linear fields behind Drop; neither Discard nor ?Discard alone is a leak rule | [payloads](../issues/threading-leak-payloads.md) |
 | Cleanup | Explicit allocator identity and capability | Stored cleanup authority or a retirement package | [reclamation](../issues/threading-reclamation.md) |
 | Foreign code | Explicit concurrent admission before threaded use | Serialized default or stronger existing trust statement; neither a string nor per-function tokens suffice | [foreign imports](../issues/threading-foreign-imports.md) |
 | Matching permissions | Keep explicit selection when ambiguous | An agreement law could permit selection; this is a separate general language decision | [selection](../issues/permission-interchangeability.md) |
 
 ## Rules
 
-No normative rules are added by this proposed record. On acceptance, the
-following existing areas need coordinated changes and paired litmus cases.
+No normative rules are added by this study. Future admission RFCs must
+identify exact changes and paired examples in the relevant areas below.
 
 | Existing rules | Intended specification work |
 |---|---|
@@ -922,7 +936,7 @@ following existing areas need coordinated changes and paired litmus cases.
 | trust.import.all-trusted, trust.import.state | Concurrent frame, hidden-state protection, affinity, and explicit foreign admission |
 | mod.std.trusted | Record the accepted trusted thread/atomic/affinity boundaries and their assumptions |
 | TRUST.md: assumed.c-contracts, trusted.statics | Update assumptions for foreign concurrency and atomic global acquisition |
-| Chapter 12's table and What works without them | Move only accepted features out of deferred; replace the read-only-shared-borrow argument when interior mutation is admitted |
+| Chapter 12's table and What works without them | Move only accepted features out of deferred; preserve ordinary shared-borrow stability; shared-mutable targets need separately deposited authority |
 
 The admission PR must update the specification, trust inventory, and decided
 examples together. Build work follows that accepted design in a separate PR.

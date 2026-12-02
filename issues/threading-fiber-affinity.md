@@ -2,65 +2,86 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** Safe fiber resume after native threads are introduced
-- **Rules:** `core.check.enter.token`, `fn.closure.move.needs`, `ops.abort`
+- **Blocks:** Safe fiber resume and fiber admission after native threads are introduced
+- **Rules:** `core.check.enter.token`, `ops.using.key`, `fn.closure.move.needs`, `ops.abort`
 
 ## Question
 
-Should fiber resume dynamically check its execution owner, or require a
-statically confined execution witness, and what prevents that owner thread
-from exiting while a fiber or cleanup obligation remains outstanding?
+Can a scoped local scheduler retain all owning fiber state while exporting
+only wake handles? How is confinement enforced through borrowed scheduler
+access and whole-owner moves, how does local teardown discharge obligations,
+and what checks that resume executes on the actual owner thread?
 
 ## Options
 
-1. Transferable inert handles; resume checks a non-reusable thread identity
-   and aborts before switching on mismatch. Recommended v1 direction.
-   Under the capability proposal this needs &Abort. A fallible try_resume
-   is an alternative wrapper contract that returns the unchanged handle.
-2. Fiber<t> plus OnThread(t), tied to actual execution. No runtime comparison,
-   but a new confinement rule must exclude access through job Needs,
-   first-class references, existential packages, and foreign callbacks.
+1. A local scheduler owns stacks, handles, results, and cleanup; remote code
+   gets notification handles only. Recommended first integration target.
+   The API must prove its confinement/restoration boundary, including Needs
+   and first-class references. Ordinary ownership or a pinned token alone
+   does not establish thread affinity. Keep registration unavailable in a
+   base thread entry until this boundary is specified, or give that entry
+   the complete fiber-lifetime contract; omission of a Worker parameter is
+   not sufficient gating if other constructors remain accessible.
+2. Movable inert owning handles plus authoritative owner-lifetime accounting.
+   Resume checks its owner; teardown waits for every fiber lease and cleanup
+   receipt. Defer this extension until a use case justifies its extra protocol.
+3. An execution-bound OnThread(t) witness with structural confinement. This
+   can avoid runtime owner checks, but needs a new rule covering borrowed
+   access, dependent packages, and foreign callbacks. It is distinct from
+   proving only that a scope's shares return before that scope ends.
 
-## Boundaries
+## Shared boundaries
 
-[RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md) adds a
-candidate authoritative Worker root. Each fiber owns a lease against a fresh
-owner identity. Creation increments it; retirement returns the lease after
-actual completion and cleanup. A fresh ThreadJob entry must return its
-Worker with zero outstanding fibers. Moving a handle away or returning it
-as Out cannot satisfy this obligation. The root is not a count of locally
-visible handles, and its validity must connect it to all outstanding leases.
+[RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md) states one
+restoration requirement for scopes, inline mutex holds, and local schedulers.
+Local teardown must retire each stack and result, restore the same owner,
+and cover every registration. Body completion is not stack retirement;
+replacing the scheduler with an empty one cannot erase its holdings.
+Linearity can witness this through owned protocol state; an authoritative
+count is an option, not a new root required for every ThreadJob.
 
-The same root must return; replacing Worker with an empty one is not enough.
-All fiber registrations for the executing thread belong to its exit authority.
 Wake handles, queued notifications, and in-flight delivery must either retain
-that authority or use an independently live endpoint that closes safely and
-rejects retired/reused targets. Zero fibers alone cannot authorize exit while
-a late wake can still touch Worker storage.
+their scoped endpoint or use an independently live endpoint that closes safely
+and rejects retired/reused targets. A generation check does not replace
+endpoint storage lifetime. A wake queues notification; it never resumes a
+foreign fiber inline. This obligation remains with local owning handles.
 
-Off-thread finish, if admitted, preserves a linear receipt until the owner
-acknowledges it; the root remains outstanding and its endpoint remains live.
-Reject duplicate/wrong-owner acknowledgement and treating body completion
-alone as stack retirement. Registration for a foreign thread needs the
-same owner-lifetime boundary. Nested helpers may preserve a nonzero count;
-zero/zero is a fresh-entry contract, not every Worker method's contract.
+Dynamic resume checks use a fresh non-reusable owner identity and abort before
+switching on mismatch. Under the capability proposal, this needs &Abort;
+a fallible try_resume may instead return the unchanged handle. This runtime
+check is an explicit policy choice, not something already implied by checked
+arithmetic. Both policies forbid simultaneous and reentrant resume.
 
-A pinned using token cannot be moved into a job, but its borrow may still
-reach that job. Pinning alone therefore does not implement option 2.
-The runtime check is an explicit exception to a proved-precondition policy;
-it is not already entailed by arithmetic's checked mode. Neither option
-permits simultaneous or reentrant resume. Completed finish remains governed
-by its own result, allocator, and cleanup contracts.
+## Conditional movable-handle extension
 
-Test wrong owner before switching, thread-ID reuse, borrowed-witness escape,
-recursive resume, and absence of Abort for the aborting operation.
-Also test a handle parked on another thread when its owner tries to exit,
-an unretired handle in the job result, a returned retirement receipt, and
-local scheduler teardown under the static-confinement alternative. Neither
-affinity policy by itself guarantees progress or drains queued fibers.
-Include a delayed wake after the final cleanup receipt, swapped Worker roots,
-detached registrations, and fibers registered under another thread's borrowed
-Worker. Runtime generation checks do not replace endpoint storage lifetime.
+If option 2 is offered, a fresh authoritative Worker root covers all fiber
+registrations for that executing thread. Every fiber owns a matching lease.
+Moving a handle, completing its body, or storing it elsewhere does not remove
+the obligation. Normal teardown requires zero outstanding obligations and
+restoration of the same root, not a swapped-in empty Worker. All registrations
+must be charged there; another thread's borrowed Worker is not an escape.
+
+Off-thread finish preserves a linear receipt until the owner acknowledges
+actual cleanup. The root stays outstanding and the receipt endpoint stays
+live until then. Neither a runtime done flag nor a count of locally visible
+handles justifies decrementing the root. A fresh entry has a zero/zero
+contract; nested helpers may preserve nonzero counts. Foreign registration
+needs the same lifetime guarantee. This extension is not part of the base
+native-thread job contract.
+
+## Required cases
+
+Local scheduler drain, unfinished cleanup at exit, whole-scheduler movement,
+borrowed scheduler access from a child, wrong-thread resume before switching,
+thread-ID reuse, recursive resume, and missing Abort. Show how the selected
+API prevents foreign ownership, rather than only asserting it. Separately
+test notification after scheduler close, in-flight delivery, and reused slots.
+
+For option 2 also test a handle parked remotely during owner exit, an
+unretired fiber in Out, wrong/duplicate receipt acknowledgement, detached
+registrations, and a swapped owner root. No option proves progress or
+freedom from deadlock. The common scope-key nonescape argument remains open
+in [scoped retirement](threading-scope-exit-condition.md).
 
 ## Log
 
@@ -77,3 +98,10 @@ the Worker-root and static-confinement alternatives now both address teardown.
 
 Fresh RFC review added endpoint/wakeup lifetime and same-root restoration to
 the required teardown cases; these are not implied by the fiber count alone.
+
+### 2026-12-02, scope and library simplification review
+
+Moved movable owning handles and remote cleanup receipts to a conditional
+extension. Recommended the smaller local-scheduler/wake-only API target,
+while keeping borrowed-path confinement, fiber registration gating, owner
+execution checks, teardown, and late-wake lifetime explicit and unresolved.
