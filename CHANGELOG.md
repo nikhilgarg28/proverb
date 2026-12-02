@@ -18,6 +18,8 @@ only the current rules; the history lives here.
 - The specification, the standard library, the examples and the litmus
   programs are rewritten, and the parser reports each old spelling with
   the new one.
+- An implementation of `Copy`, `Discard` or `Logical` is an error
+  (P0223); a declaration has one derive list.
 
 ## 2026-12-01
 

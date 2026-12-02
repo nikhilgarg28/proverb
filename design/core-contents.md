@@ -19,7 +19,7 @@ to the library and to elaboration. Its rules are in chapters 3, 6, 10, 13,
    function.
 3. **The core has no function pointer.** Chapter 4 has `fn(..) -> R` and
    `extern fn(..) -> R`; the core has no such type, no address of a
-   function and no call through one. Chapter 14 turns an interface into a
+   function and no call through one. Chapter 14 turns a trait into a
    struct of function values with contracts, which no core type can hold.
 4. **The core has no slice, no `str`, no element place with its bound, and
    no static.** Chapter 3 lets two `&mut` elements of one slice be passed
@@ -78,7 +78,7 @@ statements, and the core checks the rest.
   place lent for a lifetime. The core then knows lifetimes, and the
   lifetime rules become checker rules.
 
-A is chosen. The core knows the interface `Scope` by name and nothing about
+A is chosen. The core knows the trait `Scope` by name and nothing about
 what implements it, as chapter 6 says of the language.
 
 A hold is two statements, `hold` and `release`, not a block. They fit the
@@ -155,14 +155,14 @@ nothing more ([fn.pointer.call](../spec/04-functions.md)). A value of an
 `extern fn` type is not called in the core
 ([trust.abi.call](../spec/11-trust-and-c.md)).
 
-## Interfaces
+## Traits
 
-A function pointer carries no contract, so it cannot hold an interface's
+A function pointer carries no contract, so it cannot hold a trait's
 members.
 
-- **I1.** Interfaces stay abstract in the core. `D` holds each interface
+- **I1.** Traits stay abstract in the core. `D` holds each trait
   and each implementation. A type parameter carries its bounds, a call
-  through a bound is checked against the interface's declaration of the
+  through a bound is checked against the trait's declaration of the
   member, and a law is a term of the logic whose type comes from that
   declaration. Passing dictionaries and specializing are two compilations
   of the checked core program ([gen.compile](../spec/07-generics.md)),
@@ -232,7 +232,7 @@ permission of each `static mut` is with the static.
 | C3 | Aliases and accessor calls are holds, and the core checks that a held place is not used through anything else | Yes |
 | C4 | `assert` is a checked `std` function; the core has no form for it | Yes |
 | C5 | Function pointer types, the address of a function and a call through a pointer are in the core | Yes |
-| C6 | Interfaces are abstract in the core; dictionaries and specialization come after checking (I1) | I1 |
+| C6 | Traits are abstract in the core; dictionaries and specialization come after checking (I1) | I1 |
 | C7 | `[T]` and `str` in the core; element and range places carry their bound; elements are never moved out | Yes |
 | C8 | `&mut` of a part of a whole place updates the whole's content, except where a sibling's type depends on the field at some level of the path; overlapping parts need a proof that they are apart | Yes |
 | C9 | Statics and `static mut` in the core | Yes |
@@ -243,7 +243,7 @@ New rules:
 
 | Rule | Meaning |
 |---|---|
-| `core.syntax.decls` | `D` holds types, functions, logic declarations, interfaces, implementations and statics |
+| `core.syntax.decls` | `D` holds types, functions, logic declarations, traits, implementations and statics |
 | `core.ctx.unsized` | Where a place of type `[T]` or `str` may be |
 | `core.check.call.part` | `&mut` of a part updates the whole |
 | `core.check.apart` | When parts of one place overlap, and the proof that they do not |
@@ -272,18 +272,18 @@ Restated:
 | `core.shape` | Borrows are holds |
 | `core.syntax.types` | `char`, `int(size, s)`, `[T]`, `str`, function pointer types, associated types, declared logical types |
 | `core.syntax.places` | Places are paths: no accessor call; elements and ranges carry their bound; statics; function addresses |
-| `core.syntax.statements` | `hold`, `release`, `enter`; `apart` on calls; calls of interface members and through pointers; tuple and array values |
+| `core.syntax.statements` | `hold`, `release`, `enter`; `apart` on calls; calls of trait members and through pointers; tuple and array values |
 | `core.syntax.functions` | Bounds on type parameters; a function with no body is a trusted declaration |
-| `core.syntax.none` | No interface values; no lifetime, reference, lending or `assert` |
+| `core.syntax.none` | No trait values; no lifetime, reference, lending or `assert` |
 | `core.ctx`, `core.ctx.content`, `core.ctx.own`, `core.ctx.drop` | Holds recorded in `G`; a `static mut` as a home; a parameter's drop resolved at compilation |
-| `core.check.call` | Interface members, holds, `apart`, the parts of a whole place, `Scope`'s functions |
+| `core.check.call` | Trait members, holds, `apart`, the parts of a whole place, `Scope`'s functions |
 | `core.check.accessor` | An accessor call is the head of a hold |
 | `core.check.alias` | An alias is a hold |
 | `core.check.accessor.pass` | Returning a held place passes the hold on |
 | `core.check.accessor-def`, `core.check.return`, `core.check.end` | Statics as roots; no hold at a return or on an ended local |
 | `core.dyn.state`, `core.dyn.erasure`, `core.dyn.steps` | Statics, holds, elements, ranges, pointers |
 | `core.ghost.homes`, `core.sound.statement`, `core.sound.trusted`, `core.sound.kernel` | Trusted declarations in general; the lifetime library's obligation stated against holds |
-| `elab.table`, `elab.dict`, `elab.accessor-extent` | Holds, elements, pointers, statics, literals; interfaces as declarations |
+| `elab.table`, `elab.dict`, `elab.accessor-extent` | Holds, elements, pointers, statics, literals; traits as declarations |
 | `life.rules`, `life.lend` | The rules are trusted declarations; the core checks the condition of *Lend held* |
 | `ops.assert` | Its body is checked |
 | `trust.no-assume` | Outside `std` |

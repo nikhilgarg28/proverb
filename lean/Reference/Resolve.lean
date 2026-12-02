@@ -58,7 +58,7 @@ def codes : List String :=
   ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114"]
 
 def itemKinds : List String :=
-  ["FnItem", "StructItem", "EnumItem", "UnionItem", "InterfaceItem", "TypeItem",
+  ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
    "ConstItem", "StaticItem", "PropItem", "PermItem"]
 
 def patternKinds : List String :=
@@ -310,7 +310,7 @@ def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
   let wf := w.files[fi]!
   let f := wf.src
   let imported := (f.nodes 0).toList.findSome? fun n => Id.run do
-    if f.kind n != "ImportItem" then return none
+    if f.kind n != "UseItem" then return none
     let ts := f.children n
     let mut source := []
     let mut alias := none
@@ -806,7 +806,7 @@ partial def itemContents (n : Nat) (vis : Vis) : M Unit := do
             modify fun s => { s with fieldVis := s.fieldVis.push (tok, fv) }
       else visit c
     pop
-  | "InterfaceItem" | "ImplItem" =>
+  | "TraitItem" | "ImplItem" =>
     let outer := (← get).selfType
     modify fun s => { s with selfType := true }
     push
@@ -840,7 +840,7 @@ partial def itemContents (n : Nat) (vis : Vis) : M Unit := do
         | .item i =>
           if c.w.modules[c.w.items[i]!.module]!.pkg != c.w.files[c.fi]!.pkg then report "P0109" tp
         | _ => pure ()
-    let inherited := if f.kind n == "InterfaceItem" then some vis
+    let inherited := if f.kind n == "TraitItem" then some vis
       else interface.map (fun i => c.w.items[i]!.vis)
     modify fun s => { s with memberVis := inherited }
     if let some i := interface then
@@ -873,7 +873,7 @@ partial def itemContents (n : Nat) (vis : Vis) : M Unit := do
       if f.kind x == "Eq" then modify fun s => { s with signature := none }
       else if !f.isToken x then visit x
   | "ForeignBlock" => unsupported "an import of a C header"
-  | "ImportItem" => pure ()
+  | "UseItem" => pure ()
   | _ =>
     push
     generics n
@@ -988,7 +988,7 @@ partial def visit (n : Nat) : M Unit := do
     for c in parts do if f.kind c == "Block" then visit c
     pop
   | k =>
-    if itemKinds.contains k || k == "ImplItem" || k == "ImportItem" || k == "ForeignBlock" then item n
+    if itemKinds.contains k || k == "ImplItem" || k == "UseItem" || k == "ForeignBlock" then item n
     else for c in f.nodes n do visit c
 
 end
@@ -1036,7 +1036,7 @@ def imports : M Unit := do
   let c ← read
   let f := c.f
   for it in f.nodes 0 do
-    if f.kind it != "ImportItem" then continue
+    if f.kind it != "UseItem" then continue
     let list := f.child it "ImportList"
     let mut segs := #[]
     let mut alias := none
@@ -1088,7 +1088,7 @@ def packageCycles (w : World) : Array (Nat × String × Nat) := Id.run do
   for fi in [0:w.files.size] do
     let wf := w.files[fi]!
     for n in wf.src.nodes 0 do
-      if wf.src.kind n != "ImportItem" then continue
+      if wf.src.kind n != "UseItem" then continue
       if let some t := wf.src.child n "Ident" then
         if let some p := w.package (wf.src.text t) then
           if p != wf.pkg then edges := edges.modify wf.pkg (·.push (p, fi, t))

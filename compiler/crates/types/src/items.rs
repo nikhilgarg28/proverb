@@ -1027,6 +1027,31 @@ fn implementation(
         let last = last_segment(i)?;
         Some((reader.def(file, last.index())?, last.text(text).to_string()))
     });
+    // A class is derived by the compiler, never implemented
+    // (`types.class.derive.compiler`).
+    if let Some(i) = iface
+        && let Some((class, _, _)) = interface
+            .as_ref()
+            .and_then(|(d, _)| std_name(Some(*d)))
+            .filter(|(name, _, _)| matches!(*name, "Copy" | "Discard" | "Logical"))
+    {
+        let help = if class == "Discard" {
+            "every type is `Discard` unless it is declared `#[derive(!Discard)]`".to_string()
+        } else {
+            format!("write `#[derive({class})]` on the type's declaration")
+        };
+        sigs.diags.push((
+            file,
+            Diagnostic::new(
+                codes::CLASS_IMPLEMENTED,
+                format!("`{class}` is derived, not implemented"),
+                i.span(),
+                "a class",
+            )
+            .help(help)
+            .note("the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields"),
+        ));
+    }
     let id = ImplId(sigs.impls.len() as u32);
     sigs.impls.push(ImplSig {
         file,

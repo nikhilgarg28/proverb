@@ -9,28 +9,28 @@ has been checked.
 
 ## The shape
 
-There is one iterator interface. An iterator over a collection holds
+There is one iterator trait. An iterator over a collection holds
 references from the lifetime library, and the lifetime comes from a
 `using` scope ([scopes](scopes.md)).
 
 ```
-interface Iterator {
+trait Iterator {
     type Item;
     type Needs;                                    // permissions next borrows
     fn next(&mut self) -> Option<Item> needs(&Needs);
 }
 
-interface Iterate {                                // by shared reference
+trait Iterate {                                // by shared reference
     type Iter<k: Lifetime>: Iterator;
     fn iter<k: Lifetime>(self: Ref<k, Self>) -> Iter<k> needs(&Alive(k));
 }
 
-interface IterateMut {                             // by exclusive reference
+trait IterateMut {                             // by exclusive reference
     type IterMut<k: Lifetime>: Iterator;
     fn iter_mut<k: Lifetime>(self: RefMut<k, Self>) -> IterMut<k> needs(&Alive(k));
 }
 
-interface Consume {                                // by value
+trait Consume {                                // by value
     type IntoIter: Iterator;
     fn into_iter(self) -> IntoIter;
 }
@@ -64,7 +64,7 @@ is over its `into_iter()`: `for x in xs` consumes `xs`. The integer range
 form stays built in, because it puts the bounds of `i` in scope
 ([ops.for](../spec/06-operations.md)).
 
-`for` knows the interfaces `Iterator`, `Iterate`, `IterateMut` and `Lend`.
+`for` knows the traits `Iterator`, `Iterate`, `IterateMut` and `Lend`.
 It knows nothing about lifetimes.
 
 ## Permissions for a stored closure
@@ -72,10 +72,10 @@ It knows nothing about lifetimes.
 A `move` closure owns its captures. It cannot capture a borrowed
 permission, and it cannot own `Alive(k)`, which the scope needs back. The
 permissions its body reads are passed at each call instead, through an
-associated type of the interface it implements.
+associated type of the trait it implements.
 
 ```
-interface Pred<T> {
+trait Pred<T> {
     type Needs;
     fn test(&self, x: &T) -> bool needs(&Needs);
 }
@@ -83,7 +83,7 @@ interface Pred<T> {
 
 Three rules:
 
-1. **A `move` closure's `Needs`.** When the interface's method has
+1. **A `move` closure's `Needs`.** When the trait's method has
    `needs(&N)` for an associated type `N`, the closure's `N` is the tuple
    of permissions its body borrows from the context where it is written.
    Only shared borrows are allowed.
@@ -154,7 +154,7 @@ Nothing in the function mentions a lifetime or a permission.
 
 ## What this replaces
 
-- The cursor interfaces (`Cursor`, `CursorMut`, `CursorTake`) and the rule
+- The cursor traits (`Cursor`, `CursorMut`, `CursorTake`) and the rule
   that `for` finds a cursor's source.
 - `Walk` and `Scan` ([handles](handles.md)). Handles remain a library
   pattern for code that proves things about positions.
@@ -191,6 +191,6 @@ Nothing in the function mentions a lifetime or a permission.
 | A | A receiver whose type implements `Deref` to `Self` | Accepted |
 | B | `for` takes an `Iterator`, or else a `Consume`; `&p` and `&mut p` are the two short forms. No blanket `IntoIterator` | Accepted |
 | C | `&p` as a lend in any value position | Rejected: it gives `&` a second meaning chosen by the expected type, and holds `p` to the end of the block silently |
-| D | Default method bodies in interfaces | Accepted (`gen.trait.default`) |
+| D | Default method bodies in traits | Accepted (`gen.trait.default`) |
 | E | What `next`'s contract says about the item, so that a shared loop can prove things about elements | Not designed |
 | F | An iterator that owns a linear buffer (`into_iter` of a `VecIn`) is itself linear and needs an explicit finish | Not designed |

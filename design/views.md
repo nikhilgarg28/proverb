@@ -17,7 +17,7 @@ unsized types. Iteration no longer depends on it ([iteration](iteration.md)).
 | A number with a unit | A one-field struct; conversion by reference needs `unsafe` or a library |
 
 In each, the same memory is seen through a second type that has its own
-functions and its own interface implementations. Proverb cannot return a
+functions and its own trait implementations. Proverb cannot return a
 value that holds a borrow, so the second type has to be reached as a place.
 
 ## What exists
@@ -79,7 +79,7 @@ impl Path {
 
 With this rule `str` could be written in the library as a view of `[u8]`
 with `utf8` as a proof field, and string literals already reach library
-types through the `Literal` interface. `str` is built in today. Moving it
+types through the `Literal` trait. `str` is built in today. Moving it
 to the library would be possible later and is not proposed here.
 
 ## What it does not give

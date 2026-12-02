@@ -3,9 +3,9 @@
 - **Status:** superseded
 
 Superseded. Iteration and lookups use references from the lifetime library
-(chapter 10); there are no handle interfaces. The text below is kept for
+(chapter 10); there are no handle traits. The text below is kept for
 its reasoning.
-A study of the interfaces behind "check, then access" and behind
+A study of the traits behind "check, then access" and behind
 `for x in &xs` ([optional-places](optional-places.md)). Nothing here is in
 the specification, and none of the code has been checked.
 
@@ -40,7 +40,7 @@ and not on what they hold. Each collection therefore says what its
 that a write to an element leaves alone.
 
 ```
-interface Slots {
+trait Slots {
     type Slot: Copy;
     type Item;
     type Arrangement: Logical;
@@ -52,7 +52,7 @@ interface Slots {
         needs(@(live(arrangement(snap(self)), s)));
 }
 
-interface SlotsMut: Slots {
+trait SlotsMut: Slots {
     fn at_mut(&mut self, s: Slot) -> &mut Item
         needs(@(live(arrangement(snap(self)), s)))
         gives(@(arrangement(snap(final(self))) === arrangement(snap(self))));
@@ -71,7 +71,7 @@ a hash map it is which buckets are occupied and by which keys.
 ## Getting a handle
 
 How a handle is found is each collection's own business and is not part of
-an interface. Each such function gives liveness, and says what the handle
+a trait. Each such function gives liveness, and says what the handle
 names in terms of the model:
 
 ```
@@ -104,7 +104,7 @@ match counts.find(&word) {
 ## Walking a collection
 
 ```
-interface Walk: Slots {
+trait Walk: Slots {
     fn first_slot(&self) -> (r: Option<Slot>)
         gives(@(match r { Some(s) => live(arrangement(snap(self)), s) && rank(arrangement(snap(self)), s) === 0,
                           None    => count(arrangement(snap(self))) === 0 }));
@@ -130,7 +130,7 @@ something to count: `count - rank` falls at every step.
 
 ## `for x in &xs`
 
-`for` over a collection is defined by this interface, as `for` over a range
+`for` over a collection is defined by this trait, as `for` over a range
 is defined by integers.
 
 ```
@@ -209,7 +209,7 @@ number tied to its graph.
 
 ## Not done
 
-- No collection has been written against these interfaces. A hash map's
+- No collection has been written against these traits. A hash map's
   arrangement, and the proof that `at_mut` leaves it alone, are the real
   test.
 - The names `Slots`, `Walk`, `arrangement`, `live`, `rank` are provisional.

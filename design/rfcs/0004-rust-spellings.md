@@ -152,12 +152,22 @@ no class from it: every such type would become move-only, droppable and
 a runtime type. Moves, the namespace of a generic parameter, erasure and
 the obligations of linear values would all change, with no error.
 
-So each implementation gets one function that returns a declaration's
-classes, read from its `#[derive(..)]` list, in the form the four readers
-use now. The readers call it and are otherwise unchanged, and nothing
-after them sees a difference. The bounds after a type's parameters are no
-longer read for classes; a class written there is the error of
-`types.class.derive`.
+So the parser gives a declaration's `#[derive(..)]` list the node the
+four readers already read a class from, the declaration's bounds, with
+each name a bound and `!` kept before `Discard`. The readers are
+unchanged, in Rust and in Lean, and nothing after them sees a difference.
+A class written after a type's parameters is the error of
+`types.class.derive`, and is not read.
+
+A declaration has one derive list. The readers look at the first, so a
+second would be read by none of them; the parser rejects it.
+
+*Amended at landing, 2026-12-02.* As accepted, this section had each
+implementation gain one function that reads the classes from the
+attribute, and the readers call it. Giving the attribute the node they
+read has the same effect without touching the readers, and was built
+instead. The rule that a declaration has one derive list was added to
+`types.class.derive` at the same time.
 
 ### Order of work
 
@@ -296,15 +306,23 @@ repository check passes with the renamed ids.
 
 Limits of what has been verified:
 
-- The thirteen examples parse. Nothing else was run: no example was
-  resolved or type checked, so the three behaviours of
-  `types.class.derive.compiler` are stated and not observed.
+- At landing every example was run through the compiler. The four
+  rejections of an old spelling and `export` as a name are rejected by the
+  parser with the errors given, `class-implemented` by the type checker
+  (P0223), and the three behaviours of `types.class.derive.compiler` by
+  the core, each with its neighbour on the other side
+  (`compiler/crates/testkit/tests/derived_classes.rs`). Several accepted
+  examples stop in elaboration at constructs it does not translate yet,
+  which is unrelated.
+- At landing the Lean references were rebuilt and compared: name
+  resolution on 417 programs and type checking on 418, with no
+  disagreement.
 - The counts of affected lines come from a search for lines that begin
   with the old forms. They undercount forms inside prose and overcount
   nothing known.
 - The readers of a class were found by inspection of the four functions
-  named. A fifth that reads the bounds for a class would be missed by the
-  plan, and is what the unchanged recorded results are there to catch.
+  named. A fifth would read the same node, and the recorded results of
+  every litmus program are unchanged.
 - One review was made, on the owner's account, of the first draft; its
   four findings were answered. The text as accepted was not reviewed
   again.

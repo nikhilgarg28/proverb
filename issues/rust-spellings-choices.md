@@ -4,7 +4,7 @@
 - **Status:** closed
 - **Closed by:** the owner's acceptance of RFC 0004 on 2026-12-02, with every choice as recommended and S7 as the log says
 - **Blocks:** the three changes of RFC 0004, tracked as `derive-for-classes`, `rename-import-to-use` and `rename-interface-to-trait`
-- **Rules:** `gen.trait`, `mod.use`, `mod.use.c`, `types.class.derive`, `gen.trait`, `mod.use`, `mod.use.c`, `mod.use.reserved`, `types.class.derive`, `types.class.derive.compiler`
+- **Rules:** `gen.trait`, `mod.use`, `mod.use.c`, `mod.use.reserved`, `types.class.derive`, `types.class.derive.compiler`
 
 ## Question
 

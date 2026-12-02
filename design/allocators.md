@@ -24,7 +24,7 @@ on paper. Nothing has been checked by a tool.
    nothing beyond dropping the elements.
 4. **Four things are missing from the specification.** The block token
    must name its allocator. Memory needs a byte-level view and a rule for
-   turning uninitialized bytes into uninitialized typed cells. Interfaces
+   turning uninitialized bytes into uninitialized typed cells. Traits
    need logical parameters. The memory library needs a token for a set of
    cells that is not an interval.
 5. **Freeing a whole arena without walking it needs two small additions.**
@@ -85,10 +85,11 @@ logic fn as_bytes<T>(p: Ptr<T>, n: Nat)
 Both are resource steps with no run-time effect. Initialized memory is not
 covered: reinterpreting a value's bytes is a separate question.
 
-## The interface
+## The trait
 
 ```
-struct Raw<by: AllocId>: !Discard {                        // a successful allocation
+#[derive(!Discard)]
+struct Raw<by: AllocId> {                        // a successful allocation
     ptr: Ptr<u8>,
     size: usize,
     align: usize,
@@ -97,7 +98,7 @@ struct Raw<by: AllocId>: !Discard {                        // a successful alloc
     aligned: @(aligned(ptr.addr, align)),
 }
 
-interface Allocator<by: AllocId> {
+trait Allocator<by: AllocId> {
     fn alloc(&mut self, size: usize, align: usize) -> (r: Option<Raw<by>>)
         needs(@(size > 0 && is_pow2(align)))
         gives(@(match r { Some(m) => m.size === size && m.align === align, None => true }));
@@ -107,7 +108,7 @@ interface Allocator<by: AllocId> {
 }
 ```
 
-The interface takes a logical parameter, the identity of the allocator that
+The trait takes a logical parameter, the identity of the allocator that
 implements it. That is new: so far only structs take logical parameters.
 
 `free` cannot be called with memory from another allocator, because the
@@ -120,7 +121,7 @@ linear.
 ```
 struct System;                                     // zero-sized; anyone may make one
 
-import "stdlib.h" {
+use "stdlib.h" {
     trusted "C17 aligned_alloc: size bytes aligned to align, or null"
     fn aligned_alloc(align: usize, size: usize) -> (r: Option<Ptr<u8>>)
         needs(@(size > 0 && is_pow2(align)))
@@ -242,7 +243,8 @@ What this shows:
 ## A container over any allocator
 
 ```
-struct VecIn<a: AllocId, T: ?Discard>: !Discard {
+#[derive(!Discard)]
+struct VecIn<a: AllocId, T: ?Discard> {
     buf: Ptr<T>,
     len: usize,
     cap: usize,
@@ -480,7 +482,7 @@ impl<T> Drop for Vec<T> {
 The alternative was one type generic over the allocator with a default,
 `Vec<T, a: AllocId = SYS>`, as Rust has. Two things decide against it.
 
-- **The two vectors have different interfaces, not only different
+- **The two vectors have different traits, not only different
   allocators.** `VecIn::push` takes an allocator and returns a `Result`,
   because its caller chose the allocator and can act on its exhaustion.
   `Vec::push` takes neither and aborts. One type would carry both sets of
@@ -500,7 +502,7 @@ automatic dereference, so every read would be written `(*v).len()`.
 
 Adopted, and now in the specification (chapter 9 and `gen.trait.logical`):
 the block token names its allocator; the byte-level view and the retyping
-steps; interfaces with a logical parameter; containers that take their
+steps; traits with a logical parameter; containers that take their
 allocator per call and are linear; `Result` on allocation failure for
 functions that take an allocator; `UninitCells`; the everyday containers
 as wrappers over the system allocator; release by an erased walk.
@@ -518,4 +520,4 @@ Open:
 - Reallocation in place.
 - How `cap * size_of<T>()` behaves under the hole, which treats a product
   of two unknowns as an atom.
-- The contract convention for counting blocks, stated as an interface.
+- The contract convention for counting blocks, stated as a trait.

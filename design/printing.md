@@ -13,12 +13,12 @@ and no format strings interpreted at run time. The rules are in chapter 15 of th
 | C | A variadic function and a format string read at run time | No. Unchecked, and there are no variadic functions |
 | Rust | A macro that checks the format string and borrows the arguments | No macros |
 | Zig | A format string examined by compile-time code | No compile-time code |
-| Go | A variadic function over interface values, with run-time reflection | No interface values |
+| Go | A variadic function over trait values, with run-time reflection | No trait values |
 | C++ streams, Java builders | A chain of calls on a sink | Yes |
 
 ## The sink is a closure
 
-In Go and Rust a sink is a value that implements a write interface, and
+In Go and Rust a sink is a value that implements a write trait, and
 adapters wrap one sink in another by holding a reference to it. Proverb
 has no values that hold references, so a formatter cannot keep "the file"
 or "the runtime" inside itself. What Proverb does have is closures that
@@ -26,10 +26,10 @@ capture places and are passed down a call. So the sink is a closure that
 takes bytes.
 
 ```
-interface Display {                                // text meant for people
+trait Display {                                // text meant for people
     fn fmt(&self, how: Spec, emit: |&[u8]|);
 }
-interface Debug {                                  // text meant for programmers
+trait Debug {                                  // text meant for programmers
     fn fmt(&self, how: Spec, emit: |&[u8]|);
 }
 ```
@@ -58,7 +58,7 @@ allocator.
 
 - **`Spec`** is plain data: width, fill, alignment, precision, sign. It is
   a constant where it is written.
-- **The kind of text is chosen by interface**, not by `Spec`: `Display`,
+- **The kind of text is chosen by trait**, not by `Spec`: `Display`,
   `Debug`, `Hex`, `Binary`, `Exp`. Asking for hexadecimal of a type that
   has no `Hex` is a compile error.
 - **`Debug` is derived** from a type's shape, which carries field and
@@ -102,7 +102,7 @@ know:
 | `{x:.3}` | Precision |
 | `{{`, `}}` | A brace |
 
-The compiler reads it and produces the interface call and a `Spec`
+The compiler reads it and produces the trait call and a `Spec`
 constant. A malformed hole is a compile error. Libraries do not extend the
 grammar.
 
@@ -162,7 +162,7 @@ Where it is weaker:
 ## Text that can be reasoned about
 
 A serializer may need a proof that what it wrote is a particular sequence
-of bytes, as a hash has its trace. That would be a second interface with a
+of bytes, as a hash has its trace. That would be a second trait with a
 logic function for the text of a model, and a `show` that is proved to
 append exactly it. For a hand-written `show` the logic function repeats the
 code, which is the duplication of [compile-time](compile-time.md). It is
@@ -180,7 +180,7 @@ not proposed for `Display` or `Debug`.
 
 | Decision | Reason |
 |---|---|
-| `Display`, `Debug` and the radix interfaces take a closure sink and a `Spec` | A sink that is a value would have to hold a reference to a file or a runtime |
+| `Display`, `Debug` and the radix traits take a closure sink and a `Spec` | A sink that is a value would have to hold a reference to a file or a runtime |
 | Printing is a method of what is printed to, with the runtime as an argument; it buffers and returns the first error | The same convention as a container and its allocator |
 | `f".."` literals are closure sugar, with Rust's grammar in holes | Printing is common enough to earn one piece of syntax, and the grammar is the one the intended users know |
 | `debug` is an ambient channel to standard error that a build can remove | A debugging print should not change signatures |

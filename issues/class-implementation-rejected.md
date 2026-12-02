@@ -1,7 +1,8 @@
 # Reject a written implementation of a class
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the landing of RFC 0004
 - **Rules:** `types.class.derive.compiler`
 
 ## Goal
@@ -36,3 +37,13 @@ the Lean reference, and the same type with `#[derive(Copy)]` is accepted.
 Found while building RFC 0004. The check was left out of that change
 because it adds a diagnostic to a stage that has a Lean reference, and no
 Lean toolchain could be installed where the change was built.
+
+### 2026-12-02, built
+
+Once a Lean toolchain could be installed, the check was built in the type
+checker: an implementation of `Copy`, `Discard` or `Logical` is P0223,
+which names the derive form. The Lean reference for typing compares only
+codes it reports, P0201 and P0209, and the other class errors (P0215,
+P0216) are the compiler's alone today; P0223 is the same. The fixture
+`class-implemented.reject` is rejected with its error, and the case of
+class errors under `compiler/crates/types/tests/ui/classes` shows it.

@@ -12,7 +12,7 @@ built or measured.
 1. **Yes, with one language feature and four trusted primitives.** The
    feature is a closure that owns its captures. The primitives create a
    task with its own stack, resume it, suspend it, and take its result.
-   Everything else is library code: interfaces for I/O, scheduling, timers,
+   Everything else is library code: traits for I/O, scheduling, timers,
    stacks, channels.
 2. **These are green threads.** A task has its own stack and yields to a
    scheduler only inside an I/O call. There are no `async` and `await`
@@ -29,13 +29,13 @@ built or measured.
    follows from having no unwinding.
 6. **No runtime can be hidden.** There is no ambient state, so a library
    cannot depend on a runtime without saying so in its signatures. With
-   the I/O interfaces in the standard library, a library written against
+   the I/O traits in the standard library, a library written against
    them runs on any runtime.
 7. **Three limits come from features the language does not have yet.**
    Tasks run on one OS thread until threads exist. State shared between
    tasks lives in one place, the runtime's world, until invariants exist.
    A task's result needs a small trusted device because there are no
-   interface values.
+   trait values.
 8. **The cost is a stack per task.** With virtual memory reserved and
    committed on first touch, an idle task costs about one page.
 
@@ -45,9 +45,9 @@ built or measured.
 |---|---|---|
 | Language | Proverb | `move` closures that own their captures |
 | Trusted | Low-level standard library | `Fiber::new`, `resume`, `suspend`, `finish`; one context switch per architecture; `mmap`, `mprotect`, `munmap` |
-| Interfaces | Standard library | `Net`, `Fs`, `Sleep`, `Spawn`, `Park`, `Shared`; `Io` for all of them |
-| Runtimes | Standard library and others | Implementations of the interfaces |
-| Libraries | Anyone | Code generic over the interfaces it uses |
+| Traits | Standard library | `Net`, `Fs`, `Sleep`, `Spawn`, `Park`, `Shared`; `Io` for all of them |
+| Runtimes | Standard library and others | Implementations of the traits |
+| Libraries | Anyone | Code generic over the traits it uses |
 | Program | The user | Creates a runtime and passes `io` down |
 
 ## The language feature: closures that own their captures
@@ -56,9 +56,9 @@ A runtime keeps a task's entry closure after `spawn` returns, which a
 Proverb closure may not do today.
 
 A closure literal written `move |params| body` captures by value only.
-Where a type parameter bounded by an interface with exactly one method is
+Where a type parameter bounded by a trait with exactly one method is
 expected, it becomes an anonymous struct whose fields are its captures and
-which implements that interface. It is an ordinary value: it may be stored,
+which implements that trait. It is an ordinary value: it may be stored,
 moved and returned. It is `!Discard` if it captured anything linear.
 
 ```
@@ -66,18 +66,19 @@ io.spawn(move |io| { let _ = handle(io, conn); })
 // an anonymous struct { conn: Conn } implementing Entry<I>, with run(self, io) as the body
 ```
 
-The language learns no interface by name. The feature is set out in full
+The language learns no trait by name. The feature is set out in full
 in [owning closures](owning-closures.md).
 
 ## The trusted primitives
 
 ```
-interface Entry<W> {                               // what a fiber runs
+trait Entry<W> {                               // what a fiber runs
     type Out;
     fn run(self, y: &mut Yielder<W>) -> Out;
 }
 
-struct Fiber<W, R>: !Discard { .. }                // a computation on its own stack
+#[derive(!Discard)]
+struct Fiber<W, R> { .. }                // a computation on its own stack
 
 impl<W, R> Fiber<W, R> {
     fn new<F: Entry<W, Out = R>>(stack: Stack, f: F) -> Fiber<W, R>
@@ -139,18 +140,18 @@ dropping, linear values, and open places, and there is no unwinding to deal
 with them. So `Fiber` is `!Discard` and the only way to end one is
 `finish`, which needs it to have run to completion.
 
-## The I/O interfaces
+## The I/O traits
 
 The standard library defines what a runtime offers as several small
-interfaces. A function names the ones it uses.
+traits. A function names the ones it uses.
 
 ```
-interface Sleep {
+trait Sleep {
     fn now(&mut self) -> Instant;
     fn sleep(&mut self, d: Duration) -> Result<(), Cancelled>;
 }
 
-interface Net {
+trait Net {
     fn listen(&mut self, port: u16) -> Result<Listener, IoError>;
     fn accept(&mut self, l: &Listener) -> Result<Conn, IoError>;
     fn read(&mut self, c: &Conn, buf: &mut [u8]) -> (r: Result<usize, IoError>)
@@ -159,9 +160,9 @@ interface Net {
     fn close(&mut self, c: Conn);
 }
 
-interface Fs { .. }                                // open, read_at, write_at, close
+trait Fs { .. }                                // open, read_at, write_at, close
 
-interface Spawn {
+trait Spawn {
     fn spawn<F: Entry<Self, Out = ()>>(&mut self, f: F) -> Result<(), F>;
 }
 
@@ -172,7 +173,7 @@ fn fetch<I: Net + Sleep>(io: &mut I, addr: Addr) -> Result<Page, IoError> { .. }
 plain handles defined by the standard library, not by a runtime; every
 operation on them goes through `io`.
 
-Contracts belong to the interfaces, so a proof about a library holds on
+Contracts belong to the traits, so a proof about a library holds on
 every runtime that implements them.
 
 Dispatch is static. A release build specializes a library to the runtime
@@ -185,7 +186,7 @@ until another task says to continue. If each runtime had its own way, those
 structures would be written once per runtime. So the primitive is standard.
 
 ```
-interface Park {
+trait Park {
     fn me(&mut self) -> TaskId;
     fn park(&mut self) -> Result<(), Cancelled>;   // suspend until woken
     fn wake(&mut self, t: TaskId);                 // a wake that arrives first is remembered
@@ -199,7 +200,7 @@ interior mutability. What they can share is one place lent to whichever of
 them is running. A runtime carries a user-chosen state alongside its own.
 
 ```
-interface Shared {
+trait Shared {
     type S;
     fn shared(&mut self) -> &mut Self::S;          // lent until the next wait, by the exclusivity rule
 }
@@ -230,7 +231,7 @@ channel endpoints passed around as values, which need the invariant rule.
 ### Task results
 
 A scheduler's queue holds tasks with different result types, and Proverb
-has no interface values. `Spawn` above therefore takes tasks that return
+has no trait values. `Spawn` above therefore takes tasks that return
 nothing, and a task delivers its result by writing to the shared state.
 
 A typed `Task<R>` that is joined for its result needs the trusted layer to
@@ -287,20 +288,20 @@ designed.
 
 ## Runtimes in the standard library
 
-The interfaces need implementations beside them, or libraries are written
-against whichever runtime becomes popular and the interfaces are bypassed.
+The traits need implementations beside them, or libraries are written
+against whichever runtime becomes popular and the traits are bypassed.
 
 | Runtime | What it does | Purpose |
 |---|---|---|
 | `Blocking` | Every operation is a blocking system call. No fibers; `spawn` runs the task to completion at once | Command-line programs use the same libraries with no scheduler |
-| `Local` | Fibers on one OS thread, over epoll or kqueue | The default for servers until threads exist; the reference for the interfaces |
+| `Local` | Fibers on one OS thread, over epoll or kqueue | The default for servers until threads exist; the reference for the traits |
 | `Sim` | Fibers on one thread with a virtual clock and an in-memory network, driven by a seed | Deterministic tests of whole systems under injected faults |
 
 `Sim` follows from the design at no extra cost: every effect a library has
 goes through `io`, so a simulated world is one more implementation.
 
 Faster or more specialized runtimes (io_uring, one per core) are separate
-libraries implementing the same interfaces.
+libraries implementing the same traits.
 
 ## A server
 
@@ -367,9 +368,9 @@ What users of Zig's design have reported bears on this one:
   "an argument, not a keyword", not "no colouring".
 - The table of pointers is reported as measurable overhead. Static dispatch
   avoids it.
-- Offering compiled state machines under the same interface is the part of
+- Offering compiled state machines under the same trait is the part of
   Zig's design that is not finished. This design does not promise it.
-- One large interface is awkward for programs that want part of it. Hence
+- One large trait is awkward for programs that want part of it. Hence
   several small ones.
 
 ## What it does not give
@@ -390,12 +391,12 @@ machine, would need six changes:
 1. **A coroutine transform in the compiler.** Each waiting function becomes
    an enum with one variant per wait, holding the locals live there, and a
    resume function.
-2. **Syntax bound to an interface**, `async` and `await` or a `yield`. This
+2. **Syntax bound to a trait**, `async` and `await` or a `yield`. This
    is function colouring by keyword.
 3. **A way to name the state type.** Each such function has its own
    anonymous type, so callers need opaque result types, and recursion needs
    boxing.
-4. **Interface values.** A scheduler's queue holds tasks of different
+4. **Trait values.** A scheduler's queue holds tasks of different
    types. The fiber design avoids this because `Fiber::new` hides the entry
    closure's type on the stack.
 5. **A rule for borrows held across a wait.** A task that waits while
@@ -417,11 +418,11 @@ of types.
 
 | # | Decision | Recommendation |
 |---|---|---|
-| C1 | `move` closures that own their captures and implement a one-method interface | Yes. Needed here and for stored callbacks |
+| C1 | `move` closures that own their captures and implement a one-method trait | Yes. Needed here and for stored callbacks |
 | C2 | Fibers: `Fiber`, `Yielder`, and their four trusted operations | Yes |
 | C3 | Functions that wait take an `io` argument; there is no `async` keyword | Yes |
 | C4 | A task is `!Discard`; cancellation is an error from the next wait | Yes |
-| C5 | Several small I/O interfaces in the standard library, with park and wake among them | Yes |
+| C5 | Several small I/O traits in the standard library, with park and wake among them | Yes |
 | C6 | State shared between tasks is one user-chosen value lent by the runtime | Yes, until invariants exist |
 | C7 | Stacks are library values: reserved virtual memory with a guard page | Yes |
 | C8 | The standard library ships `Blocking`, `Local` and `Sim` | Yes |
@@ -435,7 +436,7 @@ of types.
 - Fibers are not in the core calculus. The run-time semantics needs more
   than one stack and a step for the switch.
 - Typed task results (`ResultOf`) are sketched.
-- Combined bounds such as `I: Net + Sleep` and an interface that stands for
+- Combined bounds such as `I: Net + Sleep` and a trait that stands for
   several others are used here and not yet in the generics chapter.
 - `select`, timeouts, and waiting on several tasks are not written.
 - How `Blocking` treats `park` with nothing to wake it is not decided.

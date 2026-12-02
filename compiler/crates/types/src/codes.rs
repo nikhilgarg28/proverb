@@ -27,6 +27,7 @@ pub const NOT_A_PLACE: Code = Code(220);
 
 pub const FOREIGN_ENTRY: Code = Code(221);
 pub const FOREIGN_TYPE: Code = Code(222);
+pub const CLASS_IMPLEMENTED: Code = Code(223);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -52,4 +53,5 @@ pub const ALL: &[Code] = &[
     NOT_A_PLACE,
     FOREIGN_ENTRY,
     FOREIGN_TYPE,
+    CLASS_IMPLEMENTED,
 ];

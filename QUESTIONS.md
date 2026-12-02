@@ -134,7 +134,7 @@ Programs accepted that should not be, or holes in the trust model. Each needs a 
 
 **Raised:** 2026-11-30, restructure
 
-## Design work with questions in it (7)
+## Design work with questions in it (4)
 
 Pieces of design not yet done; the questions each must answer are listed in it.
 
@@ -150,29 +150,11 @@ A rule is a statement an example program could show to be false. Many of the 435
 
 **Raised:** 2026-11-30, restructure
 
-### [Classes written as `#[derive(..)]`](issues/derive-for-classes.md)
-
-A class is declared after a colon today: `struct P: Copy { .. }` (`types.class.derive`). The owner has decided to drop that form and write classes as Rust does, `#[derive(Copy)] struct P { .. }`.
-
-**Raised:** 2026-12-02, owner's decision
-
 ### [Iteration: what is left](issues/iteration-leftovers.md)
 
 Iteration, what is left: what `next` states about an item, iterators that own a linear buffer, and facts and final values across a `for`
 
 **Raised:** 2026-11-30, restructure
-
-### [Rename `import` to `use`](issues/rename-import-to-use.md)
-
-The owner has decided that `import` is renamed to `use` everywhere, for now. The construct already behaves as Rust's does, and a different word buys nothing where the rest of the language is close to Rust.
-
-**Raised:** 2026-12-02, owner's decision
-
-### [Rename `interface` to `trait`](issues/rename-interface-to-trait.md)
-
-The owner has decided that `interface` is renamed to `trait`. The construct is Rust's trait with laws added, and a different word buys nothing where the rest of the language is close to Rust.
-
-**Raised:** 2026-12-02, owner's decision
 
 ### [The surface grammar is the parser's, not the specification's](issues/surface-grammar.md)
 

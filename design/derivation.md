@@ -6,7 +6,7 @@
 
 A user struct needs `Eq`, `Ord`, `Hash` and `Clone`, and writing them by
 hand is tedious. In Proverb it is worse than tedious: each of these
-interfaces has laws, so a hand-written implementation includes proofs (for
+traits has laws, so a hand-written implementation includes proofs (for
 `Ord`, that the lexicographic order on the fields is a total order).
 
 Proverb has no macros. So where do structural implementations come from?
@@ -17,7 +17,7 @@ There are three families.
 
 | Family | Languages | How a derivation is defined |
 |---|---|---|
-| Closed list | Swift (`Equatable`, `Hashable`, `Codable`), Haskell's built-in `deriving`, Go (comparison is built in) | By the compiler, for a fixed set of interfaces |
+| Closed list | Swift (`Equatable`, `Hashable`, `Codable`), Haskell's built-in `deriving`, Go (comparison is built in) | By the compiler, for a fixed set of traits |
 | Macros | Rust (`#[derive]`), OCaml (ppx), Lean (deriving handlers) | By code that generates code |
 | Structural representation | Haskell (`Generic`), Scala 3 (`derives` with `Mirror`), Zig and D (compile-time reflection) | By ordinary library code that works on the shape of a type |
 
@@ -36,7 +36,7 @@ sum of its variants. The compiler can expose that:
 - Two conversions, `to_rep` and `from_rep`, with proofs that they are
   inverse.
 
-A derivable interface is then implemented once, by its author, for the
+A derivable trait is then implemented once, by its author, for the
 vocabulary:
 
 ```
@@ -63,11 +63,11 @@ for a type that did not ask.
 1. **The proofs are written once, in the library.** With a closed list the
    compiler must generate, for every struct, a proof that its lexicographic
    order is transitive. That is proof generation inside the compiler, and
-   it has to be specified for each interface on the list. With a structural
+   it has to be specified for each trait on the list. With a structural
    representation the proof is an ordinary lemma about `Pair`, checked once.
-2. **The language knows no interface by name.** That is the design rule
+2. **The language knows no trait by name.** That is the design rule
    elsewhere (`overview.rule.traits`).
-3. **Users can make their own interfaces derivable**: a serializer, a
+3. **Users can make their own traits derivable**: a serializer, a
    printer, a hasher with a different scheme.
 
 ## What it costs
@@ -127,16 +127,18 @@ compiles quickly and runs derived code more slowly.
 
 ## Surface
 
-Classes are declared after a colon and derived implementations in an
-attribute:
+Classes and derived implementations are written in one attribute, as in
+Rust ([RFC 0004](rfcs/0004-rust-spellings.md)). The compiler derives the
+classes, `Copy`, `Logical` and `!Discard`; the other names go through the
+shape:
 
 ```
-#[derive(Model, PartialEq, Eq, Hash)]
+#[derive(Copy, Model, PartialEq, Eq, Hash)]
 #[model(derive(PartialEquiv, Equiv))]
-struct Point: Copy { x: i32, y: i32 }
+struct Point { x: i32, y: i32 }
 ```
 
-The attribute is not a macro: the names in it are interfaces with a
+The attribute is not a macro: the names in it are traits with a
 `derive impl`, or `Model`. The language already has attributes
 (`#[decreases(e)]`).
 
@@ -144,10 +146,10 @@ The attribute is not a macro: the names in it are interfaces with a
 
 | Decision | Reason |
 |---|---|
-| Derivation by structural representation, from the first version | The proofs of laws are written once, in the library, and the compiler knows no interface by name |
+| Derivation by structural representation, from the first version | The proofs of laws are written once, in the library, and the compiler knows no trait by name |
 | The shape is a view over the same memory | No value contains a reference |
 | `#[derive(Model)]` is provided by the compiler | It declares a type |
-| Classes after a colon, derived interfaces in `#[derive]` | A class is a property of the declaration; a derive is code that exists |
+| Classes and derived traits in one `#[derive]` list | Rust's spelling ([RFC 0004](rfcs/0004-rust-spellings.md)), which first kept classes after a colon; the compiler derives the classes and the shape gives the rest |
 
 ## Not done
 

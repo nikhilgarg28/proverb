@@ -14,7 +14,7 @@ Collisions are visibility-aware. Private helpers in separate files may
 coexist, but widening one exposes a collision. Every dependency of an
 exposed signature or contract is equally visible. Publishing logical
 declarations leaves their bodies opaque. Ordinary methods default to
-file-private; interface members inherit their interface's visibility.
+file-private; trait members inherit their trait's visibility.
 Ordinary implementations stay within the defining package and gain no
 private-field privilege.
 
@@ -80,7 +80,7 @@ compatibility mode in #36 must remain explicit when the changes combine.
 | `mod.names.pattern` | Bare patterns distinguish bindings and named patterns |
 | `mod.vis.signature` | Exposed dependencies are equally visible |
 | `mod.vis.method` | Ordinary methods default to file-private |
-| `mod.vis.trait` | Interface members inherit visibility |
+| `mod.vis.trait` | Trait members inherit visibility |
 | `mod.use` | A path imports a module or declaration |
 | `mod.use.forms` | Explicit selection and per-entry aliases |
 | `mod.use.namespaces` | Imports bind every visible target namespace |
@@ -90,7 +90,7 @@ compatibility mode in #36 must remain explicit when the changes combine.
 | `fn.param.scope` | Parameter types depend on earlier parameters |
 | `fn.contract.scope` | Input evidence and output obligations have distinct scopes |
 | `gen.param.scope` | Generic bounds see the whole generic list |
-| `gen.trait.members` | Interface implementations supply declared members only |
+| `gen.trait.members` | Trait implementations supply declared members only |
 
 ## Implementation
 

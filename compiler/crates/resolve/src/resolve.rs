@@ -262,7 +262,7 @@ fn primitive_types() -> impl Iterator<Item = &'static str> {
 fn standing_noun(s: Standing) -> &'static str {
     match s {
         Standing::Type => "type",
-        Standing::Interface => "trait",
+        Standing::Trait => "trait",
         Standing::Family => "permission or proposition",
         Standing::Function => "function",
         Standing::Value => "static",
@@ -329,7 +329,7 @@ fn package_cycles(w: &World) -> Vec<(FileId, Diagnostic)> {
     for (i, file) in w.files.iter().enumerate() {
         let from = w.module(file.module).package.0 as usize;
         for import in file.parsed.tree.root().children() {
-            if import.kind() != Kind::ImportItem {
+            if import.kind() != Kind::UseItem {
                 continue;
             }
             let Some(first) = import.child(Kind::Ident) else {
@@ -404,7 +404,7 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
     let f = w.file(id);
     let mut r = R::new(w, id);
     let root = f.parsed.tree.root();
-    for import in root.children().filter(|c| c.kind() == Kind::ImportItem) {
+    for import in root.children().filter(|c| c.kind() == Kind::UseItem) {
         r.import(import);
     }
     for item in root.children() {
@@ -446,7 +446,7 @@ impl<'w> R<'w> {
     fn imported_file(w: &'w World, id: FileId) -> Self {
         let mut r = Self::new(w, id);
         for n in r.f.parsed.tree.root().children() {
-            if n.kind() == Kind::ImportItem {
+            if n.kind() == Kind::UseItem {
                 r.import(n);
             }
         }
@@ -1612,7 +1612,7 @@ impl<'w> R<'w> {
                 self.function(n);
             }
             Kind::StructItem => self.structure(n, vis),
-            Kind::InterfaceItem | Kind::ImplItem => self.container(n),
+            Kind::TraitItem | Kind::ImplItem => self.container(n),
             Kind::PropItem => {
                 for c in n.children() {
                     match c.kind() {
@@ -1949,7 +1949,7 @@ impl<'w> R<'w> {
     /// A trait or an `impl` block.
     fn container(&mut self, n: Node<'w>) {
         self.in_container = true;
-        let inherited = (n.kind() == Kind::InterfaceItem).then(|| Vis::of(n, &self.f.text));
+        let inherited = (n.kind() == Kind::TraitItem).then(|| Vis::of(n, &self.f.text));
         if n.kind() == Kind::ImplItem {
             self.signature = None;
         }
@@ -2085,7 +2085,7 @@ impl<'w> R<'w> {
     fn walk(&mut self, n: Node<'w>) {
         match n.kind() {
             k if k.is_token() => {}
-            Kind::Error | Kind::Attr | Kind::Vis | Kind::ImportItem | Kind::TrustedNote => {}
+            Kind::Error | Kind::Attr | Kind::Vis | Kind::UseItem | Kind::TrustedNote => {}
             Kind::Block => self.block(n),
             k if ItemKind::of(k).is_some() || k == Kind::ImplItem => {
                 // a declaration inside a block

@@ -54,7 +54,7 @@ repository at `std/`. Its modules are directories, as in any package
 | `std::prim` | The primitive types and their methods, one file per type |
 | `std::option`, `std::result` | `Option`, `Result` and their variants |
 | `std::class` | `Copy`, `Discard`, `Drop`, `Logical` |
-| `std::cmp`, `std::clone`, `std::hash`, `std::fmt` | The interfaces of `gen.std` and `Ordering` |
+| `std::cmp`, `std::clone`, `std::hash`, `std::fmt` | The traits of `gen.std` and `Ordering` |
 | `std::iter` | `Iterator`, `Iterate`, `IterateMut`, `Consume` |
 | `std::logical` | `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `ModelOf`, `model`, `snap`, `final`, the relations of `gen.std.logical`, and the equality lemmas. Not `std::logic`: `logic` is a keyword |
 | `std::mem` | `Ptr`, `size_of`, `align_of`, and the memory primitives of `mem.trusted`: `PointsTo`, `Uninit`, `UninitRange`, `cell_ref`, `cell_mut`, `init`, `take`, `free`, `leak` |
@@ -80,10 +80,10 @@ since no source can declare a primitive type. They are still named
 without an import, as now; what changes is that a module declares them.
 The rules then apply to them as to any type:
 
-- `mod.coherence` lets an implementation of an interface for `u32` be
-  written beside the interface or in `std::prim`. A program implements its
-  own interfaces for `u32` beside the interface, as for any type.
-- An `impl` block with no interface for a primitive type is written only
+- `mod.coherence` lets an implementation of a trait for `u32` be
+  written beside the trait or in `std::prim`. A program implements its
+  own traits for `u32` beside the trait, as for any type.
+- An `impl` block with no trait for a primitive type is written only
   in `std::prim`, so only `std` gives `u32` methods of its own.
 - `mod.method.own` makes those methods the type's own, callable everywhere
   with no import: `n.wrapping_add(1)`.
@@ -115,7 +115,7 @@ import, and where in `std` it is declared.
 |---|---|
 | Types and variants | `Option`, `Some`, `None`, `Result`, `Ok`, `Err`, `Vec`, `String`, `Box`, `Ptr` |
 | Classes | `Copy`, `Discard`, `Drop`, `Logical` |
-| Interfaces | `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Clone`, `Hash`, `Debug`, `Iterator`, `Iterate`, `IterateMut`, `Consume`, `Model` |
+| Traits | `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Clone`, `Hash`, `Debug`, `Iterator`, `Iterate`, `IterateMut`, `Consume`, `Model` |
 | Functions | `assert`, `unreachable`, `size_of`, `align_of` |
 | The logic | `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Lifetime`, `Snap`, `Held`, `model`, `snap`, `final` |
 
@@ -127,7 +127,7 @@ library. A file that works with raw memory therefore says so at its top,
 and an audit of such code starts from a search for those imports. The
 litmus programs that use these names bare gain an import.
 
-`Hash` and `Debug` are there because `#[derive(..)]` names interfaces
+`Hash` and `Debug` are there because `#[derive(..)]` names traits
 (`gen.derive`), and deriving them should need no import, as deriving
 `PartialEq` or `Clone` does not.
 
@@ -166,7 +166,7 @@ runs.
 | Decision | Recommendation |
 |---|---|
 | Where the library lives, and in how many packages | One package, `std`, in this repository at `std/`, versioned with the compiler; the name is reserved |
-| How the primitive types get methods | `std::prim` declares the primitive types by rule, so the coherence and own-method rules apply unchanged, and only `std::prim` writes an `impl` block with no interface for one |
+| How the primitive types get methods | `std::prim` declares the primitive types by rule, so the coherence and own-method rules apply unchanged, and only `std::prim` writes an `impl` block with no trait for one |
 | How the integer methods are written | Generated from one template by `cargo xtask std`, checked in, and checked to be current |
 | Which names need no import | The table above |
 | How a function is declared before its body can be checked | `{ .. }` as its body, in `std` only; a program that reaches one cannot be built |
@@ -177,5 +177,5 @@ runs.
 |---|---|
 | `mod.prelude` | The table of names usable without an import, each with its module in `std` |
 | `mod.std` | The standard library is the package `std`; no other package has that name |
-| `mod.std.builtin` | The primitive types, the classes and the logic's own types are declared by rule in `std::prim`, `std::class` and `std::logical`; only `std::prim` writes an `impl` block with no interface for a primitive type |
+| `mod.std.builtin` | The primitive types, the classes and the logic's own types are declared by rule in `std::prim`, `std::class` and `std::logical`; only `std::prim` writes an `impl` block with no trait for a primitive type |
 | `mod.std.pending` | In `std`, a body may be written `{ .. }`; callers are checked against the declaration, and a program that reaches it cannot be built |

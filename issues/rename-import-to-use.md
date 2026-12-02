@@ -1,7 +1,8 @@
 # Rename `import` to `use`
 
 - **Kind:** design
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the landing of RFC 0004, which implements it
 - **Rules:** `mod.use`, `mod.use.forms`, `mod.use.namespaces`, `mod.use.file`, `mod.use.clash`, `mod.use.c`
 
 ## Scope
@@ -57,3 +58,9 @@ pre-alpha. This is to be done in a single RFC with
 The owner accepted RFC 0004, which covers this. The questions above are
 answered there. This stays open until the rewrite and the implementation
 land.
+
+### 2026-12-02, landed
+
+Implemented with RFC 0004: the specification, library, examples and
+tests use the new spelling, the parser reports the old one (P0017), and
+the rule ids are renamed.

@@ -49,7 +49,7 @@ literal directly before the `{` is parenthesized, as in the head of an `if`.
    `continue` and `?` that leaves it.
 
 ```
-interface Scope {
+trait Scope {
     type Key: Logical;                 // what names one entry
     type Inside<k: Key>;               // what the name is bound to
     type Token<k: Key>;                // the permission held while inside
@@ -62,14 +62,14 @@ interface Scope {
 `enter` and `exit` are called only by `using`. A program cannot call them
 itself, as it cannot call `drop`.
 
-The language knows this interface and nothing about what implements it.
+The language knows this trait and nothing about what implements it.
 
 ## Lending, in the library
 
 ```
 struct Lending<T> { what: T }                              // a view of the thing lent
 
-interface Lend { fn lend(&self) -> &Lending<Self>; }       // with its one implementation, for every T
+trait Lend { fn lend(&self) -> &Lending<Self>; }       // with its one implementation, for every T
 
 impl<T> Scope for Lending<T> {
     type Key = Lifetime;
@@ -178,7 +178,7 @@ let n = using s = text.lend() { count(s) };  // the block form yields its block'
 
 ## Other uses
 
-The interface is not about lifetimes.
+The trait is not about lifetimes.
 
 - A lock: `using data = mutex.lock();`
 - A transaction: begun on entry, rolled back on exit unless committed.
@@ -202,7 +202,7 @@ early exit.
 | An associated type with a logical parameter: `type Inside<k: Key>` | Generics | Not in the specification |
 | `Scope`'s methods callable only by `using` | Language | Proposed here |
 | `Lend`, `Lending`, and one trusted rule | Lifetime library | Proposed here |
-| A permission parameter on predicate and cursor interfaces, so `Alive(k)` reaches a stored closure's body | Library | The `Iterator` interface already has one |
+| A permission parameter on predicate and cursor traits, so `Alive(k)` reaches a stored closure's body | Library | The `Iterator` trait already has one |
 | A method call that looks through `Deref`: `allowed.contains(..)` on a `Ref` | Language | Not in the specification |
 
 ## Decisions needed
@@ -210,7 +210,7 @@ early exit.
 | # | Decision | Recommendation |
 |---|---|---|
 | U1 | `using name = e;` to the end of the enclosing block, and `using name = e { .. }` for its own block | Yes |
-| U2 | The `Scope` interface, with `enter` and `exit` callable only by `using` | Yes |
+| U2 | The `Scope` trait, with `enter` and `exit` callable only by `using` | Yes |
 | U3 | Associated types may take a logical parameter | Yes |
 | U4 | `Lend` and `LendMut` in the lifetime library, with one new trusted rule | Yes |
 | U5 | No `defer` or `errdefer` now | Yes; they belong to the cleanup question |
@@ -218,7 +218,7 @@ early exit.
 ## Not done
 
 - How the permission a stored closure's body uses becomes the permission
-  parameter of the interface it implements.
+  parameter of the trait it implements.
 - The order of exits against the drops of locals declared in between. The
   intent is reverse order of declaration throughout.
 - Whether `exit` may fail, and what a `using` over something whose release

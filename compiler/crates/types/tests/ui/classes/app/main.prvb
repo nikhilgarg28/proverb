@@ -34,3 +34,6 @@ struct Kept { slot: Option<u32>, held: Generic<bool> }
 // Proofs are duplicable, unlike permissions (`logic.prop`).
 #[derive(Copy)]
 struct Proven { n: u32, proof: @(n > 0) }
+
+struct Hand { x: u32 }
+impl Copy for Hand { }

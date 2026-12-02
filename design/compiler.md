@@ -17,7 +17,7 @@ source → parse → resolve → type-check → elaborate → check core → era
 |---|---|---|
 | Parse | Syntax tree | No macros |
 | Resolve | Resolved tree | Names and imports; `for`, `using`, `?`, format literals and closures rewritten. The package signature comes from here, from declarations alone |
-| Type-check | Typed tree | Types, interface implementations, modes, `.` through `Deref`; contracts attached; holes located |
+| Type-check | Typed tree | Types, trait implementations, modes, `.` through `Deref`; contracts attached; holes located |
 | Elaborate | Core, with proof terms | Moves and copies, ends of scope, `pack` and `unpack`, permission arguments, joins. Proof search runs here and is not trusted |
 | Check | A verdict | The core checker, which asks the kernel about each logical term |
 | Erase | Erased core | Permissions, proofs and logical values removed. Generic code stays in dictionary form or is specialized |
@@ -121,6 +121,6 @@ the design, in the order it is to be taken. Each is an
    every error path, and is callable from C.
 4. Text, second pass, and [what is left of iteration](../issues/iteration-leftovers.md).
 
-After the first release, in no fixed order: threads, interface values and
+After the first release, in no fixed order: threads, trait values and
 function pointer types with contracts, invariants and shared mutation,
 concurrent I/O, layout and views.

@@ -381,7 +381,7 @@ partial def pathValue (n : Nat) : B Ty := do
       if w.fnOf.contains key then return .unknown
       -- a type, where a value is needed (`P0209`)
       if w.adts.contains key || w.kinds[key]? == some "TypeItem" ||
-         w.kinds[key]? == some "InterfaceItem" then
+         w.kinds[key]? == some "TraitItem" then
         report "P0209" last
         return .error
       return .unknown
