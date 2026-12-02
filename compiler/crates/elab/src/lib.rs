@@ -152,6 +152,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     }
 
     let mut program = Program {
+        target: Some(checked.sigs.target),
         scopes: Vec::new(),
         statics: Vec::new(),
         type_exports: Vec::new(),

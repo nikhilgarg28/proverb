@@ -4,6 +4,7 @@ use proverb_erase::Checked;
 
 fn program() -> Program {
     Program {
+        target: None,
         scopes: vec![],
         statics: vec![],
         type_exports: vec![],

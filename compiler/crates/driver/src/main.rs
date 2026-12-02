@@ -232,6 +232,7 @@ fn packages(args: &[String]) -> Result<Vec<proverb_resolve::PackageSource>, Exit
     };
     let mut sources = Vec::new();
     let mut std = None;
+    let raw_args = args;
     let mut args = args.iter();
     while let Some(a) = args.next() {
         if a == "--std" {
@@ -243,6 +244,8 @@ fn packages(args: &[String]) -> Result<Vec<proverb_resolve::PackageSource>, Exit
             source.name = "std".to_string();
             source.standard = true;
             std = Some(source);
+        } else if matches!(a.as_str(), "--pointer-width" | "--endian") {
+            args.next(); // validated by source_target for typecheck/elab
         } else if !a.starts_with("--") {
             sources.push(read(a)?);
         }
@@ -252,7 +255,11 @@ fn packages(args: &[String]) -> Result<Vec<proverb_resolve::PackageSource>, Exit
         return Err(ExitCode::from(2));
     }
     sources.extend(std);
-    Ok(proverb_resolve::with_std(sources))
+    let target = source_target(raw_args).map_err(|e| {
+        eprintln!("error: {e}");
+        ExitCode::from(2)
+    })?;
+    Ok(proverb_resolve::with_std_for_target(sources, target))
 }
 
 fn errors(n: usize) -> ExitCode {
@@ -280,6 +287,13 @@ fn resolve(args: &[String]) -> ExitCode {
 }
 
 fn check(args: &[String]) -> ExitCode {
+    let target = match source_target(args) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(2);
+        }
+    };
     let types = args.iter().any(|a| a == "--types");
     let sources = match packages(args) {
         Ok(s) => s,
@@ -287,9 +301,9 @@ fn check(args: &[String]) -> ExitCode {
     };
     let resolved = proverb_resolve::resolve(sources);
     let checked = if types {
-        proverb_types::check_with_locals(&resolved, 0)
+        proverb_types::check_for_target(&resolved, 0, true, target)
     } else {
-        proverb_types::check(&resolved, 0)
+        proverb_types::check_for_target(&resolved, 0, false, target)
     };
     if types {
         print!("{}", checked.dump(&resolved));
@@ -300,13 +314,20 @@ fn check(args: &[String]) -> ExitCode {
 }
 
 fn elab(args: &[String]) -> ExitCode {
+    let target = match source_target(args) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(2);
+        }
+    };
     let core = args.iter().any(|a| a == "--core");
     let sources = match packages(args) {
         Ok(s) => s,
         Err(code) => return code,
     };
     let resolved = proverb_resolve::resolve(sources);
-    let checked = proverb_types::check_with_locals(&resolved, 0);
+    let checked = proverb_types::check_for_target(&resolved, 0, true, target);
     eprint!("{}", resolved.render());
     eprint!("{}", checked.render(&resolved));
     let errors = resolved.errors() + checked.errors();
@@ -350,4 +371,29 @@ fn explain(code: Option<&String>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn source_target(args: &[String]) -> Result<proverb_target::Target, String> {
+    let mut target = proverb_target::Target::host();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--pointer-width" => {
+                target.pointer_width = args
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .and_then(proverb_target::PointerWidth::from_bits)
+                    .ok_or("--pointer-width needs 32 or 64")?
+            }
+            "--endian" => {
+                target.endian = match args.next().map(String::as_str) {
+                    Some("little") => proverb_target::Endian::Little,
+                    Some("big") => proverb_target::Endian::Big,
+                    _ => return Err("--endian needs little or big".into()),
+                }
+            }
+            _ => (),
+        }
+    }
+    Ok(target)
 }

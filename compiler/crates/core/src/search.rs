@@ -138,7 +138,11 @@ impl Search {
 
     fn add(&mut self, st: &mut Store, ops: &Ops, f: TermId) {
         let eq = match st.as_binary(f) {
-            Some((EQ, l, r)) if !matches!(st.node(l), Node::Nat(_) | Node::Bool(_)) => Some((l, r)),
+            Some((EQ, l, r))
+                if !matches!(st.node(l), Node::Nat(_) | Node::BigNat(_) | Node::Bool(_)) =>
+            {
+                Some((l, r))
+            }
             _ => None,
         };
         if let Some((l, r)) = eq {
@@ -222,7 +226,7 @@ impl Search {
         let n = st.eval(t3, ops);
         self.form[fact as usize] = n;
         self.bound[fact as usize] = match st.as_binary(n) {
-            Some((LT, lo, t)) if matches!(st.node(lo), Node::Nat(_)) => t.0,
+            Some((LT, lo, t)) if st.is_nat(lo) => t.0,
             _ => NONE,
         };
     }
@@ -231,7 +235,7 @@ impl Search {
     /// could be the left side of an equality.
     fn index(&mut self, st: &Store, t: TermId, fact: u32) {
         match st.node(t) {
-            Node::Nat(_) | Node::Bool(_) => return,
+            Node::Nat(_) | Node::BigNat(_) | Node::Bool(_) => return,
             Node::App(f, x) => {
                 self.index(st, f, fact);
                 self.index(st, x, fact);
@@ -312,7 +316,7 @@ mod tests {
         fn pass(st: &mut Store, facts: &[TermId], mut t: TermId) -> TermId {
             for &f in facts {
                 if let Some((EQ, l, r)) = st.as_binary(f)
-                    && !matches!(st.node(l), Node::Nat(_) | Node::Bool(_))
+                    && !matches!(st.node(l), Node::Nat(_) | Node::BigNat(_) | Node::Bool(_))
                 {
                     t = st.replace(t, l, r);
                 }
@@ -345,7 +349,7 @@ mod tests {
                     || known.contains(&c)
                     || (st.node(y) == Node::Nat(0)
                         && known.iter().any(|&n| {
-                            matches!(st.as_binary(n), Some((LT, lo, u)) if u == x && matches!(st.node(lo), Node::Nat(_)))
+                            matches!(st.as_binary(n), Some((LT, lo, u)) if u == x && st.is_nat(lo))
                         }))
             }
             Some((LE, x, y)) => {

@@ -385,7 +385,7 @@ impl Verify<'_> {
                 let u = self.ty(Type::U32)?;
                 let a = self.operand(*a)?;
                 self.expect(self.operand(*b)?, a)?;
-                if !matches!(op, Op::Eq) || self.p.types[a.0] != Type::Bool {
+                if !matches!(op, Op::Eq | Op::Lt | Op::Ne) || self.p.types[a.0] != Type::Bool {
                     self.expect(a, u)?;
                 }
                 self.ty(if matches!(op, Op::Eq | Op::Lt | Op::Ne) {

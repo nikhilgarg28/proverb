@@ -342,6 +342,7 @@ impl<'a, 'p> Cx<'a, 'p> {
         match self.st.node(t) {
             Node::Var(x) | Node::Const(x) => self.n(x),
             Node::Nat(n) => n.to_string(),
+            Node::BigNat(i) => self.st.big_nat_text(i),
             Node::Bool(b) => b.to_string(),
             Node::App(..) => {
                 // an application is written with its head first
@@ -1428,7 +1429,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 }
                 let res = match (*op, self.st.ty_node(tyx)) {
                     (ADD | SUB | MUL | DIV, TyNode::Int(32)) => tyx,
-                    (EQ, TyNode::Int(32) | TyNode::Bool) | (LT | NE, TyNode::Int(32)) => TY_BOOL,
+                    (EQ | LT | NE, TyNode::Int(32) | TyNode::Bool) => TY_BOOL,
                     _ => {
                         return Err(format!(
                             "{}: unsupported primitive or operand type",

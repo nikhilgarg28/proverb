@@ -12,3 +12,13 @@ pub logic fn shl(a: Nat, n: Nat) -> Nat { .. }
 pub logic fn shr(a: Nat, n: Nat) -> Nat { .. }
 // bit `i` of `n`
 pub logic fn bit(n: Nat, i: Nat) -> bool { .. }
+
+// Finite-bit population count used by public method contracts. The odd
+// branch removes its low bit before division, so negative inputs sign-extend.
+// This is ordinary logical code; it adds no trusted primitive.
+#[decreases(w)]
+pub logic fn count_finite(a: Int, w: Nat) -> Nat {
+    if w === 0 { 0 }
+    else if a % 2 === 0 { count_finite(a / 2, w - 1) }
+    else { 1 + count_finite((a - 1) / 2, w - 1) }
+}

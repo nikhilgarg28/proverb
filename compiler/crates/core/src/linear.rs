@@ -195,6 +195,9 @@ impl Problem {
         if let Node::Nat(n) = st.node(t) {
             return checked(Form::constant(i128::from(n)));
         }
+        if matches!(st.node(t), Node::BigNat(_)) {
+            return None; // deliberately beyond the separate coefficient limit
+        }
         if let Some((op, a, b)) = st.as_binary(t)
             && (op == ADD || op == MUL || op == SUB)
         {

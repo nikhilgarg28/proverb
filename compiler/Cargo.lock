@@ -21,6 +21,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
+name = "autocfg"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -308,6 +314,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "num-bigint"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
+name = "num-integer"
+version = "0.1.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "num-traits"
+version = "0.2.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
+dependencies = [
+ "autocfg",
+]
+
+[[package]]
 name = "object"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -335,6 +369,7 @@ dependencies = [
  "proverb-codegen",
  "proverb-core",
  "proverb-erase",
+ "proverb-target",
  "serde_json",
 ]
 
@@ -349,6 +384,7 @@ dependencies = [
  "cranelift-object",
  "proverb-codegen",
  "proverb-erase",
+ "proverb-target",
 ]
 
 [[package]]
@@ -363,6 +399,9 @@ dependencies = [
 name = "proverb-core"
 version = "0.0.0"
 dependencies = [
+ "num-bigint",
+ "num-traits",
+ "proverb-target",
  "serde",
  "serde_json",
 ]
@@ -379,6 +418,7 @@ dependencies = [
  "proverb-erase",
  "proverb-resolve",
  "proverb-syntax",
+ "proverb-target",
  "proverb-types",
  "serde_json",
 ]
@@ -390,6 +430,7 @@ dependencies = [
  "proverb-core",
  "proverb-resolve",
  "proverb-syntax",
+ "proverb-target",
  "proverb-types",
  "serde_json",
 ]
@@ -399,6 +440,7 @@ name = "proverb-erase"
 version = "0.0.0"
 dependencies = [
  "proverb-core",
+ "proverb-target",
  "serde",
  "serde_json",
 ]
@@ -409,15 +451,26 @@ version = "0.0.0"
 dependencies = [
  "proverb-std",
  "proverb-syntax",
+ "proverb-target",
 ]
 
 [[package]]
 name = "proverb-std"
 version = "0.0.0"
+dependencies = [
+ "proverb-target",
+]
 
 [[package]]
 name = "proverb-syntax"
 version = "0.0.0"
+
+[[package]]
+name = "proverb-target"
+version = "0.0.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "proverb-testkit"
@@ -429,6 +482,7 @@ dependencies = [
  "proverb-elab",
  "proverb-erase",
  "proverb-resolve",
+ "proverb-target",
  "proverb-types",
  "serde_json",
 ]
@@ -439,6 +493,7 @@ version = "0.0.0"
 dependencies = [
  "proverb-resolve",
  "proverb-syntax",
+ "proverb-target",
 ]
 
 [[package]]
@@ -569,7 +624,9 @@ dependencies = [
  "proverb-elab",
  "proverb-erase",
  "proverb-resolve",
+ "proverb-std",
  "proverb-syntax",
+ "proverb-target",
  "proverb-testkit",
  "proverb-types",
  "serde_json",

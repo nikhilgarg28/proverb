@@ -8,7 +8,7 @@
 // The methods of `{T}`, a {W}-bit integer (`types.primitive`). `{T}` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow2, shl, shr};
+use std::logical::{pow2, shl, shr, count_finite};
 
 impl {T} {
     pub const MIN: {T} = {MIN}{T};
@@ -70,7 +70,7 @@ impl {T} {
 #end
 #signed
     pub fn wrapping_add(self, b: {T}) -> (r: {T})
-        gives(@(r === (self + b + pow2({W1})) % pow2({W}) - pow2({W1})))
+        gives(@(r === ((self + b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})))
     { .. }
     pub fn checked_add(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r {
@@ -79,7 +79,7 @@ impl {T} {
         }))
     { .. }
     pub fn overflowing_add(self, b: {T}) -> (r: {T}, o: bool)
-        gives(@(r === (self + b + pow2({W1})) % pow2({W}) - pow2({W1})
+        gives(@(r === ((self + b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})
             && (o <==> self + b < 0 - pow2({W1}) || self + b >= pow2({W1}))))
     { .. }
     pub fn saturating_add(self, b: {T}) -> (r: {T})
@@ -89,7 +89,7 @@ impl {T} {
     { .. }
 
     pub fn wrapping_sub(self, b: {T}) -> (r: {T})
-        gives(@(r === (self - b + pow2({W1})) % pow2({W}) - pow2({W1})))
+        gives(@(r === ((self - b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})))
     { .. }
     pub fn checked_sub(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r {
@@ -98,7 +98,7 @@ impl {T} {
         }))
     { .. }
     pub fn overflowing_sub(self, b: {T}) -> (r: {T}, o: bool)
-        gives(@(r === (self - b + pow2({W1})) % pow2({W}) - pow2({W1})
+        gives(@(r === ((self - b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})
             && (o <==> self - b < 0 - pow2({W1}) || self - b >= pow2({W1}))))
     { .. }
     pub fn saturating_sub(self, b: {T}) -> (r: {T})
@@ -108,7 +108,7 @@ impl {T} {
     { .. }
 
     pub fn wrapping_mul(self, b: {T}) -> (r: {T})
-        gives(@(r === (self * b + pow2({W1})) % pow2({W}) - pow2({W1})))
+        gives(@(r === ((self * b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})))
     { .. }
     pub fn checked_mul(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r {
@@ -117,7 +117,7 @@ impl {T} {
         }))
     { .. }
     pub fn overflowing_mul(self, b: {T}) -> (r: {T}, o: bool)
-        gives(@(r === (self * b + pow2({W1})) % pow2({W}) - pow2({W1})
+        gives(@(r === ((self * b + pow2({W1})) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})
             && (o <==> self * b < 0 - pow2({W1}) || self * b >= pow2({W1}))))
     { .. }
     pub fn saturating_mul(self, b: {T}) -> (r: {T})
@@ -127,13 +127,13 @@ impl {T} {
     { .. }
 
     pub fn wrapping_neg(self) -> (r: {T})
-        gives(@(r === (pow2({W1}) - self) % pow2({W}) - pow2({W1})))
+        gives(@(r === ((pow2({W1}) - self) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1})))
     { .. }
     pub fn checked_neg(self) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => v === 0 - self, None => self === {MIN} }))
     { .. }
     pub fn overflowing_neg(self) -> (r: {T}, o: bool)
-        gives(@(r === (pow2({W1}) - self) % pow2({W}) - pow2({W1}) && (o <==> self === {MIN})))
+        gives(@(r === ((pow2({W1}) - self) % pow2({W}) + pow2({W})) % pow2({W}) - pow2({W1}) && (o <==> self === {MIN})))
     { .. }
     pub fn saturating_neg(self) -> (r: {T})
         gives(@((self === {MIN} ==> r === {MAX}) && (self > {MIN} ==> r === 0 - self)))
@@ -164,32 +164,48 @@ impl {T} {
     { .. }
 #end
 #signed
-    pub fn wrapping_shl(self, n: u32) -> (r: {T}) { .. }
+    pub fn wrapping_shl(self, n: u32) -> (r: {T})
+        gives(@(r === (({SELF_BITS} * pow2((n % {W})) + pow2({W1})) % pow2({W}) - pow2({W1}))))
+    { .. }
     pub fn checked_shl(self, n: u32) -> (r: Option<{T}>)
-        gives(@(match r { Some(_) => n < {W}, None => n >= {W} }))
+        gives(@(match r { Some(v) => n < {W} && v === (({SELF_BITS} * pow2(n) + pow2({W1})) % pow2({W}) - pow2({W1})), None => n >= {W} }))
     { .. }
     pub fn overflowing_shl(self, n: u32) -> (r: {T}, o: bool)
-        gives(@(o <==> n >= {W}))
+        gives(@(r === (({SELF_BITS} * pow2((n % {W})) + pow2({W1})) % pow2({W}) - pow2({W1})) && (o <==> n >= {W})))
     { .. }
-    pub fn wrapping_shr(self, n: u32) -> (r: {T}) { .. }
+    pub fn wrapping_shr(self, n: u32) -> (r: {T})
+        gives(@(r === (self - ((self % pow2((n % {W})) + pow2((n % {W}))) % pow2((n % {W})))) / pow2((n % {W}))))
+    { .. }
     pub fn checked_shr(self, n: u32) -> (r: Option<{T}>)
-        gives(@(match r { Some(_) => n < {W}, None => n >= {W} }))
+        gives(@(match r { Some(v) => n < {W} && v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => n >= {W} }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: {T}, o: bool)
-        gives(@(o <==> n >= {W}))
+        gives(@(r === (self - ((self % pow2((n % {W})) + pow2((n % {W}))) % pow2((n % {W})))) / pow2((n % {W})) && (o <==> n >= {W})))
     { .. }
 #end
-    pub fn saturating_shl(self, n: u32) -> (r: {T}) { .. }
-    pub fn saturating_shr(self, n: u32) -> (r: {T}) { .. }
 
     // Bits (`ops.int.bit-methods`).
-    pub fn count_ones(self) -> (r: u32) { .. }
-    pub fn count_zeros(self) -> (r: u32) { .. }
-    pub fn leading_zeros(self) -> (r: u32) { .. }
-    pub fn trailing_zeros(self) -> (r: u32) { .. }
-    pub fn rotate_left(self, n: u32) -> (r: {T}) { .. }
-    pub fn rotate_right(self, n: u32) -> (r: {T}) { .. }
-    pub fn swap_bytes(self) -> (r: {T}) { .. }
+    pub fn count_ones(self) -> (r: u32)
+        gives(@(r === count_finite({SELF_BITS}, {W})))
+    { .. }
+    pub fn count_zeros(self) -> (r: u32)
+        gives(@(r === {W} - count_finite({SELF_BITS}, {W})))
+    { .. }
+    pub fn leading_zeros(self) -> (r: u32)
+        gives(@(r <= {W} && ({SELF_BITS} === 0 ==> r === {W}) && ({SELF_BITS} > 0 ==> r < {W} && pow2({W} - r - 1) <= {SELF_BITS} && {SELF_BITS} < pow2({W} - r))))
+    { .. }
+    pub fn trailing_zeros(self) -> (r: u32)
+        gives(@(r <= {W} && ({SELF_BITS} === 0 ==> r === {W}) && ({SELF_BITS} > 0 ==> r < {W} && {SELF_BITS} % pow2(r) === 0 && ({SELF_BITS} / pow2(r)) % 2 === 1)))
+    { .. }
+    pub fn rotate_left(self, n: u32) -> (r: {T})
+        gives(@(forall |i: Nat| i < {W} ==> ({RESULT_BITS} / pow2(i)) % 2 === ({SELF_BITS} / pow2((i + {W} - n % {W}) % {W})) % 2))
+    { .. }
+    pub fn rotate_right(self, n: u32) -> (r: {T})
+        gives(@(forall |i: Nat| i < {W} ==> ({RESULT_BITS} / pow2(i)) % 2 === ({SELF_BITS} / pow2((i + n % {W}) % {W})) % 2))
+    { .. }
+    pub fn swap_bytes(self) -> (r: {T})
+        gives(@(forall |i: Nat| i < {BYTES} ==> ({RESULT_BITS} / pow2(8 * i)) % 256 === ({SELF_BITS} / pow2(8 * ({BYTES} - 1 - i))) % 256))
+    { .. }
 
     // The same bits read with the other sign (`ops.int.convert`).
 #unsigned
@@ -204,8 +220,22 @@ impl {T} {
 #end
 
     // Bytes, least significant first or last (`ops.int.bytes`).
-    pub fn from_le_bytes(b: [u8; {BYTES}]) -> (r: {T}) { .. }
-    pub fn from_be_bytes(b: [u8; {BYTES}]) -> (r: {T}) { .. }
-    pub fn to_le_bytes(self) -> (b: [u8; {BYTES}]) { .. }
-    pub fn to_be_bytes(self) -> (b: [u8; {BYTES}]) { .. }
+    pub fn from_le_bytes(b: [u8; {BYTES}]) -> (r: {T})
+        gives(@(forall |i: Nat| i < {BYTES} ==> b[i] === ({RESULT_BITS} / pow2(8 * i)) % 256))
+    { .. }
+    pub fn from_be_bytes(b: [u8; {BYTES}]) -> (r: {T})
+        gives(@(forall |i: Nat| i < {BYTES} ==> b[i] === ({RESULT_BITS} / pow2(8 * ({BYTES} - 1 - i))) % 256))
+    { .. }
+    pub fn to_le_bytes(self) -> (b: [u8; {BYTES}])
+        gives(@(forall |i: Nat| i < {BYTES} ==> b[i] === ({SELF_BITS} / pow2(8 * i)) % 256))
+    { .. }
+    pub fn to_be_bytes(self) -> (b: [u8; {BYTES}])
+        gives(@(forall |i: Nat| i < {BYTES} ==> b[i] === ({SELF_BITS} / pow2(8 * ({BYTES} - 1 - i))) % 256))
+    { .. }
+    pub fn from_ne_bytes(b: [u8; {BYTES}]) -> (r: {T})
+        gives(@(forall |i: Nat| i < {BYTES} ==> b[i] === ({RESULT_BITS} / pow2(8 * ({NATIVE_BYTE_INDEX}))) % 256))
+    { .. }
+    pub fn to_ne_bytes(self) -> (b: [u8; {BYTES}])
+        gives(@(forall |i: Nat| i < {BYTES} ==> b[i] === ({SELF_BITS} / pow2(8 * ({NATIVE_BYTE_INDEX}))) % 256))
+    { .. }
 }

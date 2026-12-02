@@ -1,4 +1,8 @@
 {
+  "target": {
+    "pointer_width": "W64",
+    "endian": "Little"
+  },
   "structs": [
     {
       "name": "Point",

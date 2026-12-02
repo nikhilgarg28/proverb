@@ -1213,7 +1213,30 @@ def linearTests : List Test :=
     { name := "division by a difference that may be zero", rule := "logic.hole.linear", accept := false,
       prog := gap (le (tv "i") (tv "n")) } ]
 
-def tests : List Test := previousTests ++ decisionTests ++ stateTests ++ linearTests
+/-- Logical naturals are unbounded, independently of the bounded linear
+procedure. -/
+def naturalTests : List Test := Id.run do
+  let huge := 2^128
+  let q (name : String) (goal : Term) (accept : Bool) : Test :=
+    { name := name, rule := "logic.hole", accept := accept,
+      prog := prog .unit [prove goal, retU] }
+  return [
+    q "a logical product exceeds u64" (eq (Term.mk2 "mul" (.nat (2^63)) (.nat 2)) (.nat (2^64))) true,
+    q "a logical sum exceeds u128" (eq (add (.nat huge) (.nat 9)) (.nat (huge + 9))) true,
+    q "a logical product does not wrap" (eq (Term.mk2 "mul" (.nat (2^63)) (.nat 2)) (.nat 0)) false,
+    q "large logical comparison" (lt (.nat (huge - 1)) (.nat huge)) true,
+    q "large logical comparison is strict" (lt (.nat huge) (.nat huge)) false,
+    q "large logical division" (eq (Term.mk2 "div" (.nat (huge + 17)) (.nat huge)) (.nat 1)) true,
+    q "large logical subtraction" (eq (Term.mk2 "sub" (.nat (huge + 17)) (.nat huge)) (.nat 17)) true ]
+
+def booleanTests : List Test := [false,true].flatMap fun x =>
+  [false,true].map fun y =>
+    { name := s!"boolean order {x} before {y}", rule := "gen.std.bool", accept := true,
+      run := some (.returned (if !x && y then "true" else "false")),
+      prog := prog .bool [letv "b" .bool (.prim "lt" (.bool x) (.bool y)),
+        prove (eq (tv "b") (.bool (!x && y))), .ret (cp "b") []] }
+
+def tests : List Test := previousTests ++ decisionTests ++ stateTests ++ linearTests ++ naturalTests ++ booleanTests
 
 structure Report where
   test : Test

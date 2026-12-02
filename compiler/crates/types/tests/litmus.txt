@@ -19,6 +19,30 @@ name-binding/ordinary-method-other-file.reject.prvb: P0204
 name-binding/struct-field-hidden.reject.prvb: P0204
 ops-int/shift-by-usize.reject.prvb: P0200
 ops-int/shift-on-bool.reject.prvb: P0206
+type-numeric/accessor-dependent-parent.reject.prvb: P0217 P0217
+type-numeric/accessor-forward.accept.prvb: P0217 P0217 P0217 P0217 P0220
+type-numeric/accessor-forward.reject.prvb: P0217 P0217 P0217 P0217
+type-numeric/accessor-place.reject.prvb: P0220
+type-numeric/accessor-replacement.accept.prvb: P0217 P0217 P0220
+type-numeric/accessor-replacement.reject.prvb: P0217 P0217 P0220
+type-numeric/aggregate-equality.reject.prvb: P0206
+type-numeric/cast-domain.reject.prvb: P0206
+type-numeric/explicit-proof-field.reject.prvb: P0205
+type-numeric/integer-bytes.reject.prvb: P0200
+type-numeric/logical-result.reject.prvb: P0200
+type-numeric/logical-witness-field.reject.prvb: P0205
+type-numeric/nested-accessor.accept.prvb: P0217 P0217 P0217 P0217 P0220 P0220
+type-numeric/nested-accessor.reject.prvb: P0217 P0217 P0217 P0217 P0220 P0220
+type-numeric/no-saturating-right.reject.prvb: P0203
+type-numeric/no-saturating-shift.reject.prvb: P0203
+type-numeric/optional-bound.reject.prvb: P0206
+type-numeric/pointer-order.reject.prvb: P0200
+type-numeric/statement-result.reject.prvb: P0200 P0200
+type-numeric/target-type-identity.reject.prvb: P0200
+type-numeric/tuple-accessor.accept.prvb: P0217 P0217 P0220
+type-numeric/tuple-accessor.reject.prvb: P0217 P0217
+type-numeric/tuple-arity.reject.prvb: P0206
+type-numeric/unsigned-negation.reject.prvb: P0206
 types-class/linear-field-undeclared.reject.prvb: P0216
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
 values-drop/not-discard-with-drop.reject.prvb: P0216

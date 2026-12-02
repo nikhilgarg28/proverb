@@ -42,7 +42,7 @@ def mode : Mode → String
 
 partial def term : Term → String
   | .var x => con "Var" [jstr x]
-  | .nat n => con "Nat" [toString n]
+  | .nat n => if n < 2^64 then con "Nat" [toString n] else con "BigNat" [jstr (toString n)]
   | .bool b => con "Bool" [jbool b]
   | .const c => con "Const" [jstr c]
   | .app f a => con "App" [term f, term a]
@@ -238,13 +238,12 @@ def genLit (s : Nat) (big : Bool) : Term × Nat :=
   let (k, s) := rnd s 40
   if big && k == 0 then (.nat 4611686018427387904, s)        -- the bound
   else if big && k == 1 then (.nat 4611686018427387905, s)   -- past it
+  else if big && k == 2 then (.nat (2^128 + 17), s)
   else if k == 2 then (.nat 2147483648, s)
   else let (n, s) := rnd s 5; (.nat n, s)
 
-/-- A literal at the bound is not put under a product, nor in an equality,
-which rewriting may carry under one: the compiler holds a natural in 64
-bits and the model's are unbounded, so the two evaluate a product past
-that differently (issues/core-naturals-are-64-bits.md). -/
+/-- Products and rewritten equalities include large literals, exercising
+unbounded evaluation as well as the independent limits of `linear`. -/
 partial def genArith (s depth : Nat) (big : Bool) : Term × Nat :=
   let (k, s) := rnd s (if depth == 0 then 4 else 12)
   if k < 3 then let (i, s) := rnd s 4; (searchVars.getD i (.nat 0), s)
@@ -254,9 +253,9 @@ partial def genArith (s depth : Nat) (big : Bool) : Term × Nat :=
     let (y, s) := genArith s (depth - 1) big
     (Term.mk2 (if k < 7 then "add" else "sub") x y, s)
   else
-    let (x, s) := genArith s (depth - 1) false
-    let (y, s) := genArith s (depth - 1) false
-    if k == 9 then let (n, s) := genLit s false; (Term.mk2 "mul" n x, s)
+    let (x, s) := genArith s (depth - 1) big
+    let (y, s) := genArith s (depth - 1) big
+    if k == 9 then let (n, s) := genLit s big; (Term.mk2 "mul" n x, s)
     else if k == 10 then (Term.mk2 "mul" x y, s)
     else (.app (.const "f") x, s)
 
@@ -268,8 +267,8 @@ partial def genProp (s depth : Nat) : Term × Nat :=
   else
     let (o, s) := rnd s 4
     let op := ["lt", "le", "eq", "ne"].getD o "lt"
-    let (x, s) := genArith s 2 (op != "eq")
-    let (y, s) := genArith s 2 (op != "eq")
+    let (x, s) := genArith s 2 true
+    let (y, s) := genArith s 2 true
     let (neg, s) := rnd s 5
     let q := Term.mk2 op x y
     (if neg == 0 then q.not_ else q, s)

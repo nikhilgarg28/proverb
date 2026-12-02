@@ -75,31 +75,30 @@ impl IntTy {
         )
     }
 
-    /// Bits. `isize` and `usize` are taken as 64 bits wide: the
-    /// specification fixes no target, and a literal that fits in 64 bits
-    /// but not 32 is caught when a 32-bit target is.
-    pub fn bits(self) -> u32 {
+    /// Width for the selected compilation target, never the compiler host.
+    pub fn bits(self, target: proverb_target::Target) -> u32 {
         match self {
             IntTy::I8 | IntTy::U8 => 8,
             IntTy::I16 | IntTy::U16 => 16,
             IntTy::I32 | IntTy::U32 => 32,
-            IntTy::I64 | IntTy::U64 | IntTy::Isize | IntTy::Usize => 64,
+            IntTy::I64 | IntTy::U64 => 64,
+            IntTy::Isize | IntTy::Usize => target.pointer_width.bits(),
         }
     }
 
-    pub fn min(self) -> i128 {
+    pub fn min(self, target: proverb_target::Target) -> i128 {
         if self.signed() {
-            -(1i128 << (self.bits() - 1))
+            -(1i128 << (self.bits(target) - 1))
         } else {
             0
         }
     }
 
-    pub fn max(self) -> i128 {
+    pub fn max(self, target: proverb_target::Target) -> i128 {
         if self.signed() {
-            (1i128 << (self.bits() - 1)) - 1
+            (1i128 << (self.bits(target) - 1)) - 1
         } else {
-            (1i128 << self.bits()) - 1
+            (1i128 << self.bits(target)) - 1
         }
     }
 }

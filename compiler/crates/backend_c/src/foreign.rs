@@ -177,6 +177,7 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
     let guard = format!("PROVERB_{:X}_H", tag(p).unwrap_or(0));
     let mut out =
         format!("#ifndef {guard}\n#define {guard}\n#include <stdint.h>\n#include <stdbool.h>\n");
+    crate::target_assertions(p, &mut out);
     for (i, t) in p.types.iter().enumerate() {
         if used[i]
             && let Type::Struct(s) = t

@@ -174,6 +174,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     let p = prepared.program();
     let options = prepared.options();
     let mut out = String::from(RUNTIME);
+    target_assertions(p, &mut out);
     for i in 0..p.structs.len() {
         if p.types
             .iter()
@@ -330,4 +331,21 @@ pub fn emit_executable_prepared(
     }
     out.push_str("}\n");
     Ok(out)
+}
+
+/// A C translation unit may be compiled later, so check the assumptions there.
+pub(crate) fn target_assertions(p: &Program, out: &mut String) {
+    if let Some(t) = p.target {
+        writeln!(
+            out,
+            "#include <limits.h>\n_Static_assert(CHAR_BIT == 8, \"Proverb requires 8-bit bytes\");\n_Static_assert(sizeof(void *) * CHAR_BIT == {}, \"Proverb target pointer width mismatch\");",
+            t.pointer_width.bits()
+        )
+        .unwrap();
+        let endian = match t.endian {
+            proverb_target::Endian::Little => "__ORDER_LITTLE_ENDIAN__",
+            proverb_target::Endian::Big => "__ORDER_BIG_ENDIAN__",
+        };
+        writeln!(out, "#if !defined(__BYTE_ORDER__) || !defined({endian})\n#error Proverb requires target byte order information\n#elif __BYTE_ORDER__ != {endian}\n#error Proverb target byte order mismatch\n#endif").unwrap();
+    }
 }

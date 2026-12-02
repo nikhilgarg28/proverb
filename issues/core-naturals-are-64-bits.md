@@ -1,7 +1,8 @@
 # The compiler holds a natural of the core in 64 bits
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** unbounded Rust core naturals, decimal large-literal serialization and model differential regressions in the RFC 0005 build
 - **Rules:** `logic.hole`, `core.syntax.terms`
 
 ## Goal
@@ -37,3 +38,19 @@ The limit of `linear` on the size of a coefficient ([linear-procedure-scope](lin
 
 ### 2026-12-02, the pull request that adds `linear` to the core search
 Found by the comparison of the search on random questions: 3 disagreements in 20,000, each a literal product past 2^64 evaluated by the model and not by the compiler.
+
+### 2026-12-02, type/numeric reconciliation build
+
+The Rust store now interns unbounded naturals alongside its compact u64
+representation. Closed evaluation, rewriting, global-to-function imports,
+array index normalization and serialization preserve large values. The
+Lean exporter emits decimal-string BigNat literals beyond u64; search
+generation now includes large values and products instead of avoiding them.
+The original rewrite counterexample and values above u128 are regressions.
+
+`cargo xtask diff-core` reports 225 litmus programs, 20,000 random programs
+and 20,000 search questions with zero disagreements. A deliberately weakened
+overflow-evaluation path fails the regression. This closes only the
+representation/evaluation mismatch; the separate linear coefficient bound
+is unchanged. Typed unbounded logical Int integration and the full proof
+kernel remain separate work.

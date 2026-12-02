@@ -473,3 +473,34 @@ fn main() -> u32 {\n\
         }
     }
 }
+
+#[test]
+fn selected_target_reaches_source_checks_and_emitted_artifacts() {
+    let w = Workspace::new();
+    w.write("wide.prvb", "fn wide() -> usize { 4294967296usize }");
+    for stage in ["typecheck", "check", "elab"] {
+        let rejected = w.run(&[stage, "wide.prvb", "--pointer-width", "32"]);
+        assert!(!rejected.status.success());
+        assert!(text(&rejected).contains("P0207"), "{}", text(&rejected));
+        success(w.run(&[stage, "wide.prvb", "--pointer-width", "64"]));
+    }
+    w.write("fixed.prvb", "fn size(x: usize) -> usize { x }");
+    success(w.run(&[
+        "build",
+        "fixed.prvb",
+        "--emit",
+        "c",
+        "--pointer-width",
+        "32",
+        "--endian",
+        "big",
+        "-o",
+        "fixed.c",
+    ]));
+    let c = fs::read_to_string(w.0.join("fixed.c")).unwrap();
+    assert!(c.contains("CHAR_BIT == 32"));
+    assert!(c.contains("__ORDER_BIG_ENDIAN__"));
+    let retarget = w.run(&["check", "missing.json", "--core", "--pointer-width", "32"]);
+    assert!(!retarget.status.success());
+    assert!(text(&retarget).contains("already carries target assumptions"));
+}

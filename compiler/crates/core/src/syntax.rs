@@ -18,6 +18,8 @@ pub enum Mode {
 pub enum Term {
     Var(String),
     Nat(u64),
+    /// Logical naturals beyond the compact representation, serialized as decimal.
+    BigNat(#[serde(with = "decimal_nat")] num_bigint::BigUint),
     Bool(bool),
     Const(String),
     App(Box<Term>, Box<Term>),
@@ -260,6 +262,9 @@ pub struct StaticDecl {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Program {
+    /// Assumptions of source checking; omitted only by target-independent core fixtures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<proverb_target::Target>,
     /// Published aliases with already-resolved target types.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub type_exports: Vec<(String, Ty)>,
@@ -292,5 +297,20 @@ impl Program {
     }
     pub fn enum_(&self, name: &str) -> Option<&EnumDecl> {
         self.enums.iter().find(|d| d.name == name)
+    }
+}
+
+mod decimal_nat {
+    use num_bigint::BigUint;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+    pub fn serialize<S: Serializer>(n: &BigUint, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&n.to_str_radix(10))
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BigUint, D::Error> {
+        let s = String::deserialize(d)?;
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(D::Error::custom("a logical natural must be decimal digits"));
+        }
+        s.parse().map_err(D::Error::custom)
     }
 }

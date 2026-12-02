@@ -3,7 +3,7 @@
 // The methods of `i32`, a 32-bit integer (`types.primitive`). `i32` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow2, shl, shr};
+use std::logical::{pow2, shl, shr, count_finite};
 
 impl i32 {
     pub const MIN: i32 = -2147483648i32;
@@ -11,7 +11,7 @@ impl i32 {
 
     // Arithmetic that does not abort (`ops.int.variants`).
     pub fn wrapping_add(self, b: i32) -> (r: i32)
-        gives(@(r === (self + b + pow2(31)) % pow2(32) - pow2(31)))
+        gives(@(r === ((self + b + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)))
     { .. }
     pub fn checked_add(self, b: i32) -> (r: Option<i32>)
         gives(@(match r {
@@ -20,7 +20,7 @@ impl i32 {
         }))
     { .. }
     pub fn overflowing_add(self, b: i32) -> (r: i32, o: bool)
-        gives(@(r === (self + b + pow2(31)) % pow2(32) - pow2(31)
+        gives(@(r === ((self + b + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)
             && (o <==> self + b < 0 - pow2(31) || self + b >= pow2(31))))
     { .. }
     pub fn saturating_add(self, b: i32) -> (r: i32)
@@ -30,7 +30,7 @@ impl i32 {
     { .. }
 
     pub fn wrapping_sub(self, b: i32) -> (r: i32)
-        gives(@(r === (self - b + pow2(31)) % pow2(32) - pow2(31)))
+        gives(@(r === ((self - b + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)))
     { .. }
     pub fn checked_sub(self, b: i32) -> (r: Option<i32>)
         gives(@(match r {
@@ -39,7 +39,7 @@ impl i32 {
         }))
     { .. }
     pub fn overflowing_sub(self, b: i32) -> (r: i32, o: bool)
-        gives(@(r === (self - b + pow2(31)) % pow2(32) - pow2(31)
+        gives(@(r === ((self - b + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)
             && (o <==> self - b < 0 - pow2(31) || self - b >= pow2(31))))
     { .. }
     pub fn saturating_sub(self, b: i32) -> (r: i32)
@@ -49,7 +49,7 @@ impl i32 {
     { .. }
 
     pub fn wrapping_mul(self, b: i32) -> (r: i32)
-        gives(@(r === (self * b + pow2(31)) % pow2(32) - pow2(31)))
+        gives(@(r === ((self * b + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)))
     { .. }
     pub fn checked_mul(self, b: i32) -> (r: Option<i32>)
         gives(@(match r {
@@ -58,7 +58,7 @@ impl i32 {
         }))
     { .. }
     pub fn overflowing_mul(self, b: i32) -> (r: i32, o: bool)
-        gives(@(r === (self * b + pow2(31)) % pow2(32) - pow2(31)
+        gives(@(r === ((self * b + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)
             && (o <==> self * b < 0 - pow2(31) || self * b >= pow2(31))))
     { .. }
     pub fn saturating_mul(self, b: i32) -> (r: i32)
@@ -68,13 +68,13 @@ impl i32 {
     { .. }
 
     pub fn wrapping_neg(self) -> (r: i32)
-        gives(@(r === (pow2(31) - self) % pow2(32) - pow2(31)))
+        gives(@(r === ((pow2(31) - self) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)))
     { .. }
     pub fn checked_neg(self) -> (r: Option<i32>)
         gives(@(match r { Some(v) => v === 0 - self, None => self === -2147483648 }))
     { .. }
     pub fn overflowing_neg(self) -> (r: i32, o: bool)
-        gives(@(r === (pow2(31) - self) % pow2(32) - pow2(31) && (o <==> self === -2147483648)))
+        gives(@(r === ((pow2(31) - self) % pow2(32) + pow2(32)) % pow2(32) - pow2(31) && (o <==> self === -2147483648)))
     { .. }
     pub fn saturating_neg(self) -> (r: i32)
         gives(@((self === -2147483648 ==> r === 2147483647) && (self > -2147483648 ==> r === 0 - self)))
@@ -83,31 +83,47 @@ impl i32 {
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
     // `ops.int.bits`). The wrapping forms shift by the amount modulo the
     // width.
-    pub fn wrapping_shl(self, n: u32) -> (r: i32) { .. }
+    pub fn wrapping_shl(self, n: u32) -> (r: i32)
+        gives(@(r === ((((self + pow2(32)) % pow2(32)) * pow2((n % 32)) + pow2(31)) % pow2(32) - pow2(31))))
+    { .. }
     pub fn checked_shl(self, n: u32) -> (r: Option<i32>)
-        gives(@(match r { Some(_) => n < 32, None => n >= 32 }))
+        gives(@(match r { Some(v) => n < 32 && v === ((((self + pow2(32)) % pow2(32)) * pow2(n) + pow2(31)) % pow2(32) - pow2(31)), None => n >= 32 }))
     { .. }
     pub fn overflowing_shl(self, n: u32) -> (r: i32, o: bool)
-        gives(@(o <==> n >= 32))
+        gives(@(r === ((((self + pow2(32)) % pow2(32)) * pow2((n % 32)) + pow2(31)) % pow2(32) - pow2(31)) && (o <==> n >= 32)))
     { .. }
-    pub fn wrapping_shr(self, n: u32) -> (r: i32) { .. }
+    pub fn wrapping_shr(self, n: u32) -> (r: i32)
+        gives(@(r === (self - ((self % pow2((n % 32)) + pow2((n % 32))) % pow2((n % 32)))) / pow2((n % 32))))
+    { .. }
     pub fn checked_shr(self, n: u32) -> (r: Option<i32>)
-        gives(@(match r { Some(_) => n < 32, None => n >= 32 }))
+        gives(@(match r { Some(v) => n < 32 && v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => n >= 32 }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: i32, o: bool)
-        gives(@(o <==> n >= 32))
+        gives(@(r === (self - ((self % pow2((n % 32)) + pow2((n % 32))) % pow2((n % 32)))) / pow2((n % 32)) && (o <==> n >= 32)))
     { .. }
-    pub fn saturating_shl(self, n: u32) -> (r: i32) { .. }
-    pub fn saturating_shr(self, n: u32) -> (r: i32) { .. }
 
     // Bits (`ops.int.bit-methods`).
-    pub fn count_ones(self) -> (r: u32) { .. }
-    pub fn count_zeros(self) -> (r: u32) { .. }
-    pub fn leading_zeros(self) -> (r: u32) { .. }
-    pub fn trailing_zeros(self) -> (r: u32) { .. }
-    pub fn rotate_left(self, n: u32) -> (r: i32) { .. }
-    pub fn rotate_right(self, n: u32) -> (r: i32) { .. }
-    pub fn swap_bytes(self) -> (r: i32) { .. }
+    pub fn count_ones(self) -> (r: u32)
+        gives(@(r === count_finite(((self + pow2(32)) % pow2(32)), 32)))
+    { .. }
+    pub fn count_zeros(self) -> (r: u32)
+        gives(@(r === 32 - count_finite(((self + pow2(32)) % pow2(32)), 32)))
+    { .. }
+    pub fn leading_zeros(self) -> (r: u32)
+        gives(@(r <= 32 && (((self + pow2(32)) % pow2(32)) === 0 ==> r === 32) && (((self + pow2(32)) % pow2(32)) > 0 ==> r < 32 && pow2(32 - r - 1) <= ((self + pow2(32)) % pow2(32)) && ((self + pow2(32)) % pow2(32)) < pow2(32 - r))))
+    { .. }
+    pub fn trailing_zeros(self) -> (r: u32)
+        gives(@(r <= 32 && (((self + pow2(32)) % pow2(32)) === 0 ==> r === 32) && (((self + pow2(32)) % pow2(32)) > 0 ==> r < 32 && ((self + pow2(32)) % pow2(32)) % pow2(r) === 0 && (((self + pow2(32)) % pow2(32)) / pow2(r)) % 2 === 1)))
+    { .. }
+    pub fn rotate_left(self, n: u32) -> (r: i32)
+        gives(@(forall |i: Nat| i < 32 ==> (((r + pow2(32)) % pow2(32)) / pow2(i)) % 2 === (((self + pow2(32)) % pow2(32)) / pow2((i + 32 - n % 32) % 32)) % 2))
+    { .. }
+    pub fn rotate_right(self, n: u32) -> (r: i32)
+        gives(@(forall |i: Nat| i < 32 ==> (((r + pow2(32)) % pow2(32)) / pow2(i)) % 2 === (((self + pow2(32)) % pow2(32)) / pow2((i + n % 32) % 32)) % 2))
+    { .. }
+    pub fn swap_bytes(self) -> (r: i32)
+        gives(@(forall |i: Nat| i < 4 ==> (((r + pow2(32)) % pow2(32)) / pow2(8 * i)) % 256 === (((self + pow2(32)) % pow2(32)) / pow2(8 * (4 - 1 - i))) % 256))
+    { .. }
 
     // The same bits read with the other sign (`ops.int.convert`).
     pub fn cast_unsigned(self) -> (r: u32)
@@ -115,8 +131,22 @@ impl i32 {
     { .. }
 
     // Bytes, least significant first or last (`ops.int.bytes`).
-    pub fn from_le_bytes(b: [u8; 4]) -> (r: i32) { .. }
-    pub fn from_be_bytes(b: [u8; 4]) -> (r: i32) { .. }
-    pub fn to_le_bytes(self) -> (b: [u8; 4]) { .. }
-    pub fn to_be_bytes(self) -> (b: [u8; 4]) { .. }
+    pub fn from_le_bytes(b: [u8; 4]) -> (r: i32)
+        gives(@(forall |i: Nat| i < 4 ==> b[i] === (((r + pow2(32)) % pow2(32)) / pow2(8 * i)) % 256))
+    { .. }
+    pub fn from_be_bytes(b: [u8; 4]) -> (r: i32)
+        gives(@(forall |i: Nat| i < 4 ==> b[i] === (((r + pow2(32)) % pow2(32)) / pow2(8 * (4 - 1 - i))) % 256))
+    { .. }
+    pub fn to_le_bytes(self) -> (b: [u8; 4])
+        gives(@(forall |i: Nat| i < 4 ==> b[i] === (((self + pow2(32)) % pow2(32)) / pow2(8 * i)) % 256))
+    { .. }
+    pub fn to_be_bytes(self) -> (b: [u8; 4])
+        gives(@(forall |i: Nat| i < 4 ==> b[i] === (((self + pow2(32)) % pow2(32)) / pow2(8 * (4 - 1 - i))) % 256))
+    { .. }
+    pub fn from_ne_bytes(b: [u8; 4]) -> (r: i32)
+        gives(@(forall |i: Nat| i < 4 ==> b[i] === (((r + pow2(32)) % pow2(32)) / pow2(8 * (i))) % 256))
+    { .. }
+    pub fn to_ne_bytes(self) -> (b: [u8; 4])
+        gives(@(forall |i: Nat| i < 4 ==> b[i] === (((self + pow2(32)) % pow2(32)) / pow2(8 * (i))) % 256))
+    { .. }
 }

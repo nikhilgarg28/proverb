@@ -15,3 +15,4 @@ serde_json = "1"
 proverb-resolve = { path = "../resolve" }
 proverb-types = { path = "../types" }
 proverb-elab = { path = "../elab" }
+proverb-target = { path = "../target_config" }

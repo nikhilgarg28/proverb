@@ -32,7 +32,9 @@ use std::process::Command;
 
 /// One program compared: a name, and its packages beside the standard
 /// library.
+#[derive(Clone)]
 struct Case {
+    pointer_bits: u32,
     name: String,
     packages: Vec<PackageSource>,
 }
@@ -55,8 +57,9 @@ struct FileAnswer {
     skipped: Vec<Skipped>,
 }
 
-#[derive(PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 struct Skipped {
+    include_root: bool,
     from: u32,
     to: u32,
     lines: (u32, u32),
@@ -79,12 +82,14 @@ impl FileAnswer {
         }
     }
 
-    /// Leave out what lies in a part the reference skipped, but the
-    /// element that starts it: a function's signature is compared even
-    /// when its body is not.
+    /// Body omissions retain the root signature. Only an explicit
+    /// include_root omission removes a signature the reference cannot model.
     fn without(&mut self, skipped: &[Skipped]) {
-        self.uses
-            .retain(|at, _| !skipped.iter().any(|s| s.from < *at && *at < s.to));
+        self.uses.retain(|at, _| {
+            !skipped
+                .iter()
+                .any(|s| (s.from < *at || (s.include_root && s.from == *at)) && *at < s.to)
+        });
         self.errors.retain(|(_, line)| {
             !skipped
                 .iter()
@@ -98,12 +103,14 @@ impl FileAnswer {
 /// no syntax error, and the standard library alone.
 fn corpus(root: &Path) -> Vec<Case> {
     let mut cases = vec![Case {
+        pointer_bits: 64,
         name: "std".to_string(),
         packages: Vec::new(),
     }];
     for path in repo::files(&root.join("litmus"), "prvb") {
         let text = fs::read_to_string(&path).unwrap_or_default();
         cases.push(Case {
+            pointer_bits: 64,
             name: repo::rel(root, &path),
             packages: PackageSource::from_example(&text),
         });
@@ -135,6 +142,7 @@ fn corpus(root: &Path) -> Vec<Case> {
                 .filter_map(|p| PackageSource::read(p).ok())
                 .collect();
             cases.push(Case {
+                pointer_bits: 64,
                 name: repo::rel(root, &dir),
                 packages,
             });
@@ -144,6 +152,7 @@ fn corpus(root: &Path) -> Vec<Case> {
         let text = fs::read_to_string(&path).unwrap_or_default();
         for (i, (_, code)) in crate::page_examples(&text).into_iter().enumerate() {
             cases.push(Case {
+                pointer_bits: 64,
                 name: format!("{}#{}", repo::rel(root, &path), i + 1),
                 packages: PackageSource::from_example(code),
             });
@@ -218,7 +227,25 @@ impl Stage {
 /// stage before.
 fn input(cases: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
     let mut kinds: Vec<(&'static str, bool)> = Vec::new();
-    let std = package_json(&proverb_resolve::standard(), &mut kinds);
+    let standard_for = |bits| {
+        proverb_resolve::with_std_for_target(
+            vec![],
+            proverb_target::Target {
+                pointer_width: proverb_target::PointerWidth::from_bits(bits).unwrap(),
+                ..proverb_target::Target::host()
+            },
+        )
+        .pop()
+        .unwrap()
+    };
+    let standard = standard_for(if stage == Stage::Types {
+        64
+    } else {
+        usize::BITS
+    });
+    let standard32 = standard_for(32);
+    let std = package_json(&standard, &mut kinds);
+    let std32 = package_json(&standard32, &mut kinds);
     let cases: Vec<Value> = cases
         .iter()
         .zip(resolved)
@@ -226,9 +253,16 @@ fn input(cases: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
             let packages: Vec<Value> = c
                 .packages
                 .iter()
+                .filter(|p| {
+                    let shared = if c.pointer_bits == 32 { &standard32 } else { &standard };
+                    // Deduplicate only the selected shipped library. A fixture's
+                    // replacement must remain the input to both implementations.
+                    stage != Stage::Types || !p.standard || p.name != shared.name || p.files != shared.files
+                })
                 .map(|p| package_json(p, &mut kinds))
                 .collect();
-            let mut case = json!({ "name": c.name, "packages": packages });
+            let mut case =
+                json!({ "name": c.name, "packages": packages, "pointer_bits": c.pointer_bits, "alone": c.packages.is_empty() || c.packages.iter().all(|p| p.standard) });
             if stage == Stage::Types {
                 let names: Vec<Value> = answer_of(r, true)
                     .files
@@ -257,6 +291,7 @@ fn input(cases: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
         "tokens": tokens,
         "planned": planned,
         "std": std,
+        "std32": std32,
         "cases": cases,
     })
 }
@@ -388,9 +423,13 @@ fn mode_text(m: Mode) -> &'static str {
 /// What the compiler's type checker made of a case: for each function its
 /// signature, and for each body it checked the type of each expression and
 /// of each local; and the errors.
-fn types_of(r: &Resolved, alone: bool) -> Answer {
+fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
     let w = &r.world;
-    let checked = proverb_types::check_with_locals(r, 1);
+    let target = proverb_target::Target {
+        pointer_width: proverb_target::PointerWidth::from_bits(pointer_bits).unwrap(),
+        ..proverb_target::Target::host()
+    };
+    let checked = proverb_types::check_for_target(r, 1, true, target);
     let sigs = &checked.sigs;
     let none = Interner::default();
     let mut out = Answer::default();
@@ -520,12 +559,14 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
             for k in f["skipped"].as_array().into_iter().flatten() {
                 let n = |i: usize| k[i].as_u64().unwrap_or(0) as u32;
                 fa.skipped.push(Skipped {
+                    include_root: k.get(5).and_then(Value::as_bool).unwrap_or(false),
                     from: n(0),
                     to: n(1),
                     lines: (n(2), n(3)),
                     why: k[4].as_str().unwrap_or("").to_string(),
                 });
             }
+            fa.without(&fa.skipped.clone());
             a.files.insert(key, fa);
         }
         for u in c["unsupported"].as_array().into_iter().flatten() {
@@ -541,6 +582,24 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
 /// Compare the stage with its reference. `filter` keeps only the cases
 /// whose name contains it.
 pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) -> bool {
+    if stage == "types" {
+        // Drop one target's resolved corpus before building the other. This
+        // keeps independent-width coverage without doubling peak memory.
+        let a = compare_target(root, stage, filter, verbose, 32);
+        let b = compare_target(root, stage, filter, verbose, 64);
+        a && b
+    } else {
+        compare_target(root, stage, filter, verbose, 64)
+    }
+}
+
+fn compare_target(
+    root: &Path,
+    stage: &str,
+    filter: Option<&str>,
+    verbose: bool,
+    pointer_bits: u32,
+) -> bool {
     let stage = match stage {
         "resolve" => Stage::Resolve,
         "types" => Stage::Types,
@@ -558,11 +617,30 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
     if let Some(f) = filter {
         cases.retain(|c| c.name.contains(f));
     }
+    if stage == Stage::Types {
+        let mut matrix = Vec::with_capacity(cases.len());
+        for c in cases {
+            {
+                let bits = pointer_bits;
+                let mut c = c;
+                c.name.push_str(&format!("@{bits}"));
+                c.pointer_bits = bits;
+                // Include the selected std sources in the serialized input too.
+                let target = proverb_target::Target {
+                    pointer_width: proverb_target::PointerWidth::from_bits(bits).unwrap(),
+                    ..proverb_target::Target::host()
+                };
+                c.packages = proverb_resolve::with_std_for_target(c.packages, target);
+                matrix.push(c);
+            }
+        }
+        cases = matrix;
+    }
     let dir = root.join("compiler/target/lean-compare");
     let _ = fs::create_dir_all(&dir);
     let (inp, outp) = (
-        dir.join(format!("{}-in.json", stage.name())),
-        dir.join(format!("{}-out.json", stage.name())),
+        dir.join(format!("{}-{pointer_bits}-in.json", stage.name())),
+        dir.join(format!("{}-{pointer_bits}-out.json", stage.name())),
     );
     // each case resolved once, by the compiler
     let resolved: Vec<Resolved> = cases
@@ -594,10 +672,10 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
     let mut not_checked: BTreeMap<String, usize> = BTreeMap::new();
     let mut shown = 0usize;
     for (case, r) in cases.iter().zip(&resolved) {
-        let alone = case.packages.is_empty();
+        let alone = case.packages.is_empty() || case.packages.iter().all(|p| p.standard);
         let mut ours = match stage {
             Stage::Resolve => answer_of(r, alone),
-            Stage::Types => types_of(r, alone),
+            Stage::Types => types_of(r, alone, case.pointer_bits),
         };
         for f in ours.files.values_mut() {
             f.errors.retain(|(code, _)| codes.contains(code));
@@ -692,4 +770,30 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
         }
     }
     bad_cases == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn comparison_keeps_replacement_standard_sources() {
+        let custom = PackageSource {
+            name: "std".into(),
+            standard: true,
+            shown_under: String::new(),
+            files: vec![("custom.prvb".into(), "pub struct Custom {}".into())],
+        };
+        let cases = vec![Case {
+            name: "replacement".into(),
+            pointer_bits: 64,
+            packages: vec![custom.clone()],
+        }];
+        let resolved = vec![proverb_resolve::resolve(vec![custom])];
+        let serialized = input(&cases, &resolved, Stage::Types);
+        assert_eq!(
+            serialized["cases"][0]["packages"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(serialized["cases"][0]["alone"], true);
+    }
 }

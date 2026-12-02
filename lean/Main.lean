@@ -10,4 +10,6 @@ def main : IO UInt32 := do
   IO.println s!"\nrandom programs: {t.accepted} accepted, {t.rejected} rejected"
   IO.println s!"  rejected programs that reach undefined behaviour when run anyway: {t.caught}"
   IO.println s!"  accepted programs that reach undefined behaviour: {t.unsound.length} {t.unsound.take 5}"
-  pure (if bad.isEmpty && t.unsound.isEmpty then 0 else 1)
+  let integers := IntegerModel.edgeTests && IntegerModel.matrixTests
+  IO.println s!"integer contract edge/width matrix: {integers}"
+  pure (if bad.isEmpty && t.unsound.isEmpty && integers then 0 else 1)

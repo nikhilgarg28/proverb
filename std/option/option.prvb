@@ -1,5 +1,7 @@
 // `Option`: a value, or none (`types.class.discard.param`).
 
+use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+
 pub enum Option<T: ?Discard> {
     Some(T),
     None,
@@ -25,4 +27,38 @@ impl<T: ?Discard> Option<T> {
         needs(@(self.is_some()))
         gives(@(self === Some(r)))
     { .. }
+}
+
+impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    {
+        match &self {
+            None => match &other { None => true, Some(_) => false },
+            Some(a) => match &other { None => false, Some(b) => a == b },
+        }
+    }
+}
+
+impl<T: ?Discard + Eq> Eq for Option<T> {
+}
+
+impl<T: ?Discard + PartialOrd> PartialOrd for Option<T> {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+    {
+        match &self {
+            None => match &other { None => Some(Ordering::Equal), Some(_) => Some(Ordering::Less) },
+            Some(a) => match &other { None => Some(Ordering::Greater), Some(b) => a.partial_cmp(&b) },
+        }
+    }
+}
+
+impl<T: ?Discard + Ord> Ord for Option<T> {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+    {
+        match &self {
+            None => match &other { None => Ordering::Equal, Some(_) => Ordering::Less },
+            Some(a) => match &other { None => Ordering::Greater, Some(b) => a.cmp(&b) },
+        }
+    }
 }

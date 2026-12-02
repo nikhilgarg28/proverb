@@ -2,7 +2,7 @@ import Reference.Foreign
 
 /-!
 The bodies of functions: what type each expression has, and whether each
-value is used as its type and its mode allow (`compiler/crates/types/TYPES.md`).
+value is used as its type and its mode allow (chapters 2 to 7 and RFC 0005).
 
 Inside a body, types are inferred. What an expression is expected to be is
 passed down, and what it is found to be is unified with that. A number
@@ -41,6 +41,9 @@ structure BSt where
   vkinds : Array VKind := #[]
   locals : Std.HashMap Nat Local := {}
   exprs : Array (Nat × Ty) := #[]
+  /-- Literal and negation checks wait for all uses to fix inferred types. -/
+  literals : Array (Nat × Ty × Nat × Bool) := #[]
+  negations : Array (Nat × Ty) := #[]
   errors : Array (String × Nat) := #[]
   /-- the loops around, innermost first: for `loop`, the variable of its
   value -/
@@ -338,7 +341,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     unsupported k
     return .unknown
 
-partial def literal (n : Nat) (exp : Option Ty) : B Ty := do
+partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B Ty := do
   let f ← file
   let some tok := (f.children n)[0]? | return .error
   let t ← match f.kind tok with
@@ -354,6 +357,9 @@ partial def literal (n : Nat) (exp : Option Ty) : B Ty := do
     | "Str" => pure Ty.str
     | _ => pure Ty.unknown
   expect n t exp
+  if f.kind tok == "Int" then
+    if let some magnitude := intValue (f.text tok) then
+      modify fun s => { s with literals := s.literals.push (n, t, magnitude, negative) }
   return t
 
 /-- A path used as a value. -/
@@ -405,8 +411,8 @@ partial def pathValue (n : Nat) : B Ty := do
   | _ => return .unknown
 
 /-- A block: its statements, and the value of the last if it is an
-expression with no `;` after it. A `loop`, `while`, `for`, `if` or `match`
-before the last has the value `()` (choice 9). -/
+expression with no `;` after it. A non-tail block-form expression without
+`;` must return unit normally; divergence is allowed (T7). -/
 partial def block (n : Nat) (exp : Option Ty) (res : Bool := false) : B Ty := do
   let f ← file
   let stmts := (f.nodes n).filter (fun c => !itemKinds.contains (f.kind c))
@@ -424,6 +430,7 @@ partial def block (n : Nat) (exp : Option Ty) (res : Bool := false) : B Ty := do
         value ← exprR e exp res
       else
         let t ← expr e none
+        if !semi && blockLike.contains (f.kind e) then expect e t (some unit)
         if (← shallow t) == .never then diverges := true
     | k => unsupported k
   let lastIsValue := match stmts.back? with
@@ -578,35 +585,39 @@ partial def numeric (t : Ty) (bool : Bool) (float : Bool) : B Bool := do
     | _ => return true
   | _ => return false
 
-/-- Whether a type of the program implements an interface by a name. -/
+/-- Whether a type implements a canonical standard comparison trait. -/
 partial def implements (key : String) (names : List String) : B Bool := do
   let w := (← read).w
-  return ((w.ifaces[key]?).getD #[]).any (names.contains ·)
+  return ((w.comparisonIfaces[key]?).getD #[]).any (names.contains ·)
 
-/-- Equality (choice 1): the primitive types and `Ptr`; tuples, `Option` and
-`Result` whose parts have it; a type of the program that implements
-`PartialEq` or `Eq`. -/
+/-- Equality availability (T1/T4); aggregate bounds apply even when empty.
+This does not prove relation laws or implement generic instance selection. -/
 partial def hasEq (t : Ty) : B Bool := do
   match ← shallow t with
   | .int _ | .float _ | .bool | .char | .str | .ptr _ => return true
-  | .unknown | .error | .param _ | .var _ | .never => return true
+  | .param _ =>
+    unsupported "generic comparison-bound availability is not checked"
+    return true
+  | .unknown | .error | .var _ | .never => return true
   | .tuple ts => ts.allM hasEq
+  | .array t _ | .slice t => hasEq t
   | .adt k as =>
     let w := (← read).w
-    let std := match w.adts[k]? with
-      | some a => w.files[a.file]!.standard && (a.name == "Option" || a.name == "Result")
-      | none => false
-    if std then as.allM hasEq else implements k ["PartialEq", "Eq"]
-  | _ => return false
+    if standardComparisonAggregate w k then as.allM hasEq else implements k ["PartialEq", "Eq"]
 
-/-- Ordering (choice 1): numbers and `char`; tuples whose parts have it; a
-type of the program that implements `PartialOrd` or `Ord`. -/
+/-- Ordering availability (T2/T3/T5), not the runtime comparison result. -/
 partial def hasOrd (t : Ty) : B Bool := do
   match ← shallow t with
-  | .int _ | .float _ | .char => return true
-  | .unknown | .error | .param _ | .var _ | .never => return true
+  | .int _ | .float _ | .char | .bool | .ptr _ => return true
+  | .param _ =>
+    unsupported "generic comparison-bound availability is not checked"
+    return true
+  | .unknown | .error | .var _ | .never => return true
   | .tuple ts => ts.allM hasOrd
-  | .adt k _ => implements k ["PartialOrd", "Ord"]
+  | .array t _ | .slice t => hasOrd t
+  | .adt k args =>
+    if standardComparisonAggregate (← read).w k then args.allM hasOrd
+    else implements k ["PartialOrd", "Ord"]
   | _ => return false
 
 partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
@@ -619,13 +630,12 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
     return .unknown
   | "-" =>
     -- a negative number is one literal
-    let t ← if f.kind inner == "Lit" then literal inner exp else expr inner exp
+    let t ← if f.kind inner == "Lit" then literal inner exp true else expr inner exp
     match ← shallow t with
-    | .int name =>
-      -- choice 3
-      if !signed name then report "P0206" n
+    | .int _ | .var _ =>
+      modify fun s => { s with negations := s.negations.push (n, t) }
       return t
-    | .float _ | .var _ | .unknown | .error | .param _ => return t
+    | .float _ | .unknown | .error | .param _ => return t
     | _ =>
       report "P0206" n
       return .error
@@ -651,15 +661,17 @@ partial def cast (n : Nat) (exp : Option Ty) : B Ty := do
     let _ ← expr e (some target)
   else
     let src ← expr e none
-    -- `as` converts between integer types only (choice 2)
-    let fromOk ← match ← shallow src with
+    let source ← shallow src
+    -- T13 preserves the existing char-to-u32 exception (`text.char`).
+    let character := source == .char && target == .int "u32"
+    let fromOk ← match source with
       | .int _ | .unknown | .error | .param _ => pure true
       | .var i => pure ((← get).vkinds[i]! != .float)
       | _ => pure false
     let toOk := match target with
       | .int _ | .unknown | .error | .param _ => true
       | _ => false
-    if !(fromOk && toOk) then report "P0206" n
+    if !(character || (fromOk && toOk)) then report "P0206" n
   expect n target exp
   return target
 
@@ -816,8 +828,20 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         expect n t exp
         return t
     | .member =>
-      -- `Type::f(..)`: a function of the type's own `impl` blocks
+      -- `Type::f(..)`: a declared associated function; a primitive's
+      -- concrete trait implementations participate in the same lookup.
       if toks.size ≥ 2 then
+        if let .builtin "prim" integer ← nameOf toks[toks.size - 2]! then
+          if intNames.contains integer then
+            let found := ((w.intMethods[integer]?).getD #[] ++
+              (w.intIfaceMethods[integer]?).getD #[]).find? (fun i => w.fns[i]!.name == f.text last)
+            if let some i := found then
+              checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
+              return ← callSig n w.fns[i]! true exp
+            if ["truncate", "try_from", "narrow"].contains (f.text last) then
+              unsupported "integer conversion method declarations await the conversion/generic work"
+              unknownArgs n
+              return .unknown
         let owner ← match ← nameOf toks[toks.size - 2]! with
           | .item key => pure (some key)
           | .selfType => match (← read).sig.owner with
@@ -830,6 +854,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           if let some i := found then
             checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
             return ← callSig n w.fns[i]! true exp
+      if ["lend", "lend_mut", "acquire", "release"].contains (f.text last) then
+        unsupported "universal place-method signatures are not represented"
       unknownArgs n
       return .unknown
     | _ => pure ()
@@ -851,6 +877,32 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let recv := (f.nodes n)[0]!
   let rt ← expr recv none
   let name := ((f.children n).find? (fun c => f.kind c == "Ident")).map f.text |>.getD ""
+  if let .int integer := ← shallow rt then
+    let matchesInstance (i : Nat) := w.fns[i]!.name == name && w.fns[i]!.receiver.isSome
+    let own := ((w.intMethods[integer]?).getD #[]).find? matchesInstance
+    let viaIface := ((w.intIfaceMethods[integer]?).getD #[]).find? matchesInstance
+    match own <|> viaIface with
+    | some i =>
+      let s := w.fns[i]!
+      checkVisibility s.vis s.visFile ((f.child n "Ident").getD n)
+      let vs ← instantiate s.generics
+      if let some (.mut, _) := s.receiver then changeable recv recv
+      args n (s.params.map fun p => (p.mode, p.ty.subst vs))
+      let t := s.ret.subst vs
+      expect n t exp
+      return t
+    | none =>
+      if ["truncate", "try_from", "narrow"].contains name then
+        unsupported "integer conversion method declarations await the conversion/generic work"
+        unknownArgs n
+        return .unknown
+      if ["lend", "lend_mut", "acquire", "release"].contains name then
+        unsupported "universal place-method signatures are not represented"
+        unknownArgs n
+        return .unknown
+      unknownArgs n
+      report "P0203" ((f.child n "Ident").getD n)
+      return .error
   match ← adtOf rt with
   | some (a, _) =>
     let own := ((w.methods[a.key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
@@ -868,6 +920,9 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       return t
     | none =>
       unknownArgs n
+      if ["lend", "lend_mut", "acquire", "release"].contains name then
+        unsupported "universal place-method signatures are not represented"
+        return .unknown
       -- the standard types' methods, and an interface's default methods,
       -- are not declared to this stage
       if (← read).w.files[a.file]!.standard then return .unknown
@@ -876,6 +931,8 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       if let some tok := (f.children n).find? (fun c => f.kind c == "Ident") then report "P0203" tok
       return .error
   | none =>
+    if ["lend", "lend_mut", "acquire", "release"].contains name then
+      unsupported "universal place-method signatures are not represented"
     -- a receiver whose type is not found yet: what it is will not be known
     if let .var _ := ← shallow rt then let _ ← unify rt .unknown
     unknownArgs n
@@ -946,9 +1003,14 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
     fields (fun _ => some .unknown)
     return .error
   let vs ← instantiate a.generics
+  let mut seen : Std.HashMap String Unit := {}
   for fi in f.nodes n do
     if f.kind fi != "FieldInit" then continue
     let some tok := f.child fi "Ident" | continue
+    let name := f.text tok
+    if seen.contains name then report "P0205" tok
+    seen := seen.insert name ()
+    if !(a.fields.any (·.name == name)) then report "P0205" tok
     if let some fl := a.fields.find? (·.name == f.text tok) then checkVisibility fl.vis a.file tok
     let fty := ((a.fields.find? (·.name == f.text tok)).map (·.ty.subst vs)).getD .unknown
     match (f.nodes fi)[0]? with
@@ -960,6 +1022,9 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
         if let some l := (← get).locals[d]? then
           if !(← unify l.ty fty) then report "P0200" tok
       | _ => pure ()
+  -- Erasure never supplies a field: logical witnesses, proofs and
+  -- permissions have exactly the same explicit-presence requirement (T6).
+  if a.fields.any (fun fl => !seen.contains fl.name) then report "P0205" n
   let t := Ty.adt key vs.toList
   expect n t exp
   return t
@@ -1058,7 +1123,7 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
   | "StructPat" =>
     let toks := ((f.children n).toList.takeWhile (fun c => f.isToken c)).filter
       (fun c => f.kind c == "Ident")
-    let fields ← match toks.getLast? with
+    let knownFields ← match toks.getLast? with
       | some last => match ← nameOf last with
         | .item key => match w.adts[key]? with
           | some a =>
@@ -1067,19 +1132,28 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
             for fp in f.nodes n do
               if let some tok := f.child fp "Ident" then
                 if let some fl := a.fields.find? (·.name == f.text tok) then checkVisibility fl.vis a.file tok
-            pure (a.fields.map fun fl => (fl.name, fl.ty.subst vs))
-          | none => pure #[]
-        | _ => pure #[]
-      | none => pure #[]
+            pure (some (a.fields.map fun fl => (fl.name, fl.ty.subst vs)))
+          | none => pure none
+        | _ => pure none
+      | none => pure none
+    let fields := knownFields.getD #[]
+    let mut seen : Std.HashMap String Unit := {}
     for fp in f.nodes n do
       if f.kind fp != "FieldPat" then continue
       let some tok := f.child fp "Ident" | continue
+      let name := f.text tok
+      if knownFields.isSome then
+        if seen.contains name then report "P0205" tok
+        if !(fields.any (·.1 == name)) then report "P0205" tok
+      seen := seen.insert name ()
       let ft := ((fields.find? (·.1 == f.text tok)).map (·.2)).getD .unknown
       match (f.nodes fp)[0]? with
       | some p => pattern p ft mode
       | none =>
         let l : Local := { ty := ft, mode, mutable := mode == .mut }
         modify fun s => { s with locals := s.locals.insert tok l }
+    if knownFields.isSome && !f.has n "RestPat" && fields.any (fun fl => !seen.contains fl.1) then
+      report "P0205" n
   | k => unsupported k
 
 end
@@ -1095,6 +1169,10 @@ def toCome (f : SFile) (b : Nat) : Bool :=
     | some e => f.kind e == "RangeExpr" && (f.nodes e).isEmpty
     | none => false
   | _ => false
+
+/-- Whether a signature contains an ADT indexed by logical values. -/
+def signatureHasLogicalIndices (w : World) (s : FnSig) : Bool :=
+  hasLogicalIndices w s.ret || s.params.any (fun p => hasLogicalIndices w p.ty)
 
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
@@ -1126,23 +1204,56 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
       let t ← zonk l.ty
       locals := locals.insert d { l with ty := t }
     modify fun st => { st with exprs, locals }
+    for (n, t) in (← get).negations do
+      if let .int name ← zonk t then
+        if !signed name then report "P0206" n
+    for (n, t, magnitude, negative) in (← get).literals do
+      if let .int name ← zonk t then
+        -- The unsigned-minus error already explains this invalid operand.
+        if !(negative && !signed name) && !literalFits name magnitude negative w.pointerBits then
+          report "P0207" n
   let ((), st) := (run { w, fi := s.file, sig := s, sc }).run {}
   match st.unsupported with
   | some why => some (.error why)
-  | none => some (.ok st)
+  | none =>
+    if signatureHasLogicalIndices w s ||
+       st.exprs.any (fun e => hasLogicalIndices w e.2) ||
+       st.locals.toList.any (fun l => hasLogicalIndices w l.2.ty) then
+      some (.error "logical type-index identity is not represented by the runtime reference")
+    else some (.ok st)
 
 def codes : List String :=
-  ["P0200", "P0201", "P0202", "P0203", "P0204", "P0206", "P0209", "P0210", "P0211", "P0212", "P0213",
+  ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213",
    "P0220", "P0221", "P0222"]
 
-def checkAll (files : Array TFile) (alone : Bool) : Array FileResult × Array String := Id.run do
-  let w := build files
+def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Array FileResult × Array String := Id.run do
+  let w := build files pointerBits
   let mut out : Array FileResult := files.map fun tf =>
     { pkg := tf.pkg, path := tf.path, uses := #[], errors := #[], skipped := #[] }
+  -- Constant evaluation and its expression typing are not implemented by
+  -- this reference. Report that boundary explicitly, including associated
+  -- constants, rather than silently accepting their unchecked literals.
+  for fi in [:files.size] do
+    let f := files[fi]!.src
+    for n in [:f.elems.size] do
+      if !["ConstItem", "StaticItem"].contains (f.kind n) then continue
+      if !(f.children n).any (fun t => f.isToken t && f.text t == "=") then continue
+      let stop := f.elems[n]!.next
+      let skipped := (n, stop, f.line n, f.line (stop - 1), "constant/static initializer checking", false)
+      out := out.modify fi fun r => { r with skipped := r.skipped.push skipped }
   for (fi, pos) in externTypeErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0222", w.files[fi]!.src.line pos) }
   for s in w.fns do
     let f := w.files[s.file]!.src
+    -- A declaration can lack a body and still expose an index that this
+    -- runtime-only representation cannot compare. Preserve body-only
+    -- signature coverage, but explicitly exclude these roots as well.
+    if signatureHasLogicalIndices w s then
+      let stop := f.elems[s.node]!.next
+      let skipped := (s.node, stop, f.line s.node, f.line (stop - 1),
+        "logical type-index identity is not represented by the runtime reference", true)
+      out := out.modify s.file fun r => { r with skipped := r.skipped.push skipped }
+      continue
     out := out.modify s.file fun r => { r with uses := r.uses.push (s.node, s.text) }
     -- the errors of the types the signature writes
     let written := ((f.child s.node "Params").map (fun ps => (f.nodes ps).flatMap (f.nodes ·))).getD #[] ++
@@ -1157,7 +1268,7 @@ def checkAll (files : Array TFile) (alone : Bool) : Array FileResult × Array St
     | some (.error why) =>
       let stop := f.elems[s.node]!.next
       out := out.modify s.file fun r =>
-        { r with skipped := r.skipped.push (s.node, stop, f.line s.node, f.line (stop - 1), why) }
+        { r with skipped := r.skipped.push (s.node, stop, f.line s.node, f.line (stop - 1), why, false) }
     | some (.ok st) =>
       let uses := st.exprs.map (fun (n, t) => (n, "expr " ++ t.text)) ++
         st.locals.toArray.map (fun (d, l) =>

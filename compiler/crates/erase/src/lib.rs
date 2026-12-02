@@ -137,6 +137,7 @@ impl<'p> Checked<'p> {
                 variants,
             });
         }
+        c.program.target = source.target;
         for (name, ty) in &source.type_exports {
             let ty = c.add_type(ty)?;
             c.program.type_exports.push((name.clone(), ty));

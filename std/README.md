@@ -41,3 +41,29 @@ programs import them from where they will be.
 - **Checked.** `cargo test -p proverb-types` parses, resolves and type
   checks the package, and fails on any error; `cargo test -p
   proverb-resolve` fails if a name of the prelude is missing.
+
+## Type/numeric reconciliation status
+
+The integer template now states the finite-width contracts for signed and
+unsigned shifts, counts, rotations, byte permutations and LE/BE/NE byte
+conversion. Signed wrapping explicitly normalizes a Euclidean remainder;
+it does not reuse truncating `%` on negative intermediates. Saturating
+shifts are absent. `logical::count_finite` has an ordinary terminating
+recursive definition used by the public population-count contracts; it is
+not a trusted declaration. The Lean integer model independently executes
+the accepted edge/width matrix. Source logical definitions and runtime
+`{ .. }` bodies still await full core/proof checking.
+
+On-disk generated size files use 64 bits and byte contracts use little
+endian. Package loading specializes the exact shipped generated sources
+from the same template for the selected width and endianness, preserving
+file and declaration identity. A supplied library whose generated sources
+have been edited retains its own declarations; no textual rewriting is
+applied to arbitrary replacement code.
+
+Option and Result now contain ordinary conditional comparison bodies, with
+None before Some and Ok before Err independently of enum declaration order.
+Frontend checks are not verification of these generic implementations.
+Checked unbounded-arity tuple implementation generation and all generic
+conversion pairs still require the generic-core/RFC 0003 streams. These
+gaps remain open in the reconciliation task and std-library issue.

@@ -62,23 +62,36 @@ def namesOf (c : Json) : Except String (Std.HashMap String (Std.HashMap Nat Type
     out := out.insert key m
   return out
 
-def typesCase (kinds : Array String) (tokens : Array Bool) (std : SPackage) (c : Json) :
+def typesCase (kinds : Array String) (tokens : Array Bool) (std : SPackage) (c : Json)
+    (std32 : Option SPackage := none) :
     Except String Json := do
   let name ← c.getObjValAs? String "name"
+  -- A missing field is the legacy 64-bit target. An explicit malformed or
+  -- unsupported target is not silently replaced by that default (T12).
+  let pointerBits ← match c.getObjVal? "pointer_bits" with
+    | .error _ => pure 64
+    | .ok value => value.getNat?
+  if pointerBits != 32 && pointerBits != 64 then
+    throw s!"case {name}: pointer_bits must be 32 or 64"
   let pkgs ← (← c.getObjVal? "packages").getArr?
   let pkgs ← pkgs.mapM (packageOfJson kinds tokens)
-  let all := if pkgs.any (·.standard) then pkgs else #[std] ++ pkgs
+  let selectedStd := if pointerBits == 32 then std32.getD std else std
+  let all := if pkgs.any (·.standard) then pkgs else #[selectedStd] ++ pkgs
+  let alone ← match c.getObjVal? "alone" with
+    | .error _ => pure (pkgs.isEmpty || pkgs.all (·.standard))
+    | .ok value => value.getBool?
   let names ← namesOf c
   let files := all.flatMap fun p => p.files.map fun f =>
     ({ pkg := p.name, path := f.path, standard := p.standard, src := f,
        names := names[s!"{p.name}/{f.path}"]?.getD {} } : Types.TFile)
-  let (results, unsupported) := Types.checkAll files (pkgs.isEmpty)
+  let (results, unsupported) := Types.checkAll files alone pointerBits
   let files := results.map fun r => Json.mkObj
     [("package", jstr r.pkg), ("path", jstr r.path),
      ("uses", Json.arr (r.uses.map fun (t, d) => Json.arr #[toJson t, jstr d])),
      ("errors", Json.arr (r.errors.map fun (code, line) => Json.arr #[jstr code, toJson line])),
-     ("skipped", Json.arr (r.skipped.map fun (a, b, l1, l2, why) =>
-        Json.arr #[toJson a, toJson b, toJson l1, toJson l2, jstr why]))]
+     ("skipped", Json.arr (r.skipped.map fun (a, b, l1, l2, why, includeRoot) =>
+        Json.arr (#[toJson a, toJson b, toJson l1, toJson l2, jstr why] ++
+          if includeRoot then #[Json.bool true] else #[])))]
   return Json.mkObj
     [("name", jstr name), ("files", Json.arr files),
      ("unsupported", Json.arr (unsupported.map jstr))]
@@ -89,8 +102,13 @@ def types (input : Json) : Except String Json := do
   let tokens ← (← input.getObjVal? "tokens").getArr?
   let tokens ← tokens.mapM (·.getBool?)
   let std ← packageOfJson kinds tokens (← input.getObjVal? "std")
+  -- The target-specialized library is shared by cases, rather than
+  -- embedding a copy of the whole library in every case's packages.
+  let std32 ← match input.getObjVal? "std32" with
+    | .error _ => pure std
+    | .ok value => packageOfJson kinds tokens value
   let cases ← (← input.getObjVal? "cases").getArr?
-  let cases ← cases.mapM (typesCase kinds tokens std)
+  let cases ← cases.mapM (fun c => typesCase kinds tokens std c (some std32))
   return Json.mkObj
     [("codes", Json.arr (Types.codes.toArray.map jstr)), ("cases", Json.arr cases)]
 

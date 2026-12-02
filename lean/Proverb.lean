@@ -9,3 +9,5 @@ import Proverb.Fuzz
 import Proverb.MemSound
 
 import Proverb.Identity
+
+import Proverb.IntegerModel
