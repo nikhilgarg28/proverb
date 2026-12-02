@@ -4,5 +4,5 @@
 
 struct NoEq { n: u32 }
 fn compare(a: &[NoEq; 0], b: &[NoEq; 0]) -> bool {
-    a == b //~ error: NoEq does not implement PartialEq
+    a == b //~ error[P0206]: NoEq does not implement PartialEq
 }

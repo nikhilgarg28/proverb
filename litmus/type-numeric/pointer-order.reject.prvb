@@ -3,5 +3,5 @@
 //~ rfc: 0005
 
 fn cross(a: Ptr<u8>, b: Ptr<u32>) -> bool {
-    a < b //~ error: pointer comparisons require the same type
+    a < b //~ error[P0200]: pointer comparisons require the same type
 }

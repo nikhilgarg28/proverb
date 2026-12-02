@@ -2,4 +2,4 @@
 //~ spec: fn.result.logical
 //~ rfc: 0005
 
-fn f() -> (value: u32, witness: Nat) { 0u32 } //~ error: source result includes the logical component
+fn f() -> (value: u32, witness: Nat) { 0u32 } //~ error[P0200]: source result includes the logical component

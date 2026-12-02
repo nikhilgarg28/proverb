@@ -10,7 +10,7 @@ fn inner(p: &mut Pair) -> (&mut u32, &mut u32) { (p.a, p.b) }
 fn update(p: &mut Group) {
     let (left, right) = &mut outer(&mut p);
     let (a, b) = &mut inner(&mut left);
-    left.a = 3u32; //~ error: inner accessor still holds left
+    left.a = 3u32; //~ error[P0307]: inner accessor still holds left
     a = 1u32;
     b = 2u32;
     right.b = 4u32;

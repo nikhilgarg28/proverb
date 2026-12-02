@@ -6,6 +6,6 @@ enum Slot { Empty, Full(u32) }
 fn f(p: &mut Slot) {
     match &mut p {
         Slot::Empty => {},
-        Slot::Full(unused) => { p = Slot::Empty; } //~ error: pattern borrow lasts for the arm
+        Slot::Full(unused) => { p = Slot::Empty; } //~ error[P0307]: pattern borrow lasts for the arm
     }
 }

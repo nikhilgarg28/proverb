@@ -2,4 +2,4 @@
 //~ spec: ops.int.bit-methods
 //~ rfc: 0005
 
-fn wrong() -> (r: u32) gives(@(r === 0)) { 0u8.leading_zeros() } //~ error: zero has eight leading zero bits
+fn wrong() -> (r: u32) gives(@(r === 0)) { 0u8.leading_zeros() } //~ error[P0312]: zero has eight leading zero bits

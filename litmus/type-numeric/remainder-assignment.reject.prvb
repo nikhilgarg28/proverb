@@ -4,6 +4,6 @@
 
 fn rem() -> i8 {
     let mut n = -128i8;
-    n %= -1i8; //~ error: signed remainder requires excluding MIN and -1
+    n %= -1i8; //~ error[P0312]: signed remainder requires excluding MIN and -1
     n
 }

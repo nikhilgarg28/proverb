@@ -2,4 +2,4 @@
 //~ spec: ops.int.bytes
 //~ rfc: 0005
 
-fn wrong() -> u16 { u16::from_le_bytes([1u8, 2u8, 3u8, 4u8]) } //~ error: u16 requires two bytes
+fn wrong() -> u16 { u16::from_le_bytes([1u8, 2u8, 3u8, 4u8]) } //~ error[P0200]: u16 requires two bytes
