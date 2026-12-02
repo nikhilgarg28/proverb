@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (15)
+## Decisions (16)
 
 Questions only you can answer. Each issue has the options and what each costs.
 

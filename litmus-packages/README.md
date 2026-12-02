@@ -37,6 +37,10 @@ A case is `litmus-packages/<topic>/<name>.<accept|reject|open>.json`.
 - A rejected case adds `"error": {"path": "app/main.prvb", "contains":
   "the diagnostic reason"}`. The path must be in `files`. It is rejected
   for this reason alone; remove the tested rule and the case should pass.
+- A rejection that is the parser's adds `"stage": "syntax"` to `error`. The
+  file `error.path` names must then fail to parse, and its first parser
+  message must contain `error.contains`; `check` enforces both. It is the
+  one source in a case that need not parse.
 - An open case adds `"issue": "decision-name"`, naming a decision issue.
   It has no expected error.
 

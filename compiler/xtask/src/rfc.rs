@@ -315,6 +315,21 @@ fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
                 );
             }
         }
+        // A rejection may be the parser's: `"stage": "syntax"` in its error.
+        // Then the file the error names must fail to parse, with that error.
+        let error = value.get("error");
+        let stage = error.and_then(|e| e.get("stage"));
+        let syntax = stage.and_then(|v| v.as_str()) == Some("syntax");
+        if stage.is_some() && !syntax {
+            report.error(&path, "error.stage, when given, is \"syntax\"");
+        }
+        let syntax_file = (syntax && outcome == Some(repo::Outcome::Reject))
+            .then(|| error.and_then(|e| e.get("path")).and_then(|v| v.as_str()))
+            .flatten();
+        let expected = error
+            .and_then(|e| e.get("contains"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
         for (file, contents) in files {
             if !safe_path(file) || file.split('/').count() < 2 || !contents.is_string() {
                 report.error(&path, format!("invalid virtual file `{file}`"));
@@ -323,7 +338,22 @@ fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
             if file.ends_with(".prvb") {
                 let text = contents.as_str().unwrap();
                 let parsed = proverb_syntax::parse(text);
-                if unparsed.is_some_and(|o| o.contains_key(file)) {
+                if syntax_file == Some(file.as_str()) {
+                    match parsed.diags.first() {
+                        None => report.error(
+                            &path,
+                            format!("{file}: parses, and the case expects a syntax error"),
+                        ),
+                        Some(d) if !d.message.contains(expected) => report.error(
+                            &path,
+                            format!(
+                                "{file}: the syntax error is `{}`, not one containing `{expected}`",
+                                d.message
+                            ),
+                        ),
+                        Some(_) => {}
+                    }
+                } else if unparsed.is_some_and(|o| o.contains_key(file)) {
                     unparsed_count += 1;
                     if parsed.diags.is_empty() {
                         report.error(
@@ -348,7 +378,6 @@ fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
             );
         }
         if outcome == Some(repo::Outcome::Reject) {
-            let error = value.get("error");
             let file = error
                 .and_then(|e| e.get("path"))
                 .and_then(|v| v.as_str())
@@ -748,6 +777,88 @@ mod tests {
                 .any(|e| e.contains("has no live RFC"))
         );
     }
+    fn case(source: &str, error: &str) -> String {
+        format!(
+            r#"{{"question":"q","spec":["a.b"],"rfc":"0001","entry":"app","files":{{"app/main.prvb":{}}},"error":{error}}}"#,
+            serde_json::Value::String(source.to_string())
+        )
+    }
+    const CHAINED: &str = "fn f(a: u32, b: u32, c: u32) -> bool { a < b < c }\n";
+    const FINE: &str = "fn f() {}\n";
+
+    #[test]
+    fn a_syntax_rejection_must_fail_to_parse_with_its_error() {
+        let at = "litmus-packages/a/no.reject.json";
+        let about = |r: &Report| {
+            r.errors
+                .iter()
+                .filter(|e| e.contains("app/main.prvb"))
+                .count()
+        };
+
+        let f = complete();
+        f.put(
+            at,
+            &case(
+                CHAINED,
+                r#"{"path":"app/main.prvb","contains":"comparison","stage":"syntax"}"#,
+            ),
+        );
+        assert_eq!(about(&f.check()), 0, "{:?}", f.check().errors);
+
+        f.put(
+            at,
+            &case(
+                CHAINED,
+                r#"{"path":"app/main.prvb","contains":"no such message","stage":"syntax"}"#,
+            ),
+        );
+        assert!(
+            f.check()
+                .errors
+                .iter()
+                .any(|e| e.contains("not one containing"))
+        );
+
+        f.put(
+            at,
+            &case(
+                FINE,
+                r#"{"path":"app/main.prvb","contains":"comparison","stage":"syntax"}"#,
+            ),
+        );
+        assert!(
+            f.check()
+                .errors
+                .iter()
+                .any(|e| e.contains("expects a syntax error"))
+        );
+
+        // Without the mark, a source that does not parse is still an error.
+        f.put(
+            at,
+            &case(
+                CHAINED,
+                r#"{"path":"app/main.prvb","contains":"comparison"}"#,
+            ),
+        );
+        assert!(
+            f.check()
+                .errors
+                .iter()
+                .any(|e| e.contains("does not parse"))
+        );
+
+        f.put(
+            at,
+            &case(
+                FINE,
+                r#"{"path":"app/main.prvb","contains":"x","stage":"types"}"#,
+            ),
+        );
+        assert!(f.check().errors.iter().any(|e| e.contains("error.stage")));
+    }
+
     #[test]
     fn checks_number_status_sections_and_supersession() {
         let f = complete();
