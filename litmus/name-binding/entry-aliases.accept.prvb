@@ -1,0 +1,10 @@
+//~ question: Do aliases inside an import list select individual bindings in both namespaces?
+//~ spec: mod.import.forms, mod.import.namespaces
+
+// file: app/main.prvb
+import dep::geometry::{Point as P, count as total};
+fn f() -> P { P(total()) }
+// file: dep/geometry/p.prvb
+pub struct Point { pub x: u32 }
+pub fn Point(x: u32) -> Point { Point { x } }
+pub fn count() -> u32 { 3 }

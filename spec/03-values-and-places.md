@@ -412,3 +412,10 @@ r[values.local]
 assigned and borrowed by `&mut`. `let x;` and `let x: T;` declare a local
 with no value: it is assigned before it is read, on every path, and only
 once unless it is declared `mut`.
+
+r[values.local.scope]
+A `let` binding enters scope after its initializer. Its initializer and
+earlier statements do not see the new binding, though they may see an
+outer binding of the same name. Successive `let` statements may shadow
+earlier locals. Shadowing creates a distinct binding and does not erase
+the ownership or proof obligations of an earlier value.

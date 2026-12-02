@@ -30,6 +30,16 @@ the choices still open. These are the ones most likely to matter:
 For each: confirm the choice, or say otherwise and the checker changes
 with a test that fails today.
 
+## Accepted method visibility
+
+Choice 2 is settled by N4 in
+[resolution-choices](resolution-choices.md): ordinary methods default to
+file-private visibility; interface members and their implementations
+inherit the interface's visibility without independent modifiers. This
+includes default/logical methods and associated types. The implementation
+and tests are deferred to completion of the name-binding section. The
+other choices remain open.
+
 ## Log
 
 ### 2026-11-30, type checking
@@ -44,3 +54,10 @@ language, assigned before it is read and once unless `mut`. A shift
 amount is a `u32`, against Rust's any integer type. The rules are in
 #12; the checker follows them in the pull request stacked on #11. The
 other three choices remain open.
+
+### 2026-12-01, owner, name-binding review (N4)
+
+Accepted the split between ordinary method visibility and inherited
+interface-member visibility after comparing it with Rust. Recorded in
+resolution-choices; this closes the method-visibility subquestion only,
+not the other type-checking choices or their implementation work.

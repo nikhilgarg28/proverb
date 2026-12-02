@@ -3,19 +3,88 @@
 ## Units
 
 r[mod.module]
-A module is a directory of source files. Its files share one namespace: a
-name declared in one file is used in another file of the module with no
-import and no qualification. How a module is divided into files has no
-effect on what its names mean.
+A module is a directory of source files. Its files share the module's
+type and value namespaces, subject to declaration visibility. A visible
+module declaration needs no import or qualification in another file of
+the module. File-private declarations are visible only in their declaring
+file; moving one to another file can therefore change name resolution.
+
+r[mod.names.collision]
+Two declarations in the same module and namespace with the same name
+conflict if some file can see both. File-private declarations in distinct
+files may share a name. Widening either declaration so that both become
+visible in a file makes that pair an error; lookup does not choose one.
 
 r[mod.package]
 A package is a tree of modules with one manifest. It is the unit that is
 versioned, distributed and linked. Each directory of source files under the
 package's root is one module of it.
 
+r[mod.package.name]
+A package's source name is declared in its manifest, independently of the
+checkout directory's name. A normal package build requires valid naming
+metadata and rejects its absence; it does not infer a replacement name
+from the directory. A frontend input supplied with an explicit package
+name, such as a test fixture, uses that name directly. Moving a checkout
+preserves its package name; moving files between its internal directories
+changes their module paths.
+
 r[mod.no-declaration]
 The modules of a package are the directories that exist. Nothing in the
 source declares them.
+
+## Names and scopes
+
+r[mod.names.namespace]
+Type and value names have separate namespaces. A type use resolves in
+the type namespace, and a value use in the value namespace. A logical
+value argument remains a value use even when it occurs inside a type:
+in `Ref<k, T>`, `k` is a logical value and `T` is a type.
+
+r[mod.names.lookup]
+Within the namespace required by a use, lookup selects the innermost
+lexical binding, then a file import, a visible declaration of the module,
+a primitive type, or a prelude binding, in that order. If the selected
+binding is unsuitable, the use is an error; lookup does not retry an
+outer binding. A local integer hiding a function makes a call of that
+name a type error.
+
+r[mod.names.module]
+Module names and module aliases belong to the type namespace. A
+module/type prefix of a qualified path is resolved in that namespace, so
+a local value of the same name does not hide it. A module is not itself
+a data type or a value. A module alias conflicts with a visible type of
+the same name under the ordinary collision rules.
+
+r[mod.names.struct]
+A named-field struct introduces its name only in the type namespace.
+Brace construction and struct patterns resolve their struct path there.
+A function of the same spelling may coexist in the value namespace;
+`Point { x: 3 }` uses the struct, while `Point(3)` resolves a value to call.
+Field visibility and all construction and ownership requirements still
+apply.
+
+r[mod.names.block]
+A named declaration permitted inside a block is in scope throughout that
+block, including before its definition. It may hide an outer declaration
+in earlier text. Forward references do not reorder runtime execution or
+initialization and do not grant a nested declaration access to captures.
+
+r[mod.names.binders]
+The names in one ordinary parameter list or one binding pattern may not
+repeat. Every generic parameter in one generic list has a distinct name,
+including across type, const and logical parameters. This uniqueness
+rule does not merge the type and value namespaces elsewhere.
+
+r[mod.names.pattern]
+A bare pattern name is looked up in the value namespace. A constant or
+in-scope payload-free variant is matched, subject to pattern typing. A
+constructor requiring a payload used without one, or a static used as a
+pattern, is an error. Other names introduce a fresh binding, including
+names that resolve to an existing local; they do not compare with that
+local's value. A constant or constructor that fails typing is not
+reinterpreted as a binding. The scrutinee's type does not bring variant
+names into scope.
 
 ## Visibility
 
@@ -39,8 +108,27 @@ A field's visibility is no wider than its struct's. A struct literal and a
 pattern that names a field need that field to be visible.
 
 r[mod.vis.signature]
-An item's signature mentions only types that are visible wherever the item
-is.
+An exposed signature or contract may name only declarations visible
+wherever that part of the API is visible. This includes types, interfaces,
+propositions, permissions, functions and constants used in types, bounds,
+`needs` and `gives`. Each field, method and associated declaration is
+checked at its own visibility. A public field may not expose a private
+type, predicate or inaccessible sibling in its type; a private field of
+a public struct may keep a private representation. Publishing a logical
+function's declaration does not expose its body (`logic.fn.opaque`).
+
+r[mod.vis.method]
+An ordinary method in `impl Type` is file-private unless `pub(mod)`,
+`pub(pkg)` or `pub` widens its visibility. Publishing the type does not
+publish its ordinary methods.
+
+r[mod.vis.interface]
+Every interface member inherits the interface's visibility: required and
+default runtime methods, logical methods and laws, and associated types.
+Neither a member declaration nor its implementation accepts a separate
+visibility modifier. The implementation's file does not restrict the
+member's inherited visibility. Signature, lookup and contract checks
+still apply.
 
 r[mod.vis.local]
 Whether a name may be used is decided by the keyword on its declaration and
@@ -50,9 +138,10 @@ module that declares it.
 ## Imports
 
 r[mod.import]
-`import a::b::c;` makes the module `c` usable in the file as `c`, and its
-visible names as `c::Name`. A path begins with the name of a package; the
-package a file belongs to is named like any other.
+`import a::b::c;` imports the visible module or declaration named by the
+path under the local name `c`. An imported module provides qualified
+access such as `c::Name`. A path begins with a package name; the package
+a file belongs to is named like any other.
 
 ```
 import std::net::http;                       // http::Client
@@ -61,16 +150,41 @@ import std::net::http::{Client, Request};    // Client, Request
 ```
 
 r[mod.import.forms]
-`as` gives the module another name in the file. A braces list brings the
-listed names into the file unqualified. There is no form that brings in
-every name.
+`import a::b::c as n;` imports the target as `n`. A braces list imports
+only its listed names, with optional per-entry aliases:
+`import a::b::{X, Y as Z};` introduces `X` and `Z`, not `b` or `Y`.
+An alias after the whole list, `import a::b::{X} as n;`, is an error.
+Import the module separately when both its alias and selected members
+are wanted. There is no form that brings in every name.
+
+```
+import app::math as m;
+import app::math::{add as plus, one}; // accept: m, plus and one are explicit
+```
+
+```
+import app::math::{add} as m; // reject: mod.import.forms
+```
+
+r[mod.import.namespaces]
+An import introduces every binding of the selected target name that is
+visible to its file across the type and value namespaces. An alias names
+each of those bindings. A visible type may be imported when the value of
+the same spelling is private. Each imported binding retains its original
+identity, defining module/package and visibility; an alias grants no
+additional access. No accessible target is an import error.
 
 r[mod.import.file]
 An import applies to the file it is written in.
 
 r[mod.import.clash]
-An import that introduces a name already declared in the module, or
-already introduced by another import of the file, is an error.
+An import conflicts with a visible module declaration or another import
+of its file that introduces the same name in the same namespace. This
+includes an identical repeated import and importing a declaration already
+visible from the file's own module. A file-private declaration in another
+file does not conflict. A collision in either imported namespace is an
+error, not permission to omit that binding. An import may shadow an
+implicit prelude binding.
 
 r[mod.prelude]
 A fixed set of standard names is usable in every file without an import:
@@ -101,6 +215,14 @@ r[mod.import.c]
 ([trust.import](11-trust-and-c.md)). The string form is not a module path.
 
 ## Methods
+
+r[mod.impl.package]
+An ordinary `impl Type` for a user-defined type is written only in the
+package that defines the underlying type. It may be in another module
+of that package, but gains no special access to private fields. Aliases
+do not change the defining package. Primitive implementations retain
+the restriction of `mod.std.builtin`; interface implementations retain
+`mod.coherence`.
 
 r[mod.method.own]
 A type's *own methods* are the methods declared in its `impl` blocks and

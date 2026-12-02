@@ -1,0 +1,9 @@
+//~ question: Can a local value coexist with a module path prefix?
+//~ spec: mod.names.module
+
+// file: app/io/f.prvb
+pub(pkg) fn flush() -> u32 { 0 }
+// file: app/main.prvb
+import app::io;
+fn f() -> u32 { let io = 7u32; io::flush() + io }
+

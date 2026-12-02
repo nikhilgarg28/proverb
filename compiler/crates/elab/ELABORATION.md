@@ -24,7 +24,7 @@ functions are declared with their bodies still to be written
 |---|---|
 | Fixed-width 8/16/32/64-bit integers, `bool`, `()`; a struct or enum of the program with no generic parameters | `int(width)` or `sint(width)`, `bool`, `()`, the named type. A struct or enum is `plain` when it is not declared `!Discard`, does not implement `Drop`, and every part is plain |
 | An extern declaration | Preserve private C versus unrestricted public export linkage. Extern structs retain qualification and publication. Resolved extern aliases publish target typedefs only when unrestricted public |
-| A function, an associated function, a method | A core function. One in the root module of the first package keeps its name; any other is named by its module's path, `a::b::name`; a method by its type, `Type::name`. A receiver is the parameter `self`, with its mode |
+| A function, an associated function, a method | A core function. One in the root module of the first package keeps its name; any other is named by its module's path, `a::b::name`; a method by its type, `Type::name`. File-private duplicates and block-local functions have internal declaration suffixes so their identities survive removal of lexical scopes. Noncapturing block-local functions are collected before their bodies, so forward calls lower normally. A receiver is the parameter `self`, with its mode |
 | `let x = e;`, `let x;` | `var x: T;` and, with a value, the statements computing `e` into `x` |
 | A place in value position | `copy p` if its type is `Copy`, else `move p`. A place is a local or a field of a local |
 | A value with no place | A temporary `_tN`, declared where it is computed, ended with its block |

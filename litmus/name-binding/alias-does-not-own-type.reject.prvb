@@ -1,0 +1,9 @@
+//~ question: Can a local type alias evade the defining-package rule for ordinary implementations?
+//~ spec: mod.impl.package
+
+// file: app/main.prvb
+import dep::S as Imported;
+type Local = Imported;
+impl Local { fn get(&self) -> u32 { 1 } } //~ error[P0109]: defining package
+// file: dep/main.prvb
+pub struct S {}

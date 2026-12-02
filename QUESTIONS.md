@@ -22,6 +22,12 @@ May implicit lookup choose among several permissions of one type when a checked 
 
 **Blocks:** Any relaxation of exact-type permission lookup ambiguity · **Raised:** 2026-12-01, threading review
 
+### [Qualification when a proposition and a type share a name](issues/proposition-namespace-qualification.md)
+
+N1 separates type and value names. A proposition family evaluates to a `Prop` (`logic.prop`) and is used in expressions and after `@`.
+
+**Blocks:** Complete namespace resolution for qualified proposition constructors · **Raised:** 2026-12-01, name-binding reconciliation
+
 ### [What the standard library cannot be written without](issues/std-library-gaps.md)
 
 The first files of `std` are written: `Option`, `Result`, `Drop`, the comparison interfaces, `Clone`, `Model`, `assert`, and the methods of the integer types.
@@ -153,12 +159,6 @@ May the program be changed as below, so that it is rejected for one reason?
 Each rule below was written to make the specification complete and was not decided. Confirm or change each.
 
 **Raised:** 2026-11-30, restructure
-
-### [Choices name resolution made where the specification is silent](issues/resolution-choices.md)
-
-Name resolution implements chapter 16. Where the chapter does not say, it chose. [compiler/crates/resolve/RESOLUTION.md](../compiler/crates/resolve/RESOLUTION.md) lists twelve choices.
-
-**Raised:** 2026-11-30, name resolution
 
 ### [Stacked pull requests are moved onto main after each merge](issues/stacked-pull-requests.md)
 

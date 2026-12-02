@@ -1,0 +1,3 @@
+prop P { Arm => { true } }
+struct P {}
+fn f() { let proof = P::Arm() @ _; }

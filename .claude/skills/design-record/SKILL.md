@@ -5,6 +5,10 @@ description: Draft or revise a design record for a change to the language.
 
 # Writing a design record
 
+For a new proposal or a substantive revision, use the [RFC playbook](../rfc/SKILL.md).
+The instructions below describe maintenance of legacy unnumbered records;
+their existing decisions and paths are preserved.
+
 1. Start from the problem, with a program that shows it. Say what other languages do.
 2. Give the options, each with what it costs. Recommend one.
 3. List the decisions the owner must make as a table: the decision and your recommendation.

@@ -5,6 +5,7 @@ mod bench;
 mod questions;
 mod reference;
 pub(crate) mod repo;
+mod rfc;
 mod runtime;
 mod stdgen;
 
@@ -25,10 +26,15 @@ fn main() -> ExitCode {
         },
         Some("coverage") => coverage(&root, args.iter().any(|a| a == "--all")),
         Some("questions") => questions::write(&root),
+        Some("rfcs") => rfc::list(&root),
         Some("std") => stdgen::write(&root),
         Some("pr-check") => {
             let base = flag(&args, "--base").unwrap_or_else(|| "origin/main".to_string());
-            pr_check(&root, &base)
+            pr_check(
+                &root,
+                &base,
+                args.iter().any(|a| a == "--allow-expectation-changes"),
+            )
         }
         Some("lean-compare") => match args.get(1) {
             Some(stage) => reference::compare(
@@ -97,6 +103,7 @@ fn usage() -> bool {
          \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
          \x20 coverage [--all]          rules without examples, examples without error lines\n\
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
+         \x20 rfcs                      list numbered RFCs and their decision status\n\
          \x20 std                       write std/prim's integer files from int.template\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
@@ -114,6 +121,7 @@ fn usage() -> bool {
     false
 }
 
+#[derive(Default)]
 struct Report {
     errors: Vec<String>,
     warnings: Vec<String>,
@@ -170,6 +178,7 @@ fn check(root: &Path) -> bool {
     let rules = repo::rules(root);
     let examples = repo::examples(root);
     let issues = repo::issues(root);
+    rfc::check(root, &rules, &examples, &mut r);
 
     // Rules.
     let mut seen = BTreeMap::new();
@@ -501,7 +510,7 @@ fn check(root: &Path) -> bool {
     // Design records.
     for path in repo::files(&root.join("design"), "md") {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
-        if name == "README.md" || name == "TRUST.md" {
+        if name == "README.md" || name == "TRUST.md" || path.starts_with(root.join("design/rfcs")) {
             continue;
         }
         let text = fs::read_to_string(&path).unwrap_or_default();
@@ -526,7 +535,8 @@ fn check(root: &Path) -> bool {
     }
 
     // Backlog, as warnings.
-    let cited: BTreeSet<&str> = examples
+    let coverage_examples = rfc::all_examples(root);
+    let cited: BTreeSet<&str> = coverage_examples
         .iter()
         .filter(|e| e.outcome != Some(Outcome::Open))
         .flat_map(|e| e.spec.iter().map(String::as_str))
@@ -576,11 +586,13 @@ fn context(root: &Path, id: &str) -> bool {
         eprintln!("no rule is `{id}` or begins with `{id}.`");
         return false;
     }
-    let examples = repo::examples(root);
+    let examples = rfc::all_examples(root);
     let issues = repo::issues(root);
     let model = repo::model_status(root);
+    let rfcs = rfc::read(root, &mut Report::default());
     for rule in found {
         println!("r[{}]  ({}:{})", rule.id, rule.file, rule.line);
+        println!("  authority: {}", rfc::authority(&rfcs, &rule.id));
         for line in rule.text.lines() {
             println!("    {line}");
         }
@@ -609,6 +621,9 @@ fn context(root: &Path, id: &str) -> bool {
                     ex.path,
                     ex.question.as_deref().unwrap_or("")
                 );
+                if ex.path.starts_with("litmus-packages/") {
+                    println!("            paper package case; verdict not executed");
+                }
             }
         }
         for issue in &issues {
@@ -635,7 +650,7 @@ fn context(root: &Path, id: &str) -> bool {
 
 fn coverage(root: &Path, all: bool) -> bool {
     let rules = repo::rules(root);
-    let examples = repo::examples(root);
+    let examples = rfc::all_examples(root);
     let model = repo::model_status(root);
     let count = |id: &str, o: Outcome| {
         examples
@@ -735,7 +750,7 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-fn pr_check(root: &Path, base: &str) -> bool {
+fn pr_check(root: &Path, base: &str, allow_expectation_changes: bool) -> bool {
     let Some(merge_base) = git(root, &["merge-base", base, "HEAD"]) else {
         eprintln!("error: cannot find where this branch left `{base}`");
         return false;
@@ -777,6 +792,7 @@ fn pr_check(root: &Path, base: &str) -> bool {
     }
 
     let at_base = |path: &str| git(root, &["show", &format!("{merge_base}:{path}")]);
+    rfc::pr_check(root, &changed, &at_base, &mut errors, &mut expectation);
 
     // Decided examples.
     for (status, path) in &changed {
@@ -883,7 +899,7 @@ fn pr_check(root: &Path, base: &str) -> bool {
         errors.len(),
         expectation.len()
     );
-    errors.is_empty() && expectation.is_empty()
+    errors.is_empty() && (expectation.is_empty() || allow_expectation_changes)
 }
 
 /// Run the core checker on one serialized program and print what it says.

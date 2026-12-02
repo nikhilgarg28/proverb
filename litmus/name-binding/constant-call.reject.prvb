@@ -1,0 +1,5 @@
+//~ question: Is calling a constant rejected without retrying another binding?
+//~ spec: mod.names.lookup
+
+const count: u32 = 3;
+fn f() -> u32 { count() } //~ error[P0209]: not callable

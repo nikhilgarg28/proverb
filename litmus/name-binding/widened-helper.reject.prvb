@@ -1,0 +1,8 @@
+//~ question: Does widening one helper expose a collision?
+//~ spec: mod.names.collision
+
+// file: app/a.prvb
+pub(mod) fn helper() -> u32 { 1 }
+// file: app/b.prvb
+fn helper() -> u32 { 2 } //~ error[P0101]: declared twice
+

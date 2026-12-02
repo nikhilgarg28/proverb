@@ -1,0 +1,5 @@
+//~ question: Is an independent interface-member visibility modifier rejected?
+//~ spec: mod.vis.interface
+
+pub interface I { pub fn get(&self) -> u32; } //~ error: interface members inherit visibility
+

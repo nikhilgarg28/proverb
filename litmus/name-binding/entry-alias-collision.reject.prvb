@@ -1,0 +1,8 @@
+//~ question: Are colliding aliases inside one import list rejected?
+//~ spec: mod.import.forms, mod.import.clash
+
+// file: app/main.prvb
+import dep::{first as value, second as value}; //~ error[P0104]: imported twice
+// file: dep/main.prvb
+pub fn first() -> u32 { 1 }
+pub fn second() -> u32 { 2 }

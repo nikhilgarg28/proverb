@@ -1,0 +1,12 @@
+error[P0209]: `count` has type `u32`, which is not callable
+ --> app/main.prvb:2:35
+  |
+2 | fn f() -> u32 { let count = 3u32; count() }
+  |                                   ^^^^^ not a value
+
+error[P0209]: `LENGTH` has type `u32`, which is not callable
+ --> app/main.prvb:4:17
+  |
+4 | fn g() -> u32 { LENGTH() }
+  |                 ^^^^^^ not a value
+

@@ -1,0 +1,5 @@
+//~ question: Is a repeated name in one pattern an error rather than equality?
+//~ spec: mod.names.binders
+
+fn f(pair: (u32, u32)) -> u32 { let (x, x) = pair; x } //~ error[P0101]: declared twice
+

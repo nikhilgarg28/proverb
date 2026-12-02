@@ -1,0 +1,9 @@
+//~ question: Is an ordinary private method hidden in another file?
+//~ spec: mod.vis.method
+
+// file: app/a.prvb
+pub(mod) struct S {}
+impl S { fn get(&self) -> u32 { 1 } }
+// file: app/b.prvb
+fn f(s: &S) -> u32 { s.get() } //~ error[P0204]: visible only
+

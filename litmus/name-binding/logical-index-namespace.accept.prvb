@@ -1,0 +1,6 @@
+//~ question: Is a logical index resolved as a value even when a type has the same spelling?
+//~ spec: mod.names.namespace, gen.param.scope
+
+import std::lifetime::{Lifetime, Ref};
+struct key {}
+fn f<key: Lifetime, T>(x: Ref<key, T>) {}

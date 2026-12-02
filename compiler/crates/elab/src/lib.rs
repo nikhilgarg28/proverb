@@ -62,10 +62,25 @@ fn item_name(resolved: &Resolved, modules: &[String], id: ItemId) -> String {
     let w = &resolved.world;
     let item = w.item(id);
     let first_root = w.packages.first().map(|p| p.root);
-    if Some(item.module) == first_root {
+    let name = if Some(item.module) == first_root {
         item.name.clone()
     } else {
         format!("{}::{}", modules[item.module.0 as usize], item.name)
+    };
+    // File-private helpers can share a spelling. Keep the resolved
+    // declaration identity after module and file scopes have been erased.
+    let competing = w
+        .module(item.module)
+        .names
+        .get(&item.name)
+        .is_some_and(|ids| {
+            ids.iter()
+                .any(|other| *other != id && w.item(*other).kind == item.kind)
+        });
+    if competing {
+        format!("{name}#{}", id.0)
+    } else {
+        name
     }
 }
 
@@ -122,7 +137,14 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 _ => format!("?::{}", f.name),
             },
             None => item_of_fn.get(&FnId(i as u32)).map_or_else(
-                || f.name.clone(),
+                || {
+                    format!(
+                        "{}::{}#{}",
+                        resolved.world.file(f.file).path,
+                        f.name,
+                        f.node
+                    )
+                },
                 |item| item_name(resolved, &modules, *item),
             ),
         };

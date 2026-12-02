@@ -1,0 +1,6 @@
+//~ question: Does an exposed field reject a private type?
+//~ spec: mod.vis.signature
+
+struct Hidden { n: u32 }
+pub struct Wrapper { pub inner: Hidden } //~ error[P0105]: mentions
+

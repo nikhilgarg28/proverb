@@ -1,0 +1,5 @@
+//~ question: Is a later value parameter absent from an earlier parameter type?
+//~ spec: fn.param.scope
+
+logic fn f(ok: @(n > 0), n: Nat) -> Nat { n } //~ error[P0100]: nothing named
+

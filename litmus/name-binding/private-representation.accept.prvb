@@ -1,0 +1,6 @@
+//~ question: Can a public struct keep a private representation type?
+//~ spec: mod.vis.signature
+
+struct Hidden { n: u32 }
+pub struct Wrapper { inner: Hidden }
+

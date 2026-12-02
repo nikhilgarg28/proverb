@@ -10,6 +10,7 @@ needs them.
 |---|---|---|
 | [spec/](spec/README.md) | The language, as rules with identifiers | Normative |
 | [design/](design/README.md) | Design records: proposals and the reasons for each decision | Binding once accepted |
+| [design/rfcs/](design/rfcs/README.md) | Numbered RFCs for new changes, with rule/example traceability | Binding once accepted |
 | [design/TRUST.md](design/TRUST.md) | What must be trusted for a checked program to mean what it says | Normative |
 | [DECISIONS.md](DECISIONS.md) | The reason for each choice in the initial design | A record |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in the specification, and what it was before | A record |
@@ -70,7 +71,10 @@ ordinary pull requests. Any kind may add, extend and close issues.
    lists them all, and is regenerated with `cargo xtask questions` in the
    same pull request.
 2. **A design record binds only once accepted.** Write new ones as
-   `proposed`. Set one to `accepted` only when the owner has decided.
+   numbered RFCs under `design/rfcs/`, following its README and template.
+   Use `draft` while writing/reviewing and `proposed` when ready. Set one
+   to `accepted` or `rejected` only when the owner has decided and asked
+   you to record it. Existing unnumbered records keep their authority.
 3. **Do not weaken decided expectations.** Do not change a decided
    example's outcome, program, expected error or `run` line, delete one, or
    remove a rule, unless the owner asked for it. Do not delete or rename an
@@ -134,7 +138,8 @@ does; a pull request that is meant to cost more carries the label
 ## Writing
 
 - Documents are canonical. They describe the language as it is, not how it
-  got there, and do not refer to other projects. History goes in
+  got there. Normative rules do not compare other projects; an RFC's
+  Prior art and Alternatives sections may do so. History goes in
   `CHANGELOG.md` and in the logs of issues.
 - A rule is `r[rule.id]` on its own line, followed by a paragraph that says
   one thing an example could show to be false. Identifiers are permanent.
@@ -150,6 +155,7 @@ cargo xtask check                 # every repository check; run before each pull
 cargo xtask context <rule-id>     # one rule with its examples and issues; a prefix lists every rule under it
 cargo xtask coverage              # rules without examples, examples without error lines
 cargo xtask questions             # rewrite QUESTIONS.md from the open issues; check fails if it is stale
+cargo xtask rfcs                  # numbered RFCs and their decision status
 cargo xtask std                   # rewrite std/prim's integer files from int.template; check fails if they are stale
 cargo xtask pr-check --base origin/main
 cargo xtask diff-core             # the core checker against the Lean checker (needs `lake build export`)
@@ -188,6 +194,7 @@ Step-by-step instructions for recurring work are in
 [.claude/skills/](.claude/skills/). They are plain Markdown and apply to
 any agent: [litmus](.claude/skills/litmus/SKILL.md),
 [design-record](.claude/skills/design-record/SKILL.md),
+[rfc](.claude/skills/rfc/SKILL.md),
 [implement](.claude/skills/implement/SKILL.md),
 [review](.claude/skills/review/SKILL.md),
 [decision-brief](.claude/skills/decision-brief/SKILL.md).

@@ -116,6 +116,7 @@ pub struct FnSig {
     pub node: u32,
     pub name_span: Span,
     pub vis: Vis,
+    pub visibility_file: FileId,
     /// the generic parameters in scope: an `impl`'s, then the function's
     pub generics: Vec<Generic>,
     /// `self`, `&self` or `&mut self`, and the token of `self`
@@ -151,6 +152,7 @@ pub struct Sigs {
     pub adts: FastMap<ItemId, AdtSig>,
     pub fns: Vec<FnSig>,
     pub fn_of_item: FastMap<ItemId, FnId>,
+    pub local_fns: FastMap<(FileId, u32), FnId>,
     pub impls: Vec<ImplSig>,
     /// constants and statics
     pub values: FastMap<ItemId, Ty>,
@@ -487,6 +489,39 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 }
 
+fn logical_bound(reader: &Reader<'_>, mut def: Def) -> bool {
+    let mut seen = Vec::new();
+    loop {
+        match def {
+            Def::Builtin(_) | Def::Planned(_) => {
+                return std_name(Some(def)).is_some_and(|(n, _, _)| LOGICAL_STD.contains(&n));
+            }
+            Def::Local(l) => return l.kind == proverb_resolve::LocalKind::Generic,
+            Def::Item(id) => {
+                if seen.contains(&id) {
+                    return false;
+                }
+                seen.push(id);
+                let it = reader.resolved.world.item(id);
+                if it.kind != ItemKind::Type {
+                    return declared_class(reader, id).2;
+                }
+                let Some(target) = reader
+                    .tree(it.file)
+                    .node(it.node)
+                    .child(K::PathType)
+                    .and_then(last_segment)
+                    .and_then(|n| reader.def(it.file, n.index()))
+                else {
+                    return false;
+                };
+                def = target;
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// The generic parameters of a declaration, after those of `outer`.
 pub(crate) fn read_generics(
     reader: &Reader<'_>,
@@ -538,14 +573,7 @@ pub(crate) fn read_generics(
                             generic.copy = true;
                         }
                     }
-                    Some(Def::Item(id)) => {
-                        let item = reader.resolved.world.item(id);
-                        if matches!(item.kind, ItemKind::Struct | ItemKind::Enum)
-                            && declared_class(reader, id).2
-                        {
-                            generic.kind = GenericKind::Logical;
-                        }
-                    }
+                    Some(d) if logical_bound(reader, d) => generic.kind = GenericKind::Logical,
                     _ => {
                         let _ = name;
                     }
@@ -568,7 +596,6 @@ fn generics_of(reader: &Reader<'_>, id: ItemId) -> Vec<Generic> {
 pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bool, Option<Span>) {
     let item = reader.resolved.world.item(id);
     let decl = reader.tree(item.file).node(item.node);
-    let text = reader.text(item.file);
     let (mut copy, mut not_discard, mut logical) = (false, false, false);
     let Some(bounds) = decl.child(K::Bounds) else {
         return (false, false, false, None);
@@ -578,7 +605,11 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bo
         let Some(path) = bound.child(K::PathType) else {
             continue;
         };
-        match last_segment(path).map(|n| n.text(text)) {
+        match last_segment(path)
+            .and_then(|n| reader.def(item.file, n.index()))
+            .and_then(|d| std_name(Some(d)))
+            .map(|(name, _, _)| name)
+        {
             Some("Copy") => copy = true,
             Some("Discard") if bang => not_discard = true,
             Some("Logical") => logical = true,
@@ -889,6 +920,15 @@ fn collect_file(
             }
         }
     }
+    // Resolution already visits block-local declarations. Reuse its index
+    // instead of walking every expression in every body a second time.
+    for &node in &resolved.files[file_id.0 as usize].local_functions {
+        let decl = reader.tree(file_id).node(node);
+        let f = function(&reader, sigs, aliases, file_id, decl, &[], None, None);
+        if let Some(name) = decl.child(K::Ident) {
+            sigs.local_fns.insert((file_id, name.index()), f);
+        }
+    }
 }
 
 /// The signatures of the files, in their order, as one: each file's types
@@ -930,6 +970,9 @@ fn merge(parts: Vec<Sigs>, aliases: FastMap<ItemId, (FileId, u32)>) -> Sigs {
                 m.0 += fn_base;
             }
             out.impls.push(imp);
+        }
+        for (local, f) in part.local_fns {
+            out.local_fns.insert(local, FnId(f.0 + fn_base));
         }
         for (item, f) in part.fn_of_item {
             out.fn_of_item.insert(item, FnId(f.0 + fn_base));
@@ -1006,6 +1049,11 @@ fn implementation(
             Some(self_ty),
             Some(id),
         );
+        if let Some((Def::Item(iface), _)) = &sigs.impls[id.0 as usize].interface {
+            let decl = reader.resolved.world.item(*iface);
+            sigs.fns[fid.0 as usize].vis = decl.vis;
+            sigs.fns[fid.0 as usize].visibility_file = decl.file;
+        }
         sigs.impls[id.0 as usize].methods.push(fid);
     }
 }
@@ -1133,6 +1181,7 @@ fn function(
         node: n.index(),
         name_span: name.map_or(n.span(), |n| n.span()),
         vis: Vis::of(n, text),
+        visibility_file: file,
         generics,
         receiver,
         params,
