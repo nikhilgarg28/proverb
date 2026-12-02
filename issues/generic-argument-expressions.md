@@ -1,7 +1,7 @@
 # Expressions as generic arguments
 
 - **Kind:** design
-- **Status:** open
+- **Status:** later
 - **Rules:** `types.param.const`, `types.param.logical`, `types.param.perm`
 
 ## Scope
@@ -32,6 +32,9 @@ name or a literal.
    path?
 5. What does the error for `read_one<1/2>(p)` say? Today it is the error
    for a chained comparison.
+6. When a call writes some of a function's parameters and leaves the rest
+   to its arguments, as `cell_ref<1>(p)` writes the fraction and not the
+   type, how are the written ones matched to parameters? No rule says.
 
 ## Where
 
@@ -50,3 +53,11 @@ nothing past parsing was run.
 
 It does not block RFC 0003: that RFC's examples write names and literals,
 and otherwise pass the permission with `#`.
+
+### 2026-12-01, set aside
+
+The owner will settle later which expressions each kind of generic
+parameter takes, and asked that it stay out of RFC 0003. Status is now
+`later`. Question 6 was added: RFC 0003's examples write one parameter of
+several, and the specification has no rule for a call's written generic
+arguments at all.

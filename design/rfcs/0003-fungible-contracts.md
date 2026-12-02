@@ -42,7 +42,7 @@ This is not a soundness change. Elaboration is untrusted
 result. What the RFC secures is that a source program with unwritten
 entries has one meaning.
 
-Nothing here has been run. The twenty-one examples were put through
+Nothing here has been run. The twenty-two examples were put through
 `proverb parse` and nothing more, and no proof in them or in this text has
 been checked (see Unresolved questions). The number is 0003 because two
 open pull requests each hold 0001.
@@ -252,20 +252,17 @@ range_at(self.buf, i) # (&self.init)    // the permission fixes lo, hi and f
 The weight falls on code that works with raw memory, and not on code that
 uses a container or a reference, whose arguments already fix every index.
 
-The commonest such call reads a cell that is wholly owned. It need not
-name the fraction. The library can fix `cell_ref` at 1, as `cell_mut` is,
-and give the read through a fraction a name of its own; the first is then
-a checked function over the second, and nothing is added to what is
-trusted. Or the language could let a generic parameter declare a default,
-`f: Frac = 1`, which it does not have today. Either keeps the type known
-before the scope is read, since the 1 is in the signature. This is F7.
+The commonest such call reads a cell that is wholly owned, and it writes
+the 1.
 
-An index that is an expression is not written bare: `read_one<1/2>(p)`
-does not parse. The parser accepts `read_one<{1/2}>(p)`, and no rule says
-so. That is a separate question,
-[generic-argument-expressions](../../issues/generic-argument-expressions.md),
-and this RFC does not wait for it: its examples write names and literals
-and otherwise pass the permission.
+Two things are left to other work and are not part of this RFC. A default
+for a generic parameter, which would spare that 1, is
+[generic-parameter-defaults](../../issues/generic-parameter-defaults.md).
+How a written generic argument is spelled when it is an expression, as
+`1/2` is, or one of several, is
+[generic-argument-expressions](../../issues/generic-argument-expressions.md).
+The examples here write a name or a literal for a function's one
+parameter, and otherwise pass the permission.
 
 ### Which one is taken
 
@@ -329,7 +326,7 @@ to existing rules that acceptance would make.
 | `perm.fungible` | `litmus-packages/perm-fungible/agreeing-state.accept.json`, `litmus-packages/perm-fungible/independent-state.reject.json` |
 | `perm.fungible.builtin` | `litmus-packages/perm-fungible/token-proof-tuple.accept.json`, `litmus-packages/perm-fungible/struct-not-declared.reject.json` |
 | `fn.contract.fungible` | `litmus-packages/fn-fungible/state-as-parameter.accept.json`, `litmus-packages/fn-fungible/state-in-needs.reject.json`, `litmus-packages/fn-fungible/state-as-result.accept.json`, `litmus-packages/fn-fungible/state-in-gives.reject.json`, `litmus-packages/fn-fungible/associated-bounded.accept.json`, `litmus-packages/fn-fungible/associated-unbounded.reject.json` |
-| `fn.contract.fixed` | `litmus-packages/fn-find/parameter-written.accept.json`, `litmus-packages/fn-find/parameter-from-named.accept.json`, `litmus-packages/fn-find/open-parameter.reject.json`, `litmus-packages/fn-find/lifetime-written.accept.json`, `litmus-packages/fn-find/open-lifetime.reject.json` |
+| `fn.contract.fixed` | `litmus-packages/fn-find/literal-written.accept.json`, `litmus-packages/fn-find/parameter-written.accept.json`, `litmus-packages/fn-find/parameter-from-named.accept.json`, `litmus-packages/fn-find/open-parameter.reject.json`, `litmus-packages/fn-find/lifetime-written.accept.json`, `litmus-packages/fn-find/open-lifetime.reject.json` |
 | `fn.contract.find` | `litmus-packages/fn-find/two-halves.accept.json`, `litmus-packages/fn-find/return-either.accept.json`, `litmus-packages/fn-find/other-fraction.reject.json` |
 | `fn.contract.find.choice` | `litmus-packages/fn-find/latest-taken.accept.json`, `litmus-packages/fn-find/taken-then-named.reject.json`, `litmus-packages/fn-find/unnamed-before-named.accept.json` |
 
@@ -357,10 +354,6 @@ owner to approve (F6).
   becomes `*cell_ref<1>(p)`. Verdict unchanged.
 - `litmus/static-mut/static-mut-initial-value.reject.prvb`: the same.
   Verdict and error unchanged.
-
-With the library's answer to F7 the last two stay as they are, and
-`litmus/mem-cell/nested-ownership.accept.prvb`, which reads through two
-halves, calls the read through a fraction by its own name instead.
 
 No other decided example leaves a parameter to the scope: every other call
 of a memory primitive under `litmus/` passes its permission with `#`, and
@@ -469,7 +462,6 @@ build work. In short, with the recommendation:
 | F4 | Which candidate is taken | No name first, then the last to come into scope |
 | F5 | Whether elaboration calls `same` | No |
 | F6 | One decided example retired, four with a call rewritten, and `perm.state.choose` withdrawn | Approve all |
-| F7 | How a wholly owned cell is read without naming the fraction | `cell_ref` at 1 in the library, and the read through a fraction under its own name |
 
 Acceptance criteria: each rule's examples have the verdicts given once
 moved to `litmus/`; the five existing examples are changed as listed
@@ -479,7 +471,7 @@ no trusted declaration added.
 
 Limits of what has been verified:
 
-- The twenty-one examples parse with `proverb parse`. None was resolved, type
+- The twenty-two examples parse with `proverb parse`. None was resolved, type
   checked or elaborated, and no stage can check a law yet.
 - The proofs in `agreeing-state` and the sketch for `PointsTo` are written
   on paper. Whether a hole closes each step as written is not known.

@@ -21,7 +21,6 @@ type from scope. It leaves these to the owner. Each is argued in the RFC.
 | F4 | Of several candidates of one type, which is taken? | The one with no name that came into scope last, else the named one that came into scope last. Or the last, named or not. Or the first | The first of these |
 | F5 | Does elaboration call `same` where a lookup had several candidates, so that the equalities are known facts? | No: the programmer calls `same`, or passes a permission with `#`. Or yes | No |
 | F6 | Accepting the RFC retires one decided example, rewrites a call in four and withdraws one rule. Are all approved? | The five examples as the RFC lists them under Rules, and `perm.state.choose` withdrawn with `Budget` passed as a parameter. Or keep them, which means C for F3 and "only for lookup" for F2 | Approve all |
-| F7 | Under A, reading a wholly owned cell is `*cell_ref<1>(p)`. Should it need the 1? | Library: `cell_ref` is at fraction 1, as `cell_mut` is, and the read through a fraction has its own name; the first is a checked function over the second. Then the two `static-mut` examples of F6 stay as they are, and `litmus/mem-cell/nested-ownership.accept.prvb`, which reads through two halves, uses the other name. Or language: a generic parameter may declare a default, as `f: Frac = 1`, a new feature that needs its own RFC. Or neither: the 1 is written | Library |
 
 ## Least committal choice
 
@@ -76,3 +75,13 @@ of the revision above. At the owner's request it is tracked on its own, as
 [generic-argument-expressions](generic-argument-expressions.md), and does
 not block this RFC. F7 is now the owner's next question: whether 1 can be
 the fraction `cell_ref` uses when none is written.
+
+### 2026-12-01, the full fraction is written
+
+The owner decided what was F7: a read of a wholly owned cell writes its
+fraction, `*cell_ref<1>(p)`, and the library is not changed for it. An
+example with a written 1 was added. Defaults for generic parameters, which
+would spare the 1, are to come later and are tracked as
+[generic-parameter-defaults](generic-parameter-defaults.md). The owner
+asked that both that and the expression question stay out of RFC 0003. F1
+to F6 remain.
