@@ -34,7 +34,7 @@ predate numbered RFCs without changing their status.
 | [15-text](15-text.md) | Strings, characters, literals, formatting |
 | [16-modules](16-modules.md) | Modules, packages, visibility |
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
-| [19-proposed-rust-spellings](19-proposed-rust-spellings.md) | Proposed by RFC 0004, not accepted: `trait`, `use`, and classes in `#[derive(..)]` |
+| [19-proposed-rust-spellings](19-proposed-rust-spellings.md) | Accepted by RFC 0004, not yet implemented: `trait`, `use`, and classes in `#[derive(..)]` |
 
 ## Conventions
 
