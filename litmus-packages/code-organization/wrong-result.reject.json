@@ -8,7 +8,8 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "#[test]\nfn sample() -> Result<(), u32> { Err(1u32) }\n"
+    "app/src/lib.prvb": "#[test]\nfn sample() -> Result<(), u32> { Err(1u32) }\n",
+    "app/scenario.txt": "Select the library unit-test target with test=true. Check every active test body before execution.\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

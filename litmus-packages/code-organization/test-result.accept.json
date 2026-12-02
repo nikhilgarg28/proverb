@@ -8,6 +8,6 @@
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn sample() -> TestResult { expect_eq(&1u32, &2u32, \"values differ\")?; Ok(()) }\n",
-    "app/scenario.txt": "Build this as a unit-test crate. Compilation accepts. Running sample must fail with message values differ, source location and the two operands. This failure outcome has not been executed.\n"
+    "app/scenario.txt": "Select the library unit-test target with test=true. Check every active test body before execution.\nBuild this as a unit-test crate. Compilation accepts. Running sample must fail with message values differ, source location and the two operands. This failure outcome has not been executed.\n"
   }
 }

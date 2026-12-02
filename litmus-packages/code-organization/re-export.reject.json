@@ -7,11 +7,11 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "mod detail { struct S {} }\npub use crate::detail::S;\n"
+    "app/src/lib.prvb": "mod detail { pub(crate) struct S {} }\npub use crate::detail::S;\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "cannot re-export private item"
+    "contains": "cannot re-export crate-restricted item publicly"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."

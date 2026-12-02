@@ -1,6 +1,6 @@
 # RFC 0005: Code organization, configuration and tests
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/code-organization.md
 - **Supersedes:** none
 
@@ -549,3 +549,15 @@ expectations it migrates and preserve rejection reasons that still apply.
 No compiler/model/library implementation, harness execution or compile-speed
 measurement is included here. Validation results and fresh adversarial review
 will be recorded in the PR; artifact checks alone do not validate semantics.
+
+
+### Adversarial review
+
+A fresh read-only reviewer examined the draft and affected rules. The review
+found three fixture problems: tests were not explicitly selected in test mode,
+the process scenario did not detect successful-worker reuse, and the re-export
+rejection failed access before reaching visibility widening. The revised cases
+select unit/integration modes explicitly, count actual child creation for two
+successful tests, and re-export a crate-visible item publicly. These are paper
+boundary corrections, not new execution claims. Repository checks are recorded
+in the PR alongside the pending parser/harness limitations.
