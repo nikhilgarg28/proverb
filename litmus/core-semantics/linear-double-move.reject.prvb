@@ -5,5 +5,5 @@ struct Ticket {}
 fn redeem(t: Ticket) { let Ticket {} = t; }
 fn twice(t: Ticket) {
     redeem(t);
-    redeem(t); //~ error: t was moved
+    redeem(t); //~ error[P0310]: t was moved
 }

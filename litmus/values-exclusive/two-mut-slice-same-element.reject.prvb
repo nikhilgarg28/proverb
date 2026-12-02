@@ -6,6 +6,6 @@ use std::mem::{swap};
 fn swap_any(xs: &mut [u32], i: usize, j: usize)
     needs(@(i < xs.len() && j < xs.len()))
 {
-    swap(&mut xs[i], &mut xs[j]); //~ error: cannot prove i !== j
+    swap(&mut xs[i], &mut xs[j]); //~ error[P0312]: cannot prove i !== j
 }
 //~ if-run: with i == j, swap would get two exclusive borrows of one element

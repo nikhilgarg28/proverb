@@ -5,6 +5,6 @@
 struct Ticket { id: u32 }
 
 fn f(t: Ticket) {
-    let mut v: Vec<Ticket> = Vec::new(); //~ error: Vec<T> does not mark T as ?Discard
+    let mut v: Vec<Ticket> = Vec::new(); //~ error[P0225]: Vec<T> does not mark T as ?Discard
     v.push(t);
 }

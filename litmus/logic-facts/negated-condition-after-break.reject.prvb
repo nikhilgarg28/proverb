@@ -5,5 +5,5 @@ use std::logical::{False};
 
 fn absurd() -> @False {
     while true { break; }
-    _ //~ error: the loop exited by break; `!true` is not known
+    _ //~ error[P0312]: the loop exited by break; `!true` is not known
 }

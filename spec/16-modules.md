@@ -200,7 +200,11 @@ A collision in either imported namespace rejects the import. An explicit
 binding may shadow an implicit prelude binding.
 
 r[mod.prelude]
-A fixed set of standard names is usable in every file without an import:
+A fixed set of standard names is usable in every file without an import.
+The table records the current compiler inventory. The proposed RFC 0006
+migration removes the ordinary model, snap and final bindings from this table;
+their bang replacements are syntax under builtin.syntax. Until that migration,
+the inventory remains checked against the existing compiler, not the proposal.
 
 | Names | Declared in |
 |---|---|
@@ -221,7 +225,8 @@ A fixed set of standard names is usable in every file without an import:
 | `Lifetime` | `std::lifetime` |
 
 A declaration or import of the module, with one of these
-names hides it. Every other name of `std` is imported.
+names hides it. Every other name of `std` is imported. Built-in bang forms
+are syntax, not prelude bindings, and cannot be shadowed this way.
 
 r[mod.use.c]
 `use "header.h" { .. }` imports C declarations
@@ -316,7 +321,7 @@ Some names of `std` are declared by the specification and not by its
 source: the primitive types of [types.primitive](02-types.md), in
 `std::prim`; `Ptr`, `size_of` and `align_of`, in `std::mem`; `Copy`,
 `Discard` and `Logical`, in `std::class`; and `Nat`,
-`Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final`,
+`Int`, `Seq`, `Set`, `Prop`, `Snap` and `Held`,
 in `std::logical`. For `mod.coherence` and `mod.method.own` that module is
 the one that declares them, and an `impl` block with no trait for one
 of the primitive types is written nowhere else. The names of the primitive

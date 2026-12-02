@@ -2,4 +2,4 @@
 //~ spec: ops.int.convert
 //~ rfc: 0005
 
-fn f(x: bool) -> u8 { x as u8 } //~ error: bool is not an integer cast source
+fn f(x: bool) -> u8 { x as u8 } //~ error[P0206]: bool is not an integer cast source

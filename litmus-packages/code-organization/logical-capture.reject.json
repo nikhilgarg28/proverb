@@ -1,0 +1,19 @@
+{
+  "question": "Does a snapshot remain logical rather than yield another runtime resource?",
+  "spec": [
+    "logic.capture"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(!Discard)]\nstruct Ticket { id: u32 }\nfn consume(t: Ticket) { let Ticket { id } = t; }\nfn check(t: Ticket) {\n    let duplicate: Ticket = snap!(t);\n    consume(duplicate);\n    consume(t);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Snap<Ticket> is not Ticket"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; this is a paper semantic case."
+  }
+}

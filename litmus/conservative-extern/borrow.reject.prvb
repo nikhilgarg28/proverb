@@ -1,4 +1,4 @@
 //~ question: Is an implicit exclusive borrow obligation rejected on extern input?
 //~ spec: trust.abi.values
 
-extern fn bad(x: &mut u32) { } //~ error: defined extern parameters are by value
+extern fn bad(x: &mut u32) { } //~ error[P0221]: defined extern parameters are by value

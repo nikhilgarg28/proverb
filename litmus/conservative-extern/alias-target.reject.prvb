@@ -3,4 +3,4 @@
 
 #[derive(Copy)]
 struct Pair { x: u32 }
-extern type PublicPair = Pair; //~ error: alias target is not declared extern
+extern type PublicPair = Pair; //~ error[P0222]: alias target is not declared extern

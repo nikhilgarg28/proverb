@@ -482,6 +482,7 @@ dependencies = [
  "proverb-elab",
  "proverb-erase",
  "proverb-resolve",
+ "proverb-syntax",
  "proverb-target",
  "proverb-types",
  "serde_json",

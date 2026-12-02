@@ -1,4 +1,4 @@
 //~ question: Is this rejected: extern fn call untrusted?
 //~ spec: trust.abi.call
 
-fn bad(cb: extern fn(i32) -> i32) -> i32 { cb(1) }
+fn bad(cb: extern fn(i32) -> i32) -> i32 { cb(1) } //~ error[P0231]: an extern fn value is called only inside a trusted function

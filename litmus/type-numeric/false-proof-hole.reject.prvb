@@ -3,4 +3,4 @@
 //~ rfc: 0005
 
 struct Small { n: u32, small: @(n < 100) }
-fn make() -> Small { Small { n: 200u32, small: _ } } //~ error: cannot prove 200 < 100
+fn make() -> Small { Small { n: 200u32, small: _ } } //~ error[P0312]: cannot prove 200 < 100

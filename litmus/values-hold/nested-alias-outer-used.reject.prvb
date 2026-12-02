@@ -7,6 +7,6 @@ struct Outer { inner: Inner, m: u32 }
 fn bad(o: &mut Outer) -> u32 {
     let i = &mut o.inner;
     let n = &mut i.n;
-    o.inner.n //~ error: o.inner is held by &mut while n lasts
+    o.inner.n //~ error[P0307]: o.inner is held by &mut while n lasts
 }
 //~ if-run: reads a value the alias may be about to change, so a fact stated through n could be false of it

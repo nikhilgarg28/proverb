@@ -5,4 +5,4 @@
 // "two calls give the same location" cannot even be stated.
 use std::perm::{Resource, Token};
 
-logic fn same_loc<R: Resource>(v: R, ok: @(R::valid(v))) -> @(Token::create(v, ok) === Token::create(v, ok)) { _ }
+logic fn same_loc<R: Resource>(v: R, ok: @(R::valid(v))) -> @(Token::create(v, ok) === Token::create(v, ok)) { _ } //~ error[P0230]: Token::create is a resource step, not a term

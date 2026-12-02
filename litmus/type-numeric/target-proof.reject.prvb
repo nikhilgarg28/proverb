@@ -3,5 +3,5 @@
 //~ rfc: 0005
 
 fn wrong() -> (r: usize) gives(@(r > usize::MAX)) {
-    0usize //~ error: cannot prove the result contract
+    0usize //~ error[P0312]: cannot prove the result contract
 }

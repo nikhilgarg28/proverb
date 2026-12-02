@@ -1,0 +1,15 @@
+{
+  "question": "Does prove! retain explicit checked proof procedures?",
+  "spec": [
+    "logic.prove"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn check(x: u32) { prove!(x == x) by compute; }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; this is a paper semantic case."
+  }
+}

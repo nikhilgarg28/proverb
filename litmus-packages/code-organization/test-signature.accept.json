@@ -1,5 +1,5 @@
 {
-  "question": "Does a discovered test require TestResult and no parameters (allowed)?",
+  "question": "Does a discovered test require a Termination result and no parameters (allowed)?",
   "spec": [
     "test.declaration"
   ],

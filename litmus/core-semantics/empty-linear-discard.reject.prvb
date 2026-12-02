@@ -2,4 +2,4 @@
 //~ spec: core.ghost.linear, values.open.owned, core.check.end, types.zero-size
 #[derive(!Discard)]
 struct Ticket {}
-fn lose(t: Ticket) { } //~ error: t must be consumed
+fn lose(t: Ticket) { } //~ error[P0311]: t must be consumed

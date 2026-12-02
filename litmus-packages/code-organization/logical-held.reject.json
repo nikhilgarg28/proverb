@@ -1,0 +1,19 @@
+{
+  "question": "Is the original value unavailable after held! consumes it?",
+  "spec": [
+    "logic.forms"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(!Discard)]\nstruct Ticket { id: u32 }\nfn consume(t: Ticket) { let Ticket { id } = t; }\nfn check(t: Ticket) -> Held<Ticket> {\n    let h = held!(t);\n    consume(t);\n    h\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "t has been moved"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; this is a paper semantic case."
+  }
+}

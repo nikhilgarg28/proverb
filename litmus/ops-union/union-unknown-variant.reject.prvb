@@ -4,7 +4,7 @@
 union Slot<T> { Empty, Full(T) }
 
 fn peek<T: Copy>(s: &Slot<T>) -> Option<T> {
-    match &s { //~ error: no tag exists at run time to branch on
+    match &s { //~ error[P0318]: no tag exists at run time to branch on
         Full(x) => Some(x),
         Empty => None,
     }

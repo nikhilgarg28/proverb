@@ -4,5 +4,5 @@
 struct Stack<T> { head: Option<Box<Node<T>>> }
 
 fn steal<T>(s: &mut Stack<T>) -> Option<Box<Node<T>>> {
-    s.head //~ error: moved out and never restored
+    s.head //~ error[P0306]: moved out and never restored
 }

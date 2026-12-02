@@ -5,6 +5,6 @@
 struct Ticket { id: u32 }
 
 fn overwrite(ts: &mut [Ticket; 2], t: Ticket) {
-    ts[0] = t; //~ error: the old value is linear and cannot be dropped
+    ts[0] = t; //~ error[P0311]: the old value is linear and cannot be dropped
 }
 //~ if-run: the ticket that was in ts[0] would be lost without being consumed

@@ -2,5 +2,5 @@
 //~ spec: types.param.discard
 
 fn first<T: ?Discard>(a: T, b: T) -> T {
-    a //~ error: b may be linear and is never consumed
+    a //~ error[P0311]: b may be linear and is never consumed
 }

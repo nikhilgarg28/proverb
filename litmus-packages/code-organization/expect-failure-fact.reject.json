@@ -1,0 +1,16 @@
+{
+  "question": "Does ignoring a fallible comparison fail to establish equality?",
+  "spec": [
+    "test.result"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::test::expect_eq;\nfn check(x: u32, y: u32) gives(@(x == y)) { let result = expect_eq(&x, &y, \"comparison\"); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove x == y"
+  }
+}

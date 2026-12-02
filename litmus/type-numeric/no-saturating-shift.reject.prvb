@@ -2,4 +2,4 @@
 //~ spec: ops.int.variants
 //~ rfc: 0005
 
-fn f(x: u8) -> u8 { x.saturating_shl(8u32) } //~ error: no method saturating_shl
+fn f(x: u8) -> u8 { x.saturating_shl(8u32) } //~ error[P0203]: no method saturating_shl

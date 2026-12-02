@@ -9,5 +9,5 @@ struct Ring<const N: usize> {
 }
 
 fn grow_one<const N: usize>(r: &mut Ring<N>) {
-    r.len += 1; //~ error: inv is stale and is never reassigned
+    r.len += 1; //~ error[P0313]: inv is stale and is never reassigned
 }

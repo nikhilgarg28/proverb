@@ -4,5 +4,5 @@ struct Plain { value: u32 }
 fn consume(p: Plain) {}
 fn f(b: bool, p: Plain) -> u32 {
     if b { consume(p); }
-    p.value //~ error: p is not available on every path
+    p.value //~ error[P0310]: p is not available on every path
 }

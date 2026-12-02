@@ -1,0 +1,20 @@
+{
+  "question": "Is a disabled debug format still checked for its required trait?",
+  "spec": [
+    "text.debug"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct NotPrintable { id: u32 }\nfn check(x: NotPrintable) { debug!(f\"{x}\"); }\n",
+    "app/scenario.txt": "Reject in both enabled and disabled debug configurations. If disabled debug is removed before checking, this case incorrectly accepts.\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "NotPrintable does not implement Display"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; paper semantic case."
+  }
+}

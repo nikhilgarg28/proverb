@@ -1,4 +1,4 @@
 //~ question: Does annotating an unused union reject its unsupported representation?
 //~ spec: trust.abi.type
 
-extern union Slot { A(u32), B(bool) } //~ error: extern union representation is not supported
+extern union Slot { A(u32), B(bool) } //~ error[P0222]: extern union representation is not supported

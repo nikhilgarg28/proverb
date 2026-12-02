@@ -3,4 +3,4 @@
 
 static mut COUNT: u32 = 0;
 
-fn bad() { COUNT = 1; } //~ error: no permission for the storage
+fn bad() { COUNT = 1; } //~ error[P0224]: no permission for the storage

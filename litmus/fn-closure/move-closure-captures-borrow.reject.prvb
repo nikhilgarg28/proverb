@@ -5,5 +5,5 @@ trait Step { fn apply(&self, n: u32) -> u32; }
 struct Stage<F> { f: F }
 
 fn build(total: &mut u32) {
-    let stage = Stage { f: move |n| n + total }; //~ error: total is held by &mut and cannot be captured
+    let stage = Stage { f: move |n| n + total }; //~ error[P0233]: total is held by &mut and cannot be captured
 }

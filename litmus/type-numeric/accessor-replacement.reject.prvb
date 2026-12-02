@@ -10,5 +10,5 @@ fn split(p: &mut Group) -> (&mut Ticket, &mut Ticket) { (p.a, p.b) }
 fn consume(t: Ticket) { let Ticket { n } = t; }
 
 fn update(p: &mut Group) {
-    { let (a, b) = &mut split(&mut p); let old = a; consume(old); } //~ error: yielded component a is not whole
+    { let (a, b) = &mut split(&mut p); let old = a; consume(old); } //~ error[P0309]: yielded component a is not whole
 }

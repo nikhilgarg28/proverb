@@ -2,4 +2,4 @@
 //~ spec: trust.abi.values
 
 #[derive(Copy, !Discard)]
-extern struct Ticket { id: u32 } //~ error: extern structs must be Copy and Discard
+extern struct Ticket { id: u32 } //~ error[P0222]: extern structs must be Copy and Discard

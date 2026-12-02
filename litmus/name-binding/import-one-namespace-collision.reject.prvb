@@ -5,6 +5,6 @@
 pub struct Point { x: u32 }
 pub fn Point(x: u32) -> Point { Point { x } }
 // file: app/main.prvb
-use dep::geometry::Point as P; //~ error: imported value name conflicts
+use dep::geometry::Point as P; //~ error[P0104]: imported value name conflicts
 fn P(x: u32) -> u32 { x }
 

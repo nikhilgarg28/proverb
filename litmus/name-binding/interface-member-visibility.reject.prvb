@@ -1,5 +1,5 @@
 //~ question: Is an independent trait-member visibility modifier rejected?
 //~ spec: mod.vis.trait
 
-pub trait I { pub fn get(&self) -> u32; } //~ error: trait members inherit visibility
+pub trait I { pub fn get(&self) -> u32; } //~ error[P0112]: trait members inherit visibility
 

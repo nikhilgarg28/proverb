@@ -2,5 +2,5 @@
 //~ spec: mod.names.lookup
 
 fn count() -> u32 { 9 }
-fn f() -> u32 { let count = 3u32; count() } //~ error: an integer is not callable
+fn f() -> u32 { let count = 3u32; count() } //~ error[P0209]: an integer is not callable
 

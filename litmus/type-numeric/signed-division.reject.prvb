@@ -3,5 +3,5 @@
 //~ rfc: 0005
 
 fn wrong() -> (r: i8) gives(@(r === 2)) {
-    -7i8 % 3i8 //~ error: cannot prove the Euclidean remainder result
+    -7i8 % 3i8 //~ error[P0312]: cannot prove the Euclidean remainder result
 }

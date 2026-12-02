@@ -1,0 +1,20 @@
+{
+  "question": "Does a failed assertion refuse a message that returns from the test?",
+  "spec": [
+    "builtin.assert"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[test]\nfn sample() { assert!(false, { return; \"unreachable\" }); }\n",
+    "app/scenario.txt": "Select the library unit-test target with test=true. Without the message boundary, return would bypass fatal reporting and let this unit test pass.\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "assertion message cannot return to an enclosing function"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; paper semantic case."
+  }
+}

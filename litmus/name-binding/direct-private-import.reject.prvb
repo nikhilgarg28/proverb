@@ -4,5 +4,5 @@
 // file: dep/math/f.prvb
 fn add(x: u32) -> u32 { x }
 // file: app/main.prvb
-use dep::math::add; //~ error: declaration is private
+use dep::math::add; //~ error[P0102]: declaration is private
 

@@ -2,7 +2,7 @@
 //~ spec: trust.import.all-trusted
 
 use "cache.h" {
-    fn reset_cache(); //~ error: no `trusted`: cannot be called
+    fn reset_cache(); //~ error[P0231]: no `trusted`: cannot be called
 }
 
 fn f() { reset_cache(); }
