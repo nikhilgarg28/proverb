@@ -1,10 +1,11 @@
 //~ question: Is this accepted: linear elements consumed?
 //~ spec: types.param.discard
 
-import std::alloc::{Allocator, AllocId};
-import std::vec::{VecIn};
+use std::alloc::{Allocator, AllocId};
+use std::vec::{VecIn};
 
-struct Ticket: !Discard { id: u32 }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
 
 fn redeem(t: Ticket) -> u32 { let Ticket { id } = t; id }
 

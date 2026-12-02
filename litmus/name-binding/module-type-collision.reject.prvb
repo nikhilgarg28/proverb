@@ -4,6 +4,6 @@
 // file: dep/settings/f.prvb
 pub fn value() -> u32 { 0 }
 // file: app/main.prvb
-import dep::settings as Config; //~ error[P0104]: clashes
+use dep::settings as Config; //~ error[P0104]: clashes
 struct Config { value: u32 }
 

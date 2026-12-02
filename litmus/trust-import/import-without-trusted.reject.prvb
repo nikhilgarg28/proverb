@@ -1,7 +1,7 @@
 //~ question: Is this rejected: import without trusted?
 //~ spec: trust.import.all-trusted
 
-import "cache.h" {
+use "cache.h" {
     fn reset_cache(); //~ error: no `trusted`: cannot be called
 }
 

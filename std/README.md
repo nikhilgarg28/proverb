@@ -10,7 +10,7 @@ names need no import is the table of `mod.prelude`.
 |---|---|
 | `option`, `result` | `Option` and `Result`, with the methods the specification uses |
 | `class` | `Drop`. `Copy`, `Discard` and `Logical` are declared by `mod.std.builtin` |
-| `cmp`, `clone` | The comparison interfaces and `Ordering`, and `Clone` (`gen.std`) |
+| `cmp`, `clone` | The comparison traits and `Ordering`, and `Clone` (`gen.std`) |
 | `logical` | `Model`, and the logic functions on `Nat` that the integer methods are stated with. `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final` are declared by `mod.std.builtin` |
 | `ops` | `assert` |
 | `prim` | The methods of the integer types, one file per type |

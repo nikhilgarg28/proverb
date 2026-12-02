@@ -10,6 +10,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "a C import is written with `use`"
+    "contains": "a C import is written with `use`",
+    "stage": "syntax"
   }
 }

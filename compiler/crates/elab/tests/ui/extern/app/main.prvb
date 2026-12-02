@@ -1,7 +1,9 @@
-pub extern struct Pair: Copy { pub value: u32, pub flag: bool }
+#[derive(Copy)]
+pub extern struct Pair { pub value: u32, pub flag: bool }
 pub extern type Count = u32;
 pub extern type PairAlias = Pair;
-pub struct Ordinary: Copy { pub value: u32 }
+#[derive(Copy)]
+pub struct Ordinary { pub value: u32 }
 
 pub extern fn first(p: Pair) -> Count { p.value }
 extern fn callback(x: u32) -> u32 { x }

@@ -14,10 +14,10 @@ The output says, for every name used, what it refers to:
 
 | | |
 |---|---|
-| a declaration of a module | a function, struct, enum, union, interface, type, constant, static, proposition or permission |
+| a declaration of a module | a function, struct, enum, union, trait, type, constant, static, proposition or permission |
 | a variant | of an enum or union, or a constructor of a proposition, named through its type |
 | a module | in an import or as the first part of a path |
-| a local | a name bound by a `let` or another pattern, or by a closure or a quantifier; a parameter; a generic parameter, an earlier field in a later field's type, a permission or proof named in a contract or by a call, a named result, an associated name of the interface or `impl` around it, a declaration inside a block, `self` |
+| a local | a name bound by a `let` or another pattern, or by a closure or a quantifier; a parameter; a generic parameter, an earlier field in a later field's type, a permission or proof named in a contract or by a call, a named result, an associated name of the trait or `impl` around it, a declaration inside a block, `self` |
 | a name of `std` declared by rule | the primitive types, and the other names `mod.std.builtin` declares in `std::mem`, `std::class` and `std::logical` |
 | a name of `std` still to be written | provisional; see [The standard library](#the-standard-library) |
 | a member | any later part of a path whose meaning depends on types: a field, a method, an associated item. Type checking finds it |
@@ -64,22 +64,22 @@ checking.
 | a name refers to something | P0100 |
 | one module, one list of parameters or one pattern does not declare a name twice | P0101 |
 | a declaration is used only where its visibility reaches (`mod.vis`) | P0102 |
-| an import names a package and modules that exist (`mod.import`) | P0103 |
-| an import does not introduce a name that is taken (`mod.import.clash`) | P0104 |
+| an import names a package and modules that exist (`mod.use`) | P0103 |
+| an import does not introduce a name that is taken (`mod.use.clash`) | P0104 |
 | a signature mentions only what is visible wherever it is (`mod.vis.signature`) | P0105 |
 | a field is no more visible than its struct (`mod.vis.fields`) | P0106 |
 | packages do not use each other (`mod.cycles`) | P0107 |
 | a module is not used as a value or a type | P0108 |
-| interface implementations preserve module coherence; ordinary implementations stay in the defining package, following aliases; primitive inherent implementations stay in `std::prim` | P0109 |
+| trait implementations preserve module coherence; ordinary implementations stay in the defining package, following aliases; primitive inherent implementations stay in `std::prim` | P0109 |
 | no package but the standard library is named `std` (`mod.std`) | P0110 |
 | a body to come, `{ .. }`, is written only in `std` (`mod.std.pending`) | P0111 |
-| interface members inherit visibility, with no extra implementation members | P0112 |
+| trait members inherit visibility, with no extra implementation members | P0112 |
 | competing proposition/type qualification is explicitly unsupported pending an owner decision | P0114 |
 
 Not checked here, because they need types: which method a call means
 (`mod.method.own`, `mod.method.outside`, `mod.method.clash`), whether a
 field named in an expression is visible (`mod.vis.fields` for uses), and
-that there is at most one implementation of an interface for a type.
+that there is at most one implementation of a trait for a type.
 
 A declaration with a syntax error in it is resolved, but nothing is
 reported inside it: a name there may be the parser's guess.
@@ -92,7 +92,7 @@ that name that has gone out of scope, if there is one; otherwise it offers
 to import a module that declares the name, if one does; otherwise it
 suggests a name in scope one or two slips away (an edit, or two
 neighbouring letters swapped), for names of four letters or more.
-`Self` outside an interface or an implementation, and `self` outside a
+`Self` outside a trait or an implementation, and `self` outside a
 method, are reported at each use.
 
 ## The standard library
@@ -114,7 +114,7 @@ A name of `std` is one of three kinds:
 | still to be written | `PLANNED` in `src/names.rs`: a name the design of the library places in a module whose source does not declare it yet, such as `PointsTo` in `std::mem`. Type checking knows nothing of it. An entry goes when the source declares the name |
 
 The last two are found as members of their modules, so
-`import std::mem::{PointsTo};` and `std::mem::size_of` work as for a
+`use std::mem::{PointsTo};` and `std::mem::size_of` work as for a
 declaration. The prelude is `PRELUDE` in `src/names.rs`, the table of
 `mod.prelude`; each of its names is found in its module once, when the
 packages are read. `cargo xtask check` fails if the table differs from the
@@ -140,8 +140,8 @@ tracks the names still to be written.
   fields and named results see earlier entries. `needs` names reach later
   entries and the body; `gives` names reach only later `gives` entries.
 - Exposed signatures check declaration dependencies and earlier fields.
-  Ordinary methods default to file visibility. Interface members inherit
-  interface visibility and implementations cannot add helper members.
+  Ordinary methods default to file visibility. Trait members inherit
+  trait visibility and implementations cannot add helper members.
 - Aliases preserve source declaration identity for visibility, coherence
   and ordinary implementation ownership. File-private helpers receive
   distinct internal core names when a module contains duplicate spellings.

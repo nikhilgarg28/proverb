@@ -1,11 +1,11 @@
-import app::shapes::{Square, Area};
+use app::shapes::{Square, Area};
 
-pub interface Draw { fn draw(&self); }
+pub trait Draw { fn draw(&self); }
 
 pub struct Canvas {}
 
-// the interface's module, a type from elsewhere: allowed
+// the trait's module, a type from elsewhere: allowed
 impl Draw for Square { fn draw(&self) {} }
 
-// the type's module, an interface from elsewhere: allowed
+// the type's module, a trait from elsewhere: allowed
 impl Area for Canvas { fn area(&self) -> u32 { 0 } }

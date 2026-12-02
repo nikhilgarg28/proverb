@@ -10,6 +10,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "`export` is a reserved word"
+    "contains": "`export` is a reserved word",
+    "stage": "syntax"
   }
 }

@@ -1,4 +1,4 @@
-import app::geo::{Point, Circle, Area};
+use app::geo::{Point, Circle, Area};
 
 pub(pkg) struct Rect { w: u32 }
 impl Rect { fn len(&self) -> u32 { self.w } }
@@ -8,7 +8,7 @@ struct Wheel { size: u32 }
 struct Both {}
 impl Both { fn go(&self) -> u32 { 1 } }
 impl Run for Both { fn go(&self) -> u32 { 2 } }
-interface Run { fn go(&self) -> u32; }
+trait Run { fn go(&self) -> u32; }
 
 fn main(p: &Point, w: &Wheel, c: &Circle, b: &Both, r: &Rect) -> u32 {
     let a = p.x;

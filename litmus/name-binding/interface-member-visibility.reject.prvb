@@ -1,5 +1,5 @@
-//~ question: Is an independent interface-member visibility modifier rejected?
-//~ spec: mod.vis.interface
+//~ question: Is an independent trait-member visibility modifier rejected?
+//~ spec: mod.vis.trait
 
-pub interface I { pub fn get(&self) -> u32; } //~ error: interface members inherit visibility
+pub trait I { pub fn get(&self) -> u32; } //~ error: trait members inherit visibility
 

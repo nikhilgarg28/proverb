@@ -23,7 +23,7 @@ predate numbered RFCs without changing their status.
 | [04-functions](04-functions.md) | Functions, contracts, accessors, closures |
 | [05-logic](05-logic.md) | The logical layer |
 | [06-operations](06-operations.md) | Proved and checked operations, control flow, loops |
-| [07-generics](07-generics.md) | Interfaces, laws, implementations |
+| [07-generics](07-generics.md) | Traits, laws, implementations |
 | [08-permissions](08-permissions.md) | Resources, locations, tokens, the token rules |
 | [09-memory](09-memory.md) | Memory tokens and primitives, unions |
 | [10-lifetimes](10-lifetimes.md) | The lifetime library and its trusted rules |
@@ -34,7 +34,6 @@ predate numbered RFCs without changing their status.
 | [15-text](15-text.md) | Strings, characters, literals, formatting |
 | [16-modules](16-modules.md) | Modules, packages, visibility |
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
-| [19-proposed-rust-spellings](19-proposed-rust-spellings.md) | Accepted by RFC 0004, not yet implemented: `trait`, `use`, and classes in `#[derive(..)]` |
 
 ## Conventions
 

@@ -1,8 +1,8 @@
 //~ question: Is this rejected: container not released?
 //~ spec: mem.containers
 
-import std::alloc::{Allocator, AllocId};
-import std::vec::{VecIn};
+use std::alloc::{Allocator, AllocId};
+use std::vec::{VecIn};
 
 fn leak<a: AllocId, A: Allocator<a>>(alloc: &mut A) {
     let mut v: VecIn<a, u32> = VecIn::new();

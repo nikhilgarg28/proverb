@@ -1,6 +1,6 @@
-import app::left;
-import app::right as left;
-import app::left::{make};
-import app::right::{make, Thing};
+use app::left;
+use app::right as left;
+use app::left::{make};
+use app::right::{make, Thing};
 
 struct Thing {}

@@ -1,8 +1,10 @@
 // Aliases of locals and fields (`values.alias`), each accepted.
 
 struct Pair { x: u32, y: u32 }
-struct Ticket: !Discard { id: u32 }
-struct Holder: !Discard { t: Ticket, n: u32 }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+#[derive(!Discard)]
+struct Holder { t: Ticket, n: u32 }
 
 fn bump(p: &mut Pair) { p.x = p.x + 1; }
 

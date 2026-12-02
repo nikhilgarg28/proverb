@@ -2,7 +2,7 @@
 
 - **Kind:** design
 - **Status:** open
-- **Rules:** `gen.interface`, `gen.interface.members`, `gen.interface.super`, `gen.interface.laws`, `gen.impl`, `overview.rule.interfaces`
+- **Rules:** `gen.trait`, `gen.trait.members`, `gen.trait.super`, `gen.trait.laws`, `gen.impl`, `overview.rule.traits`
 
 ## Scope
 
@@ -18,7 +18,7 @@ litmus programs and the parser.
 
 1. Does the specification's prose say "trait" throughout, including the
    design rule that the language is aware of interfaces and never of
-   library types (`overview.rule.interfaces`)?
+   library types (`overview.rule.traits`)?
 2. Is `interface` reserved afterwards?
 3. Which decided examples change, and is each change an edit of spelling
    only?
@@ -37,7 +37,7 @@ The owner decided to rename `interface` to `trait`. An RFC is to follow.
 
 ### 2026-12-02, owner's answers
 
-The rule ids `gen.interface.*` are renamed now and not kept: the language
+The rule ids `gen.trait.*` are renamed now and not kept: the language
 is pre-alpha. This is to be done in a single RFC with
 [rename-import-to-use](rename-import-to-use.md) and
 [derive-for-classes](derive-for-classes.md).

@@ -1,6 +1,7 @@
 //~ question: Can unchanged storage after a move be used for a second transfer?
 //~ spec: core.check.move, core.sound.statement, core.ghost.linear
-struct Ticket: !Discard {}
+#[derive(!Discard)]
+struct Ticket {}
 fn redeem(t: Ticket) { let Ticket {} = t; }
 fn twice(t: Ticket) {
     redeem(t);

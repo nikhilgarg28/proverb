@@ -7,10 +7,10 @@
   "rfc": "0004",
   "entry": "app",
   "files": {
-    "app/main.prvb": "struct Point { x: i32, y: i32 }\n\nfn twice(p: Point) -> (Point, Point) { (p, p) }\n"
+    "app/main.prvb": "struct Point { x: u32, y: u32 }\n\nfn first(p: Point) -> u32 { p.x }\n\nfn twice(p: Point) -> u32 { first(p) + first(p) }\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "p was moved"
+    "contains": "use of a place that is not whole: p"
   }
 }

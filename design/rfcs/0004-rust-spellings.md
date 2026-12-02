@@ -204,31 +204,25 @@ its tests only.
 
 ## Rules
 
-Proposed text is in `spec/19-proposed-rust-spellings.md`.
+The rules were proposed in a chapter of their own, and with the rewrite
+they are in the chapters they belong to: `spec/02-types.md`,
+`spec/07-generics.md` and `spec/16-modules.md`.
 
 | Rule | Examples |
 |---|---|
-| `gen.trait` | `litmus-packages/rust-spellings/interface-keyword.reject.json` |
-| `mod.use` | `litmus-packages/rust-spellings/import-keyword.reject.json` |
-| `mod.use.c` | `litmus-packages/rust-spellings/import-c-keyword.reject.json` |
+| `gen.trait` | `litmus-packages/rust-spellings/trait-keyword.accept.json`, `litmus-packages/rust-spellings/interface-keyword.reject.json` |
+| `mod.use` | `litmus-packages/rust-spellings/use-keyword.accept.json`, `litmus-packages/rust-spellings/import-keyword.reject.json` |
+| `mod.use.c` | `litmus-packages/rust-spellings/use-c-keyword.accept.json`, `litmus-packages/rust-spellings/import-c-keyword.reject.json` |
 | `mod.use.reserved` | `litmus-packages/rust-spellings/export-as-name.reject.json` |
-| `types.class.derive` | `litmus-packages/rust-spellings/derive-classes.accept.json`, `litmus-packages/rust-spellings/class-after-colon.reject.json` |
+| `types.class.derive` | `litmus-packages/rust-spellings/derive-classes.accept.json`, `litmus-packages/rust-spellings/class-in-derive.accept.json`, `litmus-packages/rust-spellings/class-after-colon.reject.json` |
 | `types.class.derive.compiler` | `litmus-packages/rust-spellings/derive-classes.accept.json`, `litmus-packages/rust-spellings/class-implemented.reject.json`, `litmus-packages/rust-spellings/derived-copy-used-twice.accept.json`, `litmus-packages/rust-spellings/no-class-used-twice.reject.json`, `litmus-packages/rust-spellings/derived-linear-consumed.accept.json`, `litmus-packages/rust-spellings/derived-linear-unused.reject.json`, `litmus-packages/rust-spellings/derived-logical-parameter.accept.json`, `litmus-packages/rust-spellings/runtime-type-as-parameter.reject.json` |
 
-The first four rules have a rejected example and no accepted one. Every
-fixture must parse, and the parser rejects `trait` and `use` today, so an
-accepted example in the new spelling cannot be checked in until the
-parser changes. The accepted forms are the code blocks of the proposed
-chapter, and step 2 of the order of work adds them as examples.
-`mod.use.reserved` has no accepted side because it only forbids.
-
-The four rejections of an old spelling have the opposite problem, and it
-does not go away. They parse today. Once the parser gives the errors they
-expect, they no longer parse, and the check reports any fixture that does
-not parse as an error, a rejection included. They must not be rewritten
-to the new spelling either, which would remove the mistake they test.
-Step 1 of the order of work is what lets them stay; until it is done this
-RFC cannot be implemented with its examples intact.
+The four rejections of an old spelling are rejected by the parser. Each is
+marked as a syntax rejection, which the repository check enforces: the
+source must fail to parse with the error given. The rewrite leaves them
+as they are, and each has an accepted neighbour that differs only in the
+spelling. `mod.use.reserved` has no accepted side because it only
+forbids.
 
 Every decided example that declares a trait, imports, or declares a class
 changes its spelling on acceptance and keeps its verdict. Those are

@@ -12,7 +12,7 @@ Questions only you can answer. Each issue has the options and what each costs.
 
 ### [How the core checks an implementation's member against its interface](issues/core-impl-member-signature.md)
 
-An implementation's member must satisfy the interface's contract (`gen.interface.contract`). An implementation may say more: `impl Ord for u32` may give facts that `Ord::cmp` does not promise, and a caller that knows the type is `u32` may use them.
+An implementation's member must satisfy the interface's contract (`gen.trait.contract`). An implementation may say more: `impl Ord for u32` may give facts that `Ord::cmp` does not promise, and a caller that knows the type is `u32` may use them.
 
 **Blocks:** implementations whose own contract is stronger than the interface's · **Raised:** 2026-12-01, core revision
 
@@ -152,7 +152,7 @@ A rule is a statement an example program could show to be false. Many of the 435
 
 ### [Classes written as `#[derive(..)]`](issues/derive-for-classes.md)
 
-A class is declared after a colon today: `struct P: Copy { .. }` (`types.class.syntax`). The owner has decided to drop that form and write classes as Rust does, `#[derive(Copy)] struct P { .. }`.
+A class is declared after a colon today: `struct P: Copy { .. }` (`types.class.derive`). The owner has decided to drop that form and write classes as Rust does, `#[derive(Copy)] struct P { .. }`.
 
 **Raised:** 2026-12-02, owner's decision
 

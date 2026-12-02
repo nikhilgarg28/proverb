@@ -1,7 +1,8 @@
 //~ question: Does empty validity rule out a resource with no valid values?
 //~ spec: perm.resource.empty, perm.invariant
-import std::perm::{Resource};
-struct Impossible: Logical {}
+use std::perm::{Resource};
+#[derive(Logical)]
+struct Impossible {}
 impl Resource for Impossible {
     logic fn empty() -> Impossible { Impossible {} }
     logic fn join(a: Impossible, b: Impossible) -> Impossible { Impossible {} }

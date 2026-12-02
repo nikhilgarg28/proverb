@@ -1,4 +1,4 @@
-import std::mem::{PointsTo};
+use std::mem::{PointsTo};
 
 // the standard library's, though a package of the program is named `std`
 fn first(x: Option<u32>) -> u32 {

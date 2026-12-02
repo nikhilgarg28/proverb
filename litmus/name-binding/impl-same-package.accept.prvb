@@ -4,6 +4,6 @@
 // file: app/types/s.prvb
 pub(pkg) struct S {}
 // file: app/methods/m.prvb
-import app::types::{S};
+use app::types::{S};
 impl S { fn get(&self) -> u32 { 1 } }
 

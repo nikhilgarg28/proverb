@@ -1,5 +1,6 @@
 //~ question: Does a public extern type publish a header declaration without a function?
 //~ spec: trust.abi.type.export
 
-pub extern struct Pair: Copy { pub x: u32, pub y: bool }
+#[derive(Copy)]
+pub extern struct Pair { pub x: u32, pub y: bool }
 pub extern type Count = u32;

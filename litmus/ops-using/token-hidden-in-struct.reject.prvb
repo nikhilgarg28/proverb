@@ -1,7 +1,7 @@
 //~ question: Is a scope's token rejected when it is hidden in a value that could leave the block?
 //~ spec: core.check.enter.token
 
-import std::lifetime::{Alive, Lifetime, Ref};
+use std::lifetime::{Alive, Lifetime, Ref};
 
 struct Stash<k: Lifetime> { r: Ref<k, Set<u32>>, a: Alive(k) }
 

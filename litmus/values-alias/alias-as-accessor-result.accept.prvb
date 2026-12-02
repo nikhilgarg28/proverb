@@ -1,7 +1,7 @@
 //~ question: Is this accepted: alias as accessor result?
 //~ spec: values.alias.result
 
-import std::logical::{sym};
+use std::logical::{sym};
 
 struct Slot { val: Option<u32>, full: @(val.is_some()) }
 

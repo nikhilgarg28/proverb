@@ -11,7 +11,8 @@
 // Proofs here use lemmas about Set, Map, Seq and Option from the standard
 // library. Equalities are applied with `rewrite` (logic.rewrite).
 
-enum AuthSet: Logical {
+#[derive(Logical)]
+enum AuthSet {
     Parts(Option<Set<Nat>>, Set<Nat>),   // the full set of live keys, if held here; and the keys owned
     Bad,
 }

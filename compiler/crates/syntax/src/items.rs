@@ -42,7 +42,7 @@ impl P<'_> {
 
     pub(crate) fn at_item_start(&self) -> bool {
         self.at_any(ITEM_START)
-            || self.at_any(&[Type, Const, Extern])
+            || self.at_any(&[Type, Const, Extern, OldInterface, OldImport])
             || (self.at(Hash) && self.nth(1) == LBracket)
             || (self.at_word(0, "derive") && self.nth(1) == Impl)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
@@ -88,7 +88,7 @@ impl P<'_> {
         if !self.at(Ident) || !matches!(self.nth(1), Ident | LBrace | Fn | Impl) {
             return None;
         }
-        ["trait", "use", "mod", "unsafe"]
+        ["mod", "unsafe"]
             .into_iter()
             .find(|w| self.text_of(0) == *w)
     }
@@ -97,17 +97,46 @@ impl P<'_> {
     pub(crate) fn at_item_in_block(&self) -> bool {
         // `const` and `static` aside, a block's statements start otherwise
         self.at_any(&[
-            Fn, Struct, Enum, Union, Interface, Impl, Import, Static, Const, Pub,
+            Fn,
+            Struct,
+            Enum,
+            Union,
+            Interface,
+            Impl,
+            Import,
+            Static,
+            Const,
+            Pub,
+            OldInterface,
+            OldImport,
         ]) || (self.at(Logic) && self.nth(1) == Fn)
     }
 
     /// One declaration, with the current token one that starts one.
     pub(crate) fn item(&mut self) {
         let m = self.open();
+        let mut derives = 0;
         while self.at(Hash) && self.nth(1) == LBracket {
-            self.attr();
+            if self.at_word(2, "derive") && self.nth(3) == LParen {
+                derives += 1;
+                if derives == 2 {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "a declaration has one `#[derive(..)]` list",
+                            p.tok(0).span(),
+                            "a second list",
+                        )
+                        .help("write its classes and traits in the first list")
+                    });
+                }
+                self.derive();
+            } else {
+                self.attr();
+            }
         }
-        if self.at(Pub) {
+        let vis = self.at(Pub);
+        if vis {
             let v = self.open();
             self.bump();
             if self.at(LParen) {
@@ -147,7 +176,32 @@ impl P<'_> {
             self.bump();
         }
         let kind = match self.nth(0) {
-            Import => self.import(),
+            Import => {
+                if vis {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "a `use` is not `pub`: there are no re-exports",
+                            p.tok(0).span(),
+                            "applies to this file only",
+                        )
+                        .note("a name has one path, through the module that declares it")
+                    });
+                }
+                self.import()
+            }
+            OldImport => {
+                if self.nth(1) == Str {
+                    self.old_spelling("a C import is written with `use`", "use");
+                } else {
+                    self.old_spelling("an import is written with `use`", "use");
+                }
+                self.import()
+            }
+            OldInterface => {
+                self.old_spelling("a trait is declared with `trait`", "trait");
+                self.interface()
+            }
             Trusted | Logic | Extern | Fn => self.function(),
             Struct => self.structure(),
             Enum | Union => self.enumeration(),
@@ -176,31 +230,11 @@ impl P<'_> {
         let span = self.tok(0).span();
         let d = |msg: &str, label: &str| Diagnostic::new(codes::WORD_FROM_RUST, msg, span, label);
         match word {
-            "trait" => {
-                self.report(|_| {
-                    d(
-                        "`trait` is Rust's word; Proverb's is `interface`",
-                        "not a keyword here",
-                    )
-                    .fix("write `interface`", span, "interface")
-                });
-                self.interface()
-            }
-            "use" => {
-                self.report(|_| {
-                    d(
-                        "`use` is Rust's word; Proverb's is `import`",
-                        "not a keyword here",
-                    )
-                    .fix("write `import`", span, "import")
-                });
-                self.import()
-            }
             "mod" => {
                 self.report(|_| {
                     d("Proverb has no `mod` declaration", "not a keyword here")
                         .note("a module is a directory, and every file in it is part of the module")
-                        .help("put the file in a directory of that name, and `import` the module where it is used")
+                        .help("put the file in a directory of that name, and `use` the module where it is used")
                 });
                 self.bump();
                 self.eat(Ident);
@@ -245,6 +279,43 @@ impl P<'_> {
         self.close(m, Attr);
     }
 
+    /// A word Proverb once used, where the word it uses now belongs.
+    fn old_spelling(&mut self, msg: &str, now: &'static str) {
+        self.report(|p| {
+            let span = p.tok(0).span();
+            Diagnostic::new(codes::OLD_SPELLING, msg, span, "not written so").fix(
+                format!("write `{now}`"),
+                span,
+                now,
+            )
+        });
+    }
+
+    /// `#[derive(A, !B)]`: the classes and derived traits of a declaration.
+    /// It is the declaration's `Bounds`, which is where a class is read.
+    fn derive(&mut self) {
+        let m = self.open();
+        self.bump(); // #
+        let open = self.tok(0);
+        self.bump(); // [
+        self.bump(); // derive
+        self.bump(); // (
+        while !self.at_any(&[RParen, RBracket, Eof]) {
+            let b = self.open();
+            self.eat(Bang);
+            self.ty_no_arrow();
+            self.close(b, Bound);
+            if !self.eat(Comma) {
+                break;
+            }
+        }
+        self.expect(RParen, "`)`");
+        if !self.eat(RBracket) {
+            self.unclosed(open, "the attribute");
+        }
+        self.close(m, Bounds);
+    }
+
     fn import(&mut self) -> Kind {
         self.bump();
         if self.at(Str) {
@@ -282,7 +353,7 @@ impl P<'_> {
         if self.eat(As) {
             self.expect(Ident, "the name to import it as");
         }
-        self.expect_after(Semi, "after an import");
+        self.expect_after(Semi, "after a `use`");
         ImportItem
     }
 
@@ -367,7 +438,7 @@ impl P<'_> {
                     Span::at(p.prev_end()),
                     "the body, or `;`, belongs here",
                 )
-                .note("a function with no body, as in an interface, ends with `;`")
+                .note("a function with no body, as in a trait, ends with `;`")
             });
         }
         FnItem
@@ -528,9 +599,10 @@ impl P<'_> {
         self.close(m, WhereClause);
     }
 
-    /// What follows the name of a struct, enum, union or interface, up to
+    /// What follows the name of a struct, enum, union or trait, up to
     /// its body: generic parameters, logical indices, bounds, `where`.
     fn header(&mut self, what: &str, indices: bool) {
+        let class = !self.at(Interface) && !self.at(OldInterface);
         self.bump();
         self.expect(Ident, what);
         if self.at(Lt) {
@@ -539,7 +611,25 @@ impl P<'_> {
         if indices && self.at(LParen) {
             self.params(RParen);
         }
-        if self.eat(Colon) {
+        if self.at(Colon) {
+            if class {
+                self.report(|p| {
+                    let bang = if p.nth(1) == Bang { "!" } else { "" };
+                    let at = if bang.is_empty() { 1 } else { 2 };
+                    let form = if p.nth(at) == Ident {
+                        format!("#[derive({bang}{})]", p.text_of(at))
+                    } else {
+                        "#[derive(..)]".to_string()
+                    };
+                    Diagnostic::new(
+                        codes::OLD_SPELLING,
+                        format!("a class is written `{form}` before the declaration"),
+                        p.tok(0).span(),
+                        "not written after a colon",
+                    )
+                });
+            }
+            self.bump();
             self.bounds();
         }
         if self.at(Where) {
@@ -617,11 +707,11 @@ impl P<'_> {
     }
 
     fn interface(&mut self) -> Kind {
-        self.header("the name of the interface", false);
+        self.header("the name of the trait", false);
         if self.at(LBrace) {
             self.item_list();
         } else {
-            self.expected("`{` and the interface's functions");
+            self.expected("`{` and the trait's functions");
         }
         InterfaceItem
     }
@@ -646,7 +736,7 @@ impl P<'_> {
         ImplItem
     }
 
-    /// `type A<T> = U;`, or in an interface `type A: Bound;`.
+    /// `type A<T> = U;`, or in a trait `type A: Bound;`.
     fn type_item(&mut self) -> Kind {
         self.bump();
         self.expect(Ident, "the name of the type");

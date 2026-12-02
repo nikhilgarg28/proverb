@@ -36,7 +36,7 @@ fn-pointer/fn-pointer-compare.reject.prvb: 1 left out
 fn-pointer/fn-pointer-contract.reject.prvb: 2 left out
 fn-pointer/fn-pointer-result-fact.reject.prvb: 1 left out
 fn-pointer/fn-pointer-table.accept.prvb: 1 left out
-gen-interface/default-body-not-known.reject.prvb: 2 left out
+gen-trait/default-body-not-known.reject.prvb: 2 left out
 life-lend/using-lend-mut.accept.prvb: 1 left out
 logic-facts/negated-condition-after-break.reject.prvb: 1 left out
 logic-facts/negated-condition-no-break.accept.prvb: core accepts

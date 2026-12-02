@@ -34,7 +34,7 @@ no source locations to report.
 Library emission contains no host `main` or process-return policy.
 `emit_executable_prepared` additionally requires a sealed entry selected from
 checked original core and appends the host launcher. The ordinary Proverb
-entry stays static. `header_prepared` reuses an `Interface` without repeating
+entry stays static. `header_prepared` reuses an `Trait` without repeating
 verification. The test harness can still observe core return values directly,
 independently of the executable process-status conversion.
 

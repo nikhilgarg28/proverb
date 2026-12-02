@@ -993,7 +993,7 @@ partial def visit (n : Nat) : M Unit := do
 
 end
 
-/-! ## Imports (`mod.import`) -/
+/-! ## Imports (`mod.use`) -/
 
 /-- All visible bindings of a selected import name, independently per namespace. -/
 def importTargets (m : Nat) (tok : Nat) : M (Array Def) := do

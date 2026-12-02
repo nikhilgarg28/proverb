@@ -214,7 +214,7 @@ fn explicit_package_name_survives_relocation_and_rejects_invalid_metadata() {
     fs::create_dir_all(original.join("http")).unwrap();
     fs::write(
         original.join("main.prvb"),
-        "import net::http; fn f() -> u32 { http::get() }",
+        "use net::http; fn f() -> u32 { http::get() }",
     )
     .unwrap();
     fs::write(
@@ -235,7 +235,7 @@ fn explicit_package_name_survives_relocation_and_rejects_invalid_metadata() {
         "net::http",
         "net as alias",
         "fn",
-        "net; import other",
+        "net; use other",
     ] {
         assert_eq!(
             PackageSource::read_named(&moved, bad).err().unwrap().kind(),

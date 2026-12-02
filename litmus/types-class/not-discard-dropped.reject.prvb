@@ -1,6 +1,7 @@
 //~ question: Is this rejected: not discard dropped?
 //~ spec: types.class.discard
 
-struct Ticket: !Discard { id: u32 }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
 
 fn lose(t: Ticket) { } //~ error: t is never consumed

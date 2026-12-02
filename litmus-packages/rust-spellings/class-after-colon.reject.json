@@ -10,6 +10,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "a class is written `#[derive(Copy)]`"
+    "contains": "a class is written `#[derive(Copy)]`",
+    "stage": "syntax"
   }
 }

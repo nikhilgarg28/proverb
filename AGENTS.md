@@ -142,7 +142,9 @@ does; a pull request that is meant to cost more carries the label
   Prior art and Alternatives sections may do so. History goes in
   `CHANGELOG.md` and in the logs of issues.
 - A rule is `r[rule.id]` on its own line, followed by a paragraph that says
-  one thing an example could show to be false. Identifiers are permanent.
+  one thing an example could show to be false. Identifiers are permanent
+  from the first alpha. Before it an RFC may rename them, listing each old
+  identifier beside its new one.
   Text no example could test is explanation and has no marker.
 - Prefer what is explicit to what is implicit, and a library to a language
   feature.

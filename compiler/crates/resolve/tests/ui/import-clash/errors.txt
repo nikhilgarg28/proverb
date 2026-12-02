@@ -1,26 +1,26 @@
 error[P0104]: `left` is imported twice
- --> app/main.prvb:2:22
+ --> app/main.prvb:2:19
   |
-1 | import app::left;
-  |             ---- the first
-2 | import app::right as left;
-  |                      ^^^^ a second import of the name
+1 | use app::left;
+  |          ---- the first
+2 | use app::right as left;
+  |                   ^^^^ a second import of the name
 help: give one of the modules another name with `as`, or use the name through its module
 
 error[P0104]: `make` is imported twice
- --> app/main.prvb:4:21
+ --> app/main.prvb:4:18
   |
-3 | import app::left::{make};
-  |                    ---- the first
-4 | import app::right::{make, Thing};
-  |                     ^^^^ a second import of the name
+3 | use app::left::{make};
+  |                 ---- the first
+4 | use app::right::{make, Thing};
+  |                  ^^^^ a second import of the name
 help: give one of the modules another name with `as`, or use the name through its module
 
 error[P0104]: the import of `Thing` clashes with the struct `Thing` of this module
- --> app/main.prvb:4:27
+ --> app/main.prvb:4:24
   |
-4 | import app::right::{make, Thing};
-  |                           ^^^^^ already a name of the module
+4 | use app::right::{make, Thing};
+  |                        ^^^^^ already a name of the module
 ...
 6 | struct Thing {}
   |        ----- declared here

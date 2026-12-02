@@ -1,8 +1,8 @@
 error[P0107]: the package `blue` uses itself through others
- --> blue/b.prvb:1:8
+ --> blue/b.prvb:1:5
   |
-1 | import red;
-  |        ^^^ this import closes the cycle
+1 | use red;
+  |     ^^^ this import closes the cycle
   |
   = the cycle: blue uses red uses green uses blue
   = the modules of one package may use each other freely; packages may not

@@ -103,7 +103,7 @@ impl P<'_> {
                 let open = self.tok(0);
                 self.bump();
                 self.ty();
-                self.expect(As, "`as` and an interface");
+                self.expect(As, "`as` and a trait");
                 self.ty();
                 if !self.eat(Gt) {
                     self.unclosed(open, "the qualified type");

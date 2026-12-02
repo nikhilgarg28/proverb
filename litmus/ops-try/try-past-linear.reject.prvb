@@ -1,7 +1,8 @@
 //~ question: Is this rejected: try past linear?
 //~ spec: ops.try.linear
 
-struct Ticket: !Discard { id: u32 }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
 
 fn f(t: Ticket) -> Result<u32, Error> {
     let n = step()?; //~ error: would return with t unconsumed

@@ -1,7 +1,7 @@
 //~ question: Is this rejected: snapshot grants nothing?
 //~ spec: types.logical.snapshot.perm
 
-import std::mem::{cell_ref, PointsTo, take};
+use std::mem::{cell_ref, PointsTo, take};
 
 fn read_twice(p: Ptr<u8>) -> u8
     needs(cell: PointsTo<u8>(p.addr, 1))

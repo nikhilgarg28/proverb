@@ -1,7 +1,7 @@
 //~ question: Is this rejected: negated condition after break?
 //~ spec: logic.facts.loop-exit
 
-import std::logical::{False};
+use std::logical::{False};
 
 fn absurd() -> @False {
     while true { break; }

@@ -1,6 +1,7 @@
 // A linear value consumed by a `match` that takes it apart.
 
-enum Ticket: !Discard { Seat(u32), Standing }
+#[derive(!Discard)]
+enum Ticket { Seat(u32), Standing }
 
 fn mint(row: u32) -> Ticket {
     if row == 0 { Ticket::Standing } else { Ticket::Seat(row) }

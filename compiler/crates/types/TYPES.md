@@ -90,17 +90,17 @@ tree may be the parser's guess.
 ## Not checked yet
 
 - Methods of the standard types, of the primitive types and of generic
-  parameters' bounds, and the signatures of interface methods called
+  parameters' bounds, and the signatures of trait methods called
   through a default body: they are not declared to this stage.
-- Whether an interface's methods are callable where the call is
-  (`mod.method.outside`): a method of an interface implemented in another
+- Whether a trait's methods are callable where the call is
+  (`mod.method.outside`): a method of a trait implemented in another
   module is called as if it were imported.
 - Bodies of nested functions, closures, `logic fn`s, and bodies elided as
   `{ .. }`; contracts, proofs and every other piece of logical code.
 - Whether a generic parameter's bounds give the operators and methods
   used on it: on a value of a generic type, everything is accepted.
 - Exhaustiveness below the top level of a pattern.
-- That an interface's implementation matches the interface.
+- That a trait's implementation matches the trait.
 
 ## Messages
 
@@ -147,7 +147,7 @@ nothing fixes is an `i32` or an `f64`; `&`, `|` and `^` are defined on
 value. This stage lets such a local be assigned without `mut`; holding it
 to one assignment is for the stage that tracks moves.
 
-## Defined extern interfaces
+## Defined extern traits
 
 `foreign` checks the conservative rule from `trust.abi`: every defined
 extern, including private and unused callbacks, uses admitted by-value
@@ -168,7 +168,7 @@ The Lean type-checking reference compares P0221 and P0222 as well.
 
 Type uses consume the resolver's namespace-specific declaration identities;
 imports do not reconstruct them from aliases. Ordinary methods retain file
-visibility by default. Interface implementations inherit the interface's
+visibility by default. Trait implementations inherit the trait's
 visibility and its defining file/module/package, independently of the file
 containing the implementation. The independent Lean reference checks field,
 constructor-pattern and method privacy as P0204.

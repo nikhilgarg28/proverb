@@ -1,4 +1,5 @@
-enum Ticket: !Discard { T(u32) }
+#[derive(!Discard)]
+enum Ticket { T(u32) }
 
 fn mint() -> Ticket { Ticket::T(1) }
 

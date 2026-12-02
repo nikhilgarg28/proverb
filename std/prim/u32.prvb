@@ -3,7 +3,7 @@
 // The methods of `u32`, a 32-bit integer (`types.primitive`). `u32` itself
 // is declared by `mod.std.builtin`.
 
-import std::logical::{pow2, shl, shr};
+use std::logical::{pow2, shl, shr};
 
 impl u32 {
     pub const MIN: u32 = 0u32;

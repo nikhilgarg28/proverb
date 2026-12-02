@@ -1,0 +1,11 @@
+{
+  "question": "Is a trait declared with `trait`?",
+  "spec": [
+    "gen.trait"
+  ],
+  "rfc": "0004",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Shape {\n    fn area(&self) -> u32;\n}\n"
+  }
+}

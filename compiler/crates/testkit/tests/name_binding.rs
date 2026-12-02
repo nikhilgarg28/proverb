@@ -5,7 +5,7 @@ use proverb_resolve::{PackageSource, resolve};
 fn aliases_namespaces_and_private_helpers_execute_by_declaration_identity() {
     let source = r#"
 // file: app/main.prvb
-import geometry::{Point as P, offset as delta};
+use geometry::{Point as P, offset as delta};
 fn main() -> u32 {
     let value = tail();
     fn helper() -> u32 { 4 }
@@ -22,8 +22,9 @@ pub(mod) fn first() -> u32 { helper() }
 fn helper() -> u32 { 20 }
 pub(mod) fn second() -> u32 { helper() }
 // file: geometry/main.prvb
-import std::class::{Copy as Duplicable};
-pub struct Point: Duplicable { pub x: u32 }
+use std::class::{Copy as Duplicable};
+#[derive(Duplicable)]
+pub struct Point { pub x: u32 }
 pub fn Point(x: u32) -> Point { Point { x } }
 pub fn offset() -> u32 { 3 }
 "#;

@@ -1,17 +1,17 @@
 error[P0103]: there is no package `collections`
- --> app/main.prvb:1:8
+ --> app/main.prvb:1:5
   |
-1 | import collections::list;
-  |        ^^^^^^^^^^^ not a package
+1 | use collections::list;
+  |     ^^^^^^^^^^^ not a package
   |
   = a path in an import begins with the name of a package; the package a file belongs to is named like any other
   = the packages here are `app`, `std`
 
 error[P0100]: the module `app` declares no `utils`
- --> app/main.prvb:2:13
+ --> app/main.prvb:2:10
   |
-2 | import app::utils;
-  |             ^^^^^ not found in the module
+2 | use app::utils;
+  |          ^^^^^ not found in the module
 
 error[P0108]: `tools` is a module
  --> app/main.prvb:6:35

@@ -3,6 +3,6 @@
 
 // Create is a resource step. It cannot appear inside a proposition, so
 // "two calls give the same location" cannot even be stated.
-import std::perm::{Resource, Token};
+use std::perm::{Resource, Token};
 
 logic fn same_loc<R: Resource>(v: R, ok: @(R::valid(v))) -> @(Token::create(v, ok) === Token::create(v, ok)) { _ }

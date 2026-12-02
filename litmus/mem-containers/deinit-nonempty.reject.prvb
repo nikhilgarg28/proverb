@@ -1,10 +1,11 @@
 //~ question: Is this rejected: deinit nonempty?
 //~ spec: mem.containers
 
-import std::alloc::{Allocator, AllocId};
-import std::vec::{VecIn};
+use std::alloc::{Allocator, AllocId};
+use std::vec::{VecIn};
 
-struct Ticket: !Discard { id: u32 }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
 
 fn f<a: AllocId, A: Allocator<a>>(alloc: &mut A, t: Ticket) {
     let mut v: VecIn<a, Ticket> = VecIn::new();

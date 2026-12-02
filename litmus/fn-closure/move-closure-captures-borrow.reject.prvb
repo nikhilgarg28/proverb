@@ -1,7 +1,7 @@
 //~ question: Is this rejected: move closure captures borrow?
 //~ spec: fn.closure.move.capture
 
-interface Step { fn apply(&self, n: u32) -> u32; }
+trait Step { fn apply(&self, n: u32) -> u32; }
 struct Stage<F> { f: F }
 
 fn build(total: &mut u32) {

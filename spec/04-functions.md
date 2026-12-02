@@ -199,14 +199,14 @@ logical code and has no model.
 
 r[fn.pointer.closure]
 A function, or a function pointer, may be passed where a `move` closure is
-expected ([fn.closure.move.interface](#closures-and-callbacks)). Its
+expected ([fn.closure.move.trait](#closures-and-callbacks)). Its
 `Needs` is `()`.
 
 *(informative)* A pointer type states no contract, but its result type may
 carry a proof or a permission in a field, and a parameter that needs a
 permission to another is one struct. What cannot be said is a fact relating
 the result to an argument; a function that needs that takes a generic
-parameter bounded by an interface.
+parameter bounded by a trait.
 
 r[fn.pointer.extern]
 `extern fn(P1, .., Pn) -> R` is the type of the address of a function with
@@ -227,8 +227,8 @@ captured place, consume a captured permission, or otherwise leave a capture
 less than whole. Each call therefore finds the captures as the one before
 left them, and the closure may be called any number of times, including
 none. Code that must consume something when called is a `move` closure
-passed through an interface whose method takes `self`
-([fn.closure.move.interface](#closures-and-callbacks)).
+passed through a trait whose method takes `self`
+([fn.closure.move.trait](#closures-and-callbacks)).
 
 r[fn.closure.second-class]
 A closure written without `move` does not escape. It may be passed to a function and called. It
@@ -260,31 +260,31 @@ if every capture is, `!Discard` if any capture is not `Discard`, and
 otherwise move-only and dropped field by field. Its class follows from its
 captures because it has no declaration on which to write one.
 
-r[fn.closure.move.interface]
-Where a type parameter bounded by an interface with exactly one method is
-expected, a `move` closure implements that interface with its body as the
+r[fn.closure.move.trait]
+Where a type parameter bounded by a trait with exactly one method is
+expected, a `move` closure implements that trait with its body as the
 method. The method's receiver says how the body sees the captures and how
 often the closure may be called: `self` by value and once, `&mut self` by
 `&mut` and many times, `&self` by `&` and many times. The method's `needs`
-and `gives` blocks apply to the body. Associated types of the interface are
+and `gives` blocks apply to the body. Associated types of the trait are
 taken from the body.
 
 ```
-interface Entry<W> { type Out; fn run(self, w: &mut W) -> Out; }
+trait Entry<W> { type Out; fn run(self, w: &mut W) -> Out; }
 
 io.spawn(move |io| { let _ = handle(io, conn); })
 // a struct { conn: Conn } that implements Entry<I>, with the body as run
 ```
 
 r[fn.closure.move.needs]
-When the interface's method has `needs(&N)` for an associated type `N`, a
+When the trait's method has `needs(&N)` for an associated type `N`, a
 `move` closure's `N` is the tuple of the permissions its body borrows from
 the context in which the closure is written. The body may borrow them
 shared only. A function that keeps a closure beyond the scope of any
 permission requires `F::Needs = ()`.
 
 ```
-interface Pred<T> { type Needs; fn test(&self, x: &T) -> bool needs(&Needs); }
+trait Pred<T> { type Needs; fn test(&self, x: &T) -> bool needs(&Needs); }
 
 using allowed = allowed.lend();                    // Alive(k) is in the context
 let keep = move |id: &Id| allowed.contains(id);    // Needs = (Alive(k))
@@ -293,7 +293,7 @@ let keep = move |id: &Id| allowed.contains(id);    // Needs = (Alive(k))
 r[fn.closure.move.unnamed]
 A `move` closure's type cannot be written. A function cannot declare one as
 its result; it takes one through a generic parameter, or returns a named
-struct that implements the interface. A `move` closure may be passed where
+struct that implements the trait. A `move` closure may be passed where
 a closure type is expected.
 
 r[fn.closure.forward]

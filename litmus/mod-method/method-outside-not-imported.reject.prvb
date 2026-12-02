@@ -2,10 +2,10 @@
 //~ spec: mod.method.outside
 
 // package shapes, module shapes::area
-pub interface Area { fn area(&self) -> u32; }
+pub trait Area { fn area(&self) -> u32; }
 impl Area for geo::Rect { fn area(&self) -> u32 { self.w * self.h } }
 
 // another package; this file imports geo and not shapes::area
-import geo;
+use geo;
 
 fn bad(r: &geo::Rect) -> u32 { r.area() } //~ error: Area is implemented outside geo; its module is not imported

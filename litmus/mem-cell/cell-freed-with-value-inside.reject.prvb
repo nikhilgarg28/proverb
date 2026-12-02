@@ -1,9 +1,9 @@
 //~ question: Is this rejected: cell freed with value inside?
 //~ spec: mem.cell.owns
 
-import std::alloc::{Allocator, AllocId, Block};
-import std::mem::{as_bytes, PointsTo};
-import std::vec::{VecIn};
+use std::alloc::{Allocator, AllocId, Block};
+use std::mem::{as_bytes, PointsTo};
+use std::vec::{VecIn};
 
 fn lose<a: AllocId, A: Allocator<a>>(alloc: &mut A, p: Ptr<VecIn<a, u32>>)
     needs(cell: PointsTo<VecIn<a, u32>>(p.addr, 1),

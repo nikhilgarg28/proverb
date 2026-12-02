@@ -10,10 +10,10 @@ error[P0102]: the function `secret` is visible only in its file
 help: to use it here, declare it `pub(mod)`
 
 error[P0102]: the function `for_the_module` is visible only in its module
- --> app/inner/c.prvb:2:14
+ --> app/inner/c.prvb:2:11
   |
-2 | import app::{for_the_module};
-  |              ^^^^^^^^^^^^^^ used here, outside it
+2 | use app::{for_the_module};
+  |           ^^^^^^^^^^^^^^ used here, outside it
  ::: app/a.prvb:2:13
   |
 2 | pub(mod) fn for_the_module() -> u32 { 2 }

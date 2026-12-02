@@ -1,9 +1,10 @@
 //~ question: Is this accepted: closure consumes once?
-//~ spec: fn.closure.move.interface
+//~ spec: fn.closure.move.trait
 
-struct Ticket: !Discard {}
+#[derive(!Discard)]
+struct Ticket {}
 fn redeem(t: Ticket) { let Ticket {} = t; }
-interface Once { fn run(self); }
+trait Once { fn run(self); }
 fn once<F: Once + ?Discard>(f: F) { f.run(); }
 
 fn ok(t: Ticket) {

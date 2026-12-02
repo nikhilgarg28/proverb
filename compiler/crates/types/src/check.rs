@@ -2115,8 +2115,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let a = &sigs.adts[&adt];
         match found.as_slice() {
             [] => {
-                // a default body of an interface it implements, or a method
-                // of a standard interface, whose functions are not declared
+                // a default body of a trait it implements, or a method
+                // of a standard trait, whose functions are not declared
                 // to this stage
                 let supplied = sigs
                     .impls_of
@@ -2500,7 +2500,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// Whether the program declares an implementation of the standard
-    /// interface `iface` for this ADT.
+    /// trait `iface` for this ADT.
     fn implements(&self, adt: ItemId, iface: &str) -> bool {
         let sigs = self.cx.sigs;
         sigs.impls_of

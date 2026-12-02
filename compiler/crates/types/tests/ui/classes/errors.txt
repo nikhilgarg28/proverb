@@ -1,67 +1,69 @@
 error[P0215]: `Point` is declared `Copy`, and its field `name` is `Name`, which is not `Copy`
- --> app/main.prvb:5:30
+ --> app/main.prvb:7:24
   |
-5 | struct Point: Copy { x: i32, name: Name }
-  |               ---- declared `Copy` here
-  |                              ^^^^ this field is not `Copy`
+6 | #[derive(Copy)]
+  | --------------- declared `Copy` here
+7 | struct Point { x: i32, name: Name }
+  |                        ^^^^ this field is not `Copy`
   |
   = a `Copy` type is used by value any number of times, so each of its parts must be
 
 error[P0216]: `Holder` holds a linear value in its variant `One`, and neither declares `!Discard` nor implements `Drop`
- --> app/main.prvb:7:15
+ --> app/main.prvb:9:15
   |
-7 | enum Holder { One(Ticket), None }
+9 | enum Holder { One(Ticket), None }
   |               ^^^ `Ticket` must be used exactly once
   |
   = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
 help: declare `Holder` linear too
   |
-7 | enum Holder: !Discard { One(Ticket), None }
+9 | enum Holder: !Discard { One(Ticket), None }
 help: or implement `Drop` for `Holder` and consume `One` there
 
 error[P0216]: `Pair` has a linear field `a`, and neither declares `!Discard` nor implements `Drop`
- --> app/main.prvb:9:15
-  |
-9 | struct Pair { a: Ticket, b: u32 }
-  |               ^ `Ticket` must be used exactly once
-  |
-  = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
+  --> app/main.prvb:11:15
+   |
+11 | struct Pair { a: Ticket, b: u32 }
+   |               ^ `Ticket` must be used exactly once
+   |
+   = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
 help: declare `Pair` linear too
-  |
-9 | struct Pair: !Discard { a: Ticket, b: u32 }
+   |
+11 | struct Pair: !Discard { a: Ticket, b: u32 }
 help: or implement `Drop` for `Pair` and consume `a` there
 
 error[P0216]: `Both` is declared `!Discard` and also implements `Drop`
-  --> app/main.prvb:11:14
+  --> app/main.prvb:13:1
    |
-11 | struct Both: !Discard { t: Ticket }
-   |              ^^^^^^^^ declared `!Discard` here
-12 | impl Drop for Both { fn drop(&mut self) { } }
+13 | #[derive(!Discard)]
+   | ^^^^^^^^^^^^^^^^^^^ declared `!Discard` here
+...
+15 | impl Drop for Both { fn drop(&mut self) { } }
    | --------------------------------------------- and `Drop` is implemented here
    |
    = a value of a type declared `!Discard` never goes out of scope implicitly, so its `drop` would never run (`values.drop.discharges`)
 
 error[P0216]: `Pocket` has a linear field `slot`, and neither declares `!Discard` nor implements `Drop`
-  --> app/main.prvb:23:17
+  --> app/main.prvb:27:17
    |
-23 | struct Pocket { slot: Option<Ticket> }
+27 | struct Pocket { slot: Option<Ticket> }
    |                 ^^^^ `Option<Ticket>` must be used exactly once
    |
    = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
 help: declare `Pocket` linear too
    |
-23 | struct Pocket: !Discard { slot: Option<Ticket> }
+27 | struct Pocket: !Discard { slot: Option<Ticket> }
 help: or implement `Drop` for `Pocket` and consume `slot` there
 
 error[P0216]: `Wrapped` has a linear field `held`, and neither declares `!Discard` nor implements `Drop`
-  --> app/main.prvb:25:18
+  --> app/main.prvb:29:18
    |
-25 | struct Wrapped { held: Generic<Ticket> }
+29 | struct Wrapped { held: Generic<Ticket> }
    |                  ^^^^ `Generic<Ticket>` must be used exactly once
    |
    = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
 help: declare `Wrapped` linear too
    |
-25 | struct Wrapped: !Discard { held: Generic<Ticket> }
+29 | struct Wrapped: !Discard { held: Generic<Ticket> }
 help: or implement `Drop` for `Wrapped` and consume `held` there
 

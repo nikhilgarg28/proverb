@@ -1,4 +1,4 @@
-import std::logical::{sym};
+use std::logical::{sym};
 
 // What elaboration does not cover yet: each function is left out.
 

@@ -35,7 +35,7 @@ r[elab.table]
 | A move of, or assignment to, a field of a whole place | `unpack p` first |
 | A use of an open place as a whole | `pack p using (..)` first, with a hole for each index equality |
 | `x.m(args)` | `m<..>(M x, args)` for the implementation chosen by type, or `I::m<T, ..>(M x, args)` where the type `T` of `x` is a type parameter bounded by `I`; `M` is the mode of `self` |
-| `a + b`, `a / b`, `a < b` | A primitive for built-in types, with a proof argument if the operation is proved; otherwise the interface method |
+| `a + b`, `a / b`, `a < b` | A primitive for built-in types, with a proof argument if the operation is proved; otherwise the trait method |
 | `v[i]`, `v[a..b]` on a built-in array or slice | An element or range place, [elab.element](#rules-that-need-more-than-a-table-row) |
 | `v[i]` on any other type, `*r` | A hold of the accessor `at`, `at_mut`, `deref` or `deref_mut` for the statement that uses the place, [elab.accessor-extent](#rules-that-need-more-than-a-table-row) |
 | `let x = &p;`, `let x = &mut p;` | `hold x = M p`, released at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
@@ -45,7 +45,7 @@ r[elab.table]
 | `let y # t = f(x);` | The call's logical results bound to the given names |
 | An unnamed logical result | Bound to a fresh name; it is then a known fact or an available permission |
 | A named result `-> (r: T)` | A local `r` returned at the end |
-| `move \|x\| body` | A struct declaration with one field for each capture, a value of it, and an implementation of the interface its bound names |
+| `move \|x\| body` | A struct declaration with one field for each capture, a value of it, and an implementation of the trait its bound names |
 | `match e { .. }` | `case` by the scrutinee's mode; nested patterns become nested cases |
 | `match` on a union | `select p as V using t` for the one live arm; every other arm must elaborate to `unreachable` |
 | `if c { a } else { b }` followed by more code | `case` with both arms jumping to a join point |
@@ -63,8 +63,8 @@ r[elab.table]
 | `X.acquire()`, `X.release(p)` for a `static mut X` | Calls of `X::acquire` and `X::release` |
 | A string or byte literal | A `&` of a range of an anonymous static that holds its bytes |
 | A closure | A core closure; its captures are borrows of the enclosing places it uses, and its body is checked to leave each whole |
-| A generic function with interface bounds | A function whose type parameters carry their bounds, [elab.dict](#rules-that-need-more-than-a-table-row) |
-| An interface | An interface declaration in `D` |
+| A generic function with trait bounds | A function whose type parameters carry their bounds, [elab.dict](#rules-that-need-more-than-a-table-row) |
+| A trait | A trait declaration in `D` |
 | An implementation | An implementation declaration in `D`, naming a function or term for each member |
 | An accessor | A core function whose result has a mode |
 | `final(x)` in a `gives` block | `final x` |
@@ -116,7 +116,7 @@ r[elab.dict]
 Dictionary passing and specialization are two compilations of the same
 checked core program, chosen after it is checked. The core program has no
 dictionaries: a bound is part of a type parameter, and a call through it is
-`I::m<T>` ([core.check.interface](13-core.md)). Passing dictionaries turns
+`I::m<T>` ([core.check.trait](13-core.md)). Passing dictionaries turns
 each bound into a parameter and each such call into a call through it;
 specializing replaces each type parameter by a type and each such call by
 the implementation's function. Neither changes the checked program.

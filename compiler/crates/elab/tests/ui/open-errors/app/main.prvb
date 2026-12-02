@@ -1,7 +1,9 @@
 // a place left open where it must be whole
-struct Ticket: !Discard { id: u32 }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
 
-struct Wrap: !Discard { t: Ticket, n: u32 }
+#[derive(!Discard)]
+struct Wrap { t: Ticket, n: u32 }
 
 fn redeem(t: Ticket) -> u32 {
     let Ticket { id } = t;

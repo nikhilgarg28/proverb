@@ -1,0 +1,17 @@
+import std::vec;
+
+import "stdlib.h" { fn abs(x: i32) -> i32; }
+
+interface Shape { fn area(&self) -> u32; }
+
+struct Point: Copy { x: i32, y: i32 }
+
+struct Ticket<k: Lifetime>: !Discard { id: u32 }
+
+pub use std::text;
+
+#[derive(Copy)]
+#[derive(Clone)]
+struct Twice { x: u32 }
+
+fn f() -> u32 { let export = 1; export }

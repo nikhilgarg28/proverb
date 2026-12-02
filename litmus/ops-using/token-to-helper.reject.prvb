@@ -1,7 +1,7 @@
 //~ question: Is a scope's token rejected when passed by value to a helper, even one that gives it back?
 //~ spec: core.check.enter.token
 
-import std::lifetime::{Alive, Lifetime};
+use std::lifetime::{Alive, Lifetime};
 
 fn relay<k: Lifetime>() needs(a: Alive(k)) gives(Alive(k)) { }
 

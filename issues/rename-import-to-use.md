@@ -2,7 +2,7 @@
 
 - **Kind:** design
 - **Status:** open
-- **Rules:** `mod.import`, `mod.import.forms`, `mod.import.namespaces`, `mod.import.file`, `mod.import.clash`, `mod.import.c`
+- **Rules:** `mod.use`, `mod.use.forms`, `mod.use.namespaces`, `mod.use.file`, `mod.use.clash`, `mod.use.c`
 
 ## Scope
 
@@ -47,7 +47,7 @@ is to follow.
 ### 2026-12-02, owner's answers
 
 The C import is written with `use` for now, like every other import. The
-rule ids `mod.import.*` are renamed now and not kept: the language is
+rule ids `mod.use.*` are renamed now and not kept: the language is
 pre-alpha. This is to be done in a single RFC with
 [rename-interface-to-trait](rename-interface-to-trait.md) and
 [derive-for-classes](derive-for-classes.md).

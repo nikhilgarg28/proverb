@@ -3,7 +3,7 @@
 // The methods of `i8`, a 8-bit integer (`types.primitive`). `i8` itself
 // is declared by `mod.std.builtin`.
 
-import std::logical::{pow2, shl, shr};
+use std::logical::{pow2, shl, shr};
 
 impl i8 {
     pub const MIN: i8 = -128i8;

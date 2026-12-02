@@ -136,7 +136,7 @@ A model is the logical value a type is reasoned about as. Every type has
 exactly one. A type declares its own by implementing `Model`:
 
 ```
-interface Model {
+trait Model {
     type M: Logical;
     logic fn model(s: Snap<Self>) -> M;
 }
@@ -232,7 +232,8 @@ A field whose type is a parameter marked `?Discard`
 parameters are.
 
 ```
-struct Ticket: !Discard { id: u32 }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
 enum Option<T: ?Discard> { Some(T), None }      // Option<Ticket> is linear; Option<u32> is not
 ```
 
@@ -243,11 +244,31 @@ r[types.class.logical]
 A struct or enum declared `Logical` is a logical type. All its fields are
 logical.
 
-r[types.class.syntax]
-A class is declared after a colon:
-`struct Ref<k: Lifetime, T>: Copy { .. }`, `struct GraphId: Logical { .. }`,
-`struct Lent<k: Lifetime, B>: !Discard { .. }`. `!` is written only here,
-before `Discard`; it is not a form of bound.
+r[types.class.derive]
+A class is declared in a `#[derive(..)]` attribute on the type, alone or
+beside derived traits. `!Discard` is written there, and nowhere else: `!`
+is not a form of bound. Nothing stands between a type's parameters and
+its body, and a declaration has one derive list.
+
+```
+#[derive(Copy)]
+struct Ref<k: Lifetime, T> { .. }
+
+#[derive(Logical)]
+struct GraphId { .. }
+
+#[derive(!Discard)]
+struct Lent<k: Lifetime, B> { .. }
+
+#[derive(Copy, Model, Clone)]
+struct Point { x: i32, y: i32 }
+```
+
+r[types.class.derive.compiler]
+`Copy`, `Logical` and `!Discard` are derived by the compiler, which checks
+what each class requires of the type's fields (`types.class.copy`,
+`types.class.logical`, `types.class.discard`). No implementation of a
+class is written, and no `derive impl` gives one.
 
 r[types.class.perms]
 A permission is move-only or linear, never `Copy`.
@@ -255,7 +276,7 @@ A permission is move-only or linear, never `Copy`.
 ## Type parameters
 
 r[types.param.type]
-A type parameter ranges over types and may be bounded by interfaces
+A type parameter ranges over types and may be bounded by traits
 (chapter 7).
 
 r[types.param.discard]
@@ -287,8 +308,10 @@ expression, so that deciding whether two types are equal never needs
 arithmetic.
 
 ```
-struct Ref<k: Lifetime, T>: Copy { .. }
-struct NodeId<g: GraphId>: Copy { v: u32, ok: @(v < g.n) }
+#[derive(Copy)]
+struct Ref<k: Lifetime, T> { .. }
+#[derive(Copy)]
+struct NodeId<g: GraphId> { v: u32, ok: @(v < g.n) }
 ```
 
 r[types.param.perm]

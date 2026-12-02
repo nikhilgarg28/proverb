@@ -1,6 +1,8 @@
-struct GraphId: Logical { n: Nat }                 // private field: opaque outside this module
+#[derive(Logical)]
+struct GraphId { n: Nat }                 // private field: opaque outside this module
 
-struct NodeId<g: GraphId>: Copy { v: u32, ok: @(v < g.n) }
+#[derive(Copy)]
+struct NodeId<g: GraphId> { v: u32, ok: @(v < g.n) }
 
 struct Graph<g: GraphId> {
     adj: Vec<Vec<NodeId<g>>>,

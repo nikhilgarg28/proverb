@@ -1,0 +1,11 @@
+{
+  "question": "Is a C import written with `use`?",
+  "spec": [
+    "mod.use.c"
+  ],
+  "rfc": "0004",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use \"stdlib.h\" {\n    fn abs(x: i32) -> i32;\n}\n"
+  }
+}

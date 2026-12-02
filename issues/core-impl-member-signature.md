@@ -3,12 +3,12 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** implementations whose own contract is stronger than the interface's
-- **Rules:** `core.check.interface`, `gen.interface.contract`
+- **Rules:** `core.check.trait`, `gen.trait.contract`
 
 ## Question
 
 An implementation's member must satisfy the interface's contract
-(`gen.interface.contract`). An implementation may say more:
+(`gen.trait.contract`). An implementation may say more:
 `impl Ord for u32` may give facts that `Ord::cmp` does not promise, and a
 caller that knows the type is `u32` may use them. In the core, the
 function an implementation names for a member is checked against what?
@@ -28,7 +28,7 @@ function an implementation names for a member is checked against what?
 
 ## Least committal choice
 
-`core.check.interface` states A, which needs nothing new of the core. B
+`core.check.trait` states A, which needs nothing new of the core. B
 can replace it without changing what any program means.
 
 ## Log

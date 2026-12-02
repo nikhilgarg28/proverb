@@ -1,7 +1,7 @@
 //~ question: Is this accepted: move closure stored?
 //~ spec: fn.closure.move
 
-interface Step { fn apply(&self, n: u32) -> u32; }
+trait Step { fn apply(&self, n: u32) -> u32; }
 
 struct Stage<F> { f: F }
 

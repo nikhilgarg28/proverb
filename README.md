@@ -23,8 +23,8 @@ like in [design/diagnostics.md](design/diagnostics.md).
 
 Two rules shape the design:
 
-1. **The language may know interfaces, never library types.** Syntax such as
-   `v[i]`, `*r` and `?` is bound to an interface. `Vec`, `Box`, `Option` and
+1. **The language may know traits, never library types.** Syntax such as
+   `v[i]`, `*r` and `?` is bound to a trait. `Vec`, `Box`, `Option` and
    the lifetime library are ordinary library code.
 2. **Nothing a function needs is missing from its signature.** A function's
    `needs` and `gives` blocks list every proof and permission that flows in

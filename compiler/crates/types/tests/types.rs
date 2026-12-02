@@ -241,7 +241,7 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
             "extern contracts cannot contain `..`",
         ),
         (
-            "extern enum Choice: Copy { A, B }",
+            "#[derive(Copy)] extern enum Choice { A, B }",
             "P0222",
             "not supported yet",
         ),
@@ -279,7 +279,7 @@ fn reviewed_extern_type_examples_fail_for_one_reason() {
         assert_eq!(diags[0].code, codes::FOREIGN_TYPE);
         assert!(checked.render(&resolved).contains(why));
     }
-    let source = "struct Proven: Copy { n: u32, proof: @(n > 0) }";
+    let source = "#[derive(Copy)] struct Proven { n: u32, proof: @(n > 0) }";
     let resolved = resolve(PackageSource::from_example(source));
     let checked = check(&resolved, 1);
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
@@ -287,7 +287,7 @@ fn reviewed_extern_type_examples_fail_for_one_reason() {
 
 #[test]
 fn permissions_remain_non_copyable() {
-    let source = "perm Token; struct Bad: Copy { token: Token }";
+    let source = "perm Token; #[derive(Copy)] struct Bad { token: Token }";
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = check(&resolved, 1);
