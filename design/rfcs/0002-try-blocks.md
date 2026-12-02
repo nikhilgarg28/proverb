@@ -1,6 +1,6 @@
 # RFC 0002: Try blocks and a lawful Try interface
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/try-blocks.md
 - **Supersedes:** none
 
@@ -256,8 +256,9 @@ implementation work, and unsupported diagnostics are not passing tests.
 Every nonlocal exit has a lexical destination. For a breaking `?`, first
 evaluate its operand, call branch once, move the selected payload, and
 construct the destination carrier. Keep that value in a temporary. Then
-leave precisely the scopes between the exit and its destination, performing their existing drops,
-Scope::exit calls and hold releases in reverse declaration order. Finally
+leave precisely the scopes between the exit and its destination, performing
+their existing drops, Scope::exit calls and hold releases in reverse
+declaration order. Finally
 transfer the temporary to the destination. A normal block tail evaluates
 once, calls `C::from_output` once, and takes the same cleanup path.
 
@@ -411,6 +412,8 @@ After acceptance:
    typing; then lower through ordinary core calls and destination cleanup.
    Remove pending syntax markers as sources become parseable. Materialize
    these virtual trees as stage fixtures without changing intended verdicts.
+   The reserved-keyword case must become an intentional parser rejection;
+   migrate it to parser diagnostic fixtures rather than mark it pending.
 4. Run all cases through source checking and the model/C/Cranelift paths
    when supported. Observe cleanup/call counts with logging scopes; mutate
    the destination, omitted cleanup, residual identity, token transfer and

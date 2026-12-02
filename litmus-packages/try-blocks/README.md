@@ -10,3 +10,7 @@ Each custom-carrier case includes its implementation source. The law
 rejections change one mapping in that implementation; all user types still
 undergo ordinary ownership and contract checks. Cases use integer/unit
 payloads or explicit Ticket values to avoid relying on container cleanup.
+
+When `try` becomes reserved, migrate `reserved-keyword.reject.json` to the
+parser diagnostic fixtures while preserving its rejection. It intentionally
+uses a future keyword as an identifier; that is not pending grammar.
