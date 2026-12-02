@@ -1,77 +1,93 @@
 # Hidden-key confinement probes
 
-These are open design probes for [scoped retirement](../../issues/threading-scope-exit-condition.md),
-not registered or decided corpus expectations. They test a key stored in an
-earlier field of an otherwise unindexed package. Each file is a separate
-package. Read the distinctions below before treating any result as a
-confinement verdict.
+These source probes distinguish hidden-key packaging from moving the pinned
+Scope token. They accompany [scoped retirement](../../issues/threading-scope-exit-condition.md).
+Each file is a separate package. They are not registered corpus expectations.
 
-The programs use the existing Scope interface. Share wraps Inside in a
-linear value; it does not invent a share-minting primitive or split Alive.
-The pinned Scope token stays separate, except in the explicit negative
-control. A concrete Inside may be an inert reference: hiding that reference
-would not itself grant access after its lender ends. A counted liveness
-share needs its own sound mint/return and lifetime interpretation before
-this can become a complete storage-safety test.
+## Paper reading of the written rules
 
-The source spelling Share<S>(key) applies a logical index. The key is a
-field of Packed<S>; it is not a logical parameter of Packed. This is the
-hidden-field case, unlike Stash<k> in the existing pinned-token fixture.
+Hidden-key packaging is permitted. types.struct.dependent allows a later
+field's type to name an earlier key field. Packed<S> itself does not mention
+the fresh key, so ops.using.key's visible-type restriction does not reject
+its return. The linear Share wrapper can be moved into that package without
+moving the pinned Scope token. A callee can perform the packaging too.
 
-## Cases and intended boundaries
+For the ordinary lifetime scope, this does not permit access after exit:
+exit consumes Alive, and an escaped Ref has no authority to dereference its
+target. In contrast, core.check.enter.token forbids packing the pinned token
+itself, regardless of whether its key is visible in the outer type.
 
-| File | Question | Intended interpretation |
+This is a reading of the current rules, not a compiler-checked or newly
+accepted litmus verdict. The question left for design is whether stronger
+confinement is wanted. Bare key branding plus !Discard cannot establish that
+all shares return; it needs extra escape restrictions or an independent
+retirement/lifetime argument. The thread study uses closure completion or
+counted exit as its current alternatives instead.
+
+## Cases and controls
+
+| File | Purpose | Paper outcome |
 |---|---|---|
-| [owned-roundtrip.open.prvb](owned-roundtrip.open.prvb) | Pack and unpack an already-owned linear wrapper using a key field | Ordinary dependent packaging should preserve the value; no scope is ended |
-| [hidden-share-return.open.prvb](hidden-share-return.open.prvb) | Return Packed<S> from using while its key is hidden in a field | Open: the pinned token is left for exit, so its pinning rule alone does not answer this case |
-| [hidden-token-return.open.prvb](hidden-token-return.open.prvb) | Put the pinned token itself into the same kind of hidden-key package | Must reject for the existing token rule; this is a control, not a new ownership policy |
+| [owned-roundtrip.open.prvb](owned-roundtrip.open.prvb) | Pack/unpack an owned wrapper with its key in a field | Permitted; no scope ends |
+| [hidden-share-return.open.prvb](hidden-share-return.open.prvb) | Return Packed<S> containing Share<S>(key) | Permitted by the written rules; pinned token remains for exit |
+| [hidden-reference-return.open.prvb](hidden-reference-return.open.prvb) | Same pattern with concrete Lifetime and Ref, no generic declaration | Permitted; reference is inert after Alive ends |
+| [hidden-token-return.open.prvb](hidden-token-return.open.prvb) | Put the pinned token into the hidden-key package | Rejected by the existing pinned-token rule |
+| [using-key-escapes.reject.prvb](../../litmus/ops-using/using-key-escapes.reject.prvb) | Existing decided visible-key escape rejection | Rejected; unchanged control |
+| [token-hidden-in-struct.reject.prvb](../../litmus/ops-using/token-hidden-in-struct.reject.prvb) | Existing decided pinned-token packing rejection | Rejected; unchanged control |
 
-All use .open because these design probes have no registered semantic
-verdict. The intended pinned-token rejection comes from
-core.check.enter.token; the decided corpus fixture remains unchanged.
-If hidden-share-return is eventually accepted, that alone demonstrates
-neither a use-after-free nor a working liveness-share scheme: the capabilities
-available through Inside and the ability to retire its owner still matter.
+The generic programs use Scope's existing Inside type, wrapped in a linear
+Share; no share-minting primitive or fractional Alive is invented. Inside
+may itself be an inert reference, so the program is not a demonstrated
+use-after-free or a complete liveness-share implementation. The new .open
+files keep that status until registration/intent is settled; the existing
+.accept/.reject corpus is unchanged.
 
 ## Reproduction
 
-From compiler/, build the CLI and run each file as its own package:
+From compiler/, build the CLI and process each source independently:
 
 ```sh
 cargo build -p proverb-driver
-for probe in ../design/threading-confinement/*.prvb; do
+for probe in ../design/threading-confinement/*.prvb \
+    ../litmus/ops-using/using-key-escapes.reject.prvb \
+    ../litmus/ops-using/token-hidden-in-struct.reject.prvb; do
     target/debug/proverb parse "$probe"
     target/debug/proverb typecheck "$probe"
     target/debug/proverb check "$probe"
 done
 ```
 
-## Observed result
+## Observed source-pipeline coverage
 
-Run on 2026-12-02 against compiler/model revision
+Rerun on 2026-12-02 against compiler/model revision
 9c54b96dbab7b0ed57ba05b4a04411ccd00df971, with rustc 1.100.1:
 
-| Probe | Parse | Name/type-only check | Full check |
+| Cases | Parse / typecheck exit codes | Full check | Ownership verdict exercised? |
 |---|---|---|---|
-| Owned round trip | Pass | Pass | P0300: generic structs/functions unsupported in elaboration |
-| Hidden share return | Pass | Pass | P0300: generic structs/functions unsupported in elaboration |
-| Hidden pinned-token return | Pass | Pass | P0300: generic structs/functions unsupported in elaboration |
+| Three generic probes | 0 / 0 | P0300, generic structs/functions not elaborated | No |
+| Nongeneric hidden-reference probe | 0 / 0 | P0300, logical fields and library types not elaborated | No |
+| Existing visible-key rejection | 0 / 0 | P0300, unsupported library parameter type | No |
+| Existing pinned-token rejection | 0 / 0 | P0300, generic struct and library types not elaborated | No |
 
-The negative control also passes type-only checking. Thus these results
-establish neither the desired rejection nor key nonescape; all full checks
-stop before the relevant ownership reasoning. No runtime or Lean proof was
-run. Core generic support and the using/lifetime interpretation must advance
-before these probes can produce the requested semantic verdict.
+The zero exits carry no evidence of scope-rule acceptance: the decided
+rejections receive the same frontend result. Removing generics does not
+remove the limitation. Source elaboration does not yet cover the relevant
+using/lifetime/permission programs, so none reaches a checked core program.
+See the unsupported logical/using cases in
+[elaboration](../../compiler/crates/elab/src/lower.rs).
 
-## Next boundary
+It would be too broad to say no compiler stage enforces token pinning:
+the [core checker](../../compiler/crates/core/src/check.rs) checks pinned
+permission calls and stores. These source tests cannot reach those checks.
+This revision reads that implementation; it does not rerun its core tests.
+No runtime behavior or Lean theorem was tested.
 
-Instantiate this packaging pattern with the selected liveness-share API,
-then test dependent-field escape, restoration inside the hold, invariant
-storage, and leak wrappers. Do not invent a trusted share-minting operation
-just to make that example compile. A count-based restoration protocol or a
-closure returning complete ownership may establish safety without proving
-a universal ban on hidden-key packages.
+## Next work
 
+Test the selected closure-completion or counted-exit contract, including
+hidden packages, invariant storage, and leak wrappers. Do not treat the
+absence of source coverage as an unresolved paper argument for bare brands.
+A future stronger nonescape rule would be a separate language decision.
 As with the [ledger probes](../threading-ledger/README.md), corpus registration
-is separate until the [design/corpus tooling gap](../../issues/design-litmus-registration.md)
-is resolved. These files do not alter any decided example or expectation.
+also needs the [design/corpus tooling gap](../../issues/design-litmus-registration.md)
+resolved. These probes change no decided expectation.

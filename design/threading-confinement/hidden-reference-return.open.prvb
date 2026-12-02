@@ -1,0 +1,15 @@
+//~ question: Can a concrete lifetime reference leave using behind a stored key while its Alive token is consumed at exit?
+//~ issue: threading-scope-exit-condition
+
+import std::logical::{Set};
+import std::lifetime::{Lifetime, Ref};
+
+struct Packed {
+    key: Lifetime,
+    reference: Ref<key, Set<u32>>,
+}
+
+fn attempt(set: &Set<u32>) -> Packed {
+    using (key, reference) = set.lend();
+    Packed { key, reference }
+}

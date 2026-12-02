@@ -15,20 +15,23 @@ ordinary shared borrows cannot be captured by an unscoped job.
 
 1. A restricted native-thread entry grant. The parent explicitly authorizes
    a subset of roots it can reach; the child obtains that subset only.
-   Recommend investigating this for stateless roots. It is a new trusted
+   A possible later extension for stateless roots. It is a new trusted
    boundary, not an ordinary function that can mint roots.
 2. Indexed fractional roots, split and transferred with the job. This adds
    sharing/restoration machinery and changes existing root contract types.
-3. Owned transfer only. No new grant rule, but moving Abort or Heap leaves
-   the parent without it, and borrowing Host to spawn cannot simultaneously
+3. Owned transfer only. Recommended first-slice direction. No new grant
+   rule, but moving Abort or Heap leaves the parent without it, and
+   borrowing Host to spawn cannot simultaneously
    move that same owner into the job.
 
 ## Scoped use and implementation order
 
 A synchronous closure scope can borrow root authority through Needs for
 the full call, without choosing a new child-entry grant. Its lifetime,
-concurrent shared-use, and child/result confinement contract still needs
-admission. This is a scoped alternative, not a way to keep the borrowed
+concurrent shared-use, and runtime child-completion contract still need
+admission. Owned result handles may escape once child use of the borrowed
+context has ended; their storage must remain live independently. This is a
+scoped alternative, not a way to keep the borrowed
 root in an unscoped job. It does not create exclusive access to shared
 allocator/runtime values whose own methods require &mut.
 
@@ -41,12 +44,12 @@ proceed first without implicitly settling unscoped root grants.
 
 ## Admission
 
-Specify the subset request, parent evidence, child grant, startup rollback,
-nested spawn, and the reach theorem including foreign entries and later
-messages. No operation gains authority merely by running on a new thread.
+For owned transfer, specify startup rollback and ordinary reach preservation.
+Only a later grant variant needs subset requests, parent evidence, child
+grants, and an extended reach theorem covering nested/foreign entries. No operation gains authority merely by running on a new thread.
 Test a worker without each root and attempts to authorize an absent root.
 
-Coordinate with [capabilities PR #37](https://github.com/nikhilgarg28/proverb/pull/37);
+Coordinate with [contracts/capabilities PR #46](https://github.com/nikhilgarg28/proverb/pull/46);
 whichever design is accepted second must use the first's decided boundary.
 
 ## Log
@@ -61,3 +64,9 @@ No normative rule or trust entry changes here.
 Distinguished shared Needs within a synchronous scope from unscoped root
 creation/transfer. Retained explicit root admission for the conventional
 unscoped worker API while acknowledging useful rootless owned jobs.
+
+### 2026-12-02, first-slice review
+
+Recommended owned transfer for unscoped jobs and borrowed Needs for a
+synchronous scope. Root-grant machinery is conditional future work. Replaced
+handle confinement with completed child use and independently live results.

@@ -45,8 +45,10 @@ Cell<T>(addr) lending permission. New trusted primitives must preserve
 snapshot stability, fractional agreement, and the ownership of stored values.
 
 The threading study consolidates the contract boundaries without claiming
-a complete first native-thread admission RFC. That separate slice needs exact spawn/join ownership and failure contracts, publication,
-root/service supply, foreign/static safety, fiber gating, and paired cases.
+a complete first native-thread admission RFC. That slice needs exact
+spawn/join ownership, startup rollback, publication, chosen storage cleanup,
+root/service supply, foreign/static safety, and paired cases. Fibers are not
+admitted, so their integration is not a first-slice prerequisite.
 Generalized stores, graph groups, and remote fiber ownership do not gate it.
 
 A native-thread admission RFC still needs exact primitive contracts,
@@ -78,3 +80,9 @@ were contract requirements without proposed rules or registered fixtures;
 adding generic read-only/deposit wording would not complete a primitive
 contract. This PR now adds no numbered RFC and has no RFC-number collision.
 The future native-thread admission RFC remains the deliverable above.
+
+### 2026-12-02, first-slice review
+
+Removed fiber gating and fixed join/storage policy from the native-thread
+brief. The study now lists seven recommendations together, leaving owner
+decisions open and keeping later synchronization/fiber work separate.

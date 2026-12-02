@@ -2,7 +2,7 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** A precise public ThreadJob API and closure adapter
+- **Blocks:** The first-slice ThreadJob shape and result evidence
 - **Rules:** `fn.closure.move.interface`, `fn.closure.move.needs`, `gen.assoc`, `logic.fn.opaque`
 
 ## Question
@@ -20,28 +20,27 @@ including jobs supplied as move closures?
    result inference and storage/result packaging still need validation.
 3. A minimal one-method job interface initially, with an explicit named
    wrapper carrying result proofs when needed. Less automatic, narrower
-   admission surface.
+   admission surface. Recommended first-slice direction.
 
-## Required examples
+## First-slice shape and examples
 
-A zeroing job returns the actual allocation plus length/content evidence;
-a client in another file uses those facts; a move closure exposes the same
-contract or is explicitly rejected pending its adapter. Specify startup
-rollback, fresh completion identity, exactly-once join, and failure returning
-the live handle. ThreadRuntime and Worker supply no implicit roots.
-Recommend validating a named wrapper first; do not present an unchecked
-closure adapter as existing syntax.
+Recommend option 3: type Out: ?Discard and fn run(self) -> Out. This is the
+existing one-method move-closure shape, not a new closure-adapter feature.
+No post or Worker member is required. Dependent result components are
+already described by fn.closure.result; examples must check logical capture
+of entry facts, named proof-carrying results, and use from another module.
 
-A base ThreadJob need not create a fiber scheduler or expose registration.
-The native-thread admission contract must specify its fiber gating boundary,
-including constructors reachable outside a Worker parameter. A later local-
-scheduler entry owns and retires stacks/results before normal return and
-makes notification teardown safe, as described in
-[threading study](../design/threading.md#fibers-and-shared-io-services).
-Only an API admitting movable owning fiber handles additionally needs the
-same-root lease/remote-receipt protocol. Do not impose that extension on all
-jobs. All forms still need a precise owner-lifetime boundary for any fiber
-operations they actually permit.
+Recommend try_spawn returning the original job on startup failure and an
+infallible join with a partial-correctness contract. Join may block forever;
+unique ownership excludes double/invalid collection. A recoverable join
+returning its handle is an optional platform/API choice, not a requirement.
+Runtime-owned bookkeeping is the smaller surface; caller-allocated storage
+is an alternative whose cleanup must use its matching allocator. Both need
+actual result retention, exactly-once transfer, and publication contracts.
+
+Fibers are not admitted in spec/ or std, so no fiber gating or Worker is a
+prerequisite. The later of the fiber/thread proposals handles their
+interaction. ThreadRuntime and thread entry grant no implicit roots.
 
 ## Log
 
@@ -59,3 +58,10 @@ Added the worker-lifetime condition to the job-contract acceptance cases.
 Separated base native-thread jobs, optional local-scheduler entries, and the
 later movable-fiber extension. Kept explicit fiber registration gating as
 an admission requirement instead of equating absence of Worker with safety.
+
+### 2026-12-02, first-slice review
+
+Adopted the one-method interface as a recommendation, with proof-carrying
+results and existing closure rules. Removed mandatory Worker/post, join
+failure, and fiber gating; recorded join/storage policies as API choices.
+No owner decision is recorded.

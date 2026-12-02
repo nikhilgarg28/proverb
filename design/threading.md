@@ -24,27 +24,27 @@ the APIs in this record are proposed contracts, not implemented declarations.
 
 ```proverb
 let job = ProcessBuffer { buffer };
-let started = try_spawn(&threads, &mut allocator, job);
+let started = try_spawn(&threads, job);
 // Ok(handle) owns the completion obligation; Err(failure) returns the job.
 // After Ok, the caller no longer owns buffer.
-// try_join(&threads, &mut allocator, handle) returns the worker's result
-// or an error containing the still-owned join handle.
+// join(&threads, handle) returns the worker's actual result once it finishes.
 ```
 
 The complete API must handle startup failure by returning the original job.
 Examples below omit routine error handling only where it is not the point
 being illustrated.
 
-ProcessBuffer is a named ThreadJob implementation, not an implicit closure
-adapter. ThreadRuntime is an explicit, concurrently callable native-thread
+ProcessBuffer is a named ThreadJob implementation; a one-method interface
+also admits move closures under the existing closure rule. ThreadRuntime is an explicit, concurrently callable native-thread
 service value. Its own contract supplies OS authority; it is not one global
 mutable scheduler borrowed until every child completes.
 
 This study surveys a native-thread model, candidate library contracts,
 and the work needed to admit each slice. It specifies no coroutine
 transformation, suspension effect, Migration capability, or general Pin
-facility. Fibers execute only on their creating OS thread. Transferable
-stackless computations remain separate future work.
+facility. Fibers are still an unaccepted proposal, with no spec/std
+constructors to gate. Their eventual thread integration and transferable
+stackless computations are separate future work.
 
 Nothing here adds a trusted declaration or changes an accepted rule. The
 current specification remains authoritative. In particular, the erased
@@ -160,7 +160,8 @@ The candidate child-entry rule grants only roots explicitly authorized by
 the parent's reachable authority, never a fresh default bundle. It must
 account for onward transfer and foreign entries in the reach theorem.
 
-Worker is a local execution/service context, not a source of implicit roots.
+Any later Worker execution context would not be a source of implicit roots;
+the first-slice job interface has no Worker parameter.
 Recursive fork/join is allowed when the job owns or is explicitly granted
 the required service and allocation authority. ThreadRuntime may have
 several usable handles only under the chosen root and concurrency contracts.
@@ -371,90 +372,77 @@ remain valid. The group is not tied to one thread.
 ## Threads, contracts, and join storage
 
 A job owns its entry values and requirements. Base jobs do not capture
-ordinary borrowed places or receive an implicit caller world. A named job
-can expose its functional contract through an associated predicate:
+ordinary borrowed places or receive an implicit caller world. Recommend
+the existing one-method closure shape for the first slice:
 
 ```proverb
 interface ThreadJob {
     type Out: ?Discard;
-    logic fn post(before: Snap<Self>, after: Snap<Out>) -> Prop;
-    fn run(self, worker: &mut Worker) -> (out: Out)
-        gives(@(Self::post(snap(self), snap(out))));
+    fn run(self) -> Out;
 }
 ```
 
-The worker is an explicit runtime service context, not automatic admission
-to fiber registration. A borrowed service cannot
-escape its call as an ordinary stored borrow. Thread-affine operations on
-it retain their owner checks even if a first-class reference reaches it.
+fn.closure.move.interface already supplies this interface shape to a move
+closure; no special post member or Worker parameter is required. Facts about
+the result can be components of Out. fn.closure.result permits dependent
+tuple components; facts about entry state need explicit logical captures or
+a named proof-carrying result. The admission examples must check that path
+across files. A separate opaque post predicate and an execution context are
+optional richer APIs, not prerequisites for owned thread creation.
 
-The named-job boundary has these candidate signatures:
+The smaller candidate uses runtime-owned bookkeeping:
 
 ```proverb
-fn try_spawn<a: AllocId, J: ThreadJob, A: Allocator<a>>(
-    runtime: &ThreadRuntime, allocator: &mut A, job: J
-) -> Result<Join<a, J>, SpawnFailure<J>>
-    needs(&A::Needs);
+fn try_spawn<J: ThreadJob>(runtime: &ThreadRuntime, job: J)
+    -> Result<Join<J>, SpawnFailure<J>>;
 
-fn try_join<a: AllocId, J: ThreadJob, A: Allocator<a>>(
-    runtime: &ThreadRuntime, allocator: &mut A, handle: Join<a, J>
-) -> (r: Result<J::Out, JoinFailure<a, J>>)
-    gives(@(match r {
-        Ok(out) => J::post(handle.entry, snap(out)),
-        Err(_) => true,
-    }));
+fn join<J: ThreadJob>(runtime: &ThreadRuntime, handle: Join<J>) -> J::Out;
 ```
 
-Join packages a fresh thread identity t, the entry snapshot, and the unique
-JoinRight(t). No two completion rights for one t may coexist; two jobs of
-the same J have different t. The actual completion storage and result stay
-owned until successful join. SpawnFailure contains the original J and an
-error; JoinFailure contains the original handle and an error. Both retain
-any linear holdings. The branch conditions and storage cleanup are part of
-these proposed trusted contracts, not inferred from the Result spelling.
+Join is !Discard and owns a fresh unique completion right plus the actual
+result-storage obligation. No two completion rights for the same thread
+may coexist. SpawnFailure returns the complete original J; if creation
+fails, no child may still access that job. Startup installs ownership and
+storage before execution, including the case where the child finishes
+before try_spawn returns. Join transfers the actual result exactly once
+and publishes the child's writes, not merely a snapshot of the result.
 
-These signatures assume the allocator Needs interface proposed by the
-capability record. Concrete result packaging, public observations, and a
-closure adapter must be fixed before admission. In particular ThreadJob
-has a logic member as well as run, so the current one-method move-closure
-rule does not supply post automatically. A dependent associated Out carrying
-proofs about the entry is a viable alternative to post, tracked in the
-[job-contract decision](../issues/threading-job-contracts.md). A post body
-is opaque outside its defining file; callers need exported lemmas or result
-proofs, not an assumption that it unfolds automatically.
+An infallible join is a recommendation, not a termination guarantee. Its
+contract is partial correctness: if it returns, the child has terminated
+and the result is owned by the caller. Invalid/double join is excluded by
+ownership; joining unfinished or mutually waiting work may block forever.
+Self-join may follow the same blocking policy as other join cycles. Each OS
+adapter must account for its native outcomes without inventing a result or
+losing ownership. A recoverable try_join returning the live handle, or an
+authorized abort policy, are alternatives if a supported platform needs
+them. A JoinFailure type is not a requirement of this study.
 
-try_spawn(runtime, allocator, job) returns either a linear Join<a, J> or the
-complete original job on startup failure. The allocator supplies completion
-storage; a caller-provided-storage variant may be added separately. No
-ambient System allocator is assumed.
+Runtime-owned bookkeeping removes the caller's allocator argument and the
+allocator index on Join. The runtime must own the storage/allocation
+authority and retain completed results until collection, including handles
+that outlive a scope. Join must retain any runtime cleanup state it uses;
+the short runtime borrow at spawn does not establish that lifetime. A slot
+in a runtime-controlled stack mapping is one
+possible implementation only if its lifetime and layout permit it; do not
+assume native thread exit or native join leaves arbitrary stack memory live.
+Runtime construction still needs the authority required by its allocation
+and OS operations. This is not permission to create an ambient allocator.
 
-Successful try_join consumes completion authority and returns J::Out with
-J::post applied to the entry snapshot and result. It also reclaims join storage through an
-allocator of identity a. Postconditions written only on a concrete run
-method are insufficient unless the job's public post predicate exposes
-them. Owning closures need an adapter preserving these contracts.
+Caller-allocated completion storage is another coherent choice. That form
+would use Join<a, J> and require matching allocator authority at cleanup.
+The choice of who owns stack/result storage belongs in the native-thread
+RFC; neither policy is imposed on every API. Rc/Arc retain their independent
+allocator-identity requirement. There is no ordinary detach operation.
 
-Startup must install storage and ownership before the child can run. If
-spawn returns the job as an error, no worker may still access it. Completion
-before spawn returns is valid and must preserve the same accounting.
-
-Join is !Discard and permits one successful join. Recoverable native errors
-must return the handle; otherwise the adapter aborts. Self-join has a
-defined error or abort policy, never a fabricated successful result.
-There is no ordinary detach operation. Explicitly leak-permitting ownership
-is the documented exception to mandatory reclamation, not an implicit
-cleanup path.
-
-Typed spawn does not by itself implement a heterogeneous worker queue.
-A first implementation may use an application enum. A general pool needs
-an existential job package preserving entry, output, and cleanup authority;
-changing the spelling of Join to hide J does not implement that package.
+A general heterogeneous worker queue is separate work. A first pool can
+use an application enum; hiding J alone does not implement existential
+job, output, and cleanup packaging.
 
 ### Four ownership patterns
 
 1. **Owned transfer.** Move a VecIn<a, u8> and its allocation/element
-   permissions into a job; return it through join. A zeroing job defines
-   post to assert unchanged length and all returned elements equal zero.
+   permissions into a job; return it through join. A zeroing job returns
+   the buffer with proof components for unchanged length and zeroed elements.
    Allocation or deallocation still needs allocator a; using existing
    storage need not.
 2. **Disjoint writes.** Split a full Range into two disjoint intervals;
@@ -518,24 +506,21 @@ predicate is another possible witness. Neither is automatically supplied by
 naming a function with_mutex or by an integer field called live_fibers.
 Each admitted API must give its actual restoration/exit contract.
 
-Key-branded linear shares could be a common library encoding if a complete
-nonescape argument is established. ops.using.key rejects visible key escape;
-core.check.enter.token forbids packing the pinned token itself. They do not
-by themselves settle movable fragments whose key is hidden in a dependent
-field, stored behind an opaque wrapper, or sealed in an invariant. In the
-schematic package { key: Lifetime, share: Share<key> }, the outer type need
-not visibly mention the local key. The
-[hidden-key probes](threading-confinement/README.md) exercise this shape and
-its controls; they do not yet establish an ownership verdict. A Discard
-wrapper with linear fields and checked Drop must also preserve the relevant
-restoration obligation; leak authority cannot bypass a live lender.
+Bare key branding is not a conservation witness under the written rules.
+types.struct.dependent permits { key: Lifetime, share: Share<key> } while
+the outer package type omits the local key; ops.using.key's visible-type
+restriction does not reject that package. The pinned token itself still
+cannot be packed. For ordinary lifetime references, exit consumes Alive,
+so an escaped reference is inert. The [hidden-key probes](threading-confinement/README.md)
+record this paper analysis separately from the unsupported source checks.
 
-A value being consumed by value is not necessarily its authority returning
-to the lender: it may have moved into another owner. A sufficient theorem
-must track reachable holdings and all eventual retirement paths. Test it
-with direct escape, dependent packaging, invariant storage, foreign calls,
-leak-capable wrappers, and early return/?. Keep the pinned-token tests and
-ordinary owned packages valid; do not globally ban dependent fields.
+A value consumed by value may have moved into another owner rather than
+returned to its lender. Thus branding plus !Discard is not a standalone
+sharing option. It would require an additional escape discipline covering
+packaging and calls, or a lifetime/retirement mechanism that supplies the
+missing argument. No such type-confinement extension is proposed here.
+Use complete ownership restoration or authoritative count conservation,
+including the effects of invariant storage and leak-capable wrappers.
 
 Even a successful scope-nonescape theorem would not prove OS-thread affinity:
 a share can visit a child thread and return before the scope ends. Likewise,
@@ -600,27 +585,28 @@ restores them. Returning borrowed access and terminating a thread are
 different: Join separately accounts for completion and the result. A scope
 must not use a zero access count as evidence that an OS thread has exited.
 
-Two alternatives remain open:
+The other current option is a synchronous closure scope, recommended first.
+It borrows N throughout the call and runs children needing &N under the
+existing move-closure Needs rule. The primitive tracks all children spawned
+through that scope independently of where their Join handles move. It closes
+registration and returns only after the body and every registered child,
+including child cleanup and in-flight scope access, have finished. Concurrent
+registration/exit must satisfy that same contract. This is an assumed
+primitive contract to specify and validate, not a hidden-key theorem.
 
-- A synchronous closure scope borrows N for its entire call, using a job
-  interface with needs(&N) as permitted by fn.closure.move.needs. An admitted
-  scoped spawn/join protocol guarantees that every child, in-flight access,
-  and borrowed result is finished or restored before the enclosing borrow
-  ends, including on errors. It need not split Alive or introduce owned
-  liveness shares. This still requires a concurrent interpretation of those
-  borrows and confinement of child handles. return/? leave the closure.
-- Key-branded linear shares may enforce restoration without an exit
-  predicate if every escape route is excluded. Type mention and !Discard
-  alone are insufficient: prove that existential packaging, invariant
-  storage, foreign calls, and leak-capable wrappers cannot hide a live
-  share. A generic ban on leaking linear payloads helps but does not by
-  itself prove the remaining confinement property.
+An owned result handle may leave the closure. On scope return its child is
+already terminated, and a later join collects the still-owned result without
+waiting for that child. Its completion storage must survive independently
+of the scope's bookkeeping. Ordinary & borrows cannot be stored in Out;
+first-class references remain governed by their usual lifetime authority.
+Escaped handles or results must confer no post-exit access to borrowed N or
+retired scope storage. No blanket ban on escaping Join handles is needed.
 
-Prefer investigating the closure form for the first scoped implementation.
-The predicate is a candidate for direct using syntax and authoritative
-retirement accounting, not a prerequisite for all scoped threads. It keeps
-exit blocked even if a share becomes inaccessible while its count remains;
-it does not make early storage reclamation safe or promise program progress.
+The Scope exit predicate remains an alternative for direct using syntax.
+It blocks exit while counted obligations remain, including hidden shares,
+but does not imply child termination or progress. The bare branded-share
+alternative is removed: admitting key packaging defeats its claimed
+conservation argument without additional language restrictions.
 
 ### Cycles and the leak boundary
 
@@ -788,8 +774,8 @@ its pointer and full storage authority through the lending discipline,
 deposits that authority, and hands out protocol handles. It returns only
 after all handles, guards, waiters, and in-flight accesses are discharged
 and the complete current storage permission is restored. This instantiates
-the common retirement requirement above; it does not yet choose a branded
-share or counted-root implementation. Its returning paths, including errors,
+the common retirement requirement above; it does not yet choose a closure-
+held restoration or counted-root implementation. Its returning paths, including errors,
 must satisfy that condition. The hold makes the
 storage stationary; a shared borrow of the original storage does not.
 
@@ -931,6 +917,11 @@ protocol; erased logical freshness does not distinguish runtime messages.
 
 ## Fibers and shared I/O services
 
+This section concerns future integration. design/async.md remains proposed,
+and spec/ and std declare no fibers. Whichever feature is admitted second
+must integrate with the first; the native-thread slice needs no fiber
+registration gate or Worker parameter today.
+
 
 Recommend a local-scheduler API for the first fiber/thread integration:
 stacks, resume authority, results, and cleanup remain owned by the scheduler;
@@ -980,7 +971,7 @@ retired. Remote finish would additionally retain a linear cleanup receipt
 and a live endpoint until acknowledgement. Do not infer zero obligations
 from a runtime done flag or from counting only locally visible handles.
 Foreign-thread registration needs the same boundary. These are conditional
-requirements of that extension, not dependencies of owned spawn/join.
+requirements of that future extension, not dependencies of owned spawn/join.
 
 Functions receive I/O and scheduling services explicitly. Shared file/timer
 operations should expose ownership, readiness/completion, and notification
@@ -1064,10 +1055,10 @@ The following is a candidate inventory, not a change to TRUST.md:
 
 | Boundary | Contract that must be admitted | What could discharge it |
 |---|---|---|
-| Native try_spawn / try_join | Publish one owned entry; preserve it on failure; fresh completion right; once-only result/visibility and allocator-correct cleanup | Concurrent operational model and each OS adapter |
+| Native try_spawn / join | Publish one owned entry; preserve it on startup failure; fresh completion right; once-only result/visibility and cleanup under the selected storage policy | Concurrent operational model and each OS adapter |
 | Child root authority, if offered | Explicit subset of reachable parent roots; no arbitrary root creation | Root-grant/reach model, including nested threads and foreign entries |
 | static-mut acquire / release | Atomic exclusion and publication with Globals gating acquisition | Concurrent extension of the existing trusted static rules |
-| Synchronous scoped entry / spawn / join, if offered | Borrowed N retained until all child access and results are restored on every returning path | Lifetime interpretation and structured completion protocol |
+| Synchronous scoped entry / spawn / join, if offered | Hold N until all registered children finish; escaped result handles own independent storage and confer no ended borrow | Lifetime interpretation and structured completion protocol |
 | Mutex lock / unlock, if assumed first | Fresh guard gets full payload authority; matching unlock returns it; live accessor prevents unlock; storage remains live | Concrete atomic-word protocol |
 | RwLock read/write acquire / release, if assumed | Compatible read fractions or one writer, exactly-once tickets, no early reclamation | Reader/writer protocol over admitted atomics |
 | Arc create / increment / release, if assumed | Matching handle fractions, nonwrapping count, exactly one final payload/allocator owner | Count and reclamation protocol |
@@ -1095,7 +1086,8 @@ bundle. A raw pointer to a borrowed root does not solve its lifetime.
 A synchronous closure scope may instead supply shared context through
 Needs, including root authority, while the outer call holds those borrows.
 It needs no child-root grant for that case, but must account for concurrent
-borrow use, every child's completion, and result/handle confinement. Only
+borrow use and every registered child's completion. Owned result handles
+may survive the call under their independent storage/lifetime contracts. Only
 shared-safe uses of that context are allowed; this does not create an
 exclusive borrow of a shared allocator or runtime object.
 
@@ -1106,28 +1098,39 @@ atomic-callback model. The root-authority and scope issues retain the choice.
 
 ### The next promotable slice
 
-Write the native-thread admission RFC separately, starting with owned
-spawn/join and disjoint/read-fraction handoff. A closure-scoped front end is
-an option when useful root access can be borrowed through Needs. It must
-specify, rather than inherit from this study:
+Write the native-thread admission RFC separately, for owned transfer,
+disjoint writes, shared reads, and a synchronous closure scope. The seven
+owner decisions and current recommendations are:
 
-1. Job/result ownership, fresh completion identity, startup failure, join
-   failure, exactly-once completion, and matching-allocator cleanup.
-2. Publication on spawn/join, the concurrent frame, treatment of existing
-   foreign calls and static mutation, and the precise trusted boundaries.
-3. Root/service supply: owned transfer for the minimal unscoped form, or
-   held shared Needs and completed children for a scoped form. No default
-   root grants and no fiber-capable Worker are implied by thread creation.
-4. Proposed spec rule IDs and paired registered examples, including
-   cross-module use of result facts and failures returning actual ownership.
+| Decision | Recommended first-slice direction |
+|---|---|
+| [Transfer](../issues/threading-transfer-contracts.md) | Operation contracts, preserving ownership and shared-borrow stability |
+| [Ordering](../issues/threading-memory-order.md) | SC model and explicit spawn/join publication; weaker ordering later |
+| [Scope](../issues/threading-scope-exit-condition.md) | Closure scope first; no change to Scope or key-confinement rule |
+| [Primitive admission](../issues/threading-primitive-admission.md) | Narrow assumed spawn/join/scope contracts now; locks/counts in a later slice |
+| [Foreign calls](../issues/threading-foreign-imports.md) | Explicit concurrency policy per import |
+| [Job shape](../issues/threading-job-contracts.md) | One run method and proof-carrying Out; no post or Worker requirement |
+| [Roots](../issues/threading-root-authority.md) | Owned transfer for unscoped jobs, borrowed Needs for scoped work; grants later |
 
-A base thread API that excludes fiber integration must say how existing
-fiber constructors and foreign registration are gated; merely omitting
-Worker from a signature is not a confinement proof. The affinity decision
-must provide that admission boundary before claiming fibers remain safe.
-Do not hold the thread slice for generalized storage, heterogeneous graphs,
-remote fiber cleanup, or a new Scope exit predicate. Do not call it complete
-until its own remaining contracts and trust choices are specified and reviewed.
+These are recommendations for the owner's decision, not recorded acceptance.
+The minimal API recommendation is fallible try_spawn, infallible join with
+partial-correctness semantics, and runtime-owned completion storage. A
+recoverable join and caller-allocated storage remain choices if justified
+by the concrete platform/API. Matching-allocator cleanup is required only
+for the allocator-backed variant, not as an extra argument to every join.
+
+The RFC must supply exact ownership/publication and startup-rollback
+contracts, completed-result retention and cleanup under its chosen storage
+policy, foreign/static safety, and root/service authority. For a closure
+scope, specify runtime completion of all registered children and safe
+post-scope result handles, not a generic handle-confinement theorem. Add
+proposed rule IDs and paired registered examples, including cross-file
+result proofs, failure returning the original job, and scoped handle escape.
+
+Fibers are not admitted, so fiber gating is not a prerequisite. The typed
+store, atomic proof callback, generalized graphs, leak modes, remote fiber
+cleanup, and a new Scope exit predicate are separate later decisions. This
+study establishes the brief; the slice RFC should now do the concrete work.
 
 ## Verification and implementation order
 
@@ -1136,10 +1139,10 @@ until its own remaining contracts and trust choices are specified and reviewed.
 | Erased ledger | Permission-bearing logical entries; recursive collection; dependent indices; mixed payload types; extraction/restoration; no lost or duplicated entries; no runtime ledger allocation after erasure |
 | Access | Conflicting shared/mutable borrows; live accessor result; group handoff; handles without authority; direct and indirect attempts to self-seal the access permission |
 | Allocators | Wrong identity rejected; two handles of one identity; allocator capability absent on final release; explicit completion-storage cleanup |
-| Thread lifecycle | Startup rollback; child finishes before spawn returns; fresh exactly-once join; visibility; recoverable-error ownership; no implicit detach; recursive fork/join with explicit authority |
+| Thread lifecycle | Startup rollback; child finishes before spawn returns; fresh exactly-once join; visibility; chosen blocking/error policy; retained result storage; no implicit detach; recursive fork/join with explicit authority |
 | Root authority | No implicit worker roots; subset-only child grant if selected; nested/foreign entry reach; absent Abort/Heap/Host/Globals; no arbitrary capability duplication |
 | Four patterns | Owned buffer return; disjoint mutation and reassembly; read-fraction return; shared mutation; reject overlapping writes and early reclamation |
-| Scope | Pinned-root nonescape; shares minted through borrow; missing share at each exit form; cross-file predicate opacity; diagnostic at user exit; loops; existential/foreign/invariant escape; zero count is not worker termination |
+| Scope | Closure waits for all registered children, independent of escaped result handles; registration/exit races; separate optional counted-exit tests for hidden shares, cross-file evidence, loops and early exits |
 | Invariants | Success/failure branch resources; no logic-only opening or recursive access; restricted bodies; liveness and retirement; stale-current-value claims rejected |
 | Locks/counts | Mutual exclusion; reader fractions; final count transition; reduced-limit overflow; live payload read during clone; linear payload replacement; final release exactly once |
 | Wait/queues | Wake-before-park; spurious and late wake; close with pending linear messages; cancellation/completion races; stale generations; stable wait storage |
@@ -1177,7 +1180,8 @@ names as the intended rejection reason.
 | Read-only place | Borrow a pointer handle and mutate its target with separate exclusive authority | Mutate a lock word inside ordinary &MutexStorage |
 | Deposit | Transfer full authority from a heap block or an exclusive inline hold | Keep an ordinary read fraction while depositing the changing cell |
 | Inline retirement | Return all handles/guards/waiters and restore complete storage | Move or access the original storage during sharing; exit before restoration |
-| Scope confinement | Restore authority after local or scoped-child use | Hide an outstanding share in a dependent package, invariant, or leak wrapper and end its lender |
+| Scoped completion | Collect an escaped result handle after its child has terminated and the scope has returned | End a borrow while a child uses it, or free an escaped handle's result storage |
+| Hidden keys | Return a packaged Ref whose Alive is consumed at scope exit | Pack the pinned token or dereference the escaped Ref without lifetime authority |
 | Local fiber exit | Drain owned stacks/results and restore scheduler ownership | End the scheduler with unfinished cleanup or bypass locality through a borrowed scheduler |
 | Optional remote fiber extension | Return the matching lease/receipt to the same owner root | Lose an exported handle, acknowledge twice, swap roots, or count body completion as cleanup |
 | Late wake | Retain owner authority or close an independently live endpoint before exit | Deliver a delayed wake into retired Worker state or a reused fiber slot |
@@ -1195,11 +1199,11 @@ cycle collection, and stackless lowering remain separate work.
 | Decision | Recommendation | Cost or alternative | Tracked by |
 |---|---|---|---|
 | Transfer/sharing | Operation contracts; erased Access independent of allocation | Structural classes need transitive checks; every trusted contract must justify transfer and concurrent shared use | [transfer](../issues/threading-transfer-contracts.md) |
-| Worker roots | Investigate explicit subset-only child-entry grants | Indexed fractional roots or owned transfer only; no implicit worker bundle | [roots](../issues/threading-root-authority.md) |
-| Job result contract | Validate named jobs first | Opaque post plus lemmas, proof-carrying dependent Out, or a minimal wrapper; closure inference unresolved | [jobs](../issues/threading-job-contracts.md) |
+| Worker roots | Owned transfer for unscoped jobs; scoped shared Needs | Child-entry grants or indexed roots can follow; no implicit worker bundle | [roots](../issues/threading-root-authority.md) |
+| Job result contract | Minimal one-method interface and proof-carrying Out | Named richer contracts remain optional; verify dependent capture/result inference | [jobs](../issues/threading-job-contracts.md) |
 | Ledger representation | Compare a checked collection with typed keyed storage | General type hiding may need stratification; keyed access is a new assumption | [ledger](../issues/threading-erased-ledger.md) |
-| Scoped work | Investigate the closure-held borrow first | Direct using syntax may use an exit predicate; branded shares need a complete escape argument | [scope](../issues/threading-scope-exit-condition.md) |
-| First lock/count implementation | Narrow assumed contracts with discharge obligations | Derive-first delays shared mutation; no new trust is accepted in this record | [primitives](../issues/threading-primitive-admission.md) |
+| Scoped work | Closure completion first, independent of Join-handle location | Direct using syntax may use a counted exit predicate; bare brands are insufficient | [scope](../issues/threading-scope-exit-condition.md) |
+| First lock/count implementation | Defer until after transfer/read-only threads and closure scope | Later narrow assumed contracts or derive-first; no trust added here | [primitives](../issues/threading-primitive-admission.md) |
 | Shared invariants | Restricted bodies and atomic proof steps | Mechanism and spinlock derivation still to specify; unrestricted opening excluded | [invariants](../issues/threading-concurrent-admission.md) |
 | Initial ordering | SC only | Weaker ordering needs separate source/backend semantics | [ordering](../issues/threading-memory-order.md) |
 | Fiber execution | Local scheduler ownership and transferable wakes; specify the confinement boundary | Owner checking addresses execution, not lifetime; remote owning handles need additional accounting | [affinity](../issues/threading-fiber-affinity.md) |

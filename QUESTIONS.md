@@ -50,7 +50,7 @@ Should access groups and atomic invariants share an interpreted typed storage re
 
 Can a scoped local scheduler retain all owning fiber state while exporting only wake handles? How is confinement enforced through borrowed scheduler access and whole-owner moves, how does local teardown discharge obligations, and what checks that resume executes on the actual owner thread?
 
-**Blocks:** Safe fiber resume and fiber admission after native threads are introduced · **Raised:** 2026-12-01, threading review
+**Blocks:** Future integration of fibers with native threads; not native-thread admission · **Raised:** 2026-12-01, threading review
 
 ### [Admitting existing C imports under concurrency](issues/threading-foreign-imports.md)
 
@@ -62,7 +62,7 @@ What explicit concurrency contract must a foreign import provide before it is ad
 
 How should join expose facts relating an owned job's entry to its result, including jobs supplied as move closures?
 
-**Blocks:** A precise public ThreadJob API and closure adapter · **Raised:** 2026-12-01, threading review
+**Blocks:** The first-slice ThreadJob shape and result evidence · **Raised:** 2026-12-01, threading review
 
 ### [Authority for unscoped cyclic ownership](issues/threading-leak-capability.md)
 
@@ -92,7 +92,7 @@ May the first Mutex, RwLock, Arc, and keyed-cell operations be separately assume
 
 Should final release require an explicitly supplied allocator of the allocation's identity, store that authority in each owner, or return a retirement package for deferred cleanup?
 
-**Blocks:** Rc/Arc and join-storage cleanup APIs; optional generalized graph storage · **Raised:** 2026-12-01, threading review
+**Blocks:** Rc/Arc cleanup and optional allocator-backed join/graph APIs · **Raised:** 2026-12-01, threading review
 
 ### [Root authority for a native-thread entry](issues/threading-root-authority.md)
 
@@ -100,11 +100,11 @@ How may a child obtain Abort, Heap, Host, or Globals while its parent retains au
 
 **Blocks:** Sharing root capabilities between parent and child threads · **Raised:** 2026-12-01, threading review
 
-### [Scoped retirement, hidden keys, and the Scope exit contract](issues/threading-scope-exit-condition.md)
+### [Scoped retirement and the Scope exit contract](issues/threading-scope-exit-condition.md)
 
-Should scoped work use a closure-held borrow, key-branded linear shares, or an authoritative share count with a state-dependent Scope exit predicate?
+Should the first scoped-thread API use a synchronous closure scope, or add an authoritative count and state-dependent exit predicate to Scope?
 
-**Blocks:** a common nonescape/restoration contract for scoped work, inline sharing, and local schedulers · **Raised:** 2026-12-01, threading proposal
+**Blocks:** Choosing a closure scope or a state-dependent using exit for scoped work · **Raised:** 2026-12-01, threading proposal
 
 ### [Operation contracts or structural thread-transfer classes](issues/threading-transfer-contracts.md)
 

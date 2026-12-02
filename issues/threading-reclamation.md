@@ -2,7 +2,7 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** Rc/Arc and join-storage cleanup APIs; optional generalized graph storage
+- **Blocks:** Rc/Arc cleanup and optional allocator-backed join/graph APIs
 - **Rules:** `mem.alloc.guarantees`, `mem.containers.release`, `values.drop.discharges`, `types.logical.held`, `perm.fields`
 
 ## Question
@@ -26,6 +26,17 @@ more than a homogeneous owner-borrowed container with inert node IDs?
    neither Access(d) nor a heterogeneous store. A later GraphGroup<a, d, g>
    with typed pointers is justified only by a separate use case for shared
    access authority across independently retired heterogeneous groups.
+
+## Native completion storage is a separate choice
+
+The first thread API may use runtime-owned stack/result bookkeeping and
+Join<J>, with no caller allocator on spawn/join. Its runtime contract must
+supply allocation/OS authority and retain each result until collection.
+A slot in a stack mapping works only if that mapping remains owned and
+accessible through result extraction. Caller-allocated Join<a, J> is another
+option; matching-allocator cleanup is required only for that variant.
+This policy does not change allocator identity on Rc/Arc or block the
+runtime-owned thread variant.
 
 ## Group retirement
 
@@ -91,3 +102,9 @@ Replaced the three-identity/two-borrow graph as the baseline with an ordinary
 homogeneous owned container. Kept identity validation, payload draining, and
 the distinction from concurrent interior mutation explicit. The generalized
 group remains optional and does not gate threads or the simple library.
+
+### 2026-12-02, first-slice review
+
+Distinguished runtime-owned native completion storage from the optional
+caller-allocated variant. The first slice need not inherit Rc/Arc allocator
+arguments or a general deferred-reclamation design.

@@ -2,7 +2,7 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** Safe fiber resume and fiber admission after native threads are introduced
+- **Blocks:** Future integration of fibers with native threads; not native-thread admission
 - **Rules:** `core.check.enter.token`, `ops.using.key`, `fn.closure.move.needs`, `ops.abort`
 
 ## Question
@@ -12,16 +12,19 @@ only wake handles? How is confinement enforced through borrowed scheduler
 access and whole-owner moves, how does local teardown discharge obligations,
 and what checks that resume executes on the actual owner thread?
 
+Fibers are only a proposal in design/async.md, with no constructors in
+spec/ or std. Whichever feature is admitted second must define their
+interaction. No fiber gate or Worker is required by the first thread slice.
+
 ## Options
 
 1. A local scheduler owns stacks, handles, results, and cleanup; remote code
    gets notification handles only. Recommended first integration target.
    The API must prove its confinement/restoration boundary, including Needs
    and first-class references. Ordinary ownership or a pinned token alone
-   does not establish thread affinity. Keep registration unavailable in a
-   base thread entry until this boundary is specified, or give that entry
-   the complete fiber-lifetime contract; omission of a Worker parameter is
-   not sufficient gating if other constructors remain accessible.
+   does not establish thread affinity. The future integration must define
+   registration, execution-owner checks, and teardown for whatever fiber
+   operations it exposes.
 2. Movable inert owning handles plus authoritative owner-lifetime accounting.
    Resume checks its owner; teardown waits for every fiber lease and cleanup
    receipt. Defer this extension until a use case justifies its extra protocol.
@@ -105,3 +108,9 @@ Moved movable owning handles and remote cleanup receipts to a conditional
 extension. Recommended the smaller local-scheduler/wake-only API target,
 while keeping borrowed-path confinement, fiber registration gating, owner
 execution checks, teardown, and late-wake lifetime explicit and unresolved.
+
+### 2026-12-02, first-slice review
+
+Verified that fibers remain proposed and absent from spec/std. Removed
+fiber gating as a dependency of native-thread admission; retained the
+lifetime and execution requirements for whichever proposal lands second.

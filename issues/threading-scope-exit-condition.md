@@ -1,112 +1,76 @@
-# Scoped retirement, hidden keys, and the Scope exit contract
+# Scoped retirement and the Scope exit contract
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** a common nonescape/restoration contract for scoped work, inline sharing, and local schedulers
+- **Blocks:** Choosing a closure scope or a state-dependent using exit for scoped work
 - **Rules:** `ops.using`, `ops.using.token`, `ops.using.key`, `core.check.enter.token`, `life.rules`, `logic.fn.opaque`, `logic.hole`, `fn.closure.move.needs`, `types.struct.dependent`, `values.drop.discharges`
 
 ## Question
 
-Should scoped work use a closure-held borrow, key-branded linear shares,
-or an authoritative share count with a state-dependent Scope exit predicate?
-The common property is restoration/retirement of all issued authority before
-the owner or lending hold ends. An exit predicate is one witness, not a
-prerequisite for every form of scoped threads, inline mutexes, or schedulers.
-
-The existing token may be borrowed by &mut, but cannot be passed by value
-to a split helper, stored in an entry, or consumed by anything except the
-matching exit. Share mint/return must update the root through a borrow.
-
-The present interface requires Token<k> alone at exit. An implementation
-cannot strengthen it with an additional zero-count requirement. See the
-contract sketch in [threading](../design/threading.md).
+Should the first scoped-thread API use a synchronous closure scope, or add
+an authoritative count and state-dependent exit predicate to Scope?
+Both must end borrowed access before the lender returns. Terminating the
+children and retaining their results are separate duties.
 
 ## Options
 
-1. Add a predicate over the token snapshot to Scope and require its proof
-   at each generated exit. Existing scopes explicitly implement true.
-   This preserves enclosing-function return/? behavior and blocks exit
-   when shares are hidden, but adds proof/elaboration work and count invariants.
-2. A synchronous closure scope holds &N across the entire call and admits
-   scoped jobs with needs(&N), using fn.closure.move.needs. Its primitive
-   protocol must finish every child/access and restore results before
-   returning, including errors. No fractional Alive rule is inherently
-   required by this option. Recommend investigating it first; return/?
-   leave the closure. Child handles and results still need confinement.
-3. Key-branded !Discard shares without an exit predicate. This is sufficient
-   only with a complete nonescape argument covering existential packaging,
-   invariant/foreign storage, and leaks. A visible key in a type and a ban
-   on discarding it do not alone settle those hidden paths.
+1. Add a token-snapshot predicate to Scope and prove it at every generated
+   exit. The root is pinned; mint/return updates it through &mut borrows.
+   This supports enclosing-function return/? but adds count conservation,
+   cross-file proof/opacity handling, and lowering work. It does not by
+   itself prove child termination.
+2. A synchronous closure scope borrows N for the call and runs children
+   needing &N. Recommend this first, with no Scope change. An admitted
+   runtime contract closes registration and waits for the body, every child
+   registered through the scope, and their cleanup/in-flight use to finish.
+   Tracking is independent of where Join handles move. return/? leave the
+   closure. The primitive and concurrent use of shared borrows need admission.
 
-Default interface method bodies are not a prerequisite for option 1.
-Specify interface recognition, call elaboration, and core checks rather
-than declaring this change implementation-free.
+## Closure handles and results
 
-For option 1, a cross-file generated exit cannot simply unfold can_exit's
-opaque body, and a hole does not call a lemma. Specify an evidence channel
-or a narrow reduction rule for known implementations. Test from a different
-module. Coordinate with [using PR #35](https://github.com/nikhilgarg28/proverb/pull/35):
-its token-only exits can land first; this extension changes their call
-contract afterward. Do not silently change logic-function opacity globally.
+An owned Join handle may leave the closure; its child is already terminated
+when scope returns, and a later join collects the retained result. Completion
+storage must outlive the scope's bookkeeping, and the handle must grant no
+post-exit access to borrowed N or closed scope state. Ordinary & values
+cannot be stored in results; first-class references obey their existing
+lifetime authority. A blanket handle-confinement theorem is unnecessary.
+The scope contract must also cover registration races and descendants
+registered through the same scope before ending borrowed use.
 
-## Common nonescape argument
+## Why bare branded shares are not an option
 
-ops.using.key covers visible key escape, and core.check.enter.token forbids
-packing the pinned token. A movable fragment is not that pinned token. Test
-whether a dependent package with fields key: Lifetime and share: Share<key>
-can leave a scope without its outer type visibly mentioning the local key.
-No accepted/rejected verdict for that case is claimed; the existing pinned-
-token rejection does not decide it. Cover opaque wrappers, invariants,
-foreign storage, and leak paths, including Discard wrappers with linear
-fields whose Drop must run. Moving a share into an inaccessible owner is not
-restoring it to the lender. A theorem must cover reachable holdings, not
-only source spelling or ordinary unused-variable checks.
+Under the rules as written, a dependent package can store key as a field
+and Share<key> in a later field while its outer type omits key.
+types.struct.dependent permits this construction; ops.using.key's visible-
+type restriction does not reject the package. core.check.enter.token still
+forbids packing the pinned token itself. For an ordinary lifetime scope,
+exit consumes Alive and any escaped Ref is inert.
 
-If a scoped share scheme establishes this full argument, reuse it across
-scoped threads, inline mutex holds, and local scheduler restoration. Until
-then their contract must specify how real authority comes back; with_mutex
-is not an implicit trusted answer. A count/exit predicate is an alternative
-witness and must be justified by conservation. Preserve ordinary owned
-packages and established pinned-token verdicts.
+Thus key branding plus !Discard does not prove that every share returns.
+The previous option 3 needs an additional escape discipline covering
+packaging and calls, or an independent restoration/lifetime mechanism. It
+is not a current solution and is removed from the first-slice alternatives.
+No new confined class, global packaging ban, or change to accepted Scope
+semantics is proposed here. Count-based exit and closure completion do not
+need such a ban.
 
-Scope confinement does not imply execution confinement: visiting a child
-thread and returning before exit can satisfy nonescape. Nor does return of
-borrowed data imply OS-thread termination. Resume-owner conditions and Join
-completion remain separate even if all three uses share one retirement lemma.
+## Evidence and required cases
 
-## Concrete hidden-key probes
+The [hidden-key probes](../design/threading-confinement/README.md) record the
+paper reading separately from executable validation. A nongeneric hidden-
+reference case and the decided visible-key rejection both reach the same
+source-pipeline limitation: typecheck does not enforce these scope rules,
+and full checking cannot elaborate the relevant programs. P0300 is not an
+ownership verdict. The core checker already has pinned-token checks, but
+these source cases do not reach them. No decided fixture is changed.
 
-[Three open source probes](../design/threading-confinement/README.md) compare
-ordinary owned packing/unpacking, returning a linear Inside wrapper whose
-key is stored in a field, and packing the pinned token itself. Packed<S>
-has no index for the fresh scope key; Share<S>(key) inside it does. This is
-not the existing Stash<k> example with k in the outer type.
-
-All three parse and pass name/type-only checking at compiler/model 9c54b96.
-All full checks stop at P0300 for unsupported generic elaboration, including
-the pinned-token negative control. There is no ownership verdict yet.
-Inside may be an inert reference; this probe introduces no trusted liveness
-share, and an accepted hidden package alone would not prove unsafe access.
-A concrete share-mint/retire interpretation is still required for that test.
-The common restoration obligation may also be witnessed by complete
-ownership return or count conservation; this particular theorem does not
-gate every possible encoding.
-
-## Required examples
-
-Show one returned share, one missing share, early return/?, nested scopes,
-and a temporary ownership cycle broken before exit. Existing decided
-pinned-token tests must retain their verdicts. A zero access count is not
-evidence of worker termination: Join still carries completion obligations.
-
-Test count preservation through dynamic spawn/join loops. A failed generated
-exit must diagnose the user's return/?/break/continue and the outstanding
-obligation, following design/diagnostics.md. Keep unit shares stateless or
-put their weight in the type.
-
-The counted resource needs a lifetime interpretation linking a live share
-to the validity of the corresponding borrow. It grants no arbitrary memory
-permission. The exit predicate must cover any other restoration obligations.
+For the closure scope, test an escaped completed handle collected later,
+a child still running when the body returns, registration/exit races,
+startup failure, and references lacking post-scope lifetime authority.
+For option 1, test missing/hidden shares, nested scopes, loops, early
+return/?/break/continue, and cross-file exit evidence. An implementation
+cannot strengthen today's token-only Scope::exit contract. Coordinate the
+extension with [using PR #35](https://github.com/nikhilgarg28/proverb/pull/35).
 
 ## Log
 
@@ -134,3 +98,11 @@ Added the dependent-field return probe and owned/pinned-token controls.
 Recorded actual parser/type-only passes and full-check P0300 limitations;
 no claim that a missing core-stage implementation rejects hidden escape.
 The study now contains the former RFC's common restoration discussion.
+
+### 2026-12-02, first-slice review
+
+Recorded that hidden-key packaging is permitted by the written rules; the
+compiler result remains unavailable. Removed branded shares as a standalone
+current alternative. Closure scope completion is independent of handle
+confinement; completed result handles may escape under owned storage and
+ordinary lifetime contracts. No owner decision on options 1/2 is recorded.

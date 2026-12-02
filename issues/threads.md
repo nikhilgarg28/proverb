@@ -18,7 +18,8 @@ Owned spawn/join and read-fraction handoff can proceed independently of the
 [scope alternatives](threading-scope-exit-condition.md), and
 [invariant interpretation](threading-concurrent-admission.md). Their first
 admission instead needs the transfer, root-authority, foreign, and static-mut
-contracts, explicit fiber admission/gating, and the concurrent model/checks.
+contracts and the concurrent model/checks. Fibers remain proposed; their
+integration belongs to whichever feature is admitted second.
 Threads remain deferred in the normative specification until acceptance.
 
 ## Where
@@ -50,3 +51,9 @@ claim that all implementation waits on ledger/scope/invariant research.
 Corrected the background record to study status and made the missing
 native-thread admission RFC explicit. Local scheduler ownership and simple
 homogeneous graphs narrow later work without claiming new confinement rules.
+
+### 2026-12-02, first-slice review
+
+Recorded the minimal first-slice brief and removed the nonexistent fiber
+constructor gating dependency. The seven owner recommendations are grouped
+in the study; no semantics or implementation schedule is accepted here.
