@@ -7,7 +7,7 @@
 
 ## Question
 
-Adopt the complete recommendations in [RFC 0005](../design/rfcs/0005-code-organization.md)?
+Adopt the complete recommendations in [RFC 0006](../design/rfcs/0006-code-organization.md)?
 The owner requested the module/descendant-privacy direction, selected-program
 cfg semantics, ordinary Result-returning tests, fast iteration, and one RFC.
 This issue makes the remaining precise boundaries reviewable, not silently accepted.
@@ -32,7 +32,7 @@ are governed by the executable-entry rules and their own open decisions.
 The existing dependency-visibility/package-management proposals must reconcile
 manifest keys and exported crate signatures before combined implementation.
 No feature-union or resolver policy is adopted by spelling cfg like Rust.
-Scope::Needs is recorded in RFC 0005 for traceability, with its actual spec
+Scope::Needs is recorded in RFC 0006 for traceability, with its actual spec
 patch in a separate stacked PR, as requested. No second RFC is created.
 
 ## Log

@@ -1,4 +1,4 @@
-# RFC 0005: Code organization, configuration and tests
+# RFC 0006: Code organization, configuration and tests
 
 - **Status:** proposed
 - **Issue:** issues/code-organization.md

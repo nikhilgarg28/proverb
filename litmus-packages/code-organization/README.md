@@ -1,6 +1,6 @@
 # Code organization cases
 
-RFC 0005 paper fixtures. No module, cfg or test verdict has been executed.
+RFC 0006 paper fixtures. No module, cfg or test verdict has been executed.
 Unparsed entries identify source grammar pending implementation. Supported
 syntax is parsed by the repository checker, which does not execute manifests.
 

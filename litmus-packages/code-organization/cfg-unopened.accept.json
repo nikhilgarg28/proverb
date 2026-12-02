@@ -4,13 +4,13 @@
     "cfg.selection",
     "cfg.placement"
   ],
-  "rfc": "0005",
+  "rfc": "0006",
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "#[cfg(any())]\nmod absent;\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "RFC 0005 module, cfg or test syntax awaits implementation; paper source."
+    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
   }
 }

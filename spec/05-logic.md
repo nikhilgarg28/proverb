@@ -57,7 +57,7 @@ the measure must be smaller, and for an `Int` non-negative; both are proof
 obligations. There is no mutual recursion for now.
 
 r[logic.fn.opaque]
-Proposed by RFC 0005: a logic fn body may be unfolded only in its defining
+Proposed by RFC 0006: a logic fn body may be unfolded only in its defining
 module, not in descendants merely because they can name the declaration.
 Elsewhere it is known by its signature and exported lemmas. Proofs that
 unfold the definition record that body as a dependency (`mod.check`).

@@ -121,7 +121,7 @@ exception is a *derived trait*: a trait declared with exactly one
 blanket implementation, which no other implementation may add to.
 
 r[gen.impl.coherence]
-Proposed by RFC 0005: an implementation lives in the crate of the trait or
+Proposed by RFC 0006: an implementation lives in the crate of the trait or
 the underlying type. At most one applicable implementation exists across
 the resolved crate graph, indexed before bodies are checked (`mod.coherence`).
 

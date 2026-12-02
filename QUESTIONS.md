@@ -12,7 +12,7 @@ Questions only you can answer. Each issue has the options and what each costs.
 
 ### [Modules, configuration and testing](issues/code-organization.md)
 
-Adopt the complete recommendations in [RFC 0005](../design/rfcs/0005-code-organization.md)? The owner requested the module/descendant-privacy direction, selected-program cfg semantics, ordinary Result-returning tests, fast iteration, and one RFC.
+Adopt the complete recommendations in [RFC 0006](../design/rfcs/0006-code-organization.md)? The owner requested the module/descendant-privacy direction, selected-program cfg semantics, ordinary Result-returning tests, fast iteration, and one RFC.
 
 **Blocks:** source organization migration, cfg implementation and native test harness · **Raised:** 2026-12-02, owner request
 

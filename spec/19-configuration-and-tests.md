@@ -1,6 +1,6 @@
 # 19. Configuration and tests (proposed)
 
-Proposed by [RFC 0005](../design/rfcs/0005-code-organization.md). None of
+Proposed by [RFC 0006](../design/rfcs/0006-code-organization.md). None of
 these syntax, manifest or harness additions is implemented by this record.
 
 ## Targets and configuration
