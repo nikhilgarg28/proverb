@@ -1,0 +1,14 @@
+{
+  "question": "Does continue inside a try block skip the loop remainder?",
+  "spec": [
+    "ops.try.control"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f() -> u32 {\n    let mut first = true;\n    loop {\n        let result: Option<()> = try {\n            if first { first = false; continue; }\n            let absent: Option<()> = None;\n            absent?;\n        };\n        return 1u32;\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
+  }
+}

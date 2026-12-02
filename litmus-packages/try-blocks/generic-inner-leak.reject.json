@@ -1,0 +1,18 @@
+{
+  "question": "Must an inner generic value marked potentially linear be consumed on an early exit?",
+  "spec": [
+    "ops.try.linear"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f<T: ?Discard>(value: T, input: Option<()>) -> Option<T> {\n    try { let inner = value; input?; inner }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "try exit leaves potentially linear inner unconsumed"
+  }
+}

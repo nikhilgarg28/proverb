@@ -1,0 +1,15 @@
+{
+  "question": "Is a non-carrier rejected as an operand of question mark?",
+  "spec": [
+    "ops.try"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f() -> Option<u32> {\n    let x = 1u32?;\n    Some(x)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "u32 does not implement std::ops::Try"
+  }
+}

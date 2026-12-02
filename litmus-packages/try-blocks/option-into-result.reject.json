@@ -1,0 +1,19 @@
+{
+  "question": "Is absence kept distinct from Result errors even when the error is unit?",
+  "spec": [
+    "ops.try.residual",
+    "ops.try.standard"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f(input: Option<u32>) -> Result<u32, ()> { try { input? } }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "NoneResidual does not match ResultResidual<()>"
+  }
+}

@@ -54,7 +54,8 @@ r[elab.table]
 | `for i in a..b { body }` | A counter local and a `loop`, with `a <= i && i < b` as a fact in the body |
 | A kept binding `let mut h: A = t;` | A logical parameter of each loop and join point it crosses |
 | An assignment `h = t;` to a kept binding | A new logical `let`; the value passed at the next `continue` or `jump` |
-| `e?` | `case` on the value; the failure arm returns |
+| `e?` (RFC 0002 proposal) | One call of Try::branch and a `case`; the breaking arm reconstructs the destination carrier, cleans up crossed scopes and returns or jumps to the local try continuation |
+| `try { body }` (RFC 0002 proposal) | A result place and join point; normal completion calls Try::from_output, cleans up the block and jumps with the result initialized |
 | `assert(c)` | A call of the library function |
 | A function's name where a function pointer type is expected | `fn g<..>`, its address |
 | `f(args)` where `f` is a function pointer | `call f(args)` |

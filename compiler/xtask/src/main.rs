@@ -622,7 +622,7 @@ fn context(root: &Path, id: &str) -> bool {
                     ex.question.as_deref().unwrap_or("")
                 );
                 if ex.path.starts_with("litmus-packages/") {
-                    println!("            paper package case; verdict not executed");
+                    println!("            {}", rfc::package_note(root, &ex.path));
                 }
             }
         }

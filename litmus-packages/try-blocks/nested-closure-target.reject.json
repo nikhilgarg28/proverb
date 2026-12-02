@@ -1,0 +1,18 @@
+{
+  "question": "Does a closure inside a try block use its own return type for propagation?",
+  "spec": [
+    "ops.try.control"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f() -> Option<u32> {\n    try {\n        let inner = |x: Option<u32>| -> u32 { x? };\n        inner(Some(1u32))\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "u32 does not implement Try for the closure return"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "question": "Is try reserved rather than available as an ordinary function name?",
+  "spec": [
+    "ops.try.block"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn try() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "try is a reserved keyword"
+  }
+}

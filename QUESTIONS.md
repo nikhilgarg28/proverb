@@ -6,7 +6,7 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (13)
+## Decisions (15)
 
 Questions only you can answer. Each issue has the options and what each costs.
 
@@ -33,6 +33,12 @@ The first files of `std` are written: `Option`, `Result`, `Drop`, the comparison
 A function of `std` may be a trusted declaration: no body, and a contract that is assumed (`mod.std.trusted`). How is one written, so that it is told apart from a function whose body is still to be written (`{ .. }`, `mod.std.pending`) and from an ordinary function?
 
 **Blocks:** declaring the token rules, the memory primitives and the lifetime rules in `std` · **Raised:** 2026-12-01, core revision
+
+### [Try blocks, lawful carriers and linear cleanup](issues/try-blocks.md)
+
+Should Proverb adopt [RFC 0002](../design/rfcs/0002-try-blocks.md), its proposed rules and paper examples?
+
+**Blocks:** adoption and implementation of RFC 0002 · **Raised:** 2026-12-01, RFC 0002
 
 ### [Cleanup on early exit](issues/cleanup-on-early-exit.md)
 

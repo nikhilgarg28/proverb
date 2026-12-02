@@ -1,0 +1,11 @@
+{
+  "question": "Can function-level propagation change the success payload while preserving the residual?",
+  "spec": [
+    "ops.try"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f(input: Result<u32, u32>) -> Result<bool, u32> {\n    let x = input?;\n    Ok(x > 0u32)\n}\n"
+  }
+}
