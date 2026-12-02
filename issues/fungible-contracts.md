@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** permission lookup in elaboration (`elab.perm-search`); the threading proposal of pull request 39, which rests on calls taking permissions from scope; the contracts of `abort`, `assert`, the integer operators and the containers in `std`; what an entry may need
-- **Rules:** `fn.contract.only`, `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `perm.state.choose`, `elab.perm-search`, `mem.trusted`, `ops.using`, `perm.fungible`, `perm.fungible.builtin`, `fn.contract.fungible`, `fn.contract.determined`, `fn.contract.find`, `fn.contract.find.choice`, `overview.rule.signatures`, `ops.split`, `ops.abort`, `ops.assert`, `ops.int.convert`, `mem.containers.sys`, `static.mut.acquire`, `trust.import.all-trusted`, `perm.root`, `fn.entry.roots`, `ops.abort.authority`, `ops.no-test`, `ops.as.value`, `ops.assurance`, `mem.alloc.heap`, `static.mut.globals`, `trust.import.roots`
+- **Rules:** `fn.contract.only`, `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `perm.state.choose`, `elab.perm-search`, `mem.trusted`, `ops.using`, `perm.fungible`, `perm.fungible.builtin`, `fn.contract.fungible`, `fn.contract.determined`, `fn.contract.determined.gives`, `fn.contract.find`, `fn.contract.find.choice`, `overview.rule.signatures`, `ops.split`, `ops.abort`, `ops.assert`, `ops.int.convert`, `mem.containers.sys`, `static.mut.acquire`, `trust.import.all-trusted`, `perm.root`, `fn.entry.roots`, `ops.abort.authority`, `ops.no-test`, `ops.as.value`, `ops.assurance`, `mem.alloc.heap`, `static.mut.globals`, `trust.import.roots`
 
 ## Question
 
@@ -23,13 +23,13 @@ second.
 |---|---|---|---|
 | F1 | Is there an interface `Fungible`, built on `Logical`, whose law `same` says two values that exist together have one snapshot? | As proposed. Or the stronger property that a type has one value, which puts all state back into indices and reverses `perm.state`. Or another name: `Unique`, `Agree` | As proposed |
 | F2 | Must every entry of `needs` and `gives` be `Fungible`? | Yes: any other permission is an ordinary parameter or result. Or only for lookup: another permission may be an entry, and is then always passed with `#` | Yes |
-| F3 | What may fix the type of a `needs` or `gives` entry? | D: the signature and what a call writes. Every logical parameter in an entry's type occurs in the type of an ordinary parameter, or for `gives` of a result; a declaration that fails is rejected, and the entry or the parameter becomes an ordinary parameter or result. A type parameter is F8. A: a call may also write the parameter or pass the permission with `#`. B: a permission in scope may fix it when every one that fits has one type. C: when exactly one fits, as now | D |
+| F3 | What may fix the type of a `needs` or `gives` entry? | D: what the call writes, and never the scope. A generic parameter in an entry's type is determined by the type of an ordinary parameter, or for `gives` of a result, or it is explicit (F8). A: as D, and a permission passed with `#` may also fix a parameter. B: a permission in scope may fix it when every one that fits has one type. C: when exactly one fits, as now | D |
 | F4 | Of several candidates of one type, which is taken? | The one with no name that came into scope last, else the named one that came into scope last. Or the last, named or not. Or the first | The first of these |
 | F5 | Does elaboration call `same` where a lookup had several candidates, so that the equalities are known facts? | No: the programmer calls `same`, or passes a permission with `#`. Or yes | No |
 | F6 | Accepting the RFC retires one decided example, rewrites a declaration or a call in seven and withdraws one rule. Are all approved? | The eight examples as the RFC lists them under Rules, and `perm.state.choose` withdrawn with `Budget` passed as a parameter. Or keep them, which means C for F3 and "only for lookup" for F2 | Approve all |
-| F7 | Under D the memory primitives that leave an index to the permission found are rejected as written. Which repair does each take? | `cell_ref(p, f)` and `free(p, n)` take the index, which keeps lookup, and the range primitives take the permission, `range_at(p, i, &r)`, one argument where the indices are three. Or every primitive takes the index. Or every primitive takes the permission | The first |
-| F8 | A type parameter that no ordinary parameter mentions is fixed by a written type argument, as in `size_of<T>()`. May it occur in an entry's type? | Yes, as an explicit type parameter: every call writes it, and it is never inferred from the scope, from an entry passed with `#` or from an expected type. Or no: the rule has no exception, and a choice of implementation travels as a value | Yes, at the owner's direction |
-| F9 | May an entry's type mention the state of an earlier entry, as a range whose bound is a field of one? | Yes, with entries taken in order; the earlier entry's state is the same whichever permission is taken. Or no. The proposed text says neither | Yes |
+| F7 | Under D the indices that the memory primitives leave to the permission found are explicit, and a call must write them. How does each primitive have them written? | `cell_ref(p, f)` and `free(p, n)` take the index as an ordinary parameter, which may be any expression, and the range primitives take the permission, `range_at(p, i, &r)`, one argument where the indices are three. Or the declarations stand and a call writes generic arguments, `cell_ref<1>(p)`, which for an expression waits on the grammar. Or every primitive takes the permission | The first |
+| F8 | A generic parameter, logical or type, that no ordinary parameter mentions is fixed by a written generic argument, as in `size_of<T>()`. May it occur in an entry's type? | Yes, as an explicit parameter: a call writes it, or leaves it out where its declaration gives a default, and it is never inferred from the scope, from an entry passed with `#` or from an expected type. Or yes for a type parameter only. Or no: every parameter in an entry is determined by an ordinary parameter, and a declaration that fails is rejected | Yes, for both kinds, at the owner's direction |
+| F9 | May an entry's type mention an earlier entry, as a range whose bound is a field of one, and may a `gives` entry mention the `needs` entries? | Yes, with entries taken in order; an earlier entry's state is the same whichever permission is taken (`fn.contract.determined.gives`). Or no | Yes, at the owner's direction |
 | F10 | Does authority start at an entry? | Yes: an executable's `main` and each defined `extern fn` may list root permissions in `needs`, which are granted at the boundary, and an ordinary call discharges them. Or authority stays ambient | Yes |
 | F11 | How are the roots defined? | A closed set of four built-in permission types, `Abort`, `Heap`, `Host`, `Globals`. Or only what the core's own operations take is built in, and the rest is declared in the standard library through a form the entry rule recognizes | The closed set |
 | F12 | Does `abort` take `&Abort`, in the core as in the library, and `assert` with it? | Yes. Or `abort` stays free | Yes |
@@ -188,3 +188,31 @@ a root by value does not compose, since a second holder has nothing to
 hold. This reverses the writer's choice recorded in the entry above. That
 a runtime holds `Host` by value has the same fault and is left as it is,
 noted in the RFC.
+
+### 2026-12-02, one rule for both kinds of parameter
+
+The owner asked why a logical parameter was treated differently from a
+type parameter, and on hearing that the difference was one of convenience
+and not of meaning, asked for one rule. `fn.contract.determined` now says
+that a generic parameter of either kind in an entry's type is determined
+by an ordinary parameter or is explicit. The declarations that the
+earlier text rejected, `fn read_one<f: Frac>(p: Ptr<u8>)` and
+`fn touch<k: Lifetime>()`, are accepted, and a call writes `f` or `k`.
+The three examples that expected those declarations to be rejected
+(`undetermined-fraction`, `undetermined-lifetime`, `undetermined-in-gives`)
+are replaced by examples that accept the written call and reject the call
+that leaves the parameter out.
+
+The owner added two things. A parameter that is not written and has a
+default is taken to be the default, unless the call states otherwise; the
+rule says so, and which parameters may declare a default stays with
+[generic-parameter-defaults](generic-parameter-defaults.md). And a `gives`
+entry may draw on the `needs` entries as well as on parameters and
+results; this is the new rule `fn.contract.determined.gives`, which also
+answers F9 as recommended.
+
+Two readings here are the writer's. A permission passed with `#` still
+fixes no parameter: the same permission taken as an ordinary parameter
+does that already. And F7 keeps its recommendation, ordinary parameters
+for the memory primitives, since the uniform rule permits the generic form
+and the ordinary one takes any expression today.

@@ -50,25 +50,30 @@ bounds that type, as in `type Needs: Fungible`. A permission of any other
 type is passed and returned as an ordinary parameter or result.
 
 r[fn.contract.determined]
-The type of every entry of a `needs` block is determined by what a call
-writes: its ordinary arguments and its type arguments. The type of every
-entry of a `gives` block is determined by those and by the results.
+The type of every entry of a `needs` or `gives` block is determined by
+what a call writes, and by nothing in scope. A generic parameter, logical
+or type, that occurs in an entry's type is one of two kinds.
 
-A logical parameter that occurs in an entry's type must also occur in the
-type of an ordinary parameter, or for `gives` of a result, outside any
-associated type and any operator. A declaration with an entry that fails
-this is rejected. Either the entry or the parameter is then made an
-ordinary parameter or result.
+- It is *determined* if it also occurs in the type of an ordinary
+  parameter, outside any associated type and any operator. The argument's
+  type then says what it is.
+- Otherwise it is *explicit*. A call writes it as a generic argument, or
+  leaves it out where its declaration gives a default, and it is then the
+  default. It is never inferred: not from the permissions in scope, not
+  from an entry passed with `#`, and not from an expected type. A call
+  that leaves out an explicit parameter that has no default is rejected.
 
-A type parameter that occurs in an entry's type and in no such place is
-*explicit*. Every call writes it as a type argument. It is never inferred:
-not from the permissions in scope, not from an entry passed with `#`, and
-not from an expected type. A call that leaves it unwritten is rejected.
+r[fn.contract.determined.gives]
+For an entry of a `gives` block more is known. A generic parameter is also
+determined if it occurs in the type of a result. And the entry's type may
+mention the entries of the `needs` block, by name and by state, since each
+is fixed before the function returns. In either block an entry may mention
+an entry written before it.
 
 r[fn.contract.find]
 A permission entry that is not passed explicitly is found among the
-permissions in scope by exactly its type, which the call's ordinary
-arguments and written type arguments give. A call or a return with no permission of that type in
+permissions in scope by exactly its type, which the call's ordinary and
+generic arguments give. A call or a return with no permission of that type in
 scope is rejected. Otherwise one is taken, however many there are.
 
 r[fn.contract.find.choice]
@@ -159,7 +164,7 @@ fn add<A: Assurance>(self, b: u32) -> (r: u32)
     gives(@(r === self + b))
 ```
 
-`A` is an explicit type parameter
+`A` is an explicit parameter
 ([fn.contract.determined](#contracts)), so a call writes it:
 `a.add<Asserted>(b)`. `a + b` is `a.add<Proved>(b)`, and each operator
 likewise. The language knows the operators' methods and nothing else of
@@ -197,11 +202,11 @@ until the owner decides the RFC.
 
 | Rule | Revision |
 |---|---|
-| `fn.contract.only` | Adds that every entry's type is `Fungible` (`fn.contract.fungible`) and determined (`fn.contract.determined`). "An index that the caller should not have to write is an inferred generic parameter" holds only of an index that an ordinary parameter's type determines; any other is an ordinary logical parameter, and the caller writes it |
+| `fn.contract.only` | Adds that every entry's type is `Fungible` (`fn.contract.fungible`) and determined (`fn.contract.determined`). "An index that the caller should not have to write is an inferred generic parameter" holds only of an index that an ordinary parameter's type determines; any other is written by the caller, as a generic argument or as an ordinary logical parameter, unless it has a default |
 | `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `elab.perm-search`, and the row of `elab.table` for a call with a `needs` block | "Exactly one must match" is replaced by `fn.contract.find` and `fn.contract.find.choice`. Types are still compared syntactically after evaluation, and the search still does no arithmetic. A permission passed with `#` no longer fixes a parameter, since none is left open |
 | `perm.state.choose` | Withdrawn. A permission of which two values may differ in state is not `Fungible` and is an ordinary parameter, so its example becomes `fn spend(pool: &Pool, k: u32, b: &mut Budget(pool.id)) needs(@(b.left >= k))`. For a `Fungible` permission with state, the propositions a contract states about an entry are checked against the permission taken, and no other is tried |
-| `mem.trusted`, `mem.alloc.sys` | `cell_ref`, `range_at`, `range_at_mut`, `range_slice`, `range_slice_mut` and `free` leave `f`, `lo`, `hi` and `n` to the permission found, and would be rejected as written. Each takes what no parameter determines as an ordinary parameter: the index, as `cell_ref(p, f)`, or the permission, whose type then determines its indices. There is no inferred generic parameter that only a permission determines |
-| `ops.using`, `life.lend` | `Scope::exit` has a key that `&self` does not determine, and takes it as an ordinary parameter: `fn exit(&self, k: Key) needs(Token<k>)`. `using` passes the key |
+| `mem.trusted`, `mem.alloc.sys` | `cell_ref`, `range_at`, `range_at_mut`, `range_slice`, `range_slice_mut` and `free` leave `f`, `lo`, `hi` and `n` to the permission found. Those are explicit parameters, so a call writes them, and none is taken from a permission in scope. With the recommended answer to F7 the declarations change so that an ordinary argument does the writing: the index, as `cell_ref(p, f)`, or the permission, whose type then determines its indices |
+| `ops.using`, `life.lend` | `Scope::exit` has a key that `&self` does not determine, so the key is explicit. It is recommended to take it as an ordinary parameter: `fn exit(&self, k: Key) needs(Token<k>)`. `using` passes the key |
 | `gen.interface.perm`, `gen.std.iter`, `fn.closure.move.needs`, and `Scope` | The associated permission types `Needs` and `Token<k>` are declared `: Fungible` |
 | `mem.tokens`, `mem.alloc.block`, `life.types` | The standard library implements `Fungible` for the five memory permissions, for `Block` and for `Alive` |
 | `overview.rule.signatures` | Holds as stated, with `debug` ([text.debug](15-text.md)) named as its one exception |

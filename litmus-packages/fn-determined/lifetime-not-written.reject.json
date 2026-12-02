@@ -1,0 +1,15 @@
+{
+  "question": "Is an explicit lifetime taken from the one lifetime that is alive?",
+  "spec": [
+    "fn.contract.determined"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::lifetime::{Alive, Lifetime};\n\nfn touch<k: Lifetime>() needs(&Alive(k)) { }\n\nfn one(xs: &Vec<u32>) -> usize {\n    using (k, x) = xs.lend();\n    touch();                           // one lifetime is alive; k is still not taken from it\n    x.len()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "write the generic argument k"
+  }
+}

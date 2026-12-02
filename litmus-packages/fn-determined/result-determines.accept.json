@@ -1,7 +1,7 @@
 {
   "question": "Does a logical result determine a `gives` entry?",
   "spec": [
-    "fn.contract.determined"
+    "fn.contract.determined.gives"
   ],
   "rfc": "0003",
   "entry": "app",
