@@ -1,7 +1,8 @@
 //~ question: Is this rejected: closure consumes capture?
 //~ spec: fn.closure.no-consume
 
-struct Ticket: !Discard {}
+#[derive(!Discard)]
+struct Ticket {}
 fn redeem(t: Ticket) { let Ticket {} = t; }
 fn twice(f: ||) { f(); f(); }
 

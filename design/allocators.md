@@ -498,7 +498,7 @@ automatic dereference, so every read would be written `(*v).len()`.
 
 ## Decisions
 
-Adopted, and now in the specification (chapter 9 and `gen.interface.logical`):
+Adopted, and now in the specification (chapter 9 and `gen.trait.logical`):
 the block token names its allocator; the byte-level view and the retyping
 steps; interfaces with a logical parameter; containers that take their
 allocator per call and are linear; `Result` on allocation failure for

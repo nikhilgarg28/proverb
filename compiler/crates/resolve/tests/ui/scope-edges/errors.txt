@@ -1,8 +1,8 @@
 error[P0104]: the import of `own` clashes with the function `own` of this module
-  --> app/main.prvb:3:14
+  --> app/main.prvb:3:11
    |
- 3 | import app::{own};
-   |              ^^^ already a name of the module
+ 3 | use app::{own};
+   |           ^^^ already a name of the module
 ...
 26 | fn own() -> u32 {
    |    --- declared here
@@ -19,17 +19,17 @@ error[P0100]: `Self` means nothing here
   --> app/main.prvb:18:5
    |
 18 |     Self::zero();
-   |     ^^^^ not inside an interface or an implementation
+   |     ^^^^ not inside a trait or an implementation
    |
-   = `Self` is the type an interface is implemented for, or the type of the `impl` block it is written in
+   = `Self` is the type a trait is implemented for, or the type of the `impl` block it is written in
 
 error[P0100]: `Self` means nothing here
   --> app/main.prvb:19:5
    |
 19 |     Self::one()
-   |     ^^^^ not inside an interface or an implementation
+   |     ^^^^ not inside a trait or an implementation
    |
-   = `Self` is the type an interface is implemented for, or the type of the `impl` block it is written in
+   = `Self` is the type a trait is implemented for, or the type of the `impl` block it is written in
 
 error[P0100]: nothing named `n` is in scope
   --> app/main.prvb:22:18

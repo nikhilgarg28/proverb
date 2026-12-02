@@ -1,8 +1,8 @@
 //~ question: Is an alias attached to the whole import list rejected?
-//~ spec: mod.import.forms
+//~ spec: mod.use.forms
 
 // file: dep/math/f.prvb
 pub fn one() -> u32 { 1 }
 // file: app/main.prvb
-import dep::math::{one} as m; //~ error: alias belongs to an individual import
+use dep::math::{one} as m; //~ error: alias belongs to an individual import
 

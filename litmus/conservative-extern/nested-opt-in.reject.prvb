@@ -1,5 +1,7 @@
 //~ question: Must every nested nominal field type itself opt into the C representation?
 //~ spec: trust.abi.type
 
-struct Inner: Copy { x: u32 }
-extern struct Outer: Copy { inner: Inner } //~ error: nested type Inner is not declared extern
+#[derive(Copy)]
+struct Inner { x: u32 }
+#[derive(Copy)]
+extern struct Outer { inner: Inner } //~ error: nested type Inner is not declared extern

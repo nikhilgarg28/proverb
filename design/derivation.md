@@ -66,7 +66,7 @@ for a type that did not ask.
    it has to be specified for each interface on the list. With a structural
    representation the proof is an ordinary lemma about `Pair`, checked once.
 2. **The language knows no interface by name.** That is the design rule
-   elsewhere (`overview.rule.interfaces`).
+   elsewhere (`overview.rule.traits`).
 3. **Users can make their own interfaces derivable**: a serializer, a
    printer, a hasher with a different scheme.
 

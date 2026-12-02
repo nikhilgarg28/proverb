@@ -1,7 +1,8 @@
 // A program every check accepts; `types.txt` records the type found for
 // each local.
 
-struct Point: Copy { x: i64, y: i64 }
+#[derive(Copy)]
+struct Point { x: i64, y: i64 }
 
 enum Shape { Circle(Point, u32), Rect(Point, Point), Empty }
 

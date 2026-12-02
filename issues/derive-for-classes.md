@@ -2,12 +2,12 @@
 
 - **Kind:** design
 - **Status:** open
-- **Rules:** `types.class.syntax`, `types.class.copy`, `types.class.discard`, `types.class.logical`, `gen.derive`, `gen.derive.shape`
+- **Rules:** `types.class.derive`, `types.class.copy`, `types.class.discard`, `types.class.logical`, `gen.derive`, `gen.derive.shape`
 
 ## Scope
 
 A class is declared after a colon today: `struct P: Copy { .. }`
-(`types.class.syntax`). The owner has decided to drop that form and write
+(`types.class.derive`). The owner has decided to drop that form and write
 classes as Rust does, `#[derive(Copy)] struct P { .. }`. Underneath, the
 implementation still follows from the type's structural shape
 (`gen.derive.shape`); only the spelling changes.

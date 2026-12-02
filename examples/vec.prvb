@@ -5,7 +5,8 @@
 // allocator of that identity. It holds a Block, so it is declared `!Discard`:
 // it is ended by `deinit`. Its elements may themselves be linear.
 
-struct VecIn<a: AllocId, T: ?Discard>: !Discard {
+#[derive(!Discard)]
+struct VecIn<a: AllocId, T: ?Discard> {
     buf: Ptr<T>,
     len: usize,
     cap: usize,

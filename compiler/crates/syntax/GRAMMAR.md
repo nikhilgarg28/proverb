@@ -18,9 +18,11 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
 - A name starts with a letter or `_` and continues with letters, digits and
   `_`. `_` alone is not a name.
 - Keywords: `as break const continue else enum exists extern false fn for
-  forall if impl import in interface let logic loop match move mut prop
-  prove pub return rewrite self Self static struct true trusted type union
-  using where while`.
+  forall if impl in let logic loop match move mut prop prove pub return
+  rewrite self Self static struct trait true trusted type union use using
+  where while`.
+- Reserved words, which are not names and begin nothing: `export`,
+  `import`, `interface`.
 - Words that are names everywhere except in one position: `needs`, `gives`
   (before `(` after a signature), `by` (after `prove(..)`), `take` (before
   a name, at the start of an operand), `derive` (before `impl`), `perm`
@@ -40,14 +42,15 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
 
 ```
 file        = item*
-item        = attr* vis? ( import | function | struct | enum | union
-                         | interface | impl | type | const | static
+item        = attr* vis? ( use | function | struct | enum | union
+                         | trait | impl | type | const | static
                          | prop | perm )
-attr        = `#` `[` tokens `]`
+attr        = `#` `[` `derive` `(` list( `!`? type ) `)` `]`   -- at most one
+            | `#` `[` tokens `]`
 vis         = `pub` ( `(` (`mod` | `pkg`) `)` )?
 
-import      = `import` name (`::` name)* (`::` `{` list(name) `}`)? (`as` name)? `;`
-            | `import` string `{` (item | `..`)* `}`           -- a C header
+use         = `use` name (`::` name)* (`::` `{` list(name) `}`)? (`as` name)? `;`
+            | `use` string `{` (item | `..`)* `}`           -- a C header
 
 function    = (`trusted` string)? (`logic` | `extern`)? `fn` name generics?
               `(` list(param) `)` (`->` result)? (where | needs | gives)*
@@ -63,11 +66,11 @@ bounds      = bound (`+` bound)*
 bound       = (`?` | `!`)? type
 where       = `where` type `:` bounds (`,` type `:` bounds)*
 
-struct      = `struct` name generics? (`(` list(param) `)`)? (`:` bounds)? where?
+struct      = `struct` name generics? (`(` list(param) `)`)? where?
               ( `{` list( `..` | attr* vis? name `:` type ) `}` | `;` )
-enum        = (`enum` | `union`) name generics? (`:` bounds)? where?
+enum        = (`enum` | `union`) name generics? where?
               `{` list( name (`(` list(type) `)`)? ) `}`
-interface   = `interface` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
+trait       = `trait` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
 impl        = `derive`? `impl` generics? type (`for` type)? where? `{` (item | `..`)* `}`
 type        = `type` name generics? (`:` bounds)? (`=` type)? `;`
 const       = `const` name `:` type `=` expr `;`

@@ -184,7 +184,7 @@ The entries of `SYS` are created and consumed by the trusted declarations
 of the C allocation functions.
 
 ```
-import "stdlib.h" {
+use "stdlib.h" {
     trusted "C17 aligned_alloc: size bytes aligned to align, or null"
     fn aligned_alloc(align: usize, size: usize) -> (r: Option<Ptr<u8>>)
         needs(@(size > 0 && is_pow2(align)))
@@ -200,7 +200,8 @@ import "stdlib.h" {
 logic fn base(r: Option<Ptr<u8>>) -> Addr { match r { Some(p) => p.addr, None => Addr::NULL } }
 logic fn got(r: Option<Ptr<u8>>, n: Nat) -> Nat { match r { Some(_) => n, None => 0 } }
 
-struct Raw<by: AllocId>: !Discard {                        // a successful allocation
+#[derive(!Discard)]
+struct Raw<by: AllocId> {                        // a successful allocation
     ptr: Ptr<u8>,
     size: usize,
     align: usize,
@@ -220,12 +221,12 @@ is a nullable pointer, and the permissions a successful call gives are
 indexed by the result ([trust.conditional](11-trust-and-c.md)). `Raw` is
 built on the Proverb side.
 
-r[mem.alloc.interface]
+r[mem.alloc.trait]
 An allocator is a value of a type that implements `Allocator`. The
-interface is ordinary library code.
+trait is ordinary library code.
 
 ```
-interface Allocator<by: AllocId> {
+trait Allocator<by: AllocId> {
     fn alloc(&mut self, size: usize, align: usize) -> (r: Option<Raw<by>>)
         needs(@(size > 0 && is_pow2(align)))
         gives(@(match r { Some(m) => m.size === size && m.align === align, None => true }));
@@ -352,7 +353,8 @@ requires the container to be empty; emptying it by letting elements go is
 offered only where the element type is `Discard`.
 
 ```
-struct VecIn<a: AllocId, T: ?Discard>: !Discard {
+#[derive(!Discard)]
+struct VecIn<a: AllocId, T: ?Discard> {
     buf: Ptr<T>,
     len: usize,
     cap: usize,
@@ -398,7 +400,7 @@ allocation, and no code runs. A type offers this by implementing
 `Dissolve`.
 
 ```
-interface Dissolve<a: AllocId> {
+trait Dissolve<a: AllocId> {
     logic fn blocks(h: Snap<Self>) -> Nat;                 // how many allocations the value owns
     logic fn dissolve(h: Held<Self>, book: &mut Book<a>)
         gives(@(final(book).outstanding() + blocks(h) === book.outstanding()));

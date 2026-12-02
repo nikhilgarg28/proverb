@@ -109,7 +109,7 @@ pattern that names a field need that field to be visible.
 
 r[mod.vis.signature]
 An exposed signature or contract may name only declarations visible
-wherever that part of the API is visible. This includes types, interfaces,
+wherever that part of the API is visible. This includes types, traits,
 propositions, permissions, functions and constants used in types, bounds,
 `needs` and `gives`. Each field, method and associated declaration is
 checked at its own visibility. A public field may not expose a private
@@ -122,8 +122,8 @@ An ordinary method in `impl Type` is file-private unless `pub(mod)`,
 `pub(pkg)` or `pub` widens its visibility. Publishing the type does not
 publish its ordinary methods.
 
-r[mod.vis.interface]
-Every interface member inherits the interface's visibility: required and
+r[mod.vis.trait]
+Every trait member inherits the trait's visibility: required and
 default runtime methods, logical methods and laws, and associated types.
 Neither a member declaration nor its implementation accepts a separate
 visibility modifier. The implementation's file does not restrict the
@@ -137,36 +137,36 @@ module that declares it.
 
 ## Imports
 
-r[mod.import]
-`import a::b::c;` imports the visible module or declaration named by the
+r[mod.use]
+`use a::b::c;` imports the visible module or declaration named by the
 path under the local name `c`. An imported module provides qualified
 access such as `c::Name`. A path begins with a package name; the package
 a file belongs to is named like any other.
 
 ```
-import std::net::http;                       // http::Client
-import std::net::http as h;                  // h::Client
-import std::net::http::{Client, Request};    // Client, Request
+use std::net::http;                       // http::Client
+use std::net::http as h;                  // h::Client
+use std::net::http::{Client, Request};    // Client, Request
 ```
 
-r[mod.import.forms]
-`import a::b::c as n;` imports the target as `n`. A braces list imports
+r[mod.use.forms]
+`use a::b::c as n;` imports the target as `n`. A braces list imports
 only its listed names, with optional per-entry aliases:
-`import a::b::{X, Y as Z};` introduces `X` and `Z`, not `b` or `Y`.
-An alias after the whole list, `import a::b::{X} as n;`, is an error.
+`use a::b::{X, Y as Z};` introduces `X` and `Z`, not `b` or `Y`.
+An alias after the whole list, `use a::b::{X} as n;`, is an error.
 Import the module separately when both its alias and selected members
 are wanted. There is no form that brings in every name.
 
 ```
-import app::math as m;
-import app::math::{add as plus, one}; // accept: m, plus and one are explicit
+use app::math as m;
+use app::math::{add as plus, one}; // accept: m, plus and one are explicit
 ```
 
 ```
-import app::math::{add} as m; // reject: mod.import.forms
+use app::math::{add} as m; // reject: mod.use.forms
 ```
 
-r[mod.import.namespaces]
+r[mod.use.namespaces]
 An import introduces every binding of the selected target name that is
 visible to its file across the type and value namespaces. An alias names
 each of those bindings. A visible type may be imported when the value of
@@ -174,10 +174,10 @@ the same spelling is private. Each imported binding retains its original
 identity, defining module/package and visibility; an alias grants no
 additional access. No accessible target is an import error.
 
-r[mod.import.file]
+r[mod.use.file]
 An import applies to the file it is written in.
 
-r[mod.import.clash]
+r[mod.use.clash]
 An import conflicts with a visible module declaration or another import
 of its file that introduces the same name in the same namespace. This
 includes an identical repeated import and importing a declaration already
@@ -210,9 +210,13 @@ A fixed set of standard names is usable in every file without an import:
 A declaration of the module, or an import of the file, with one of these
 names hides it. Every other name of `std` is imported.
 
-r[mod.import.c]
-`import "header.h" { .. }` imports C declarations
+r[mod.use.c]
+`use "header.h" { .. }` imports C declarations
 ([trust.import](11-trust-and-c.md)). The string form is not a module path.
+
+r[mod.use.reserved]
+`import` and `export` are reserved words. Neither is a name, and neither
+begins a declaration.
 
 ## Methods
 
@@ -221,25 +225,25 @@ An ordinary `impl Type` for a user-defined type is written only in the
 package that defines the underlying type. It may be in another module
 of that package, but gains no special access to private fields. Aliases
 do not change the defining package. Primitive implementations retain
-the restriction of `mod.std.builtin`; interface implementations retain
+the restriction of `mod.std.builtin`; trait implementations retain
 `mod.coherence`.
 
 r[mod.method.own]
 A type's *own methods* are the methods declared in its `impl` blocks and
-the methods of every interface implemented for it in the module that
+the methods of every trait implemented for it in the module that
 declares the type. They are callable wherever the type is visible, subject
 to each method's visibility, with no import.
 
 r[mod.method.outside]
-A method of an interface implemented for the type in another module is
-callable in a file that imports the module declaring the interface, or
-where that interface is in the prelude.
+A method of a trait implemented for the type in another module is
+callable in a file that imports the module declaring the trait, or
+where that trait is in the prelude.
 
 r[mod.method.clash]
 Two own methods of a type with one name are an error at the later
 implementation. A call that could mean an own method or an outside method,
 or either of two outside methods, is an error at the call. Either is
-resolved by writing `Interface::method(x, ..)`.
+resolved by writing `Trait::method(x, ..)`.
 
 ## Dependencies
 
@@ -274,8 +278,8 @@ rechecks nothing, though code that holds the type by value is generated
 again.
 
 r[mod.coherence]
-An implementation of an interface for a type is written in the module that
-declares the interface or the module that declares the type
+An implementation of a trait for a type is written in the module that
+declares the trait or the module that declares the type
 ([gen.impl.coherence](07-generics.md)).
 
 ## The standard library
@@ -291,7 +295,7 @@ source: the primitive types of [types.primitive](02-types.md), in
 `Discard` and `Logical`, in `std::class`; and `Nat`,
 `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final`,
 in `std::logical`. For `mod.coherence` and `mod.method.own` that module is
-the one that declares them, and an `impl` block with no interface for one
+the one that declares them, and an `impl` block with no trait for one
 of the primitive types is written nowhere else. The names of the primitive
 types are usable in every file without an import, as the prelude's are.
 

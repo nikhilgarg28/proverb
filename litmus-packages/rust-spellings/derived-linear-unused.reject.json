@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "t is not consumed"
+    "contains": "t still holds a value that cannot be discarded"
   }
 }

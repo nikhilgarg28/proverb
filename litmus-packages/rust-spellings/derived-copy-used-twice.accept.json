@@ -6,6 +6,6 @@
   "rfc": "0004",
   "entry": "app",
   "files": {
-    "app/main.prvb": "#[derive(Copy)]\nstruct Point { x: i32, y: i32 }\n\nfn twice(p: Point) -> (Point, Point) { (p, p) }\n"
+    "app/main.prvb": "#[derive(Copy)]\nstruct Point { x: u32, y: u32 }\n\nfn first(p: Point) -> u32 { p.x }\n\nfn twice(p: Point) -> u32 { first(p) + first(p) }\n"
   }
 }

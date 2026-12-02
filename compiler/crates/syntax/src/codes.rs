@@ -14,6 +14,7 @@ pub const MISSING_SEMI: Code = Code(13);
 pub const CHAINED_COMPARISON: Code = Code(14);
 pub const TURBOFISH: Code = Code(15);
 pub const WORD_FROM_RUST: Code = Code(16);
+pub const OLD_SPELLING: Code = Code(17);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -29,4 +30,5 @@ pub const ALL: &[Code] = &[
     CHAINED_COMPARISON,
     TURBOFISH,
     WORD_FROM_RUST,
+    OLD_SPELLING,
 ];

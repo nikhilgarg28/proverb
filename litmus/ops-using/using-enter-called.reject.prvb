@@ -1,7 +1,7 @@
 //~ question: Is this rejected: using enter called?
 //~ spec: ops.using.only
 
-import std::lifetime::{Scope};
+use std::lifetime::{Scope};
 
 fn bad(set: &Set<u32>) {
     let r = Scope::enter(set.lend()); //~ error: enter is called only by using

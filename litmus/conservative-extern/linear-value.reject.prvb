@@ -1,4 +1,5 @@
 //~ question: Is a runtime-only linear extern type rejected at its declaration?
 //~ spec: trust.abi.values
 
-extern struct Ticket: Copy + !Discard { id: u32 } //~ error: extern structs must be Copy and Discard
+#[derive(Copy, !Discard)]
+extern struct Ticket { id: u32 } //~ error: extern structs must be Copy and Discard

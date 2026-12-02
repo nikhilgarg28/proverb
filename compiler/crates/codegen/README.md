@@ -4,7 +4,7 @@
 `Prepared::new` additionally validates foreign publication and the signatures
 of directly called or addressed trusted bindings. Its immutable borrow lets a
 driver time preparation separately and reuse the result for backend emission. Header generation uses
-`Interface::new` (also exposed as `verify_interface`), which needs no
+`Trait::new` (also exposed as `verify_interface`), which needs no
 implementations of trusted declarations. Its immutable borrow lets header
 rendering reuse verification.
 Functions are verified independently in parallel, with deterministic errors.

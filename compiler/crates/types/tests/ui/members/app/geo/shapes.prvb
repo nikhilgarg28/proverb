@@ -6,8 +6,8 @@ impl Circle {
     fn area(&self) -> u32 { 3 * self.r * self.r }
 }
 
-import app::{Rect};
+use app::{Rect};
 
-pub(pkg) interface Area { fn len(&self) -> u32; }
+pub(pkg) trait Area { fn len(&self) -> u32; }
 
 impl Area for Rect { fn len(&self) -> u32 { 2 } }

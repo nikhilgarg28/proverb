@@ -1,5 +1,5 @@
 {
-  "question": "Is a type that derives nothing rejected as the type of a generic parameter?",
+  "question": "Is a parameter bounded by a type that derives nothing read as a type parameter, so that it is no value?",
   "spec": [
     "types.class.derive.compiler",
     "types.param.logical"
@@ -7,10 +7,10 @@
   "rfc": "0004",
   "entry": "app",
   "files": {
-    "app/main.prvb": "struct GraphId { n: u32 }\n\nstruct Node<g: GraphId> { index: u32 }\n"
+    "app/main.prvb": "struct GraphId { n: u32 }\n\nstruct Edge<g: GraphId> { to: u32, same: @(g === g) }\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "GraphId is not a trait or a logical type"
+    "contains": "nothing named `g` is in scope"
   }
 }

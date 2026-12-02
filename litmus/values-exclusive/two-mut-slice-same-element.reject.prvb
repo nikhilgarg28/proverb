@@ -1,7 +1,7 @@
 //~ question: Is passing two elements of one slice by &mut rejected when they may be the same?
 //~ spec: values.exclusive.elements, core.check.apart
 
-import std::mem::{swap};
+use std::mem::{swap};
 
 fn swap_any(xs: &mut [u32], i: usize, j: usize)
     needs(@(i < xs.len() && j < xs.len()))

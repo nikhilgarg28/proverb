@@ -49,3 +49,10 @@ between two pull requests would not fix the final state.
 Whether the mark is a field of the fixture or the cases move to the
 parser's own tests with rule ids is S8 of
 [rust-spellings-choices](rust-spellings-choices.md).
+
+### 2026-12-02, package cases done
+
+A package case may now mark its error `"stage": "syntax"`, and the
+repository check enforces it. RFC 0004's four rejections of an old
+spelling use it. A single-file program under `litmus/` cannot be marked
+so yet, which is what keeps this open.

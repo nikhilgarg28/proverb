@@ -4,6 +4,6 @@
 // file: dep/types/s.prvb
 pub struct S {}
 // file: app/main.prvb
-import dep::types::{S};
+use dep::types::{S};
 impl S { fn get(&self) -> u32 { 1 } } //~ error[P0109]: package
 

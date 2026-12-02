@@ -1,6 +1,6 @@
 //~ question: Can a bound refer to a later generic parameter?
 //~ spec: gen.param.scope
 
-interface Related<U> {}
+trait Related<U> {}
 struct Pair<T: Related<U>, U> { first: T, second: U }
 

@@ -1,9 +1,9 @@
 //~ question: Can a single path import a declaration directly?
-//~ spec: mod.import
+//~ spec: mod.use
 
 // file: dep/math/f.prvb
 pub fn add(x: u32) -> u32 { x }
 // file: app/main.prvb
-import dep::math::add;
+use dep::math::add;
 fn f() -> u32 { add(1) }
 

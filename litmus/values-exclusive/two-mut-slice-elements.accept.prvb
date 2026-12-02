@@ -1,7 +1,7 @@
 //~ question: Is this accepted: two mut slice elements?
 //~ spec: values.exclusive.elements
 
-import std::mem::{swap};
+use std::mem::{swap};
 
 fn swap_ends(xs: &mut [u32])
     needs(@(xs.len() >= 2))

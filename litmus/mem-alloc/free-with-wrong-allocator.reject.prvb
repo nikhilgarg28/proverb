@@ -1,8 +1,8 @@
 //~ question: Is this rejected: free with wrong allocator?
 //~ spec: mem.alloc.block
 
-import std::alloc::{Allocator, AllocId};
-import std::vec::{VecIn};
+use std::alloc::{Allocator, AllocId};
+use std::vec::{VecIn};
 
 fn mix<a: AllocId, b: AllocId, A: Allocator<a>, B: Allocator<b>>(x: &mut A, y: &mut B) {
     let mut v: VecIn<a, u32> = VecIn::new();

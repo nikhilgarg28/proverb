@@ -2,7 +2,7 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Rules:** `fn.closure.type`, `fn.closure.move`, `fn.closure.move.interface`
+- **Rules:** `fn.closure.type`, `fn.closure.move`, `fn.closure.move.trait`
 
 ## Question
 
@@ -10,7 +10,7 @@ Rust types a closure by three interfaces that say how it may be called:
 by `&self`, by `&mut self`, or once by value. Proverb has no such family.
 A closure that does not escape has a closure type, `|A, &B| -> R`
 (`fn.closure.type`), and a `move` closure implements whichever one-method
-interface is expected of it (`fn.closure.move.interface`).
+interface is expected of it (`fn.closure.move.trait`).
 
 Does Proverb need the family, or something that does its work?
 

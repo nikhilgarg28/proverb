@@ -1,9 +1,11 @@
 // fields written, read in contracts, and moved out; a linear struct taken apart
 struct Point { x: u32, y: u32 }
 
-struct Ticket: !Discard { id: u32 }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
 
-struct Pair: !Discard { a: Ticket, b: Ticket }
+#[derive(!Discard)]
+struct Pair { a: Ticket, b: Ticket }
 
 fn redeem(t: Ticket) -> u32 {
     let Ticket { id } = t;

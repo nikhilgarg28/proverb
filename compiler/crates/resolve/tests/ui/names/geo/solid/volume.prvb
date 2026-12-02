@@ -1,6 +1,6 @@
-import geo;
-import geo::solid as s;
-import geo::{Rect, area};
+use geo;
+use geo::solid as s;
+use geo::{Rect, area};
 
 pub struct Box3 { base: Rect, depth: u32 }
 
@@ -21,7 +21,7 @@ pub perm Budget(n: u32);
 
 pub fn touch(i: u32) {}
 
-interface Solid {
+trait Solid {
     type Unit;
     fn measure(&self) -> Option<Unit>;
 }

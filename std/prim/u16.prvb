@@ -3,7 +3,7 @@
 // The methods of `u16`, a 16-bit integer (`types.primitive`). `u16` itself
 // is declared by `mod.std.builtin`.
 
-import std::logical::{pow2, shl, shr};
+use std::logical::{pow2, shl, shr};
 
 impl u16 {
     pub const MIN: u16 = 0u16;

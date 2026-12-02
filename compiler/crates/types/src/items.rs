@@ -138,7 +138,7 @@ pub struct ImplSig {
     pub file: FileId,
     pub node: u32,
     pub self_ty: Ty,
-    /// the interface implemented, as resolution found it, and how it is
+    /// the trait implemented, as resolution found it, and how it is
     /// written
     pub interface: Option<(Def, String)>,
     pub methods: Vec<FnId>,
@@ -158,7 +158,7 @@ pub struct Sigs {
     pub values: FastMap<ItemId, Ty>,
     /// the impls whose type is an ADT of the program, by the ADT
     pub impls_of: FastMap<ItemId, Vec<ImplId>>,
-    /// the names of the functions each interface of the program declares
+    /// the names of the functions each trait of the program declares
     pub interface_fns: FastMap<ItemId, Vec<String>>,
     /// each type alias, by where it is declared
     pub aliases: FastMap<ItemId, (FileId, u32)>,
@@ -847,7 +847,7 @@ fn collect_file(
         );
     }
 
-    // the functions interfaces declare, by name
+    // the functions traits declare, by name
     for &id in items {
         let item = world.item(id);
         if item.kind != ItemKind::Interface {

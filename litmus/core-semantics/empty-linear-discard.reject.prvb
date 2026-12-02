@@ -1,4 +1,5 @@
 //~ question: Does an empty linear value still have to be consumed?
 //~ spec: core.ghost.linear, values.open.owned, core.check.end, types.zero-size
-struct Ticket: !Discard {}
+#[derive(!Discard)]
+struct Ticket {}
 fn lose(t: Ticket) { } //~ error: t must be consumed

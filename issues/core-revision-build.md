@@ -29,7 +29,7 @@ core as [design/core-contents.md](../design/core-contents.md) leaves it.
 
 ## Out of scope
 
-Interfaces in the core (`core.check.interface`) beyond what the fragment
+Interfaces in the core (`core.check.trait`) beyond what the fragment
 already has; the surface syntax for trusted declarations in `std`
 ([std-trusted-declarations](std-trusted-declarations.md)).
 

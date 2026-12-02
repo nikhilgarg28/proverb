@@ -1,7 +1,7 @@
 //~ question: May a helper borrow a scope's token?
 //~ spec: core.check.enter.token
 
-import std::lifetime::{Alive, Lifetime, Ref};
+use std::lifetime::{Alive, Lifetime, Ref};
 
 fn peek<k: Lifetime>(r: Ref<k, Set<u32>>) -> usize needs(&Alive(k)) { r.len() }
 

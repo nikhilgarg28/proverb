@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** closed
 - **Closed by:** Owner decisions N1-N16, recorded below on 2026-12-01
-- **Rules:** `mod.module`, `mod.vis.signature`, `mod.import.forms`, `mod.coherence`
+- **Rules:** `mod.module`, `mod.vis.signature`, `mod.use.forms`, `mod.coherence`
 
 ## Question
 
@@ -30,7 +30,7 @@ lists twelve choices. These are the ones most likely to matter:
 4. **Bare names in patterns.** A bare name that is a constant, a static or
    `None` is matched against; any other is bound. A variant of a
    program's own enum is written with its enum.
-5. **What an import clashes with.** `mod.import.clash` makes an import an
+5. **What an import clashes with.** `mod.use.clash` makes an import an
    error if its name is "already declared in the module". The resolver
    counts only the declarations the importing file can see: a private
    helper in another file of the module does not stop the import, by the
@@ -77,7 +77,7 @@ case: it is a clash as well.
 
 At section reconciliation, qualify `mod.module`'s shared-namespace and
 file-independence wording for file-private declarations and align
-`mod.import.clash`. Add cases for disjoint private helpers, widened
+`mod.use.clash`. Add cases for disjoint private helpers, widened
 visibility and imports colliding with visible versus hidden declarations
 in each namespace. Record only during the interactive review; specification,
 Lean/Rust, litmus and generated-index changes wait until the section ends.

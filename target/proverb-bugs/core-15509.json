@@ -1,0 +1,55 @@
+{
+  "structs": [
+    {
+      "name": "Ticket",
+      "fields": [
+        [
+          "id",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": false,
+      "plain": false,
+      "linear": true,
+      "invariants": []
+    }
+  ],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "lose",
+      "params": [
+        {
+          "name": "t",
+          "mode": "Val",
+          "ty": {
+            "Named": "Ticket"
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": "Unit",
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              "Unit",
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    }
+  ],
+  "scopes": [],
+  "statics": []
+}

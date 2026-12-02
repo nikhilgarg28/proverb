@@ -1,5 +1,7 @@
-pub extern struct Pair: Copy { pub x: u32, pub flag: bool }
-pub extern struct Nested: Copy { pair: Pair, count: u32 }
+#[derive(Copy)]
+pub extern struct Pair { pub x: u32, pub flag: bool }
+#[derive(Copy)]
+pub extern struct Nested { pair: Pair, count: u32 }
 pub extern type Count = u32;
 pub(mod) extern type PairAlias = Pair;
 pub extern fn identity(x: Count) -> Count { x }

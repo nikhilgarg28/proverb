@@ -1,7 +1,7 @@
 //~ question: Is this accepted: union known variant?
 //~ spec: ops.union
 
-import std::mem::{replace};
+use std::mem::{replace};
 
 union Slot<T> { Empty, Full(T) }
 

@@ -1,4 +1,5 @@
 //~ question: Is an explicitly extern type rejected for its logical field?
 //~ spec: trust.abi.values
 
-extern struct Inner: Copy { n: u32, proof: @(n > 0) } //~ error: field `proof` is logical
+#[derive(Copy)]
+extern struct Inner { n: u32, proof: @(n > 0) } //~ error: field `proof` is logical

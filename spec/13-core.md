@@ -43,7 +43,7 @@ T ::= int(w, sign) | bool | char | float(w)   primitive; w is 8, 16, 32, 64 or s
     | S<T..; t..>                             struct, enum or union applied to types and logical indices
     | fn(M T, ..) -> T                        a function pointer
     | extern fn(T, ..) -> T                   a pointer to a function with the C ABI
-    | I::N<T..>                               an associated type of interface I
+    | I::N<T..>                               an associated type of trait I
     | !                                       empty
     | a                                       type parameter
     | A                                       a logical type (in a field or parameter position)
@@ -135,7 +135,7 @@ r ::= o                                       a moved or copied value, or a cons
     | |x: M T, ..; y: A, ..| s                a closure
 
 f ::= g<T..; t..>                             a declared function
-    | I::m<T..; t..>                          a member of interface I, for the type arguments given
+    | I::m<T..; t..>                          a member of trait I, for the type arguments given
 ```
 
 A call statement binds its logical results; its runtime result is the value
@@ -149,7 +149,7 @@ fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (M T; w: A, ..) { s }
 ```
 
 The first logical group `y: A` is generic (it may appear in types). A type
-parameter lists the interfaces that bound it. The
+parameter lists the traits that bound it. The
 group after the semicolon is the `needs` block; a permission there has a
 mode. The result's logical group is the `gives` block, whose types may
 mention the parameters, the result, and `final x` for each `&mut x`. A
@@ -159,19 +159,19 @@ and the trust model lists it ([design/TRUST.md](../design/TRUST.md)).
 r[core.syntax.decls]
 `D` holds the declarations of a program: structs, enums and unions;
 functions and trusted declarations; logic functions and logical types;
-interfaces, each with its members' declarations; implementations, each
-naming the interface, the type and the function or term for each member;
+traits, each with its members' declarations; implementations, each
+naming the trait, the type and the function or term for each member;
 and statics.
 
 ```
-interface I<a..>: I' + .. { type N; fn m..; logic fn l..; }
+trait I<a..>: I' + .. { type N; fn m..; logic fn l..; }
 impl<a..> I<T..> for T { type N = U; m = f<..>; l = h<..>; }
 static X: T = t;                              t a constant term
 static mut X: T = t;
 ```
 
 r[core.syntax.none]
-The core has no methods, no interface values, no operators with implicit
+The core has no methods, no trait values, no operators with implicit
 obligations, no holes, no implicit drop, no `while` or `for`, no `?`, no
 implicit search for permissions, and no assignment to an initialized place.
 It knows no lifetime, reference or lending, and no `assert`: those are
@@ -185,7 +185,7 @@ Checking uses four contexts.
 
 | Context | Maps | Notes |
 |---|---|---|
-| `D` | Names to global declarations | Types, functions with signatures, logic declarations, interfaces, implementations, statics |
+| `D` | Names to global declarations | Types, functions with signatures, logic declarations, traits, implementations, statics |
 | `G` | Locals and held names to a type and a *content*; the holds in force | The symbolic store |
 | `L` | Logical variables to logical types | With usage: a permission variable is used at most once, a linear one exactly once |
 | `J` | Join points and loops to their signatures | |
@@ -253,7 +253,7 @@ type `T` that is `Discard` and not plain: for a type that implements
 `Drop` it is the call elaboration describes
 ([elab.table](14-elaboration.md)), and for a type parameter not marked
 `?Discard` it is a call of the drop that the parameter's class provides,
-resolved when the program is compiled as any interface member is
+resolved when the program is compiled as any trait member is
 ([elab.dict](14-elaboration.md)). No
 `drop` exists for a type declared `!Discard`, for a type that is linear at
 this instantiation ([types.class.discard.param](02-types.md)), or for a
@@ -396,8 +396,8 @@ a `pack` whose equalities have no proof.
 r[core.check.call]
 For a call `p0 := f(args; ts) -> (xs) apart (us)`:
 
-- `f` is a declared function or an interface member
-  ([core.check.interface](#checking-statements)); its declaration gives the
+- `f` is a declared function or a trait member
+  ([core.check.trait](#checking-statements)); its declaration gives the
   signature, with type and logical parameters replaced by the arguments.
 - Each `val` argument is a move or copy as above.
 - Each `&p` argument needs `G(p)` whole, with term `t`. `G` is unchanged.
@@ -520,7 +520,7 @@ symbolically. The hold passes to the caller, which releases it by
 
 r[core.check.enter]
 `enter v := f(&x) -> (ys)` calls `f`, which must be the function an
-implementation of the interface `Scope` ([ops.using](06-operations.md))
+implementation of the trait `Scope` ([ops.using](06-operations.md))
 names for `enter`, for the type of `x`. `x` must be a name bound by a hold
 of mode `&`, and the hold must not have been entered before. `v` is bound to
 the runtime result, and `ys` to the key and the token, as for a call. A
@@ -680,10 +680,10 @@ content is a fresh variable about which nothing is known
 ([fn.pointer.call](04-functions.md)). There is no call through a value of
 an `extern fn` type ([trust.abi.call](11-trust-and-c.md)).
 
-r[core.check.interface]
+r[core.check.trait]
 A call of `I::m<T, U..; t..>` is checked against the declaration of `m` in
-the interface `I`, with `Self` replaced by `T`. If `T` is a type parameter,
-one of its bounds is `I` or an interface built on `I`. Otherwise `D` holds
+the trait `I`, with `Self` replaced by `T`. If `T` is a type parameter,
+one of its bounds is `I` or a trait built on `I`. Otherwise `D` holds
 exactly one implementation of `I` for `T` ([gen.impl.coherence](07-generics.md)),
 and the call means the function that implementation names for `m`. A type
 argument for a parameter bounded by `I` is a type parameter so bounded or

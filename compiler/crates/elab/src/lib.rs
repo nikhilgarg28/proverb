@@ -320,7 +320,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         let what = match item.kind {
             proverb_resolve::ItemKind::Const => "a constant",
             proverb_resolve::ItemKind::Static => "a static",
-            proverb_resolve::ItemKind::Interface => "an interface",
+            proverb_resolve::ItemKind::Interface => "a trait",
             proverb_resolve::ItemKind::Prop => "a proposition",
             proverb_resolve::ItemKind::Perm => "a permission",
             proverb_resolve::ItemKind::Type => "a type alias",
@@ -343,7 +343,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         let left_out = if f.logic {
             Some("a logic fn")
         } else if interface.is_some() {
-            Some("a method of an implementation of an interface")
+            Some("a method of an implementation of a trait")
         } else {
             None
         };

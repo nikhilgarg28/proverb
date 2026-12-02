@@ -2,7 +2,7 @@
 
 - **Kind:** task
 - **Status:** open
-- **Rules:** `mod.names.namespace`, `mod.vis.signature`, `mod.impl.package`, `mod.import.forms`, `mod.package.name`
+- **Rules:** `mod.names.namespace`, `mod.vis.signature`, `mod.impl.package`, `mod.use.forms`, `mod.package.name`
 
 ## Goal
 

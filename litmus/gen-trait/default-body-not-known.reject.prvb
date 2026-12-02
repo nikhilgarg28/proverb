@@ -1,7 +1,7 @@
 //~ question: Is this rejected: default body not known?
-//~ spec: gen.interface.default.contract
+//~ spec: gen.trait.default.contract
 
-interface Count { fn zero(&self) -> (n: u32) { 0 } }
+trait Count { fn zero(&self) -> (n: u32) { 0 } }
 struct A {}
 impl Count for A {}
 

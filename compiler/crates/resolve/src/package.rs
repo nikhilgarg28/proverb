@@ -99,7 +99,7 @@ impl ItemKind {
             ItemKind::Struct => "struct",
             ItemKind::Enum => "enum",
             ItemKind::Union => "union",
-            ItemKind::Interface => "interface",
+            ItemKind::Interface => "trait",
             ItemKind::Type => "type",
             ItemKind::Const => "constant",
             ItemKind::Static => "static",
@@ -221,7 +221,7 @@ impl PackageSource {
     /// must use this boundary; physical directory names are not identity.
     /// The manifest encoding itself is tracked by the package-formats issue.
     pub fn read_named(path: &std::path::Path, name: &str) -> std::io::Result<PackageSource> {
-        let spelling = format!("import {name};");
+        let spelling = format!("use {name};");
         let parsed = proverb_syntax::parse(&spelling);
         let valid = parsed.diags.is_empty()
             && parsed.tree.root().children().count() == 1

@@ -1,6 +1,6 @@
-import geo;
-import geo::{area};
-import app::{own};
+use geo;
+use geo::{area};
+use app::{own};
 
 const LIMIT: u32 = 3;
 

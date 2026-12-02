@@ -37,7 +37,7 @@ A resource is a type that says how permissions over one kind of thing
 combine.
 
 ```
-interface Resource: Logical {
+trait Resource: Logical {
     logic fn join(a: Self, b: Self) -> Self;
     logic fn valid(a: Self) -> Prop;
     logic fn empty() -> Self;
@@ -118,7 +118,8 @@ logical field for the state and a token whose type depends on that field.
 The struct's type has only the stable indices.
 
 ```
-struct PointsTo<T: ?Discard>(id: CellId, a: Addr, frac: Frac): Logical {
+#[derive(Logical)]
+struct PointsTo<T: ?Discard>(id: CellId, a: Addr, frac: Frac) {
     value: Snap<T>,
     tok: Token<Heap>(cell_loc(id), cell(a, frac, value)),
 }
@@ -146,7 +147,8 @@ then the propositions are checked against that one. The checker does not
 try another candidate if they fail.
 
 ```
-struct Budget(pool: PoolId): Logical {
+#[derive(Logical)]
+struct Budget(pool: PoolId) {
     left: Nat,
     tok: Token<Credits>(pool.loc, share(left)),
 }

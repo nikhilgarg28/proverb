@@ -17,9 +17,11 @@ Lifetime                                   // an opaque logical type
 perm Alive(k: Lifetime)                    // the lifetime has not ended
 prop Dead(k: Lifetime)                     // it has; a proof, so it can be duplicated
 
-struct Ref<k: Lifetime, T>: Copy { .. }    // a shared reference, valid while k is alive
+#[derive(Copy)]
+struct Ref<k: Lifetime, T> { .. }    // a shared reference, valid while k is alive
 struct RefMut<k: Lifetime, T> { .. }       // an exclusive reference; move-only
-struct Lent<k: Lifetime, B>: !Discard { .. }  // what the lender holds while its B is lent out
+#[derive(!Discard)]
+struct Lent<k: Lifetime, B> { .. }  // what the lender holds while its B is lent out
 ```
 
 `T` may be a slice type: `Ref<k, [u8]>`.
@@ -120,8 +122,8 @@ over a lent place. The body is ordinary code of the enclosing function, so
 struct Lending<T: ?Discard> { .. }         // T, seen as something to lend
 struct LendingMut<T: ?Discard> { .. }
 
-interface Lend    { fn lend(&self) -> &Lending<Self>; }            // one implementation, for every type
-interface LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
+trait Lend    { fn lend(&self) -> &Lending<Self>; }            // one implementation, for every type
+trait LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
 
 impl<T: ?Discard> Scope for Lending<T> {
     type Key = Lifetime;
@@ -139,7 +141,7 @@ let mut n = 5u32;
 }                                          // k ends; n is whatever r last held
 ```
 
-`Lend` and `LendMut` are derived interfaces
+`Lend` and `LendMut` are derived traits
 ([gen.impl.no-blanket](07-generics.md)). `lend`, `lend_mut` and the two
 `enter` functions are trusted; they are the rule *Lend held*. Its condition
 holds because `using` holds the place for the block and consumes

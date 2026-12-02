@@ -11,6 +11,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "an import is written with `use`"
+    "contains": "an import is written with `use`",
+    "stage": "syntax"
   }
 }

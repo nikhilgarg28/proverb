@@ -19,7 +19,7 @@ the declaration of an imported C function.
 ## Importing C
 
 r[trust.import]
-`import "header.h" { .. }` declares C functions, types and constants for
+`use "header.h" { .. }` declares C functions, types and constants for
 use in Proverb. Only what the block declares exists. Each declaration is
 complete in itself: an implementation needs the header only to check the
 block.
@@ -63,7 +63,7 @@ checked, and the declaration must carry the keyword `trusted` with a string
 giving the reason.
 
 ```
-import "unistd.h" {
+use "unistd.h" {
     trusted "POSIX read(2): stores at most n bytes at buf and returns the count, or -1"
     fn read(fd: c_int, buf: Ptr<u8>, n: usize) -> (r: isize)
         needs(spare: UninitRange<u8>(buf.addr, 0, n))
@@ -91,7 +91,7 @@ block of every function that depends on it, by `&` for those that read it
 and by `&mut` or by value for those that invalidate it.
 
 ```
-import "cache.h" {
+use "cache.h" {
     trusted "returns a pointer into the cache, valid until reset_cache"
     fn lookup(key: u32) -> (p: Option<Ptr<Entry>>)
         needs(&CacheLive(g))
@@ -213,7 +213,7 @@ fields to C, irrespective of their Proverb visibility.
 
 r[trust.abi.foreign]
 Other languages use Proverb code through its exported C functions and
-C-layout types. Generic functions, interfaces and contracts do not cross
+C-layout types. Generic functions, traits and contracts do not cross
 the boundary.
 
 Ordinary functions have an implementation-defined calling convention.

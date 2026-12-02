@@ -2,7 +2,7 @@
 //~ spec: mod.impl.package
 
 // file: app/main.prvb
-import dep::S as Imported;
+use dep::S as Imported;
 type Local = Imported;
 impl Local { fn get(&self) -> u32 { 1 } } //~ error[P0109]: defining package
 // file: dep/main.prvb

@@ -6,7 +6,7 @@ error[P0219]: `Both` already has a method named `go`
 10 | impl Run for Both { fn go(&self) -> u32 { 2 } }
    |                        ^^ a second method of this name
    |
-   = the methods of a type's `impl` blocks in its own module, an interface's included, are all callable as `x.name(..)`, so their names must differ
+   = the methods of a type's `impl` blocks in its own module, a trait's included, are all callable as `x.name(..)`, so their names must differ
 help: rename one of them
 
 error[P0204]: the field `secret` of `Point` is visible only in its file

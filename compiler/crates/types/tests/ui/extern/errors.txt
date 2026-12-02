@@ -1,7 +1,7 @@
 error[P0221]: `missing_opt_in` cannot have an extern interface
- --> rejected/main.prvb:2:29
+ --> rejected/main.prvb:3:29
   |
-2 | extern fn missing_opt_in(x: Ordinary) { }
+3 | extern fn missing_opt_in(x: Ordinary) { }
   | ------ C ABI requested here
   |                             ^^^^^^^^ parameter `x`: type `Ordinary` is not declared `extern`
   |
@@ -9,9 +9,9 @@ error[P0221]: `missing_opt_in` cannot have an extern interface
 help: use admitted extern input and result types, and establish required facts inside the boundary function
 
 error[P0221]: `proof_input` cannot have an extern interface
- --> rejected/main.prvb:3:26
+ --> rejected/main.prvb:4:26
   |
-3 | extern fn proof_input(p: @(true)) { }
+4 | extern fn proof_input(p: @(true)) { }
   | ------ C ABI requested here
   |                          ^^^^^^^ parameter `p`: this type has no admitted extern value representation
   |
@@ -19,9 +19,9 @@ error[P0221]: `proof_input` cannot have an extern interface
 help: use admitted extern input and result types, and establish required facts inside the boundary function
 
 error[P0221]: `even_true_needs` cannot have an extern interface
- --> rejected/main.prvb:4:42
+ --> rejected/main.prvb:5:42
   |
-4 | extern fn even_true_needs(x: u32) -> u32 needs(@(true)) { x }
+5 | extern fn even_true_needs(x: u32) -> u32 needs(@(true)) { x }
   | ------ C ABI requested here
   |                                          ^^^^^^^^^^^^^^ defined extern functions cannot have a nonempty needs block
   |
@@ -29,9 +29,9 @@ error[P0221]: `even_true_needs` cannot have an extern interface
 help: use admitted extern input and result types, and establish required facts inside the boundary function
 
 error[P0221]: `borrowed` cannot have an extern interface
- --> rejected/main.prvb:5:32
+ --> rejected/main.prvb:6:32
   |
-5 | pub(pkg) extern fn borrowed(x: &u32) { }
+6 | pub(pkg) extern fn borrowed(x: &u32) { }
   |          ------ C ABI requested here
   |                                ^^^^ parameter `x` must be passed by value
   |
@@ -39,18 +39,18 @@ error[P0221]: `borrowed` cannot have an extern interface
 help: use admitted extern input and result types, and establish required facts inside the boundary function
 
 error[P0221]: `generic` cannot have an extern interface
- --> rejected/main.prvb:6:1
+ --> rejected/main.prvb:7:1
   |
-6 | extern fn generic<T>(x: T) { }
+7 | extern fn generic<T>(x: T) { }
   | ^^^^^^ defined extern functions cannot have generic parameters
   |
   = the rule applies to every defined extern function; no validation checks are inserted
 help: use admitted extern input and result types, and establish required facts inside the boundary function
 
 error[P0221]: `unit_input` cannot have an extern interface
- --> rejected/main.prvb:7:25
+ --> rejected/main.prvb:8:25
   |
-7 | extern fn unit_input(x: ()) { }
+8 | extern fn unit_input(x: ()) { }
   | ------ C ABI requested here
   |                         ^^ parameter `x`: this type has no admitted extern value representation
   |
@@ -58,9 +58,9 @@ error[P0221]: `unit_input` cannot have an extern interface
 help: use admitted extern input and result types, and establish required facts inside the boundary function
 
 error[P0221]: `tuple_result` cannot have an extern interface
- --> rejected/main.prvb:8:29
+ --> rejected/main.prvb:9:29
   |
-8 | extern fn tuple_result() -> (u32, bool) { (1, true) }
+9 | extern fn tuple_result() -> (u32, bool) { (1, true) }
   | ------ C ABI requested here
   |                             ^^^^^^^^^^^ result: this type has no admitted extern value representation
   |
@@ -68,117 +68,117 @@ error[P0221]: `tuple_result` cannot have an extern interface
 help: use admitted extern input and result types, and establish required facts inside the boundary function
 
 error[P0222]: `MissingInnerOptIn` cannot have an extern interface
- --> rejected/main.prvb:9:15
-  |
-9 | extern struct MissingInnerOptIn: Copy { inner: Ordinary }
-  |               ^^^^^^^^^^^^^^^^^ field `inner`: type `Ordinary` is not declared `extern`
-  |
-  = extern type declarations are validated even when private or unused
+  --> rejected/main.prvb:11:15
+   |
+11 | extern struct MissingInnerOptIn { inner: Ordinary }
+   |               ^^^^^^^^^^^^^^^^^ field `inner`: type `Ordinary` is not declared `extern`
+   |
+   = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
 error[P0222]: `Empty` cannot have an extern interface
-  --> rejected/main.prvb:10:15
+  --> rejected/main.prvb:13:15
    |
-10 | extern struct Empty: Copy { }
+13 | extern struct Empty { }
    |               ^^^^^ empty extern layouts are not supported yet
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
 error[P0222]: `NonCopy` cannot have an extern interface
-  --> rejected/main.prvb:11:15
+  --> rejected/main.prvb:14:15
    |
-11 | extern struct NonCopy { x: u32 }
+14 | extern struct NonCopy { x: u32 }
    |               ^^^^^^^ extern structs must be Copy and Discard
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
 error[P0222]: `Generic` cannot have an extern interface
-  --> rejected/main.prvb:12:15
+  --> rejected/main.prvb:16:15
    |
-12 | extern struct Generic<T: Copy>: Copy { x: T }
+16 | extern struct Generic<T: Copy> { x: T }
    |               ^^^^^^^ extern types cannot be generic or logical
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
 error[P0222]: `Choice` cannot have an extern interface
-  --> rejected/main.prvb:13:13
+  --> rejected/main.prvb:18:13
    |
-13 | extern enum Choice: Copy { A, B }
+18 | extern enum Choice { A, B }
    |             ^^^^^^ extern enum and union representations are not supported yet
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
 error[P0222]: `Slot` cannot have an extern interface
-  --> rejected/main.prvb:14:14
+  --> rejected/main.prvb:20:14
    |
-14 | extern union Slot: Copy { A(u32), B(bool) }
+20 | extern union Slot { A(u32), B(bool) }
    |              ^^^^ extern enum and union representations are not supported yet
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
 error[P0222]: `BadAlias` cannot have an extern interface
-  --> rejected/main.prvb:15:13
+  --> rejected/main.prvb:21:13
    |
-15 | extern type BadAlias = (u32, bool);
+21 | extern type BadAlias = (u32, bool);
    |             ^^^^^^^^ this type has no admitted extern value representation
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
 error[P0222]: `OrdinaryAlias` cannot have an extern interface
-  --> rejected/main.prvb:16:13
+  --> rejected/main.prvb:22:13
    |
-16 | extern type OrdinaryAlias = Ordinary;
+22 | extern type OrdinaryAlias = Ordinary;
    |             ^^^^^^^^^^^^^ type `Ordinary` is not declared `extern`
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
 error[P0222]: `GenericAlias` cannot have an extern interface
-  --> rejected/main.prvb:17:13
+  --> rejected/main.prvb:23:13
    |
-17 | extern type GenericAlias<T> = T;
+23 | extern type GenericAlias<T> = T;
    |             ^^^^^^^^^^^^ extern aliases cannot be generic
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
 error[P0222]: `Token` cannot have an extern interface
-  --> rejected/main.prvb:18:13
+  --> rejected/main.prvb:24:13
    |
-18 | extern perm Token;
+24 | extern perm Token;
    |             ^^^^^ logical declarations have no extern value representation
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
 error[P0222]: `Fact` cannot have an extern interface
-  --> rejected/main.prvb:19:13
+  --> rejected/main.prvb:25:13
    |
-19 | extern prop Fact;
+25 | extern prop Fact;
    |             ^^^^ logical declarations have no extern value representation
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
 error[P0221]: `borrow` cannot have an extern interface
-  --> rejected/main.prvb:21:14
+  --> rejected/main.prvb:28:14
    |
-21 | impl Plain { extern fn borrow(&self) -> u32 { self.value } }
+28 | impl Plain { extern fn borrow(&self) -> u32 { self.value } }
    |              ^^^^^^ extern receiver must be passed by value
    |
    = the rule applies to every defined extern function; no validation checks are inserted
 help: use admitted extern input and result types, and establish required facts inside the boundary function
 
 error[P0221]: `elided_needs` cannot have an extern interface
-  --> rejected/main.prvb:22:43
+  --> rejected/main.prvb:29:43
    |
-22 | pub extern fn elided_needs(x: u32) -> u32 needs(..) { x }
+29 | pub extern fn elided_needs(x: u32) -> u32 needs(..) { x }
    |     ------ C ABI requested here
    |                                           ^^^^^^^^^ extern contracts cannot contain `..`
    |
@@ -186,9 +186,9 @@ error[P0221]: `elided_needs` cannot have an extern interface
 help: use admitted extern input and result types, and establish required facts inside the boundary function
 
 error[P0221]: `elided_gives` cannot have an extern interface
-  --> rejected/main.prvb:23:43
+  --> rejected/main.prvb:30:43
    |
-23 | pub extern fn elided_gives(x: u32) -> u32 gives(..) { x }
+30 | pub extern fn elided_gives(x: u32) -> u32 gives(..) { x }
    |     ------ C ABI requested here
    |                                           ^^^^^^^^^ extern contracts cannot contain `..`
    |

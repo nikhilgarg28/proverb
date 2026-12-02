@@ -4,5 +4,5 @@ error[P0010]: expected the function's body or `;`, found `fn`
 1 | fn f(x: u32) -> u32
   |                    ^ the body, or `;`, belongs here
   |
-  = a function with no body, as in an interface, ends with `;`
+  = a function with no body, as in a trait, ends with `;`
 

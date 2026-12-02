@@ -1,4 +1,4 @@
-import app;
-import app::{for_the_module};
+use app;
+use app::{for_the_module};
 
 fn f() -> u32 { app::for_the_module() + app::for_the_package() }

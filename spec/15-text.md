@@ -134,24 +134,25 @@ fn static_bytes(p: Ptr<u8>, n: usize) -> (b: &[u8])
     gives(@(b === v));
 ```
 
-r[text.lit.interface]
+r[text.lit.trait]
 A string literal may also stand where a value of a type that implements
 `Literal` is expected. The compiler calls `from_static` with the literal's
 address, its length, and the facts.
 
 ```
-interface Literal {
+trait Literal {
     fn from_static(p: Ptr<u8>, n: usize) -> Self
         needs(@(Static(p.addr, v)), @(n === v.len()), @(utf8(v)));
 }
 
-struct StaticStr: Copy { ptr: Ptr<u8>, len: usize, .. }     // in the standard library
+#[derive(Copy)]
+struct StaticStr { ptr: Ptr<u8>, len: usize, .. }     // in the standard library
 let message: StaticStr = "out of range";
 ```
 
 `StaticStr` is how a struct or a collection holds text that is known when
 the program is compiled. It is a library type; the language knows the
-interface.
+trait.
 
 ## Owned text and C
 
@@ -168,14 +169,14 @@ if the text contains a zero byte.
 
 ## Formatting
 
-r[text.fmt.interfaces]
-A value is turned into text by an interface whose method is given a closure
-to call with each piece. There is one interface for each kind of text:
+r[text.fmt.traits]
+A value is turned into text by a trait whose method is given a closure
+to call with each piece. There is one trait for each kind of text:
 `Display` for people, `Debug` for programmers, and `Hex`, `UpperHex`,
 `Binary` and `Exp` for numbers.
 
 ```
-interface Display {
+trait Display {
     fn fmt(&self, how: Spec, emit: |&str|);
 }
 ```
@@ -215,9 +216,9 @@ A hole holds a place expression, then optionally a colon and a format.
 | `{x:+}`, `{x:#x}` | A sign; the alternate form |
 | `{{`, `}}` | A brace |
 
-The compiler reads the format and produces the interface call and a `Spec`
+The compiler reads the format and produces the trait call and a `Spec`
 constant. A malformed hole, and a hole whose place has a type that does not
-implement the interface asked for, are errors. The grammar is fixed.
+implement the trait asked for, are errors. The grammar is fixed.
 
 r[text.fmt.debug-derive]
 `Debug` is derivable ([gen.derive](07-generics.md)). `Display` is written by

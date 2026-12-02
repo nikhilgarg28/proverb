@@ -7,6 +7,6 @@
   "rfc": "0004",
   "entry": "app",
   "files": {
-    "app/main.prvb": "#[derive(Logical)]\nstruct GraphId { n: Nat }\n\nstruct Node<g: GraphId> { index: u32 }\n"
+    "app/main.prvb": "#[derive(Logical)]\nstruct GraphId { n: Nat }\n\nstruct Edge<g: GraphId> { to: u32, same: @(g === g) }\n"
   }
 }

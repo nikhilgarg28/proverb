@@ -93,13 +93,13 @@ Built-in operators give the obvious facts about their results: for unsigned
 for shifts, `min` and `max`.
 
 r[ops.index]
-`v[i]` is bound to the accessor interfaces `Index` and `IndexMut`, as prefix
-`*r` is bound to `Deref` and `DerefMut`. The interface has a permission
+`v[i]` is bound to the accessor traits `Index` and `IndexMut`, as prefix
+`*r` is bound to `Deref` and `DerefMut`. The trait has a permission
 parameter, for implementers that read through a reference, and a logic
 member that says what "in bounds" means for the implementer.
 
 ```
-interface Index<I, P = ()> {
+trait Index<I, P = ()> {
     type Out;
     logic fn in_bounds(self: ModelOf<Self>, i: ModelOf<I>) -> Prop;
     fn at(&self, i: I) -> &Out
@@ -310,7 +310,7 @@ block. `e` is a place whose type implements `Scope`. The statement
    `return`, `break`, `continue` and `?` that leaves the block.
 
 ```
-interface Scope {
+trait Scope {
     type Key: Logical;                 // names one entry
     type Inside<k: Key>;               // what the name is bound to
     type Token<k: Key>;                // the permission held while inside
@@ -348,7 +348,7 @@ r[ops.using.order]
 Scopes are exited and locals are dropped in the reverse of the order in
 which they were entered and declared.
 
-*(informative)* The language knows the interface and nothing about what
+*(informative)* The language knows the trait and nothing about what
 implements it. Lending a place for a lifetime is one implementation
 ([life.lend](10-lifetimes.md)); a lock and a transaction are others.
 

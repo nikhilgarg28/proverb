@@ -1,7 +1,8 @@
 //~ question: Is this accepted: drop wraps linear?
 //~ spec: values.drop.discharges
 
-struct Ticket: !Discard { id: u32 }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
 
 fn redeem(t: Ticket) -> u32 { let Ticket { id } = t; id }
 

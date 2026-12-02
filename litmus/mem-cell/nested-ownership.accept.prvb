@@ -3,9 +3,9 @@
 
 // A vector that owns a buffer is stored in a cell, read through two
 // fractions, taken back and released. Its Block is accounted for once.
-import std::alloc::{Allocator, AllocId};
-import std::mem::{cell_ref, init, take, Uninit};
-import std::vec::{VecIn};
+use std::alloc::{Allocator, AllocId};
+use std::mem::{cell_ref, init, take, Uninit};
+use std::vec::{VecIn};
 
 fn nest<a: AllocId, A: Allocator<a>>(alloc: &mut A, p: Ptr<VecIn<a, u32>>, v: VecIn<a, u32>)
     needs(slot: Uninit<VecIn<a, u32>>(p.addr))

@@ -14,8 +14,8 @@ error[P0100]: nothing named `swap` is in scope
    |     ^^^^ not found
 help: the module `std::mem` declares a function `swap`: import it
    |
- 1 | import std::mem::{swap};
-   | import std::mem::{PointsTo};
+ 1 | use std::mem::{swap};
+   | use std::mem::{PointsTo};
 
 error[P0110]: only the standard library is the package `std`
  --> std/lib.prvb:1:8

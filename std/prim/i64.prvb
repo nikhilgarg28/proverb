@@ -3,7 +3,7 @@
 // The methods of `i64`, a 64-bit integer (`types.primitive`). `i64` itself
 // is declared by `mod.std.builtin`.
 
-import std::logical::{pow2, shl, shr};
+use std::logical::{pow2, shl, shr};
 
 impl i64 {
     pub const MIN: i64 = -9223372036854775808i64;

@@ -1,7 +1,7 @@
 //~ question: Is this rejected: move closure called twice?
-//~ spec: fn.closure.move.interface
+//~ spec: fn.closure.move.trait
 
-interface Once { fn run(self) -> String; }
+trait Once { fn run(self) -> String; }
 
 fn twice<F: Once>(f: F) -> String {
     let a = f.run();

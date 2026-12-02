@@ -1,4 +1,5 @@
-struct Ordinary: Copy { x: u32 }
+#[derive(Copy)]
+struct Ordinary { x: u32 }
 extern fn missing_opt_in(x: Ordinary) { }
 extern fn proof_input(p: @(true)) { }
 extern fn even_true_needs(x: u32) -> u32 needs(@(true)) { x }
@@ -6,18 +7,24 @@ pub(pkg) extern fn borrowed(x: &u32) { }
 extern fn generic<T>(x: T) { }
 extern fn unit_input(x: ()) { }
 extern fn tuple_result() -> (u32, bool) { (1, true) }
-extern struct MissingInnerOptIn: Copy { inner: Ordinary }
-extern struct Empty: Copy { }
+#[derive(Copy)]
+extern struct MissingInnerOptIn { inner: Ordinary }
+#[derive(Copy)]
+extern struct Empty { }
 extern struct NonCopy { x: u32 }
-extern struct Generic<T: Copy>: Copy { x: T }
-extern enum Choice: Copy { A, B }
-extern union Slot: Copy { A(u32), B(bool) }
+#[derive(Copy)]
+extern struct Generic<T: Copy> { x: T }
+#[derive(Copy)]
+extern enum Choice { A, B }
+#[derive(Copy)]
+extern union Slot { A(u32), B(bool) }
 extern type BadAlias = (u32, bool);
 extern type OrdinaryAlias = Ordinary;
 extern type GenericAlias<T> = T;
 extern perm Token;
 extern prop Fact;
-extern struct Plain: Copy { value: u32 }
+#[derive(Copy)]
+extern struct Plain { value: u32 }
 impl Plain { extern fn borrow(&self) -> u32 { self.value } }
 pub extern fn elided_needs(x: u32) -> u32 needs(..) { x }
 pub extern fn elided_gives(x: u32) -> u32 gives(..) { x }

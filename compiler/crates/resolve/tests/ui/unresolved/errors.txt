@@ -17,7 +17,7 @@ error[P0100]: nothing named `Widget` is in scope
   |                       ------ and here
 help: the module `app::parts` declares a struct `Widget`: import it
   |
-1 | import app::parts::{Widget};
+1 | use app::parts::{Widget};
   | fn total(prices: &Vec<u32>) -> u32 {
 
 error[P0100]: nothing named `FACTOR` is in scope
@@ -40,9 +40,9 @@ error[P0100]: `Self` means nothing here
   --> app/main.prvb:11:38
    |
 11 | fn pick() -> u32 { tools::answer() + Self::answer() + self.len() }
-   |                                      ^^^^ not inside an interface or an implementation
+   |                                      ^^^^ not inside a trait or an implementation
    |
-   = `Self` is the type an interface is implemented for, or the type of the `impl` block it is written in
+   = `Self` is the type a trait is implemented for, or the type of the `impl` block it is written in
 
 error[P0100]: `self` means nothing here
   --> app/main.prvb:11:55

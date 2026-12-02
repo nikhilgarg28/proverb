@@ -1,10 +1,10 @@
 //~ question: Can an import omit a private binding in another namespace?
-//~ spec: mod.import.namespaces
+//~ spec: mod.use.namespaces
 
 // file: dep/geometry/p.prvb
 pub struct Point { pub x: u32 }
 fn Point(x: u32) -> Point { Point { x } }
 // file: app/main.prvb
-import dep::geometry::Point as P;
+use dep::geometry::Point as P;
 fn f() -> P { P { x: 3 } }
 

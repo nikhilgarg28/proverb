@@ -24,7 +24,7 @@ pub enum LocalKind {
     Held,
     /// a named result, in what the function gives
     Result,
-    /// a type or constant of the interface or implementation around
+    /// a type or constant of the trait or implementation around
     Associated,
     /// a declaration inside a block
     Nested,
@@ -262,7 +262,7 @@ fn primitive_types() -> impl Iterator<Item = &'static str> {
 fn standing_noun(s: Standing) -> &'static str {
     match s {
         Standing::Type => "type",
-        Standing::Interface => "interface",
+        Standing::Interface => "trait",
         Standing::Family => "permission or proposition",
         Standing::Function => "function",
         Standing::Value => "static",
@@ -474,7 +474,7 @@ impl<'w> R<'w> {
         def
     }
 
-    /// A bound by an interface introduces a type parameter; a bound by
+    /// A bound by a trait introduces a type parameter; a bound by
     /// a logical type introduces a value. Look at identity, not its alias.
     fn generic_type(&mut self, p: Node<'w>) -> bool {
         if p.kind() == Kind::ConstParam {
@@ -671,7 +671,7 @@ impl<'w> R<'w> {
 
     // ---- imports -------------------------------------------------------
 
-    /// `import a::b::c;`, `.. as x;`, `..::{A, B};` (`mod.import`).
+    /// `import a::b::c;`, `.. as x;`, `..::{A, B};` (`mod.use`).
     fn import(&mut self, n: Node<'w>) {
         if n.has_error() {
             return;
@@ -818,7 +818,7 @@ impl<'w> R<'w> {
     }
 
     /// Add a name to what the file imports, unless it is taken
-    /// (`mod.import.clash`).
+    /// (`mod.use.clash`).
     fn bring_in(&mut self, name: Node<'w>, def: Def) {
         let text = self.text(name);
         if let Some(earlier) = self
@@ -1041,9 +1041,9 @@ impl<'w> R<'w> {
                         codes::UNRESOLVED,
                         "`Self` means nothing here",
                         name.span(),
-                        "not inside an interface or an implementation",
+                        "not inside a trait or an implementation",
                     )
-                    .note("`Self` is the type an interface is implemented for, or the type of the `impl` block it is written in"),
+                    .note("`Self` is the type a trait is implemented for, or the type of the `impl` block it is written in"),
                 );
                 return Def::Unresolved;
             }
@@ -1154,7 +1154,7 @@ impl<'w> R<'w> {
                         m.name
                     ),
                     Span::at(first),
-                    format!("import {module}::{{{}}};\n", m.name),
+                    format!("use {module}::{{{}}};\n", m.name),
                 );
             } else if let Some((module, standing)) = self.by_rule_elsewhere(m.name) {
                 let first = self
@@ -1172,7 +1172,7 @@ impl<'w> R<'w> {
                         m.name
                     ),
                     Span::at(first),
-                    format!("import std::{module}::{{{}}};\n", m.name),
+                    format!("use std::{module}::{{{}}};\n", m.name),
                 );
             } else if let Some(near) = m.near.clone().or_else(|| self.nearest_outer(m.name)) {
                 d = d.fix(format!("a name in scope is `{near}`"), m.spans[0], near);
@@ -1595,11 +1595,11 @@ impl<'w> R<'w> {
             self.error(
                 Diagnostic::new(
                     codes::INTERFACE_MEMBER,
-                    "an interface member inherits the interface's visibility",
+                    "a trait member inherits the trait's visibility",
                     written.span(),
                     "an independent visibility modifier",
                 )
-                .help("remove this modifier; change the interface's visibility if needed"),
+                .help("remove this modifier; change the trait's visibility if needed"),
             );
         }
         let name = name_of(n).map_or("", |i| self.text(i));
@@ -1818,7 +1818,7 @@ impl<'w> R<'w> {
         def
     }
 
-    /// The module that declares what a name of a type or an interface
+    /// The module that declares what a name of a type or a trait
     /// refers to. A name declared by rule or not yet declared is declared
     /// by its module of `std` (`mod.std.builtin`); `Some(None)` if the
     /// standard library has no such module. `None` when there is nothing
@@ -1833,7 +1833,7 @@ impl<'w> R<'w> {
     }
 
     /// `gen.impl.coherence`, `mod.coherence`: an implementation of an
-    /// interface is written in the module of the interface or of the type.
+    /// trait is written in the module of the trait or of the type.
     fn coherence(&mut self, iface: Node<'w>, iface_def: Def, ty: Node<'w>, ty_def: Def) {
         let (Some(of_iface), Some(of_ty)) = (self.declared_in(iface_def), self.declared_in(ty_def))
         else {
@@ -1861,7 +1861,7 @@ impl<'w> R<'w> {
             Span::new(iface.span().start, ty.span().end),
             "written here",
         );
-        for (def, what) in [(iface_def, "the interface"), (ty_def, "the type")] {
+        for (def, what) in [(iface_def, "the trait"), (ty_def, "the type")] {
             if let Def::Item(id) = def {
                 let item = self.w.item(id);
                 d = self.at_declaration(d, item, format!("{what}, declared here"));
@@ -1876,12 +1876,12 @@ impl<'w> R<'w> {
                 )
             } else {
                 format!(
-                    "the interface is declared in {}, the type in {}, and this module is `{this}`",
+                    "the trait is declared in {}, the type in {}, and this module is `{this}`",
                     module_of(self, of_iface),
                     module_of(self, of_ty)
                 )
             })
-            .note("an implementation is written beside its interface or beside its type, so that there is at most one and it can be found");
+            .note("an implementation is written beside its trait or beside its type, so that there is at most one and it can be found");
         // a program does not write in the standard library
         let mut modules: Vec<String> = [of_iface, of_ty]
             .into_iter()
@@ -1903,7 +1903,7 @@ impl<'w> R<'w> {
         self.error(d);
     }
 
-    /// `mod.std.builtin`: an `impl` block with no interface for a primitive
+    /// `mod.std.builtin`: an `impl` block with no trait for a primitive
     /// type is written only in `std::prim`, the module that declares it.
     fn inherent(&mut self, ty: Node<'w>, def: Def) {
         let def = self.canonical(def);
@@ -1920,7 +1920,7 @@ impl<'w> R<'w> {
                     "an ordinary implementation outside the defining package",
                 );
                 self.error(self.at_declaration(d, item, "the type is declared here".into())
-                    .help("move the implementation into the defining package, or implement an interface declared here"));
+                    .help("move the implementation into the defining package, or implement a trait declared here"));
             }
             return;
         }
@@ -1935,25 +1935,25 @@ impl<'w> R<'w> {
             codes::INCOHERENT_IMPL,
             format!("only `std::prim` gives `{name}` methods of its own"),
             ty.span(),
-            "an `impl` block with no interface",
+            "an `impl` block with no trait",
         )
         .note(format!(
             "`{name}` is declared by the standard library, in `std::prim`; its own methods are callable everywhere, so only that module adds them"
         ))
         .help(format!(
-            "declare an interface and implement it for `{name}` beside the interface, or wrap `{name}` in a struct of this module"
+            "declare a trait and implement it for `{name}` beside the trait, or wrap `{name}` in a struct of this module"
         ));
         self.error(d);
     }
 
-    /// An interface or an `impl` block.
+    /// A trait or an `impl` block.
     fn container(&mut self, n: Node<'w>) {
         self.in_container = true;
         let inherited = (n.kind() == Kind::InterfaceItem).then(|| Vis::of(n, &self.f.text));
         if n.kind() == Kind::ImplItem {
             self.signature = None;
         }
-        // `impl Interface for Type`: the two, in order
+        // `impl Trait for Type`: the two, in order
         let mut types: Vec<(Node<'w>, Def)> = Vec::new();
         let implements = n.kind() == Kind::ImplItem && n.child(Kind::For).is_some();
         for c in n.children() {
@@ -2009,8 +2009,8 @@ impl<'w> R<'w> {
                             && !declared.contains(&self.text(name))
                         {
                             self.error(Diagnostic::new(codes::INTERFACE_MEMBER,
-                                format!("the interface declares no member `{}`", self.text(name)), name.span(), "an extra implementation member")
-                                .help("put the helper in an ordinary implementation or outside this interface implementation"));
+                                format!("the trait declares no member `{}`", self.text(name)), name.span(), "an extra implementation member")
+                                .help("put the helper in an ordinary implementation or outside this trait implementation"));
                         }
                     }
                     for member in c.children() {

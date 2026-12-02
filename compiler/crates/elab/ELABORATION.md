@@ -125,7 +125,7 @@ Reported as P0300, the function or declaration left out:
 - in a contract or a `prove`, a permission, a proof written out, and any
   proposition beyond those above (`||`, `==>`, quantifiers, `match`,
   calls of logic fns, `final`); logic fns and the rest of logical code;
-  constants, statics, interfaces and their implementations;
+  constants, statics, traits and their implementations;
 - an alias of an element, of a dereference or of a place an accessor
   yields; an alias with a tuple pattern (`values.alias.tuple`); a place
   taken apart through an alias; patterns in `let` other than a name and a

@@ -15,10 +15,10 @@ says what each is waiting for.
 
 ## Two design rules
 
-r[overview.rule.interfaces]
-The language may be aware of interfaces and never of library types. Where
+r[overview.rule.traits]
+The language may be aware of traits and never of library types. Where
 syntax needs library support (indexing, dereference, `?`, `for`), the syntax
-is defined in terms of an interface, and any type may implement it.
+is defined in terms of a trait, and any type may implement it.
 
 r[overview.rule.signatures]
 Everything a function needs from its caller, and everything it gives back,

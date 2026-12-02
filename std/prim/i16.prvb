@@ -3,7 +3,7 @@
 // The methods of `i16`, a 16-bit integer (`types.primitive`). `i16` itself
 // is declared by `mod.std.builtin`.
 
-import std::logical::{pow2, shl, shr};
+use std::logical::{pow2, shl, shr};
 
 impl i16 {
     pub const MIN: i16 = -32768i16;

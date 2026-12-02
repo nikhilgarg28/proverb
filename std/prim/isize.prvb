@@ -3,7 +3,7 @@
 // The methods of `isize`, a 64-bit integer (`types.primitive`). `isize` itself
 // is declared by `mod.std.builtin`.
 
-import std::logical::{pow2, shl, shr};
+use std::logical::{pow2, shl, shr};
 
 impl isize {
     pub const MIN: isize = -9223372036854775808isize;

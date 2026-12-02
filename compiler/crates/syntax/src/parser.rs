@@ -265,9 +265,18 @@ impl<'a> P<'a> {
     /// "a type", "the name of the function".
     pub(crate) fn expected(&mut self, what: &str) {
         self.report(|p| {
+            let reserved = matches!(
+                p.nth(0),
+                Kind::Export | Kind::OldImport | Kind::OldInterface
+            );
+            let msg = if reserved {
+                format!("{} is a reserved word; expected {what}", p.found())
+            } else {
+                format!("expected {what}, found {}", p.found())
+            };
             Diagnostic::new(
                 codes::EXPECTED,
-                format!("expected {what}, found {}", p.found()),
+                msg,
                 p.tok(0).span(),
                 format!("expected {what}"),
             )

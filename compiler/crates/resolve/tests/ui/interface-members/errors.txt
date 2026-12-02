@@ -1,21 +1,21 @@
-error[P0112]: an interface member inherits the interface's visibility
+error[P0112]: a trait member inherits the trait's visibility
  --> app/main.prvb:2:5
   |
 2 |     pub fn get(&self) -> u32;
   |     ^^^ an independent visibility modifier
-help: remove this modifier; change the interface's visibility if needed
+help: remove this modifier; change the trait's visibility if needed
 
-error[P0112]: an interface member inherits the interface's visibility
+error[P0112]: a trait member inherits the trait's visibility
  --> app/main.prvb:6:5
   |
 6 |     pub fn get(&self) -> u32 { 1 }
   |     ^^^ an independent visibility modifier
-help: remove this modifier; change the interface's visibility if needed
+help: remove this modifier; change the trait's visibility if needed
 
-error[P0112]: the interface declares no member `helper`
+error[P0112]: the trait declares no member `helper`
  --> app/main.prvb:7:8
   |
 7 |     fn helper() {}
   |        ^^^^^^ an extra implementation member
-help: put the helper in an ordinary implementation or outside this interface implementation
+help: put the helper in an ordinary implementation or outside this trait implementation
 

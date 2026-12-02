@@ -8,7 +8,7 @@
 // The methods of `{T}`, a {W}-bit integer (`types.primitive`). `{T}` itself
 // is declared by `mod.std.builtin`.
 
-import std::logical::{pow2, shl, shr};
+use std::logical::{pow2, shl, shr};
 
 impl {T} {
     pub const MIN: {T} = {MIN}{T};

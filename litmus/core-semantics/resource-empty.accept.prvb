@@ -1,7 +1,8 @@
 //~ question: Can a resource prove that its empty contribution is valid?
 //~ spec: perm.resource.empty, perm.invariant
-import std::perm::{Resource};
-struct Trivial: Logical {}
+use std::perm::{Resource};
+#[derive(Logical)]
+struct Trivial {}
 impl Resource for Trivial {
     logic fn empty() -> Trivial { Trivial {} }
     logic fn join(a: Trivial, b: Trivial) -> Trivial { Trivial {} }

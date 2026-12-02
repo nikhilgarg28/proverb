@@ -256,7 +256,7 @@ New rules:
 | `core.check.enter.token` | The pinned token: borrowed, passed by value only to `exit`, gone before `release` |
 | `core.check.fn-address` | The address of a function, and its type |
 | `core.check.call-pointer` | A call through a pointer |
-| `core.check.interface` | A call through a bound, and an implementation's members |
+| `core.check.trait` | A call through a bound, and an implementation's members |
 | `core.check.static` | Reading a static |
 | `core.check.static-mut` | A `static mut`'s address and its permission |
 | `core.dyn.static` | Statics at the start of a run |

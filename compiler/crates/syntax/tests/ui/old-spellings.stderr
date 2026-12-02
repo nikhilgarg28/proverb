@@ -1,0 +1,66 @@
+error[P0017]: an import is written with `use`
+ --> old-spellings.prvb:1:1
+  |
+1 | import std::vec;
+  | ^^^^^^ not written so
+help: write `use`
+  |
+1 | use std::vec;
+
+error[P0017]: a C import is written with `use`
+ --> old-spellings.prvb:3:1
+  |
+3 | import "stdlib.h" { fn abs(x: i32) -> i32; }
+  | ^^^^^^ not written so
+help: write `use`
+  |
+3 | use "stdlib.h" { fn abs(x: i32) -> i32; }
+
+error[P0017]: a trait is declared with `trait`
+ --> old-spellings.prvb:5:1
+  |
+5 | interface Shape { fn area(&self) -> u32; }
+  | ^^^^^^^^^ not written so
+help: write `trait`
+  |
+5 | trait Shape { fn area(&self) -> u32; }
+
+error[P0017]: a class is written `#[derive(Copy)]` before the declaration
+ --> old-spellings.prvb:7:13
+  |
+7 | struct Point: Copy { x: i32, y: i32 }
+  |             ^ not written after a colon
+
+error[P0017]: a class is written `#[derive(!Discard)]` before the declaration
+ --> old-spellings.prvb:9:27
+  |
+9 | struct Ticket<k: Lifetime>: !Discard { id: u32 }
+  |                           ^ not written after a colon
+
+error[P0010]: a `use` is not `pub`: there are no re-exports
+  --> old-spellings.prvb:11:5
+   |
+11 | pub use std::text;
+   |     ^^^ applies to this file only
+   |
+   = a name has one path, through the module that declares it
+
+error[P0010]: a declaration has one `#[derive(..)]` list
+  --> old-spellings.prvb:14:1
+   |
+14 | #[derive(Clone)]
+   | ^ a second list
+help: write its classes and traits in the first list
+
+error[P0010]: `export` is a reserved word; expected a pattern
+  --> old-spellings.prvb:17:21
+   |
+17 | fn f() -> u32 { let export = 1; export }
+   |                     ^^^^^^ expected a pattern
+
+error[P0010]: `export` is a reserved word; expected a statement or `}`
+  --> old-spellings.prvb:17:33
+   |
+17 | fn f() -> u32 { let export = 1; export }
+   |                                 ^^^^^^ expected a statement or `}`
+

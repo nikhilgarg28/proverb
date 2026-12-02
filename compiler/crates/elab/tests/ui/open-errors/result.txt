@@ -1,45 +1,45 @@
 error[P0304]: `w` is used as a whole while `w.t` is moved out
-  --> app/main.prvb:18:22
+  --> app/main.prvb:20:22
    |
-17 |     let t = w.t;
+19 |     let t = w.t;
    |             --- `w.t` is moved out here
-18 |     redeem(t) + give(w)
+20 |     redeem(t) + give(w)
    |                      ^ `w` used as a whole here
    |
    = using a place as a whole, by passing, borrowing, returning or replacing it, needs every field to hold a value
 help: give `w.t` a value before this use
 
 error[P0305]: `w.t` is moved out on one path and not on another
-  --> app/main.prvb:23:17
+  --> app/main.prvb:25:17
    |
-23 |         let t = w.t;
+25 |         let t = w.t;
    |                 ^^^ `w.t` is moved out here
 ...
-25 |     }
+27 |     }
    |     - the paths meet here
    |
    = where paths meet, a place is in the same state on each: there are no run-time flags to say whether a field still holds a value
 help: move `w.t` on every path, or give it a value again before the paths meet
 
 error[P0306]: `w` is held by `&mut`, and `w.t` is moved out when the function returns
-  --> app/main.prvb:32:1
+  --> app/main.prvb:34:1
    |
-30 |     let old = w.t;
+32 |     let old = w.t;
    |               --- `w.t` is moved out here
 ...
-32 | }
+34 | }
    | ^ the function returns here
    |
    = a place held by `&mut` belongs to the caller, who gets it back whole
 help: give `w.t` a value before returning
 
 error[P0305]: `w.t` is moved out by the loop's body, and the loop starts again without it
-  --> app/main.prvb:42:17
+  --> app/main.prvb:44:17
    |
-42 |         let t = w.t;
+44 |         let t = w.t;
    |                 ^^^ `w.t` is moved out here
 ...
-44 |     }
+46 |     }
    |     - the loop goes back to its start here
    |
    = where paths meet, a place is in the same state on each: there are no run-time flags to say whether a field still holds a value

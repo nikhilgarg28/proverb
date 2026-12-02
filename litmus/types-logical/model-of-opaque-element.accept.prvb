@@ -1,10 +1,11 @@
 //~ question: Is this accepted: model of opaque element?
 //~ spec: types.logical.model.structural
 
-import std::alloc::{Allocator, AllocId};
-import std::vec::{VecIn};
+use std::alloc::{Allocator, AllocId};
+use std::vec::{VecIn};
 
-struct Ticket: !Discard {}                  // declares no model; its structural model is an empty struct
+#[derive(!Discard)]
+struct Ticket {}                  // declares no model; its structural model is an empty struct
 
 fn keep<a: AllocId, A: Allocator<a>>(v: &mut VecIn<a, Ticket>, alloc: &mut A, t: Ticket) -> (r: Result<(), Ticket>)
     gives(@(match r { Ok(_) => final(v).len() === v.len() + 1, Err(_) => final(v) === v }))

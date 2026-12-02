@@ -1,6 +1,6 @@
 //~ question: Are unit and empty runtime fields represented by zero payload bytes?
 //~ spec: types.zero-size, mem.layout
-import std::mem::{size_of, align_of};
+use std::mem::{size_of, align_of};
 struct Empty {}
 struct Outer { e: Empty }
 fn layout()

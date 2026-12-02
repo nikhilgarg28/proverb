@@ -335,7 +335,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
 
 /// Two own methods of a type with one name: an error at the later
 /// (`mod.method.clash`). A type's own methods are those of its `impl`
-/// blocks in the module that declares it, interfaces' included.
+/// blocks in the module that declares it, traits' included.
 fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let world = &reader.resolved.world;
     let mut out = Vec::new();
@@ -375,7 +375,7 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                             )
                         };
                         d = d
-                            .note("the methods of a type's `impl` blocks in its own module, an interface's included, are all callable as `x.name(..)`, so their names must differ")
+                            .note("the methods of a type's `impl` blocks in its own module, a trait's included, are all callable as `x.name(..)`, so their names must differ")
                             .help("rename one of them");
                         out.push((f.file, d));
                     }

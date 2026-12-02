@@ -207,8 +207,8 @@ out of scope, it is dropped: if its type implements `Drop`, its `drop`
 method runs, and then its fields are dropped in declaration order. Locals
 are dropped newest first.
 
-r[values.drop.interface]
-`interface Drop { fn drop(&mut self); }`
+r[values.drop.trait]
+`trait Drop { fn drop(&mut self); }`
 
 r[values.drop.fields-out]
 Inside `drop`, `self` need not be whole at the end. Fields still initialized

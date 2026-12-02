@@ -1,7 +1,8 @@
 struct Node<T> { elem: T, next: Option<Ptr<Node<T>>> }
 
 // The permissions for a null-terminated chain starting at p, allocated by `a`.
-enum Chain<a: AllocId, T>(p: Option<Ptr<Node<T>>>): Logical {
+#[derive(Logical)]
+enum Chain<a: AllocId, T>(p: Option<Ptr<Node<T>>>) {
     Nil(@(p === None)),
     Cons {
         q: Ptr<Node<T>>,

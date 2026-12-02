@@ -13,7 +13,7 @@ been confirmed.
 | Rule | What to confirm |
 |---|---|
 | `logic.forms` | `snap(x)`, `model(x)`, `final(x)`, `prove(P)` spelled without `!` |
-| `text.lit.interface` | A string literal as a value of a type that implements `Literal` |
+| `text.lit.trait` | A string literal as a value of a type that implements `Literal` |
 | `text.fmt.holes` | The grammar of holes |
 | `fn.closure.forward` | Passing a received closure on |
 | `static.mut` | The notation `impl static mut NAME: T` and the conditional `gives` used to state `acquire` and `release` |
@@ -22,7 +22,7 @@ been confirmed.
 | `ops.using.order` | Exits and drops interleaved in reverse order of declaration |
 | `ops.using.key` | The key named by a tuple pattern, `using (k, name) = e;` |
 | `life.lend` | `lend` and `lend_mut` trusted rather than written with one-field views; the rule *Lend held* is stated in words |
-| `gen.interface.assoc-bound` | A bound on an associated type of an interface built on |
+| `gen.trait.assoc-bound` | A bound on an associated type of an interface built on |
 | `gen.derive.shape` | The shape types and the view of a value as its shape |
 | `const.expr` | What a constant's initializer may contain |
 | `core.ctx.own.cell` | An initialized cell is the home of what its value holds |

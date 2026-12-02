@@ -9,8 +9,8 @@ The second column says what a design for it would need.
 | Interior mutability | Invariants |
 | Reference-counted pointers | Invariants |
 | Threads | A way for a type to say it must stay on its thread, so that a function running closures on other threads can exclude it |
-| Interface values (dynamic dispatch) | A representation for dictionaries at run time and a rule for laws on erased types. A collection of closures with different bodies needs them |
-| A name for a closure's type, or a result type given only by an interface | Needed for a function to return a `move` closure |
+| Trait values (dynamic dispatch) | A representation for dictionaries at run time and a rule for laws on erased types. A collection of closures with different bodies needs them |
+| A name for a closure's type, or a result type given only by a trait | Needed for a function to return a `move` closure |
 | Facts kept across the steps of a `for` over an `Iterator`, and the final values of a collection walked by `&mut` | Stronger rules for final values in the lifetime library |
 | Function pointer types with contracts | A named signature, so that such types are compared by name. A pointer generic in a lifetime waits on the same |
 | `Slot<T>` and `Once<T>` as library cells in a `static`, replacing `static mut` | A function callable in a constant expression, to build a value with private fields |

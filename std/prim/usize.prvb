@@ -3,7 +3,7 @@
 // The methods of `usize`, a 64-bit integer (`types.primitive`). `usize` itself
 // is declared by `mod.std.builtin`.
 
-import std::logical::{pow2, shl, shr};
+use std::logical::{pow2, shl, shr};
 
 impl usize {
     pub const MIN: usize = 0usize;

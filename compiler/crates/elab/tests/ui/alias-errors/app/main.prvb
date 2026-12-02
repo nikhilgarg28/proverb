@@ -1,8 +1,10 @@
 // The rules of aliases broken (`values.alias`), one in each function.
 
 struct Pair { x: u32, y: u32 }
-struct Ticket: !Discard { id: u32 }
-struct Holder: !Discard { t: Ticket, n: u32 }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+#[derive(!Discard)]
+struct Holder { t: Ticket, n: u32 }
 
 // a second alias of a place a `&mut` alias names (P0307)
 fn twice(p: &mut Pair) {

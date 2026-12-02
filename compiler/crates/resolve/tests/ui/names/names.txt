@@ -31,12 +31,12 @@ geo/shape.prvb:
   11:9 Shape = enum geo::Shape
   11:16 Nothing = variant geo::Shape::Nothing
 geo/solid/volume.prvb:
-  1:8 geo = module geo
-  2:8 geo = module geo
-  2:13 solid = module geo::solid
-  3:8 geo = module geo
-  3:14 Rect = struct geo::Rect
-  3:20 area = function geo::area
+  1:5 geo = module geo
+  2:5 geo = module geo
+  2:10 solid = module geo::solid
+  3:5 geo = module geo
+  3:11 Rect = struct geo::Rect
+  3:17 area = function geo::area
   5:25 Rect = struct geo::Rect
   5:38 u32 = built-in std::prim::u32
   7:18 Copy = built-in std::class::Copy
@@ -73,7 +73,7 @@ geo/solid/volume.prvb:
   22:17 u32 = built-in std::prim::u32
   26:26 Option = enum std::option::Option
   26:33 Unit = associated name at 25:10
-  29:6 Solid = interface geo::solid::Solid
+  29:6 Solid = trait geo::solid::Solid
   29:16 Box3 = struct geo::solid::Box3
   30:17 u32 = built-in std::prim::u32
   31:26 Option = enum std::option::Option

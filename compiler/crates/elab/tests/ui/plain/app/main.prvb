@@ -1,4 +1,5 @@
-struct Point: Copy { x: u32, y: u32 }
+#[derive(Copy)]
+struct Point { x: u32, y: u32 }
 
 enum Shape { Dot(Point), Line(Point, Point), Empty }
 

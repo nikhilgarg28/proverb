@@ -1,9 +1,9 @@
 //~ question: Is an identical repeated explicit import rejected?
-//~ spec: mod.import.clash
+//~ spec: mod.use.clash
 
 // file: dep/math/f.prvb
 pub fn one() -> u32 { 1 }
 // file: app/main.prvb
-import dep::math::{one};
-import dep::math::{one}; //~ error[P0104]: imported twice
+use dep::math::{one};
+use dep::math::{one}; //~ error[P0104]: imported twice
 

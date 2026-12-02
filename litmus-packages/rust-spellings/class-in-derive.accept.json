@@ -1,0 +1,11 @@
+{
+  "question": "Is a class written in `#[derive(..)]`?",
+  "spec": [
+    "types.class.derive"
+  ],
+  "rfc": "0004",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "#[derive(Copy)]\nstruct Point { x: i32, y: i32 }\n"
+  }
+}

@@ -1,7 +1,7 @@
-//~ question: May a program implement its own interface for a primitive type?
+//~ question: May a program implement its own trait for a primitive type?
 //~ spec: mod.std.builtin
 
-interface Halve { fn halve(self) -> Self; }
+trait Halve { fn halve(self) -> Self; }
 
 impl Halve for u32 { fn halve(self) -> u32 { self / 2u32 } }
 

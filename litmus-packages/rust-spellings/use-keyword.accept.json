@@ -1,0 +1,12 @@
+{
+  "question": "Is an import written with `use`?",
+  "spec": [
+    "mod.use"
+  ],
+  "rfc": "0004",
+  "entry": "app",
+  "files": {
+    "app/math/ops.prvb": "pub(pkg) fn one() -> u32 { 1 }\n",
+    "app/main.prvb": "use app::math;\n\nfn two() -> u32 { math::one() + math::one() }\n"
+  }
+}

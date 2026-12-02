@@ -1,4 +1,4 @@
-pub interface Read {
+pub trait Read {
     pub fn get(&self) -> u32;
 }
 struct S {}

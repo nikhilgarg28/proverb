@@ -1,7 +1,8 @@
 //~ question: Is assigning over a linear element of a built-in array rejected?
 //~ spec: values.element.move
 
-struct Ticket: !Discard { id: u32 }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
 
 fn overwrite(ts: &mut [Ticket; 2], t: Ticket) {
     ts[0] = t; //~ error: the old value is linear and cannot be dropped

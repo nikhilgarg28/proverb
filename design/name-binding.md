@@ -80,17 +80,17 @@ compatibility mode in #36 must remain explicit when the changes combine.
 | `mod.names.pattern` | Bare patterns distinguish bindings and named patterns |
 | `mod.vis.signature` | Exposed dependencies are equally visible |
 | `mod.vis.method` | Ordinary methods default to file-private |
-| `mod.vis.interface` | Interface members inherit visibility |
-| `mod.import` | A path imports a module or declaration |
-| `mod.import.forms` | Explicit selection and per-entry aliases |
-| `mod.import.namespaces` | Imports bind every visible target namespace |
-| `mod.import.clash` | Duplicate imports are errors, including identical targets |
+| `mod.vis.trait` | Interface members inherit visibility |
+| `mod.use` | A path imports a module or declaration |
+| `mod.use.forms` | Explicit selection and per-entry aliases |
+| `mod.use.namespaces` | Imports bind every visible target namespace |
+| `mod.use.clash` | Duplicate imports are errors, including identical targets |
 | `mod.impl.package` | Ordinary implementations stay in the defining package |
 | `values.local.scope` | Local bindings follow their initializer |
 | `fn.param.scope` | Parameter types depend on earlier parameters |
 | `fn.contract.scope` | Input evidence and output obligations have distinct scopes |
 | `gen.param.scope` | Generic bounds see the whole generic list |
-| `gen.interface.members` | Interface implementations supply declared members only |
+| `gen.trait.members` | Interface implementations supply declared members only |
 
 ## Implementation
 
