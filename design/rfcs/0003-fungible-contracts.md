@@ -68,10 +68,9 @@ match" goes from `fn.contract.discharge`, `fn.contract.return`,
 `perm.find` and `elab.perm-search`. `perm.state.choose` is withdrawn, and
 its `Budget` becomes a parameter. The memory primitives that leave `f`,
 `lo`, `hi` and `n` to the permission found (`mem.trusted`), and
-`Scope::exit`, have them written at each call, as ordinary parameters in
-the recommended answer to F7. One decided example is
-retired and seven have a declaration or a call rewritten; they are listed
-under Rules. The associated permission types `Needs` and `Token<k>` gain a
+`Scope::exit`, keep their declarations, and each call fixes them with a
+generic argument or by passing the permission. One decided example is
+retired and four have a call rewritten; they are listed under Rules. The associated permission types `Needs` and `Token<k>` gain a
 bound. From the second part: the checked column of `ops.split` joins the
 proved column, which reverses the decision that arithmetic is checked at
 run time; `ops.checked.elide`, `compile.overflow` and `mem.containers.sys`
@@ -406,23 +405,22 @@ parameter by passing the permission whose type shows it.
 The memory primitives are written today with `f`, `lo`, `hi` and `n` left
 to the permission found (`mem.trusted`), and `fn.contract.only` offers
 that as the way to spare a caller an index. Those parameters are explicit
-under this rule, so a call that leaves them out is rejected, and each has
-to be written.
+under this rule. The declarations stand as they are, and a call fixes each
+parameter in one of the two ways the rule gives.
 
-| Written as | Example | Needs |
+| The call | Example | When |
 |---|---|---|
-| A generic argument | `*cell_ref<1>(p)` | No change to the declaration. An argument that is an expression, as `1/2` is, waits on the grammar |
-| An ordinary argument | `*cell_ref(p, 1)`, `free(p, n)` | The declaration takes the index as a logical parameter |
-| The permission, passed with `#` | `range_at(p, i) # (&r)` | No change to the declaration. One passed permission fixes `lo`, `hi` and `f` |
-| The permission, as an ordinary parameter | `range_at(p, i, &r)` | The declaration takes the permission as a parameter |
+| Writes a generic argument | `*cell_ref<1>(p)` | The argument is a name or a literal |
+| Passes the permission with `#` | `cell_ref(p) # (&c)`, `range_at(p, i) # (&r)` | Always open. One passed permission fixes every index its type shows, and it is the way to give an index that is an expression, as `1/2` is |
 
-Which each primitive takes is F7. The examples give `cell_ref` and `free`
-an ordinary index, which may be any expression, as in `cell_ref(p, 1/2)`,
-and that is the recommendation; for the range primitives the permission is
-one argument where the indices are three. `Scope::exit` has a key its
-`&self` does not determine and takes it as a parameter, which `using`
-passes. A default, `f: Frac = 1`, would let a read of a wholly owned cell
-write nothing.
+A call that does neither is rejected, where today it is accepted if one
+permission in scope fits. `Scope::exit` has a key its `&self` does not
+determine, and `using` fixes it when it calls `exit`. A default,
+`f: Frac = 1`, would let a read of a wholly owned cell write nothing.
+
+A function's author may still choose to take an index, or the permission,
+as an ordinary parameter. No declaration in the standard library is
+changed to do so.
 
 The weight falls on code that works with raw memory, and not on code that
 uses a container or a reference, whose arguments already determine every
@@ -1032,9 +1030,8 @@ all that can be said of these examples today. They move to `litmus/` with
 the build work.
 
 Existing examples keep their verdicts and their programs in this pull
-request. Acceptance would change eight, each an expectation change for the
-owner to approve (F6). The calls are written with the recommended answer
-to F7.
+request. Acceptance would change five, each an expectation change for the
+owner to approve (F6).
 
 - `litmus/fn-contract/perm-ambiguous.reject.prvb` is retired. It expects a
   lookup to fail because two halves are in scope. Its `read_one` leaves
@@ -1047,14 +1044,14 @@ to F7.
   unchanged.
 - `litmus/static-mut/static-mut-acquire.accept.prvb` and
   `litmus/static-mut/static-mut-initial-value.reject.prvb`: `*cell_ref(p)`
-  becomes `*cell_ref(p, 1)`. Verdicts and error unchanged.
-- `litmus/mem-cell/nested-ownership.accept.prvb`: its two reads through a
-  half become `cell_ref(p, 1/2)`. Verdict unchanged.
-- `litmus/types-logical/snapshot-grants-nothing.reject.prvb`: its
-  `cell_ref` gains the fraction. Verdict and error unchanged.
-- `litmus/mem-alloc/free-interior.reject.prvb` and
-  `litmus/mem-alloc/free-with-empty-block.reject.prvb`: the call of `free`
-  gains its size. Verdicts and errors unchanged.
+  becomes `*cell_ref<1>(p)`. Verdicts and error unchanged.
+- `litmus/mem-alloc/free-interior.reject.prvb`: the call of `free` writes
+  its size as a generic argument. Verdict and error unchanged.
+
+Three others call a primitive and do not change, because each passes its
+permission with `#`: `litmus/mem-cell/nested-ownership.accept.prvb`,
+`litmus/types-logical/snapshot-grants-nothing.reject.prvb` and
+`litmus/mem-alloc/free-with-empty-block.reject.prvb`.
 
 These are every call of `cell_ref` and of the C `free` under `litmus/`,
 and the one call there of a function with a generic parameter that no
@@ -1107,10 +1104,10 @@ marked proposed.
 | Ownership and permissions | A permission that is not `Fungible` travels as a parameter or a result. `perm.state.choose` is withdrawn. State stays state: `perm.state` and `perm.state.why` are unchanged |
 | Erasure and runtime behavior | The first part: none. Permissions erased before and erase now. The second: root permissions erase. No built-in operation compiles a test; a test is compiled where the source writes one, and in a development build inside a function generic in its assurance |
 | Modules, compilation and caching | Whether a type is `Fungible` is read from its implementations, and which parameters of an entry are explicit from its own signature; both are worked out once, at the declaration. At a call the type looked up follows from the arguments, so lookup is an exact match on a type and unifies nothing against the scope |
-| C interoperability | An imported function whose contract leaves an index to the permission found, as `free` does, has it written at the call; with the recommended F7 it gains a logical parameter for it. The parameter is erased, so the function keeps C's signature at run time. An imported function lists the roots of what it does. A defined `extern fn` may list roots, which its foreign caller is taken to grant, and then gives no function pointer |
+| C interoperability | An imported function whose contract leaves an index to the permission found, as `free` does, has it fixed at the call, by a generic argument or by the permission passed; its declaration stands, and nothing of this is seen at run time. An imported function lists the roots of what it does. A defined `extern fn` may list roots, which its foreign caller is taken to grant, and then gives no function pointer |
 | Diagnostics | Four new errors: an entry that is not `Fungible`, at the declaration, saying to pass it as a parameter or result; an associated type without the bound; a call that fixes no value for an explicit parameter with no default, naming the parameter, where it is declared and the two ways to fix it, and saying that nothing in scope is used to choose it; a generic argument and a passed entry that disagree, showing both; a permission named after a lookup took it, pointing at the lookup. A failed lookup names the one exact type it wanted. A failed proposition about a permission taken from several names the others. From the second part: a missing root names the root, what it authorizes and the nearest entry that could list it; an arithmetic bound that cannot be proved shows the bound, the facts and the gap, and names the three ways to meet it (a fact, an `assert`, an `Asserted` operation); a container that leaves scope unreleased names its `deinit`; an entry that needs something other than a root says what an entry may need |
 | Trust model and Lean model | The first part adds no trust: no trusted declaration, and the token rules are used as they are; the core and its model do not change; the Lean references for type checking and elaboration gain the checks, and the claim of "What is and is not guaranteed" is to be proved there. The second part adds a trusted rule, the grant at an entry, and an assumption, that whoever calls an exported function from outside holds what its `needs` block lists; it widens the existing assumption about C contracts by `trust.import.roots`. The core gains the root types and the operand of `abort` and loses the checked primitives, and its model is to prove the statement about the abort state and the property of `fail` |
-| Lifetimes | `Alive(k)` is `Fungible`. A function that needs `Alive(k)` takes a reference that carries `k`, or has `k` written at the call, as a generic argument or as a logical parameter. `Scope::exit` takes the key, and `using` passes it |
+| Lifetimes | `Alive(k)` is `Fungible`. A function that needs `Alive(k)` takes a reference that carries `k`, or has `k` written at the call, as a generic argument or as a logical parameter. `using` fixes the key of `Scope::exit` when it calls it |
 | The capability proposal of pull request 37 | Taken over by the second part of this RFC; that record was never merged, and its pull request can be closed in favour of this one. A value that is either a permission or a proof is not `Fungible`, since both may be in scope and the snapshot keeps the tag, so that choice cannot travel in `needs`; `Assurance` puts the choice in a proposition, `A::exempt() \|\| p`, whose proof is `Fungible` |
 | Error propagation (pull request 45) | One family of containers makes every container `!Discard`, so `ops.try.linear` applies wherever one is live. RFC 0002 proposes to check that against the scopes an exit leaves. Neither RFC needs the other to be accepted first |
 | Threading (pull request 39) | Its issue `permission-interchangeability` asks this question; this is its third option. Its permissions need implementations, or travel as parameters |
@@ -1292,8 +1289,8 @@ build work. In short, with the recommendation:
 | F3 | What fixes the type of an entry | What the call writes, never the scope: each generic parameter is determined by an ordinary parameter, or is explicit (D, with F8) |
 | F4 | Which candidate is taken | No name first, then the last to come into scope |
 | F5 | Whether elaboration calls `same` | No |
-| F6 | One decided example retired, seven rewritten, and `perm.state.choose` withdrawn | Approve all |
-| F7 | How each memory primitive has its indices written | `cell_ref` and `free` take the index as an ordinary parameter; the range primitives take the permission. Leaving the declarations as they are, with calls that write a generic argument or pass the permission, is now open too and changes fewer decided examples |
+| F6 | One decided example retired, four with a call rewritten, and `perm.state.choose` withdrawn | Approve all |
+| F7 | How each memory primitive has its indices written | Decided by the owner: the declarations stand, and a call writes a generic argument or passes the permission |
 | F8 | A generic parameter, logical or type, that no ordinary parameter determines, in an entry's type | Allowed as an explicit parameter: the call fixes it with a generic argument or a passed entry, or it takes a declared default; nothing in scope fixes it |
 | F9 | An entry whose type mentions an earlier entry, and a `gives` entry that mentions the `needs` entries | Allowed, entries taken in order (`fn.contract.determined.gives`) |
 | F10 | Authority starts at an entry: `main` and each defined `extern fn` may list root permissions, granted at the boundary | Yes |
@@ -1314,7 +1311,7 @@ build work. In short, with the recommendation:
 | F25 | `()` as an entry's type and as the `Token` of `Proved` | Say in `types.logical` that `()` is both a logical and a runtime type |
 
 Acceptance criteria: each rule's examples have the verdicts given once
-moved to `litmus/`; the eight existing examples are changed as listed
+moved to `litmus/`; the five existing examples are changed as listed
 under Rules, and those of F23 as that list will say; the standard
 library's implementations for the memory permissions and `Alive` are
 checked, with no trusted declaration added; the model proves the statement

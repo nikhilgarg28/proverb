@@ -6,7 +6,7 @@
   "rfc": "0003",
   "entry": "app",
   "files": {
-    "app/main.prvb": "import std::mem::{PointsTo, cell_ref};\n\nfn read_half(p: Ptr<u8>) -> u8\n    needs(&PointsTo<u8>(p.addr, 1/2))\n{\n    cell_ref(p, 1/2)\n}\n\nfn quarter(p: Ptr<u8>) -> u8\n    needs(a: &PointsTo<u8>(p.addr, 1/4))\n{\n    read_half(p)\n}\n"
+    "app/main.prvb": "import std::mem::{PointsTo, cell_ref};\n\nfn read_half(p: Ptr<u8>) -> u8\n    needs(c: &PointsTo<u8>(p.addr, 1/2))\n{\n    *cell_ref(p) # (&c)                // passed, so its type gives the fraction\n}\n\nfn quarter(p: Ptr<u8>) -> u8\n    needs(a: &PointsTo<u8>(p.addr, 1/4))\n{\n    read_half(p)\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

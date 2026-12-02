@@ -26,8 +26,8 @@ second.
 | F3 | What may fix the type of a `needs` or `gives` entry? | D: what the call writes, and never the scope. A generic parameter in an entry's type is determined by the type of an ordinary parameter, or for `gives` of a result, or it is explicit (F8). B: a permission in scope may fix it when every one that fits has one type. C: when exactly one fits, as now. (A, as first drafted, is what D now says of an explicit parameter.) | D |
 | F4 | Of several candidates of one type, which is taken? | The one with no name that came into scope last, else the named one that came into scope last. Or the last, named or not. Or the first | The first of these |
 | F5 | Does elaboration call `same` where a lookup had several candidates, so that the equalities are known facts? | No: the programmer calls `same`, or passes a permission with `#`. Or yes | No |
-| F6 | Accepting the RFC retires one decided example, rewrites a declaration or a call in seven and withdraws one rule. Are all approved? | The eight examples as the RFC lists them under Rules, and `perm.state.choose` withdrawn with `Budget` passed as a parameter. Or keep them, which means C for F3 and "only for lookup" for F2 | Approve all |
-| F7 | Under D the indices that the memory primitives leave to the permission found are explicit, and a call must fix them. How does each primitive have them written? | `cell_ref(p, f)` and `free(p, n)` take the index as an ordinary parameter, which may be any expression, and the range primitives take the permission, `range_at(p, i, &r)`. Or the declarations stand, and a call writes a generic argument, `cell_ref<1>(p)`, or passes the permission, `range_at(p, i) # (&r)`; this changes fewer decided examples, and a generic argument that is an expression waits on the grammar. Or every primitive takes the permission as a parameter | The first; the second deserves a look now that it is open |
+| F6 | Accepting the RFC retires one decided example, rewrites a call in four and withdraws one rule. Are all approved? | The five examples as the RFC lists them under Rules, and `perm.state.choose` withdrawn with `Budget` passed as a parameter. Or keep them, which means C for F3 and "only for lookup" for F2 | Approve all |
+| F7 | Under D the indices that the memory primitives leave to the permission found are explicit, and a call must fix them. How does each primitive have them written? | The declarations stand, and a call writes a generic argument, `cell_ref<1>(p)`, or passes the permission, `range_at(p, i) # (&r)`. Or `cell_ref(p, f)` and `free(p, n)` take the index as an ordinary parameter and the range primitives take the permission. Or every primitive takes the permission as a parameter | The first, decided by the owner: fewer changes are better |
 | F8 | A generic parameter, logical or type, that no ordinary parameter mentions is fixed by a written generic argument, as in `size_of<T>()`. May it occur in an entry's type? | Yes, as an explicit parameter: a call fixes it with a generic argument or with an entry it passes with `#`, or leaves it to a declared default; a permission found in scope and an expected type never fix it. Or yes, fixed by a generic argument or a default only. Or yes for a type parameter only. Or no: every parameter in an entry is determined by an ordinary parameter, and a declaration that fails is rejected | The first, at the owner's direction |
 | F9 | May an entry's type mention an earlier entry, as a range whose bound is a field of one, and may a `gives` entry mention the `needs` entries? | Yes, with entries taken in order; an earlier entry's state is the same whichever permission is taken (`fn.contract.determined.gives`). Or no | Yes, at the owner's direction |
 | F10 | Does authority start at an entry? | Yes: an executable's `main` and each defined `extern fn` may list root permissions in `needs`, which are granted at the boundary, and an ordinary call discharges them. Or authority stays ambient | Yes |
@@ -234,3 +234,21 @@ parameters are already fixed, so a `gives` entry that the body gives
 explicitly has nothing to fix. With it the declarations of the memory
 primitives could stand as they are; F7 now lists that option and keeps
 its earlier recommendation for the owner to revisit.
+
+### 2026-12-02, F7 decided; the design locked; the build to start
+
+The owner decided F7: the declarations of the memory primitives stand,
+and a call writes a generic argument or passes the permission, because
+fewer changes are better. `Scope::exit` is treated the same way. Five
+decided examples change where eight did; three that pass their permission
+with `#` are untouched. Four package cases that called a primitive with an
+ordinary index now write a generic argument or pass the permission.
+
+The owner said the proposal is to be considered locked, asked for the
+build to start in a separate pull request, and said the RFC will be marked
+accepted once the implementation is trusted, the two then landing one
+after the other. The RFC's status is left `draft`: no fresh-session
+adversarial review has been done, and F23, the reading of the decided
+examples that the second part changes, is still owed. The build pull
+request is stacked on this one and says that it implements rules that are
+not yet accepted.
