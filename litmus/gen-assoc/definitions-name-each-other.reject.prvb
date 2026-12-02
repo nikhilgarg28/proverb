@@ -1,0 +1,16 @@
+//~ question: Are two associated types rejected when each is defined as the other?
+//~ spec: core.check.impl.founded
+//~ rfc: 0007
+
+trait Shape { type Inner; }
+
+struct A {}
+struct B {}
+
+impl Shape for A {
+    type Inner = B::Inner; //~ error[P0236]: the Inner of A is defined by the Inner of B, and that by the Inner of A
+}
+
+impl Shape for B {
+    type Inner = A::Inner;
+}

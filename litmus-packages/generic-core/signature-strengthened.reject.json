@@ -1,0 +1,17 @@
+{
+  "question": "Is a stronger implementation postcondition rejected as a different signature?",
+  "spec": [
+    "gen.trait.contract",
+    "core.check.impl"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait Ten { fn get(&self) -> (r: u32) gives(@(r < 10)); }\nstruct S {}\nimpl Ten for S { fn get(&self) -> (r: u32) gives(@(r === 7)) { 7 } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "implementation signature does not match the trait"
+  }
+}

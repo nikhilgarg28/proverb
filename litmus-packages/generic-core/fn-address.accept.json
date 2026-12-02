@@ -1,0 +1,13 @@
+{
+  "question": "Can a fully supplied contract-free generic address retain the ordinary function-pointer type?",
+  "spec": [
+    "elab.dictionary",
+    "elab.specialize"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "fn id<T>(x: T) -> T { x }\nfn f() -> u32 { let p: fn(u32) -> u32 = id; p(7u32) }\n"
+  }
+}

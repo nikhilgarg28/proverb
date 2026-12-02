@@ -1,39 +1,48 @@
-# How the core checks an implementation's member against its interface
+# How the core checks an implementation's member against its trait
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** implementations whose own contract is stronger than the interface's
-- **Rules:** `core.check.trait`, `gen.trait.contract`
+- **Status:** closed
+- **Closed by:** the owner's G2 exact-signature decision on 2026-12-02, recorded in core-generics-choices.md; specification and implementation reconciliation remain pending
+- **Rules:** `core.check.trait`, `gen.trait.contract`, `gen.trait.default.contract`
 
-## Question
+## Decision
 
-An implementation's member must satisfy the interface's contract
-(`gen.trait.contract`). An implementation may say more:
-`impl Ord for u32` may give facts that `Ord::cmp` does not promise, and a
-caller that knows the type is `u32` may use them. In the core, the
-function an implementation names for a member is checked against what?
+A source implementation method and the function named for it in the core
+have exactly the trait member's signature, after substituting `Self` and
+associated types and consistently renaming parameters. Parameter/result
+types, borrowing modes, generic bounds, `needs` and `gives` must match.
+The implementation's body must prove the declared trait contract.
 
-## Options
+The trait method exposes this contract through both generic and concrete
+calls. A body may prove more internally; an implementation that wants to
+publish a stronger guarantee or weaker requirement uses a separate ordinary
+method. For example, the trait method may promise `r < 10` and return seven,
+while an ordinary method separately promises `r === 7`.
 
-- **A.** The member's declaration exactly, with `Self` replaced. Where the
-  implementation's own function says more, elaboration writes a function
-  with the interface's signature that calls it, and names that one in the
-  implementation. Calls on a known type call the implementation's own
-  function directly. The core needs no check of one contract against
-  another.
-- **B.** The named function's own signature, with the core checking that
-  it refines the member's: its `needs` follow from the member's, and the
-  member's `gives` from its. Each implication is a proof term elaboration
-  supplies. No extra function, but the core gains a refinement check.
+The owner chose a stricter source rule than either original proposal:
+there is no automatically generated contract adapter for a differing source
+signature and no dedicated core refinement check. This does not settle the
+separate runtime representation or calling convention of dictionaries.
 
-## Least committal choice
-
-`core.check.trait` states A, which needs nothing new of the core. B
-can replace it without changing what any program means.
+[Generic-core decision G2](core-generics-choices.md) is the cross-record.
+Closing this question records the owner's decision; the specification,
+draft RFC, std declarations, Rust/Lean checks and examples still need their
+section-end reconciliation.
 
 ## Log
+
 
 ### 2026-12-01, core revision
 
 Raised with [design/core-contents.md](../design/core-contents.md), which
 keeps interfaces abstract in the core.
+
+### 2026-12-02, owner decides G2 during generic-core discussion
+
+The original alternatives were a generated adapter with the trait's exact
+signature, or a core check that the implementation contract refined the
+trait's. The owner instead required exact matching at the source as well:
+no stronger or weaker trait-method contract is exposed by an implementation.
+Separate ordinary methods may publish other contracts. Recorded and closed
+by G2; implementation and specification changes are deferred with the rest
+of the section.

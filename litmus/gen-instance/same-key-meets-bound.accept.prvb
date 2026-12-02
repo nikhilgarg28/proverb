@@ -1,0 +1,25 @@
+//~ question: Does an instance keep two index positions equal when a bound was met because they are?
+//~ spec: elab.generic.identity, elab.specialize, core.check.instance
+//~ rfc: 0007
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+struct Pair<A, B> { a: A, b: B }
+
+trait Same { fn tag(&self) -> u32; }
+
+impl<T> Same for Pair<T, T> { fn tag(&self) -> u32 { 1 } }
+
+fn read<P: Same>(p: &P) -> u32 { p.tag() }
+
+fn both<k: Lifetime>(a: Ref<k, u32>, b: Ref<k, u32>) -> u32 {
+    let pair = Pair { a: a, b: b };
+    read(&pair)
+}
+
+fn main() -> u32 {
+    let x = 4u32;
+    using a = x.lend();
+    both(a, a)
+}
+

@@ -1,0 +1,17 @@
+{
+  "question": "Do different bounds fail to separate overlapping implementation heads?",
+  "spec": [
+    "core.check.impl",
+    "gen.impl.coherence"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait A {} trait B {} trait Tag {}\nstruct Wrap<T> { value: T }\nimpl<T: A> Tag for Wrap<T> {}\nimpl<T: B> Tag for Wrap<T> {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "overlapping implementations"
+  }
+}

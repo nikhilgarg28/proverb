@@ -1,0 +1,14 @@
+{
+  "question": "Does an ordinary function named alloc retain its ordinary body?",
+  "spec": [
+    "core.check.intrinsic",
+    "elab.dictionary",
+    "elab.specialize"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "fn alloc<T>(x: T) -> T { x }\nfn f() -> u32 { alloc(7u32) }\n"
+  }
+}

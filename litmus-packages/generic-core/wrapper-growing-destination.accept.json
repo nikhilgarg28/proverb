@@ -1,0 +1,12 @@
+{
+  "question": "May bound resolution shrink the receiver while its destination argument grows?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait Descend<D> {}\nstruct Wrap<T> { value: T }\nstruct Leaf {}\nimpl<D, T: Descend<Wrap<D>>> Descend<D> for Wrap<T> {}\nimpl<D> Descend<D> for Leaf {}\n"
+  }
+}

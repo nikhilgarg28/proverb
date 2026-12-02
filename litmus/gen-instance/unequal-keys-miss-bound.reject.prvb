@@ -1,0 +1,18 @@
+//~ question: Is a bound that needs two equal types unmet by types that differ only in a lifetime key?
+//~ spec: elab.generic.identity, core.check.instance
+//~ rfc: 0007
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+struct Pair<A, B> { a: A, b: B }
+
+trait Same { fn tag(&self) -> u32; }
+
+impl<T> Same for Pair<T, T> { fn tag(&self) -> u32 { 1 } }
+
+fn read<P: Same>(p: &P) -> u32 { p.tag() }
+
+fn mixed<j: Lifetime, k: Lifetime>(a: Ref<j, u32>, b: Ref<k, u32>) -> u32 {
+    let pair = Pair { a: a, b: b };
+    read(&pair) //~ error[P0225]: Pair<Ref<j, u32>, Ref<k, u32>> has no implementation of Same
+}

@@ -1,0 +1,17 @@
+//~ question: Is growth in a member's own type argument seen through a call on a bound?
+//~ spec: gen.recursion
+//~ rfc: 0007
+
+struct Wrap<T> { v: T }
+
+trait Step { fn step<U>(&self, x: U) -> u32; }
+
+struct Runner {}
+
+impl Step for Runner {
+    fn step<U>(&self, x: U) -> u32 { again(x, &self) }
+}
+
+fn again<T, S: Step>(x: T, s: &S) -> u32 {
+    s.step(Wrap { v: x }) //~ error[P0237]: again<T, S> needs step at Wrap<T>, which needs again<Wrap<T>, S>, without end
+}

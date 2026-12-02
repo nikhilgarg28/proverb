@@ -1,0 +1,14 @@
+{
+  "question": "Does consistent result renaming preserve an exact trait contract?",
+  "spec": [
+    "gen.trait.contract",
+    "core.check.impl",
+    "core.check.trait"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait Ten { fn get(&self) -> (r: u32) gives(@(r < 10)); }\nstruct S {}\nimpl Ten for S { fn get(&self) -> (v: u32) gives(@(v < 10)) { 7 } }\n"
+  }
+}
