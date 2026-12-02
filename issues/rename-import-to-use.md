@@ -19,17 +19,17 @@ litmus programs and the parser.
 
 ## Questions it must answer
 
-1. What does the C import become for now? `import "header.h" { .. }`
-   (`mod.import.c`) is the one form that already deals with code that is
-   not Proverb. It could become `use "header.h" { .. }` with the rest and
-   move back later, or stay `import` as the first use of the later
-   meaning.
-2. Do the rule ids `mod.import.*` keep their names? Ids are permanent, and
-   the keyword in them would no longer be the keyword.
-3. Is `import` reserved meanwhile, and `export` with it, so that the later
+1. Is `import` reserved meanwhile, and `export` with it, so that the later
    meaning breaks no program?
-4. Which decided examples change, and is each change an edit of spelling
+2. Which decided examples change, and is each change an edit of spelling
    only?
+3. How are the rule ids renamed? The owner has decided that they change
+   now. The ids are recorded in `design/rfcs/legacy-rules.txt`, cited by
+   every example and issue, and described as permanent in `AGENTS.md`, so
+   the RFC says what the new ids are and makes the rename in one step.
+
+Answered by the owner: the C import becomes `use "header.h" { .. }` for
+now, with the rest.
 
 ## Where
 
@@ -43,3 +43,11 @@ litmus programs and the parser.
 The owner decided to rename `import` to `use` everywhere for now, and to
 use `import` and `export` later for dealing with non-Proverb code. An RFC
 is to follow.
+
+### 2026-12-02, owner's answers
+
+The C import is written with `use` for now, like every other import. The
+rule ids `mod.import.*` are renamed now and not kept: the language is
+pre-alpha. This is to be done in a single RFC with
+[rename-interface-to-trait](rename-interface-to-trait.md) and
+[derive-for-classes](derive-for-classes.md).

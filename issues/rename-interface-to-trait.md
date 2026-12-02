@@ -16,16 +16,14 @@ litmus programs and the parser.
 
 ## Questions it must answer
 
-1. Do the rule ids `gen.interface.*` keep their names? Ids are permanent,
-   and the keyword in them would no longer be the keyword.
-2. Does the specification's prose say "trait" throughout, including the
+1. Does the specification's prose say "trait" throughout, including the
    design rule that the language is aware of interfaces and never of
    library types (`overview.rule.interfaces`)?
-3. Is `interface` reserved afterwards?
-4. Which decided examples change, and is each change an edit of spelling
+2. Is `interface` reserved afterwards?
+3. Which decided examples change, and is each change an edit of spelling
    only?
-5. Is this one RFC with the rename of `import`
-   ([rename-import-to-use](rename-import-to-use.md)), or its own?
+4. How are the rule ids renamed? The owner has decided that they change
+   now; see [rename-import-to-use](rename-import-to-use.md), question 3.
 
 ## Where
 
@@ -36,3 +34,10 @@ litmus programs and the parser.
 ### 2026-12-02, owner's decision
 
 The owner decided to rename `interface` to `trait`. An RFC is to follow.
+
+### 2026-12-02, owner's answers
+
+The rule ids `gen.interface.*` are renamed now and not kept: the language
+is pre-alpha. This is to be done in a single RFC with
+[rename-import-to-use](rename-import-to-use.md) and
+[derive-for-classes](derive-for-classes.md).

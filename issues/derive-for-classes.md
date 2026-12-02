@@ -20,8 +20,10 @@ the specification, the standard library, the examples and the parser.
 1. How is each class written? `Copy` reads as a derive. `!Discard` is the
    absence of a class and `Logical` is not an interface with members; each
    needs a spelling that the derive form can carry, or another form.
-2. Is a class then an interface that is derived through the shape like any
-   other, or does the compiler still know the classes by name?
+2. Which classes does the compiler derive itself? The owner has said that
+   it owns the derivation for the marker classes, such as `Logical` and
+   `!Discard`. The RFC lists them all and says what the compiler checks
+   for each.
 3. What happens to `T: ?Discard` on a type parameter, which is a bound and
    not a declaration?
 4. Does a class in a `derive` list mix with ordinary derived interfaces, as
@@ -42,3 +44,13 @@ that have a close Rust analog, the owner decided to get rid of
 `struct P: Copy { .. }` and use a Rust-like `#[derive(..)]`, noting that
 in practice it still goes through the structural shape. An RFC is to
 follow.
+
+### 2026-12-02, owner's answers
+
+The compiler owns the derivation for special marker classes such as
+`Logical` and `!Discard`; they do not go through a library `derive impl`.
+How each is spelled inside `#[derive(..)]` is still for the RFC.
+
+This is to be done in a single RFC with the two renames,
+[rename-import-to-use](rename-import-to-use.md) and
+[rename-interface-to-trait](rename-interface-to-trait.md).
