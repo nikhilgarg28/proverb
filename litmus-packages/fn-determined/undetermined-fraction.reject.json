@@ -1,0 +1,15 @@
+{
+  "question": "Is a `needs` entry rejected at the declaration when no ordinary parameter determines its fraction?",
+  "spec": [
+    "fn.contract.determined"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::mem::{Frac, PointsTo, cell_ref};\n\n// No ordinary parameter says what f is, so the entry's type cannot be read from a call.\nfn read_one<f: Frac>(p: Ptr<u8>) -> u8\n    needs(&PointsTo<u8>(p.addr, f))\n{\n    cell_ref(p, f)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "f is not determined by a parameter"
+  }
+}

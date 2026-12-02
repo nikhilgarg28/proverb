@@ -61,3 +61,10 @@ parameter takes, and asked that it stay out of RFC 0003. Status is now
 `later`. Question 6 was added: RFC 0003's examples write one parameter of
 several, and the specification has no rule for a call's written generic
 arguments at all.
+
+### 2026-12-01, less depends on it
+
+RFC 0003 no longer writes a generic argument anywhere: an index that
+nothing determines is an ordinary argument, where any expression is
+already written. What is left for this issue is const parameters, types,
+and question 6.

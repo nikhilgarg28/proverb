@@ -3,31 +3,34 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** permission lookup in elaboration (`elab.perm-search`); the capability and threading proposals of pull requests 37 and 39, which rest on calls taking permissions from scope
-- **Rules:** `fn.contract.only`, `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `perm.state.choose`, `elab.perm-search`, `mem.trusted`, `perm.fungible`, `perm.fungible.builtin`, `fn.contract.fungible`, `fn.contract.fixed`, `fn.contract.find`, `fn.contract.find.choice`
+- **Rules:** `fn.contract.only`, `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `perm.state.choose`, `elab.perm-search`, `mem.trusted`, `ops.using`, `perm.fungible`, `perm.fungible.builtin`, `fn.contract.fungible`, `fn.contract.determined`, `fn.contract.find`, `fn.contract.find.choice`
 
 ## Question
 
 RFC 0003 (`design/rfcs/0003-fungible-contracts.md`) proposes that a
 `needs` or `gives` block may hold only types of which any two values that
-exist together are the same, that the type a call needs is fixed by what
-the call writes, and that the call may then take any permission of that
-type from scope. It leaves these to the owner. Each is argued in the RFC.
+exist together are the same, that the type of each entry is determined by
+the function's ordinary parameters and results, and that a call may then
+take any permission of that type from scope. It leaves these to the owner. Each is argued in the RFC.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
 | F1 | Is there an interface `Fungible`, built on `Logical`, whose law `same` says two values that exist together have one snapshot? | As proposed. Or the stronger property that a type has one value, which puts all state back into indices and reverses `perm.state`. Or another name: `Unique`, `Agree` | As proposed |
 | F2 | Must every entry of `needs` and `gives` be `Fungible`? | Yes: any other permission is an ordinary parameter or result. Or only for lookup: another permission may be an entry, and is then always passed with `#` | Yes |
-| F3 | May a permission in scope fix a generic parameter (`f` in `cell_ref`, `k` in a function with no reference argument)? | A: never. The type needed is fixed by arguments, written type arguments or a permission passed with `#`, so `cell_ref`, `range_at` and `free` are called with an index written or the permission passed. B: yes, when every permission in scope that fits has one type. C: yes, when exactly one fits, as now | A |
+| F3 | What may fix the type of a `needs` or `gives` entry? | D: the signature alone. Every generic parameter in an entry's type occurs in the type of an ordinary parameter, or for `gives` of a result; a declaration that fails is rejected, and the entry or the parameter becomes an ordinary parameter or result. A: a call may also write the parameter or pass the permission with `#`. B: a permission in scope may fix it when every one that fits has one type. C: when exactly one fits, as now | D |
 | F4 | Of several candidates of one type, which is taken? | The one with no name that came into scope last, else the named one that came into scope last. Or the last, named or not. Or the first | The first of these |
 | F5 | Does elaboration call `same` where a lookup had several candidates, so that the equalities are known facts? | No: the programmer calls `same`, or passes a permission with `#`. Or yes | No |
-| F6 | Accepting the RFC retires one decided example, rewrites a call in four and withdraws one rule. Are all approved? | The five examples as the RFC lists them under Rules, and `perm.state.choose` withdrawn with `Budget` passed as a parameter. Or keep them, which means C for F3 and "only for lookup" for F2 | Approve all |
+| F6 | Accepting the RFC retires one decided example, rewrites a declaration or a call in seven and withdraws one rule. Are all approved? | The eight examples as the RFC lists them under Rules, and `perm.state.choose` withdrawn with `Budget` passed as a parameter. Or keep them, which means C for F3 and "only for lookup" for F2 | Approve all |
+| F7 | Under D the memory primitives that leave an index to the permission found are rejected as written. Which repair does each take? | `cell_ref(p, f)` and `free(p, n)` take the index, which keeps lookup, and the range primitives take the permission, `range_at(p, i, &r)`, one argument where the indices are three. Or every primitive takes the index. Or every primitive takes the permission | The first |
+| F8 | A type parameter that no ordinary parameter mentions is fixed by a written type argument, as in `size_of<T>()`. May it occur in an entry's type? | No: the rule has no exception, and allowing it later breaks nothing. Or yes: a type parameter is exempt, the entry's type then following from the instance and the arguments | No, for now |
+| F9 | May an entry's type mention the state of an earlier entry, as a range whose bound is a field of one? | Yes, with entries taken in order; the earlier entry's state is the same whichever permission is taken. Or no. The proposed text says neither | Yes |
 
 ## Least committal choice
 
 None is made. No accepted rule's text is changed, no decided example is
 touched and nothing is implemented. The proposed examples are written for
-the recommended options; a different choice for F2, F3 or F4 changes them
-before the RFC is marked proposed.
+the recommended options; a different choice for F2, F3, F4 or F7 changes
+them before the RFC is marked proposed.
 
 ## Log
 
@@ -85,3 +88,21 @@ would spare the 1, are to come later and are tracked as
 [generic-parameter-defaults](generic-parameter-defaults.md). The owner
 asked that both that and the expression question stay out of RFC 0003. F1
 to F6 remain.
+
+### 2026-12-01, the type of an entry is read from the signature
+
+The owner proposed a stronger form of F3: the type of an entry should be
+derivable from the function's signature without looking at a call, so a
+`needs` or `gives` entry whose type the ordinary parameters and results do
+not determine is disallowed, and what is not determined moves into the
+ordinary inputs and outputs. The owner asked for the pull request to be
+brought up to that discussion. The RFC, the proposed rules and the
+examples now state it as D: `fn.contract.determined` replaces
+`fn.contract.fixed`, and no example writes a generic argument, so the
+written 1 of the entry above is now an ordinary argument, `cell_ref(p,
+1)`.
+
+D rejects the declarations of `cell_ref`, the range primitives, `free` and
+`Scope::exit` as they stand, and changes eight decided examples where A
+changed five. It raises F7, F8 and F9, which the owner has not answered;
+the examples follow the recommended option of each.

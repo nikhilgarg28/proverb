@@ -1,0 +1,15 @@
+{
+  "question": "Is a `needs` entry rejected at the declaration when no ordinary parameter determines its lifetime?",
+  "spec": [
+    "fn.contract.determined"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::lifetime::{Alive, Lifetime};\n\nfn touch<k: Lifetime>() needs(&Alive(k)) { }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "k is not determined by a parameter"
+  }
+}

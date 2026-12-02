@@ -1,0 +1,15 @@
+{
+  "question": "Is a parameter that occurs only inside an associated type left undetermined?",
+  "spec": [
+    "fn.contract.determined"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::perm::{Fungible};\n\ninterface Source {\n    type Item;\n    type Needs: Fungible;\n}\n\n// S occurs only inside S::Item, and an argument's type does not say which S that is.\nfn drain<S: Source>(x: S::Item)\n    needs(&S::Needs)\n{ }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "S is not determined by a parameter"
+  }
+}

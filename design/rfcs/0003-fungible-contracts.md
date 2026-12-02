@@ -20,20 +20,25 @@ This RFC gives permissions the justification proofs have. It proposes:
    implementation proves;
 2. that every entry of `needs` and `gives` has a `Fungible` type, so that
    a permission of any other type is an ordinary parameter or result;
-3. that the type of an entry is fixed before the scope is read, by what
-   the call writes, and never by a permission that happens to be in
-   scope;
+3. that the type of every entry is determined by the function's ordinary
+   parameters and results, which is checked at the declaration, so that
+   an index nothing determines is itself an ordinary parameter;
 4. that a call or a return then takes a permission of exactly that type,
    however many are in scope, and is rejected only when there is none.
+
+Together 2 and 3 make the second channel of a function a consequence of
+the first: given the function and its ordinary arguments, the type of
+every unwritten entry is fixed, and any two values of that type are the
+same.
 
 It would change accepted rules. "Exactly one must match" goes from
 `fn.contract.discharge`, `fn.contract.return`, `perm.find` and
 `elab.perm-search`. `perm.state.choose` is withdrawn, and its `Budget`
-becomes a parameter. The indices `f`, `lo`, `hi` and `n` of the memory
-primitives (`mem.trusted`) are no longer taken from the permission found.
-One decided example is retired and four have a call rewritten; they are
-listed under Rules. The associated permission types `Needs` and
-`Token<k>` gain a bound. Accepting the RFC authorizes those revisions and
+becomes a parameter. The memory primitives that leave `f`, `lo`, `hi` and
+`n` to the permission found (`mem.trusted`), and `Scope::exit`, take them
+as ordinary parameters. One decided example is retired and seven have a
+declaration or a call rewritten; they are listed under Rules. The
+associated permission types `Needs` and `Token<k>` gain a bound. Accepting the RFC authorizes those revisions and
 the build work in the type checker and in elaboration. The core does not
 change.
 
@@ -42,7 +47,7 @@ This is not a soundness change. Elaboration is untrusted
 result. What the RFC secures is that a source program with unwritten
 entries has one meaning.
 
-Nothing here has been run. The twenty-two examples were put through
+Nothing here has been run. The twenty-five examples were put through
 `proverb parse` and nothing more, and no proof in them or in this text has
 been checked (see Unresolved questions). The number is 0003 because two
 open pull requests each hold 0001.
@@ -54,8 +59,8 @@ through a half is called.
 
 ```
 fn read_half(p: Ptr<u8>) -> u8
-    needs(c: &PointsTo<u8>(p.addr, 1/2))
-{ cell_ref(p) # (&c) }
+    needs(&PointsTo<u8>(p.addr, 1/2))
+{ .. }
 
 fn either(p: Ptr<u8>) -> u8
     needs(a: &PointsTo<u8>(p.addr, 1/2), b: &PointsTo<u8>(p.addr, 1/2))
@@ -186,83 +191,119 @@ it: `type Needs: Fungible` in `Iterator` and `Pred`, and
 tuple of the permissions its body borrows, which is `Fungible` when they
 are.
 
-### The type is fixed before the scope is read
+### The type of an entry is determined by the signature
 
-A lookup has two steps, and only the second reads the scope.
+The type of every `needs` entry is determined by the function's ordinary
+parameters, and the type of every `gives` entry by its ordinary parameters
+and results (`fn.contract.determined`). This is a check on the
+declaration. No call is looked at, and no call can fail it.
 
-First the type of each entry is fixed (`fn.contract.fixed`). A generic
-parameter in it takes its value from an argument, as the address in
-`PointsTo<T>(p.addr, 1)` comes from `p` and the lifetime in `Alive(k)`
-from a `Ref<k, T>`; from a written type argument; or from the type of a
-permission the caller passes with `#`. A parameter that none of these
-fixes is an error at the call. It is never taken from a permission in
-scope, even when exactly one would fit.
+A generic parameter in an entry's type is determined when it also occurs
+in the type of an ordinary parameter, in a place it can be read back
+from. `r: Ref<k, T>` determines `k` and `T`, and `p: Ptr<T>` determines
+`T`. An expression over a parameter, as `p.addr` is, involves no generic
+parameter and needs nothing. A parameter that occurs only inside an
+associated type or under an operator is not determined, since the
+argument's type does not say what it was.
 
-Then the entry is found by exactly that type (`fn.contract.find`). Types
-are compared as now: syntactically, after evaluation, with no arithmetic.
+An entry that fails has two repairs, and the second is always open.
+
+| Repair | Example | Lookup |
+|---|---|---|
+| The entry becomes an ordinary parameter, and its own type determines its indices | `fn read_one<f: Frac>(p: Ptr<u8>, c: &PointsTo<u8>(p.addr, f))` | None: the caller passes the permission |
+| The parameter becomes an ordinary logical parameter | `fn read_one(p: Ptr<u8>, f: Frac) needs(&PointsTo<u8>(p.addr, f))` | Kept: the call gives the type |
+
+Both are erased, so neither changes what runs, and an imported C function
+keeps C's signature.
+
+```
+fn read_one<f: Frac>(p: Ptr<u8>) -> u8
+    needs(&PointsTo<u8>(p.addr, f))     // reject: nothing determines f
+
+fn read_one(p: Ptr<u8>, f: Frac) -> u8
+    needs(&PointsTo<u8>(p.addr, f))     // accept
+
+needs(a: &PointsTo<u8>(p.addr, 1/2), b: &PointsTo<u8>(p.addr, 1/4))
+read_one(p, 1/2)                // needs PointsTo<u8>(p.addr, 1/2): finds a
+
+fn touch<k: Lifetime>() needs(&Alive(k))    // reject: nothing determines k
+fn touch(k: Lifetime) needs(&Alive(k))      // accept
+using (j, x) = xs.lend();
+using (k, y) = ys.lend();       // Alive(j) and Alive(k) are both in scope
+touch(k);                       // Alive(j) is never looked at
+```
+
+For `gives`, an entry that fails is one whose signature does not say who
+chooses the index, and the repair makes it say.
+
+```
+fn make<k: Lifetime>() gives(Alive(k))      // reject: who picks k?
+fn make(k: Lifetime) gives(Alive(k))        // the caller picks
+fn make() -> (k: Lifetime) gives(Alive(k))  // the function makes it
+```
+
+A nested lifetime does not displace the outer one. `Alive(j)` and
+`Alive(k)` are different types, and `Fungible` speaks only of two values
+of one type.
+
+### Finding the permission
+
+With the type known, an entry that is not written is found by exactly that
+type (`fn.contract.find`). Types are compared as now: syntactically, after
+evaluation, with no arithmetic.
 
 | In scope | Outcome |
 |---|---|
 | No permission of the type | Rejected, as now |
 | One or more | One is taken |
 
-```
-fn read_one<f: Frac>(p: Ptr<u8>) -> u8 needs(c: &PointsTo<u8>(p.addr, f))
-
-needs(a: &PointsTo<u8>(p.addr, 1/2), b: &PointsTo<u8>(p.addr, 1/4))
-read_one(p)                     // reject: nothing written fixes f
-read_one(p) # (&b)              // accept: b's type makes f 1/4
-
-fn touch<k: Lifetime>() needs(&Alive(k)) { }
-using (j, x) = xs.lend();
-using (k, y) = ys.lend();       // Alive(j) and Alive(k) are both in scope
-touch();                        // reject: nothing written fixes k
-touch<k>();                     // accept: Alive(j) is never looked at
-```
-
 The same holds at a return (`fn.contract.return`): each `gives` entry is
-found in the body's scope by exact type. Nothing is open there, since an
-entry of `gives` mentions only the function's parameters, generic
-parameters and results. A body that holds two permissions of the type
-gives one back and still has the other to account for.
-
-A nested lifetime does not displace the outer one. `Alive(j)` and
-`Alive(k)` are different types, and `Fungible` speaks only of two values
-of one type.
+found in the body's scope by exact type. A body that holds two
+permissions of the type gives one back and still has the other to account
+for.
 
 This is what makes the justification local. What a call asks for can be
-read from the call and the signature. A permission added to the scope is
-either of the type needed, and then the same as the others, or of another
-type, and then not looked at. So adding one never turns an accepted call
-into a rejected one, and changes nothing about a call but which of
-several equal permissions it takes. Lookup is an exact match, with no
-search for a permission that makes the parameters come out.
+read from the signature and the ordinary arguments. A permission added to
+the scope is either of the type needed, and then the same as the others,
+or of another type, and then not looked at. So adding one never turns an
+accepted call into a rejected one, and changes nothing about a call but
+which of several equal permissions it takes. Lookup is an exact match,
+with no search for a permission that makes the parameters come out.
 
-The cost is at the memory primitives. `cell_ref`, `range_at` and `free`
-are written today with `f`, `lo`, `hi` and `n` left to the permission
-found (`mem.trusted`), and `fn.contract.only` offers that as the way to
-spare a caller an index. Under this rule a caller of one of them writes
-the index or passes the permission.
+`#` is left with two uses: to give a proof that a hole does not find, and
+to say which of several equal permissions a call takes. It no longer
+fixes a type, since none is open.
+
+### What it costs
+
+The memory primitives are written today with `f`, `lo`, `hi` and `n` left
+to the permission found (`mem.trusted`), and `fn.contract.only` offers
+that as the way to spare a caller an index. Each of those declarations is
+now rejected, and takes what nothing determines as an ordinary parameter.
 
 ```
-*cell_ref<1>(p)                         // was *cell_ref(p)
-range_at(self.buf, i) # (&self.init)    // the permission fixes lo, hi and f
+*cell_ref(p, 1)                 // was *cell_ref(p)
+free(p, n)                      // was free(p)
+range_at(p, i, &r)              // was range_at(p, i)
 ```
+
+Which repair each primitive takes is F7. The examples give `cell_ref` and
+`free` the index, which keeps lookup and is one argument, and that is the
+recommendation; for the range primitives the permission is one argument
+where the indices are three. `Scope::exit` has a key its `&self` does not
+determine and takes it as a parameter, which `using` passes.
 
 The weight falls on code that works with raw memory, and not on code that
-uses a container or a reference, whose arguments already fix every index.
+uses a container or a reference, whose arguments already determine every
+index. An index written this way is an ordinary argument, so it may be any
+expression: `cell_ref(p, 1/2)`.
 
-The commonest such call reads a cell that is wholly owned, and it writes
-the 1.
-
-Two things are left to other work and are not part of this RFC. A default
-for a generic parameter, which would spare that 1, is
-[generic-parameter-defaults](../../issues/generic-parameter-defaults.md).
-How a written generic argument is spelled when it is an expression, as
-`1/2` is, or one of several, is
-[generic-argument-expressions](../../issues/generic-argument-expressions.md).
-The examples here write a name or a literal for a function's one
-parameter, and otherwise pass the permission.
+Two things are left to other work and are not part of this RFC: a default
+for a parameter, which would spare the 1 in `cell_ref(p, 1)`
+([generic-parameter-defaults](../../issues/generic-parameter-defaults.md)),
+and what a written generic argument may be
+([generic-argument-expressions](../../issues/generic-argument-expressions.md)).
+Nothing in this RFC writes a generic argument.
 
 ### Which one is taken
 
@@ -308,8 +349,10 @@ diagnostic names the others and both remedies.
 No change to the core, its format or the model of the core. In order:
 `Fungible` and the library's implementations in `std`; the declaration
 check `fn.contract.fungible` in the type checker and its Lean reference;
-`fn.contract.fixed`, `fn.contract.find` and `fn.contract.find.choice` in
-the type checker, elaboration and their Lean references; the diagnostics.
+the declaration check `fn.contract.determined` beside it, with the new
+signatures of the memory primitives and of `Scope::exit`;
+`fn.contract.find` and `fn.contract.find.choice` in elaboration and its
+Lean reference; the diagnostics.
 Law members of interfaces are not yet built in the core (the draft RFC on
 pull request 44 leaves them out), so generic code cannot call `same`
 through a bound until they are. Nothing in this RFC needs it to: lookup
@@ -326,7 +369,7 @@ to existing rules that acceptance would make.
 | `perm.fungible` | `litmus-packages/perm-fungible/agreeing-state.accept.json`, `litmus-packages/perm-fungible/independent-state.reject.json` |
 | `perm.fungible.builtin` | `litmus-packages/perm-fungible/token-proof-tuple.accept.json`, `litmus-packages/perm-fungible/struct-not-declared.reject.json` |
 | `fn.contract.fungible` | `litmus-packages/fn-fungible/state-as-parameter.accept.json`, `litmus-packages/fn-fungible/state-in-needs.reject.json`, `litmus-packages/fn-fungible/state-as-result.accept.json`, `litmus-packages/fn-fungible/state-in-gives.reject.json`, `litmus-packages/fn-fungible/associated-bounded.accept.json`, `litmus-packages/fn-fungible/associated-unbounded.reject.json` |
-| `fn.contract.fixed` | `litmus-packages/fn-find/literal-written.accept.json`, `litmus-packages/fn-find/parameter-written.accept.json`, `litmus-packages/fn-find/parameter-from-named.accept.json`, `litmus-packages/fn-find/open-parameter.reject.json`, `litmus-packages/fn-find/lifetime-written.accept.json`, `litmus-packages/fn-find/open-lifetime.reject.json` |
+| `fn.contract.determined` | `litmus-packages/fn-determined/fraction-as-parameter.accept.json`, `litmus-packages/fn-determined/permission-as-parameter.accept.json`, `litmus-packages/fn-determined/undetermined-fraction.reject.json`, `litmus-packages/fn-determined/lifetime-as-parameter.accept.json`, `litmus-packages/fn-determined/lifetime-from-reference.accept.json`, `litmus-packages/fn-determined/undetermined-lifetime.reject.json`, `litmus-packages/fn-determined/under-associated-type.reject.json`, `litmus-packages/fn-determined/result-determines.accept.json`, `litmus-packages/fn-determined/undetermined-in-gives.reject.json` |
 | `fn.contract.find` | `litmus-packages/fn-find/two-halves.accept.json`, `litmus-packages/fn-find/return-either.accept.json`, `litmus-packages/fn-find/other-fraction.reject.json` |
 | `fn.contract.find.choice` | `litmus-packages/fn-find/latest-taken.accept.json`, `litmus-packages/fn-find/taken-then-named.reject.json`, `litmus-packages/fn-find/unnamed-before-named.accept.json` |
 
@@ -338,26 +381,32 @@ all that can be said of these examples today. They move to `litmus/` with
 the build work.
 
 Existing examples keep their verdicts and their programs in this pull
-request. Acceptance would change five, each an expectation change for the
-owner to approve (F6).
+request. Acceptance would change eight, each an expectation change for the
+owner to approve (F6). The calls are written with the recommended answer
+to F7.
 
 - `litmus/fn-contract/perm-ambiguous.reject.prvb` is retired. It expects a
   lookup to fail because two halves are in scope. Its `read_one` leaves
-  `f` open, so the call is now rejected for that instead;
+  `f` to the permission found, so the declaration is now rejected instead;
   `litmus-packages/fn-find/two-halves.accept.json` asks its question with
-  the fraction fixed.
-- `litmus/ops-using/token-to-helper.reject.prvb`: `relay()` becomes
-  `relay<k>()`. Verdict and error unchanged.
-- `litmus/mem-alloc/free-interior.reject.prvb`: the call of `free` writes
-  its size. Verdict and error unchanged.
-- `litmus/static-mut/static-mut-acquire.accept.prvb`: `*cell_ref(p)`
-  becomes `*cell_ref<1>(p)`. Verdict unchanged.
-- `litmus/static-mut/static-mut-initial-value.reject.prvb`: the same.
-  Verdict and error unchanged.
+  the fraction given.
+- `litmus/ops-using/token-to-helper.reject.prvb`: `fn relay<k: Lifetime>()`
+  becomes `fn relay(k: Lifetime)`, and the call `relay(k)`. Verdict and
+  error unchanged.
+- `litmus/static-mut/static-mut-acquire.accept.prvb` and
+  `litmus/static-mut/static-mut-initial-value.reject.prvb`: `*cell_ref(p)`
+  becomes `*cell_ref(p, 1)`. Verdicts and error unchanged.
+- `litmus/mem-cell/nested-ownership.accept.prvb`: its two reads through a
+  half become `cell_ref(p, 1/2)`. Verdict unchanged.
+- `litmus/types-logical/snapshot-grants-nothing.reject.prvb`: its
+  `cell_ref` gains the fraction. Verdict and error unchanged.
+- `litmus/mem-alloc/free-interior.reject.prvb` and
+  `litmus/mem-alloc/free-with-empty-block.reject.prvb`: the call of `free`
+  gains its size. Verdicts and errors unchanged.
 
-No other decided example leaves a parameter to the scope: every other call
-of a memory primitive under `litmus/` passes its permission with `#`, and
-every other lifetime parameter is fixed by a reference argument. No
+These are every call of `cell_ref` and of the C `free` under `litmus/`,
+and the one declaration there with a generic parameter that no ordinary
+parameter mentions. No decided example calls a range primitive. No
 decided example has an entry that is not `Fungible`: every permission in a
 `needs` or `gives` block under `litmus/` is a memory permission, `Block`
 or `Alive`.
@@ -367,14 +416,14 @@ or `Alive`.
 | Area | Effect |
 |---|---|
 | Types and interfaces | One interface, `Fungible`, in `std::perm`. `Needs` in `Iterator` and `Pred` and `Token<k>` in `Scope` are bounded by it |
-| Contracts, logic and proofs | Entries of `needs` and `gives` are `Fungible`. Proof entries are discharged as holes, as now. `same` is a law like any other and is called like one |
+| Contracts, logic and proofs | Entries of `needs` and `gives` are `Fungible` and determined by the ordinary parameters and results. That holds of proof entries too: a proposition may not mention a generic parameter that nothing determines. Proof entries are discharged as holes, as now. `same` is a law like any other and is called like one |
 | Ownership and permissions | A permission that is not `Fungible` travels as a parameter or a result. `perm.state.choose` is withdrawn. State stays state: `perm.state` and `perm.state.why` are unchanged |
 | Erasure and runtime behavior | None. Permissions erased before and erase now |
-| Modules, compilation and caching | Whether a type is `Fungible` is read from its implementations, which are signatures. The type looked up is known before the scope is read, so lookup is an exact match on a type and unifies nothing against the scope |
-| C interoperability | None. An extern function's contract entries are permissions and proofs already |
-| Diagnostics | Four new errors: an entry that is not `Fungible`, at the declaration, saying to pass it as a parameter or result; an associated type without the bound; a parameter that nothing written fixes, naming the permissions in scope that would fix it and both ways to say so; a permission named after a lookup took it, pointing at the lookup. A failed lookup names the one exact type it wanted. A failed proposition about a permission taken from several names the others |
-| Trust model and Lean model | No new trust: no trusted declaration, and the token rules are used as they are. The core and its model do not change. The Lean references for type checking and elaboration gain the two checks, and the claim of "What is and is not guaranteed" is to be proved there |
-| Lifetimes | `Alive(k)` is `Fungible`. A lifetime that no argument fixes is written at the call, whether one lifetime is alive or several. `using` writes the key when it calls `exit` |
+| Modules, compilation and caching | Whether a type is `Fungible` is read from its implementations, and whether an entry is determined from its own signature; both are checked once, at the declaration. At a call the type looked up follows from the arguments, so lookup is an exact match on a type and unifies nothing against the scope |
+| C interoperability | An imported function whose contract leaves an index to the permission found, as `free` does, gains a logical parameter for it. The parameter is erased, so the function keeps C's signature at run time |
+| Diagnostics | Four new errors: an entry that is not `Fungible`, at the declaration, saying to pass it as a parameter or result; an associated type without the bound; an entry whose type no ordinary parameter or result determines, at the declaration, naming the parameter and both repairs; a permission named after a lookup took it, pointing at the lookup. A failed lookup names the one exact type it wanted. A failed proposition about a permission taken from several names the others |
+| Trust model and Lean model | No new trust: no trusted declaration, and the token rules are used as they are. The core and its model do not change. The Lean references for type checking and elaboration gain the checks, and the claim of "What is and is not guaranteed" is to be proved there |
+| Lifetimes | `Alive(k)` is `Fungible`. A function that needs `Alive(k)` takes a reference that carries `k`, or takes `k` as a logical parameter. `Scope::exit` takes the key, and `using` passes it |
 | Capabilities (pull request 37) | Root permissions with no parameters and no fields say everything in their type, and join `perm.fungible.builtin` if that record is accepted. A value that is either a permission or a proof is not `Fungible`, since both may be in scope and the snapshot keeps the tag; that choice cannot travel in `needs` |
 | Threading (pull request 39) | Its issue `permission-interchangeability` asks this question; this is its third option. Its permissions need implementations, or travel as parameters |
 
@@ -394,6 +443,13 @@ or `Alive`.
   indices. Lookup is then trivially justified, and `perm.state` is
   reversed: a write changes a type, and generic code carries the value as
   an index. `perm.state.why` records why that was left.
+- **The call writes the parameter** (A of F3). A declaration may leave a
+  parameter undetermined, and a call then writes it, as `cell_ref<1>(p)`,
+  or passes the permission with `#`. The type is still known before the
+  scope is read. But the error for a missing parameter is at every call
+  and not at the one declaration, a logical value has to be written as a
+  generic argument, which the grammar does not yet settle, and one
+  function has two ways of being told the same thing.
 - **A parameter fixed from scope when one type fits** (B of F3). A call
   that leaves `f` open is accepted when every permission in scope that
   could fix it has one type, and rejected when they have several. No
@@ -409,7 +465,7 @@ or `Alive`.
 - **Agreement across a family.** A read could take a half or a quarter
   alike, since all fractions of a cell agree. It needs a law relating
   different types and a notion of which entries only read, for a case that
-  `#` already covers.
+  an argument already covers.
 - **Elaboration calls `same`** (F5). The equalities become known facts
   wherever a lookup had several candidates. A hole still does not use
   them without a `rewrite`, so the programmer is saved one line and the
@@ -437,6 +493,13 @@ definitionally equal, and has a class for types with at most one value.
 `Fungible` is weaker than that class: it speaks only of values held
 together, which is what lets state stay out of indices.
 
+The declaration rule has two close relatives. Haskell rejects a signature
+whose constraint mentions a type variable that the type does not
+determine, before any use of it. Rust rejects an implementation with a
+type parameter that nothing in its header constrains; on a function it
+allows such a parameter and has the caller write it, which is alternative
+A.
+
 Languages that resolve implicit arguments by type meet the same question.
 Those with type classes or traits require at most one instance for a
 type, so the choice cannot matter. Those that search the scope for any
@@ -458,20 +521,23 @@ build work. In short, with the recommendation:
 |---|---|---|
 | F1 | The interface, its law and its name | `Fungible: Logical` with `same`, as proposed |
 | F2 | Whether every entry must be `Fungible` | Yes; other permissions are parameters |
-| F3 | Whether a permission in scope may fix a parameter | Never: the call writes it or passes the permission (A) |
+| F3 | What fixes the type of an entry | The signature alone: ordinary parameters and results, checked at the declaration (D) |
 | F4 | Which candidate is taken | No name first, then the last to come into scope |
 | F5 | Whether elaboration calls `same` | No |
-| F6 | One decided example retired, four with a call rewritten, and `perm.state.choose` withdrawn | Approve all |
+| F6 | One decided example retired, seven rewritten, and `perm.state.choose` withdrawn | Approve all |
+| F7 | Which repair each memory primitive takes | `cell_ref` and `free` take the index; the range primitives take the permission |
+| F8 | A type parameter that only a written type argument fixes, in an entry's type | Rejected like any other, for now |
+| F9 | An entry whose type mentions the state of an earlier entry | Allowed, entries taken in order; the proposed text does not yet say so |
 
 Acceptance criteria: each rule's examples have the verdicts given once
-moved to `litmus/`; the five existing examples are changed as listed
+moved to `litmus/`; the eight existing examples are changed as listed
 under Rules; the standard library's
 implementations for the memory permissions and `Alive` are checked, with
 no trusted declaration added.
 
 Limits of what has been verified:
 
-- The twenty-two examples parse with `proverb parse`. None was resolved, type
+- The twenty-five examples parse with `proverb parse`. None was resolved, type
   checked or elaborated, and no stage can check a law yet.
 - The proofs in `agreeing-state` and the sketch for `PointsTo` are written
   on paper. Whether a hole closes each step as written is not known.

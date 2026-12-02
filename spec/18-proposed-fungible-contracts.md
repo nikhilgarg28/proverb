@@ -45,19 +45,20 @@ entry whose type is an associated type is allowed only where the interface
 bounds that type, as in `type Needs: Fungible`. A permission of any other
 type is passed and returned as an ordinary parameter or result.
 
-r[fn.contract.fixed]
-The type of a permission entry is fixed before the scope is searched. A
-generic parameter that occurs in it takes its value as any generic
-parameter does, from the call's arguments and written type arguments, or
-from the type of an entry passed with `#`. It never takes its value from a
-permission found in scope, and a call that leaves such a parameter open is
-rejected.
+r[fn.contract.determined]
+The type of every entry of a `needs` block is determined by the function's
+ordinary parameters, and the type of every entry of a `gives` block by its
+ordinary parameters and results. A generic parameter that occurs in an
+entry's type must also occur in the type of an ordinary parameter, or for
+`gives` of a result, outside any associated type and any operator. A
+declaration with an entry that is not so determined is rejected. Either
+the entry or the parameter is then made an ordinary parameter or result.
 
 r[fn.contract.find]
 A permission entry that is not passed explicitly is found among the
-permissions in scope by exactly its type. A call or a return with no
-permission of that type in scope is rejected. Otherwise one is taken,
-however many there are.
+permissions in scope by exactly its type, which the call's ordinary
+arguments give. A call or a return with no permission of that type in
+scope is rejected. Otherwise one is taken, however many there are.
 
 r[fn.contract.find.choice]
 Where several permissions in scope have the type, the one taken is the one
@@ -71,9 +72,10 @@ until the owner decides the RFC.
 
 | Rule | Revision |
 |---|---|
-| `fn.contract.only` | Adds that every entry's type is `Fungible` (`fn.contract.fungible`). "An index that the caller should not have to write is an inferred generic parameter" holds of a parameter that an argument fixes, and no longer of one that only a permission in scope could fix (`fn.contract.fixed`) |
-| `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `elab.perm-search`, and the row of `elab.table` for a call with a `needs` block | "Exactly one must match" is replaced by `fn.contract.find` and `fn.contract.find.choice`. Types are still compared syntactically after evaluation, and the search still does no arithmetic |
+| `fn.contract.only` | Adds that every entry's type is `Fungible` (`fn.contract.fungible`) and determined (`fn.contract.determined`). "An index that the caller should not have to write is an inferred generic parameter" holds only of an index that an ordinary parameter's type determines; any other is an ordinary logical parameter, and the caller writes it |
+| `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `elab.perm-search`, and the row of `elab.table` for a call with a `needs` block | "Exactly one must match" is replaced by `fn.contract.find` and `fn.contract.find.choice`. Types are still compared syntactically after evaluation, and the search still does no arithmetic. A permission passed with `#` no longer fixes a parameter, since none is left open |
 | `perm.state.choose` | Withdrawn. A permission of which two values may differ in state is not `Fungible` and is an ordinary parameter, so its example becomes `fn spend(pool: &Pool, k: u32, b: &mut Budget(pool.id)) needs(@(b.left >= k))`. For a `Fungible` permission with state, the propositions a contract states about an entry are checked against the permission taken, and no other is tried |
-| `mem.trusted`, `mem.alloc.sys` | `lo`, `hi`, `f` and `n` in the primitives and in `free` are fixed by a written argument or by a permission passed with `#`, and not by a permission in scope. One that is to be written is a declared generic parameter |
-| `gen.interface.perm`, `gen.std.iter`, `fn.closure.move.needs`, and `Scope` in `life.lend` | The associated permission types `Needs` and `Token<k>` are declared `: Fungible`. `using` writes the key when it calls `exit` |
+| `mem.trusted`, `mem.alloc.sys` | `cell_ref`, `range_at`, `range_at_mut`, `range_slice`, `range_slice_mut` and `free` leave `f`, `lo`, `hi` and `n` to the permission found, and would be rejected as written. Each takes what no parameter determines as an ordinary parameter: the index, as `cell_ref(p, f)`, or the permission, whose type then determines its indices. There is no inferred generic parameter that only a permission determines |
+| `ops.using`, `life.lend` | `Scope::exit` has a key that `&self` does not determine, and takes it as an ordinary parameter: `fn exit(&self, k: Key) needs(Token<k>)`. `using` passes the key |
+| `gen.interface.perm`, `gen.std.iter`, `fn.closure.move.needs`, and `Scope` | The associated permission types `Needs` and `Token<k>` are declared `: Fungible` |
 | `mem.tokens`, `mem.alloc.block`, `life.types` | The standard library implements `Fungible` for the five memory permissions, for `Block` and for `Alive` |

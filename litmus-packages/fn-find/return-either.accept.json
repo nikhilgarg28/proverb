@@ -6,6 +6,6 @@
   "rfc": "0003",
   "entry": "app",
   "files": {
-    "app/main.prvb": "import std::perm::{Loc, Resource, Token};\n\nstruct Credits: Logical { n: Nat }\n\nimpl Resource for Credits { .. }       // join adds; every value is valid\n\n// Two tokens of the type given are held at the return. One goes back and the other is dropped.\nlogic fn keep_one<pool: Loc<Credits>>()\n    needs(a: Token<Credits>(pool, Credits { n: 1 }), b: Token<Credits>(pool, Credits { n: 1 }))\n    gives(Token<Credits>(pool, Credits { n: 1 }))\n{ }\n"
+    "app/main.prvb": "import std::perm::{Loc, Resource, Token};\n\nstruct Credits: Logical { n: Nat }\n\nimpl Resource for Credits { .. }       // join adds; every value is valid\n\n// Two tokens of the type given are held at the return. One goes back and the other is dropped.\nlogic fn keep_one(pool: Loc<Credits>)\n    needs(a: Token<Credits>(pool, Credits { n: 1 }), b: Token<Credits>(pool, Credits { n: 1 }))\n    gives(Token<Credits>(pool, Credits { n: 1 }))\n{ }\n"
   }
 }
