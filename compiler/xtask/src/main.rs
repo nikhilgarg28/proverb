@@ -208,14 +208,42 @@ fn check(root: &Path) -> bool {
     let mut questions: BTreeMap<(String, String), String> = BTreeMap::new();
     for ex in &examples {
         let at = ex.path.as_str();
-        // An example is rejected, if it is, for what it means: all are Proverb.
+        // An example parses, unless it is rejected for its syntax: then it
+        // marks the parser's error, P00xx, on the line it is reported.
         let text = fs::read_to_string(root.join(at)).unwrap_or_default();
-        if let Some(d) = proverb_syntax::parse(&text).diags.first() {
-            let (line, _) = proverb_syntax::Source::new(at, &text).line_col(d.primary.span.start);
-            r.error(
-                at,
-                format!("line {line}: does not parse: {} ({})", d.message, d.code),
-            );
+        let source = proverb_syntax::Source::new(at, &text);
+        let parsed: Vec<(String, usize, String)> = proverb_syntax::parse(&text)
+            .diags
+            .iter()
+            .map(|d| {
+                let line = source.line_col(d.primary.span.start).0;
+                (d.code.to_string(), line, d.message.clone())
+            })
+            .collect();
+        let syntax_marks: Vec<(String, usize)> = ex
+            .errors
+            .iter()
+            .filter_map(|e| Some((e.code.clone()?, e.line)))
+            .filter(|(code, _)| code.starts_with("P00"))
+            .collect();
+        if syntax_marks.is_empty() {
+            if let Some((code, line, message)) = parsed.first() {
+                r.error(
+                    at,
+                    format!("line {line}: does not parse: {message} ({code})"),
+                );
+            }
+        } else if ex.outcome != Some(repo::Outcome::Reject) {
+            r.error(at, "only a rejected example marks a syntax error");
+        } else {
+            for (code, line) in &syntax_marks {
+                if !parsed.iter().any(|(c, l, _)| c == code && l == line) {
+                    r.error(
+                        at,
+                        format!("line {line}: the parser does not report {code} here"),
+                    );
+                }
+            }
         }
         for p in &ex.problems {
             r.error(at, p);

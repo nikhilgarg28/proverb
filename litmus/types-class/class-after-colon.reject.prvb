@@ -1,0 +1,6 @@
+//~ question: Is a class written after a colon, instead of in `#[derive(..)]`, rejected?
+//~ spec: types.class.derive
+
+struct Point: Copy { x: i32, y: i32 } //~ error[P0017]: a class is written `#[derive(Copy)]`
+
+fn twice(p: Point) -> (Point, Point) { (p, p) }

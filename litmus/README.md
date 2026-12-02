@@ -80,7 +80,28 @@ An example that would still be rejected tests nothing.
 ## What passing means
 
 A rejected example passes only when the compiler reports each expected
-error. A message that a feature is not supported yet never satisfies one,
+error.
+
+An error's code says which stage reports it: P00xx the parser, P01xx name
+resolution, P02xx type checking, P03xx elaboration and the core. Every
+error marked with a code is checked against the compiler, stages run as
+the compiler runs them, and must be reported with that code on that line
+(`compiler/crates/testkit/tests/litmus_marks.rs`). An error marked with a
+reason only is not checked yet.
+
+Every example parses, except a rejected one that marks the parser's error:
+a program rejected for its syntax, as one that still writes `interface`
+does. `cargo xtask check` then requires the parser to report each marked
+P00xx error on its line, and the program need not parse.
+
+```
+//~ question: Is a trait declared with the word `interface` rejected?
+//~ spec: gen.trait
+
+interface Shape { //~ error[P0017]: a trait is declared with `trait`
+    fn area(&self) -> u32;
+}
+``` A message that a feature is not supported yet never satisfies one,
 so a missing feature cannot pass as a soundness test. An example that uses
 something not yet supported is reported as unsupported: neither passing nor
 failing.
