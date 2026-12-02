@@ -6,9 +6,15 @@ check` fails when it is out of date. An agent with a question for the
 owner records it as an issue of kind `decision` and regenerates this
 file in the same pull request.
 
-## Decisions (15)
+## Decisions (16)
 
 Questions only you can answer. Each issue has the options and what each costs.
+
+### [Capabilities: where authority comes from](issues/capabilities.md)
+
+`overview.rule.signatures` says there are no ambient capabilities, and five exist: any function may abort, make a `System` allocator, import and call a system call, acquire a `static mut`, and write to standard error with `debug`.
+
+**Blocks:** the contracts of `abort`, `assert` and the integer operators in `std`; `std::alloc`; what an executable's entry may need · **Raised:** 2026-12-01, the capabilities record
 
 ### [How the core checks an implementation's member against its interface](issues/core-impl-member-signature.md)
 
