@@ -18,7 +18,7 @@ An implementation's member must satisfy the interface's contract (`gen.interface
 
 ### [Choices for fungible contracts](issues/fungible-contracts.md)
 
-RFC 0003 (`design/rfcs/0003-fungible-contracts.md`) proposes that a `needs` or `gives` block may hold only types of which any two values that exist together are the same, and that a call may then take any permission of the needed type from scope.
+RFC 0003 (`design/rfcs/0003-fungible-contracts.md`) proposes that a `needs` or `gives` block may hold only types of which any two values that exist together are the same, that the type a call needs is fixed by what the call writes, and that the call may then take any permission of that type from scope.
 
 **Blocks:** permission lookup in elaboration (`elab.perm-search`); the capability and threading proposals of pull requests 37 and 39, which rest on calls taking permissions from scope · **Raised:** 2026-12-01, RFC 0003 drafted
 

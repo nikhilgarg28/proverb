@@ -3,24 +3,25 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** permission lookup in elaboration (`elab.perm-search`); the capability and threading proposals of pull requests 37 and 39, which rest on calls taking permissions from scope
-- **Rules:** `fn.contract.only`, `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `perm.state.choose`, `elab.perm-search`, `perm.fungible`, `perm.fungible.builtin`, `fn.contract.fungible`, `fn.contract.find`, `fn.contract.find.choice`
+- **Rules:** `fn.contract.only`, `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `perm.state.choose`, `elab.perm-search`, `mem.trusted`, `perm.fungible`, `perm.fungible.builtin`, `fn.contract.fungible`, `fn.contract.fixed`, `fn.contract.find`, `fn.contract.find.choice`
 
 ## Question
 
 RFC 0003 (`design/rfcs/0003-fungible-contracts.md`) proposes that a
 `needs` or `gives` block may hold only types of which any two values that
-exist together are the same, and that a call may then take any permission
-of the needed type from scope. It leaves these to the owner. Each is
-argued in the RFC.
+exist together are the same, that the type a call needs is fixed by what
+the call writes, and that the call may then take any permission of that
+type from scope. It leaves these to the owner. Each is argued in the RFC.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
 | F1 | Is there an interface `Fungible`, built on `Logical`, whose law `same` says two values that exist together have one snapshot? | As proposed. Or the stronger property that a type has one value, which puts all state back into indices and reverses `perm.state`. Or another name: `Unique`, `Agree` | As proposed |
 | F2 | Must every entry of `needs` and `gives` be `Fungible`? | Yes: any other permission is an ordinary parameter or result. Or only for lookup: another permission may be an entry, and is then always passed with `#` | Yes |
-| F3 | When a parameter is fixed only by the permission found (`f` in `cell_ref`, `k` in a function with no reference argument), what if several permissions match? | B: accepted when every match has one type, rejected when they have several. A: no parameter is ever fixed from scope, so `cell_ref`, `range_at` and `free` are called with their indices written. C: exactly one permission must match whenever a parameter is fixed from scope, as now | B |
+| F3 | May a permission in scope fix a generic parameter (`f` in `cell_ref`, `k` in a function with no reference argument)? | A: never. The type needed is fixed by arguments, written type arguments or a permission passed with `#`, so `cell_ref`, `range_at` and `free` are called with an index written or the permission passed. B: yes, when every permission in scope that fits has one type. C: yes, when exactly one fits, as now | A |
 | F4 | Of several candidates of one type, which is taken? | The one with no name that came into scope last, else the named one that came into scope last. Or the last, named or not. Or the first | The first of these |
 | F5 | Does elaboration call `same` where a lookup had several candidates, so that the equalities are known facts? | No: the programmer calls `same`, or passes a permission with `#`. Or yes | No |
-| F6 | Accepting the RFC retires one decided example and withdraws one rule. Are both approved? | `litmus/fn-contract/perm-ambiguous.reject.prvb` is retired, since the lookup it expects to fail succeeds, and `perm.state.choose` is withdrawn with `Budget` passed as a parameter. Or keep both, which means C for F3 and "only for lookup" for F2 | Approve both |
+| F6 | Accepting the RFC retires one decided example, rewrites a call in four and withdraws one rule. Are all approved? | The five examples as the RFC lists them under Rules, and `perm.state.choose` withdrawn with `Budget` passed as a parameter. Or keep them, which means C for F3 and "only for lookup" for F2 | Approve all |
+| F7 | How is an index that is an expression written as an argument? `read_one<1/2>(p)` does not parse | Braces, as `read_one<{1/2}>(p)`. Or only a variable, a constant or a literal may be written, and otherwise the permission is passed with `#`. Or another form | None; the examples use the second |
 
 ## Least committal choice
 
@@ -53,3 +54,17 @@ under `litmus/`, because a new file under `litmus/` changes the recorded
 results in `compiler/crates/*/tests/litmus.txt`, which a design pull
 request may not change. Pull request 39's `design-litmus-registration`
 describes the gap. The cases move to `litmus/` with the build work.
+
+### 2026-12-01, RFC 0003 revised
+
+The first draft recommended B for F3. The owner asked whether that
+defeated the point of the proposal, and then asked for A: the type of an
+entry is fixed before the scope is read. The RFC, the proposed rules and the
+examples now state A, with a new rule `fn.contract.fixed`. A makes four
+more decided examples change a call, listed in the RFC, and raises F7.
+
+The owner also asked that `gives` be treated as `needs` is: every entry
+`Fungible`, and found at a return without being named. Both were already
+proposed (`fn.contract.fungible`, and `fn.contract.find` in place of
+"exactly one" in `fn.contract.return`); three examples for `gives` were
+added.
