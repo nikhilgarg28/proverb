@@ -117,13 +117,29 @@ fn check(text: &str, parsed: &Parsed) {
     }
 }
 
+/// Every litmus program parses, but one rejected for its syntax: it marks
+/// the parser's error, a code P00xx, and that error must be reported.
 #[test]
 fn every_litmus_program_is_proverb() {
     let mut wrong = Vec::new();
     for (path, text) in litmus() {
         let parsed = parse(&text);
         check(&text, &parsed);
-        if let Some(d) = parsed.diags.first() {
+        let syntax = text
+            .lines()
+            .filter_map(|l| {
+                l.split_once("//~")
+                    .map(|(_, rest)| rest.trim_start_matches('^'))
+            })
+            .any(|rest| rest.trim_start().starts_with("error[P00"));
+        if syntax {
+            if parsed.diags.is_empty() {
+                wrong.push(format!(
+                    "{}: marks a syntax error and parses",
+                    path.display()
+                ));
+            }
+        } else if let Some(d) = parsed.diags.first() {
             let name = path.display().to_string();
             wrong.push(render_text(&Source::new(&name, &text), d));
         }

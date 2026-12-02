@@ -1,7 +1,8 @@
 # Fixtures that expect a syntax error
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the change that checks litmus marks against the compiler
 - **Blocks:** the build work of RFC 0004, whose rejected examples for obsolete spellings stop parsing once the parser rejects those spellings
 - **Rules:** `gen.trait`, `mod.use`, `mod.use.c`, `mod.use.reserved`, `types.class.derive`
 
@@ -56,3 +57,15 @@ A package case may now mark its error `"stage": "syntax"`, and the
 repository check enforces it. RFC 0004's four rejections of an old
 spelling use it. A single-file program under `litmus/` cannot be marked
 so yet, which is what keeps this open.
+
+### 2026-12-02, single-file programs
+
+At the owner's request, and with the owner's choice of design: a litmus
+program needs no new annotation, since an error's code already names the
+stage. A rejected program that marks a parser code (P00xx) may fail to
+parse; `cargo xtask check` requires the parser to report each such code on
+its line, and rejects a parser mark on any other kind of example. Every
+coded mark of every rejected program, whatever its stage, is now checked
+against the compiler on its line by
+`compiler/crates/testkit/tests/litmus_marks.rs`. Three programs rejected
+for an old spelling of RFC 0004 are the first to use it.

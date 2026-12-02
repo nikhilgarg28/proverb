@@ -1,0 +1,6 @@
+//~ question: Is a trait declared with the word `interface` rejected?
+//~ spec: gen.trait
+
+interface Shape { //~ error[P0017]: a trait is declared with `trait`
+    fn area(&self) -> u32;
+}

@@ -2,6 +2,7 @@ core-semantics/resource-empty.accept.prvb: True join empty valid
 core-semantics/resource-no-valid-value.reject.prvb: False join empty valid
 fn-closure/closure-needs-kept.reject.prvb: Io
 fn-closure/for-filter-captures-ref.accept.prvb: User Id
+gen-trait/interface-keyword.reject.prvb: P0017
 mem-cell/nested-ownership.accept.prvb: halves whole
 mod-method/method-clash.reject.prvb: P0103 P0103 geo
 mod-method/method-outside-not-imported.reject.prvb: geo P0103
@@ -9,6 +10,7 @@ mod-prelude/memory-primitive-needs-import.reject.prvb: PointsTo
 mod-std/body-to-come-outside-std.reject.prvb: P0111
 mod-std/impl-on-primitive-outside-std.reject.prvb: P0109
 mod-std/package-named-std.reject.prvb: P0110
+mod-use/import-keyword.reject.prvb: P0017
 mod-vis/field-other-file.reject.prvb: P0102
 mod-vis/signature-leaks-private.reject.prvb: P0105
 name-binding/alias-does-not-own-type.reject.prvb: P0109
@@ -46,6 +48,7 @@ ops-try/try-past-linear.reject.prvb: Error step redeem
 ops-union/union-known-variant.accept.prvb: Empty Full
 ops-union/union-unknown-variant.reject.prvb: Full
 ops-using/using-token-ended.reject.prvb: end
+types-class/class-after-colon.reject.prvb: P0017
 types-class/use-handle-after-remove.reject.prvb: ArenaId Arena
 values-alias/alias-per-iteration.accept.prvb: Cell
 values-match/match-moves-per-arm.accept.prvb: Stack Node
