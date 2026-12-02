@@ -34,9 +34,9 @@ block, or that body's return destination if there is no such block. A nested
 function or closure starts a new destination context. A try block changes
 no target of return, break or continue; those exits bypass success wrapping.
 
-## The interface
+## The trait
 
-r[ops.try.interface]
+r[ops.try.trait]
 Only an explicit coherent implementation of the designated `std::ops::Try`
 permits a type to be an operand or destination of propagation. It declares
 Output, Residual, a pure total snapshot view, and the by-value methods

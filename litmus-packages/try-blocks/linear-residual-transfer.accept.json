@@ -6,7 +6,7 @@
   "rfc": "0002",
   "entry": "app",
   "files": {
-    "app/main.prvb": "struct Ticket: !Discard { id: u32 }\nfn consume(t: Ticket) { let Ticket { id } = t; }\nfn f(input: Result<u32, Ticket>) -> Result<u32, Ticket> { try { input? } }\n"
+    "app/main.prvb": "#[derive(!Discard)]\nstruct Ticket { id: u32 }\nfn consume(t: Ticket) { let Ticket { id } = t; }\nfn f(input: Result<u32, Ticket>) -> Result<u32, Ticket> { try { input? } }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."

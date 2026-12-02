@@ -1,7 +1,7 @@
 {
   "question": "Do conventional variant names fail to opt a type into Try?",
   "spec": [
-    "ops.try.interface"
+    "ops.try.trait"
   ],
   "rfc": "0002",
   "entry": "app",

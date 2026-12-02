@@ -156,7 +156,7 @@ permit it, following the existing conditional-class rule.
 
 The three postconditions are the protocol's **law obligations**. They are
 proved by checking each method body against its interface contract, under
-`gen.interface.contract`; they are not new axioms. The pure total `view`
+`gen.trait.contract`; they are not new axioms. The pure total `view`
 classifies a snapshot into exactly one branch. The disjointness and
 injectivity of TryView's constructors then establish these derived laws:
 
@@ -322,7 +322,7 @@ change in this PR.
 | `ops.try.target` | `litmus-packages/try-blocks/missing-carrier.reject.json`, `litmus-packages/try-blocks/success-wrap.accept.json` |
 | `ops.try.residual` | `litmus-packages/try-blocks/different-error.reject.json`, `litmus-packages/try-blocks/explicit-error-map.accept.json`, `litmus-packages/try-blocks/option-into-result.reject.json`, `litmus-packages/try-blocks/same-residual.accept.json` |
 | `ops.try.control` | `litmus-packages/try-blocks/continue-skips-cleanup.reject.json`, `litmus-packages/try-blocks/loop-break-target.accept.json`, `litmus-packages/try-blocks/loop-continue-target.accept.json`, `litmus-packages/try-blocks/nested-closure-target.reject.json`, `litmus-packages/try-blocks/nested-function-target.reject.json`, `litmus-packages/try-blocks/nested-local-target.accept.json`, `litmus-packages/try-blocks/return-destination.accept.json`, `litmus-packages/try-blocks/return-is-not-block-value.reject.json`, `litmus-packages/try-blocks/return-skips-continuation.reject.json` |
-| `ops.try.interface` | `litmus-packages/try-blocks/custom-carrier.accept.json`, `litmus-packages/try-blocks/custom-linear-output.accept.json`, `litmus-packages/try-blocks/lookalike.reject.json`, `litmus-packages/try-blocks/stronger-precondition.reject.json` |
+| `ops.try.trait` | `litmus-packages/try-blocks/custom-carrier.accept.json`, `litmus-packages/try-blocks/custom-linear-output.accept.json`, `litmus-packages/try-blocks/lookalike.reject.json`, `litmus-packages/try-blocks/stronger-precondition.reject.json` |
 | `gen.assoc.discard` | `litmus-packages/try-blocks/associated-discard.reject.json`, `litmus-packages/try-blocks/associated-linear.accept.json` |
 | `ops.try.laws` | `litmus-packages/try-blocks/custom-carrier.accept.json`, `litmus-packages/try-blocks/wrong-branch-law.reject.json`, `litmus-packages/try-blocks/wrong-reconstruction-law.reject.json` |
 | `ops.try.standard` | `litmus-packages/try-blocks/option-into-result.reject.json`, `litmus-packages/try-blocks/success-fact.accept.json` |

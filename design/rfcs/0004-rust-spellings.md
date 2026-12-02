@@ -20,7 +20,7 @@ spelling, and each has a mechanical translation.
 
 It changes accepted rules: `gen.interface`, `mod.import`, `mod.import.c`
 and `types.class.syntax`, the keyword in every rule and example that uses
-one, and 26 rule ids. Rule ids are described as permanent; this RFC
+one, and 27 rule ids. Rule ids are described as permanent; this RFC
 renames them while the language is before its first alpha, and says so.
 Accepting it authorizes the rewrite of the specification, the standard
 library, the examples and the litmus programs, and the build work in the
@@ -124,7 +124,7 @@ allows it.
 
 ### Rule ids
 
-Twenty-six rule ids carry `interface` or `import`, or name the colon
+Twenty-seven rule ids carry `interface` or `import`, or name the colon
 form. They are renamed, and the proposed chapter lists each beside its
 new id. The eleven `trust.import` rules keep theirs: they are about
 importing C declarations, and that word is meant to return.
@@ -168,6 +168,10 @@ attribute, and the readers call it. Giving the attribute the node they
 read has the same effect without touching the readers, and was built
 instead. The rule that a declaration has one derive list was added to
 `types.class.derive` at the same time.
+
+*Also at landing:* RFC 0002, merged in the meantime, added the rule
+`ops.try.interface`. It is renamed `ops.try.trait` with the others,
+which makes twenty-seven.
 
 ### Order of work
 

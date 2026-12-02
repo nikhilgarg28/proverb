@@ -1,13 +1,13 @@
 {
   "question": "Is an implementation rejected for adding a precondition to branch?",
   "spec": [
-    "ops.try.interface"
+    "ops.try.trait"
   ],
   "rfc": "0002",
   "entry": "app",
   "files": {
     "app/main.prvb": "fn f(input: Attempt<u32>) -> Attempt<bool> { try { input? > 0u32 } }\n",
-    "app/attempt.prvb": "import std::ops::{Try, Branch, TryView};\npub(mod) enum Attempt<T: ?Discard> { Done(T), Cancelled, Failed(u32) }\npub(mod) enum Stop { Cancelled, Failed(u32) }\nimpl<T: ?Discard> Try for Attempt<T> {\n    type Output = T;\n    type Residual = Stop;\n    logic fn view(s: Snap<Self>) -> TryView<Snap<T>, Snap<Stop>> {\n        match s {\n            Attempt::Done(x) => TryView::Continue(x),\n            Attempt::Cancelled => TryView::Break(Stop::Cancelled),\n            Attempt::Failed(e) => TryView::Break(Stop::Failed(e)),\n        }\n    }\n    fn branch(self) -> Branch<T, Stop> needs(@(false)) {\n        match self {\n            Attempt::Done(x) => Branch::Continue(x),\n            Attempt::Cancelled => Branch::Break(Stop::Cancelled),\n            Attempt::Failed(e) => Branch::Break(Stop::Failed(e)),\n        }\n    }\n    fn from_output(x: T) -> Self { Attempt::Done(x) }\n    fn from_residual(r: Stop) -> Self {\n        match r {\n            Stop::Cancelled => Attempt::Cancelled,\n            Stop::Failed(e) => Attempt::Failed(e),\n        }\n    }\n}\n"
+    "app/attempt.prvb": "use std::ops::{Try, Branch, TryView};\npub(mod) enum Attempt<T: ?Discard> { Done(T), Cancelled, Failed(u32) }\npub(mod) enum Stop { Cancelled, Failed(u32) }\nimpl<T: ?Discard> Try for Attempt<T> {\n    type Output = T;\n    type Residual = Stop;\n    logic fn view(s: Snap<Self>) -> TryView<Snap<T>, Snap<Stop>> {\n        match s {\n            Attempt::Done(x) => TryView::Continue(x),\n            Attempt::Cancelled => TryView::Break(Stop::Cancelled),\n            Attempt::Failed(e) => TryView::Break(Stop::Failed(e)),\n        }\n    }\n    fn branch(self) -> Branch<T, Stop> needs(@(false)) {\n        match self {\n            Attempt::Done(x) => Branch::Continue(x),\n            Attempt::Cancelled => Branch::Break(Stop::Cancelled),\n            Attempt::Failed(e) => Branch::Break(Stop::Failed(e)),\n        }\n    }\n    fn from_output(x: T) -> Self { Attempt::Done(x) }\n    fn from_residual(r: Stop) -> Self {\n        match r {\n            Stop::Cancelled => Attempt::Cancelled,\n            Stop::Failed(e) => Attempt::Failed(e),\n        }\n    }\n}\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
