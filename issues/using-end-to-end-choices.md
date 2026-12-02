@@ -79,3 +79,15 @@ The owner also asked for type parameters in the implemented core, as
 separate work after this. Whether it comes before the build steps here,
 which would replace E1's bridge, is not yet settled. E1 to E3 and E5 to
 E7 remain open.
+
+### 2026-12-01, order of work decided
+
+The owner decided that type parameters in the implemented core are
+designed and built first, as RFC 0001 (pull request 44), and `using`
+after. E1's bridge, in which elaboration writes trusted lifetime
+declarations per type lent, is then not needed: `std::lifetime` enters the
+core as written. The record is to be revised to E1's option B once RFC
+0001 is decided, and it has not been revised yet. Since it was written,
+`main` has adopted numbered RFCs and removed the reference checker, so the
+revision also has to restate the record under that process and drop the
+gate on a checker that covers holds.
