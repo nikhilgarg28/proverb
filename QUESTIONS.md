@@ -46,15 +46,15 @@ What exact language mechanism passes an erased, resource-owning proof step to a 
 
 **Blocks:** generic invariant-backed atomic APIs and checked derivations of synchronization · **Raised:** 2026-12-01, threading proposal
 
-### [An erased heterogeneous ledger of memory permissions](issues/threading-erased-ledger.md)
+### [Typed storage behind access groups and atomic invariants](issues/threading-erased-ledger.md)
 
-Can checked library code represent a recursive logical collection whose linear entries hide different payload types and value indices while owning their real memory permissions?
+Should access groups and atomic invariants share an interpreted typed storage representation, or should their real memory authority be held in checked logical collections?
 
-**Blocks:** implementing Access(d) and non-atomic shared ownership without a new trusted pool rule · **Raised:** 2026-12-01, threading proposal
+**Blocks:** representation of shared storage authority; a checked ledger or an admitted typed-store rule · **Raised:** 2026-12-01, threading proposal
 
-### [Enforcing a fiber's execution owner](issues/threading-fiber-affinity.md)
+### [Enforcing a fiber's execution owner and owner lifetime](issues/threading-fiber-affinity.md)
 
-Should fiber resume dynamically check its execution owner, or require a statically confined execution witness?
+Should fiber resume dynamically check its execution owner, or require a statically confined execution witness, and what prevents that owner thread from exiting while a fiber or cleanup obligation remains outstanding?
 
 **Blocks:** Safe fiber resume after native threads are introduced · **Raised:** 2026-12-01, threading review
 
@@ -78,7 +78,7 @@ Should entering leak-permitting shared ownership require explicit authority, and
 
 ### [Linear payloads in leak-permitting shared ownership](issues/threading-leak-payloads.md)
 
-May a leak-permitting owner contain arbitrary T: ?Discard, or must its payload be Discard?
+What payload condition permits leak-mode ownership without abandoning mandatory duties hidden behind Drop? Neither arbitrary T: ?Discard nor a T: Discard bound alone provides that guarantee.
 
 **Blocks:** The payload bound and lifetime guarantee of leak-mode Rc and Arc · **Raised:** 2026-12-01, threading review
 
@@ -94,11 +94,11 @@ May the first Mutex, RwLock, Arc, and keyed-cell operations be separately assume
 
 **Blocks:** Whether initial locks and counted ownership depend on generic invariants · **Raised:** 2026-12-01, threading review
 
-### [Explicit allocator authority at shared-owner reclamation](issues/threading-reclamation.md)
+### [Shared-owner reclamation and group-lifetime graphs](issues/threading-reclamation.md)
 
 Should final release require an explicitly supplied allocator of the allocation's identity, store that authority in each owner, or return a retirement package for deferred cleanup?
 
-**Blocks:** Rc/Arc and join-storage cleanup APIs · **Raised:** 2026-12-01, threading review
+**Blocks:** Rc/Arc and join-storage cleanup APIs; optional group-lifetime graph storage · **Raised:** 2026-12-01, threading review
 
 ### [Root authority for a native-thread entry](issues/threading-root-authority.md)
 

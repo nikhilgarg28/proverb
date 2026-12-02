@@ -29,9 +29,23 @@ No assumption is added in this PR. A keyed-cell assumption cannot be presented
 as an ordinary checked permission ledger. Runtime tests do not discharge its
 semantic obligation.
 
+The [storage RFC](../design/rfcs/0001-threading-storage-and-lifetimes.md)
+requires the same ownership placement in either policy. Before sharing,
+consume full storage authority from allocation or an exclusive inline hold.
+While unlocked the protocol owns the payload; while locked its unique guard
+does. Retirement restores actual current authority only after all leases
+and in-flight uses end. Neither an assumed lock nor an assumed keyed cell
+may mutate an ordinary shared-held place or retain its read fraction while
+changing it. The proposed handle name is AccessCell, distinct from Cell<T>(addr).
+
 ## Log
 
 ### 2026-12-01, threading review
 
 Recorded this question separately after reviewing the threading proposal.
 No normative rule or trust entry changes here.
+
+### 2026-12-01, storage and owner-lifetime review
+
+Added storage-deposit, free/locked ownership, and restoration obligations to
+trust-first admission rather than treating an assumed lock as an exception.

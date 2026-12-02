@@ -1,17 +1,20 @@
-# An erased heterogeneous ledger of memory permissions
+# Typed storage behind access groups and atomic invariants
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** implementing Access(d) and non-atomic shared ownership without a new trusted pool rule
-- **Rules:** `types.logical`, `types.struct.dependent`, `types.class.logical`, `perm.fields`, `logic.fn.total`
+- **Blocks:** representation of shared storage authority; a checked ledger or an admitted typed-store rule
+- **Rules:** `types.logical`, `types.struct.dependent`, `types.class.logical`, `perm.fields`, `logic.fn.total`, `mem.cell.owns`, `mem.lend`
 
 ## Question
 
-Can checked library code represent a recursive logical collection whose
-linear entries hide different payload types and value indices while owning
-their real memory permissions? Permission fields and dependent value fields
-settle only parts of this question. The intended use is the access ledger
-in [threading](../design/threading.md).
+Should access groups and atomic invariants share an interpreted typed
+storage representation, or should their real memory authority be held in
+checked logical collections? The latter still needs a recursive linear
+collection hiding different payload types and value indices; permission
+fields and dependent value fields settle only parts of that construction.
+
+The common representation and separate access protocols are set out in
+[draft RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md).
 
 An entry needs count-cell authority, a payload reserve fraction, allocation
 and layout authority, and accounting evidence. The payload type can differ
@@ -23,18 +26,25 @@ The ledger itself must allocate no runtime nodes or dispatch table.
 
 1. Admit the required recursive logical data and existential packaging as
    ordinary checked type/ownership machinery. State positivity, elimination,
-   linearity, and erasure explicitly. Recommend this if a construction works.
+   linearity, and erasure explicitly. Retain as an alternative or a later
+   discharge experiment if a construction works.
 2. Start with a homogeneous ledger or a finite logical sum. This limits
    composability but does not require a universal type package.
 3. Admit a dedicated permission-container rule, with a separate model and
    trust entry, only if the existing mechanisms cannot express the result.
-4. Keep payload authority in typed keyed cells. Admit temporary access to
-   Cell<d, T> under the matching shared or exclusive Access(d) borrow, with
-   first-order accounting kept separately. This avoids the heterogeneous
-   payload collection but needs a Proverb-specific lifetime, fraction,
-   reclamation, and soundness contract. It is not already a library theorem.
+4. Model a common typed deposit/lease/retirement store. T and the logical
+   cell identity remain at its handle; actual authority resides in the
+   interpreted store. AccessCell<d, T> leases use the matching Access borrow;
+   atomic-backed leases use an outcome-specific atomic protocol. Recommend
+   specifying this candidate first. It avoids a heterogeneous source-level
+   payload collection, but still needs a Proverb-specific lifetime, fraction,
+   recursive-ownership, reclamation, and soundness argument.
 
-Compare options 1 and 4 before implementing general Rc. A package quantifying
+The representation is a common decision, not two independent stores by
+default. [Atomic admission](threading-concurrent-admission.md) separately
+specifies its opening/proof-step mechanism; a general logic-only withdrawal
+must not be exposed by unifying representation. Before implementing general
+Rc, compare the cost of options 1 and 4. A package quantifying
 over arbitrary payload types may require universe stratification or a
 guarded interpretation; dependent value fields alone do not settle that.
 This is an expressiveness concern to model, not a proved impossibility.
@@ -101,3 +111,9 @@ coverage from design evidence. Tracked the corpus-registration conflict in
 [design-litmus-registration](design-litmus-registration.md).
 At compiler/model revision 80e91fb, all six probes parse and typecheck; all
 full checks stop at P0300. The new selection probe is not a checked proof.
+
+### 2026-12-01, storage and owner-lifetime review
+
+Broadened the representation question to the common typed store suggested
+by the review. Kept atomic opening as a distinct protocol obligation, the
+checked ledger as an alternative, and all recorded probe results unchanged.

@@ -25,6 +25,13 @@ handle or scope share and is not implied by knowing the invariant's name.
 
 ## Invariant interpretation
 
+The underlying cell-store representation is shared with the
+[storage decision](threading-erased-ledger.md), as proposed by
+[RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md). This issue
+owns the atomic protocol and proof-step mechanism, not a second independent
+choice of heterogeneous storage representation. A common store must not
+grant an atomic lease by the borrow-only rule used for AccessCell.
+
 Recommend investigating a restricted syntax of resource-owning bodies and
 protocol states. Define its interpretation and accepted nesting/recursive
 cases before admitting generic shared graphs. Ownership of a type can
@@ -68,3 +75,8 @@ without changing the trust inventory or accepting the full model.
 Narrowed this issue to invariant semantics and its proof-step mechanism.
 Separated independently answerable policy choices and recorded the missing
 spinlock derivation as a required deliverable, not an implemented facility.
+
+### 2026-12-01, storage and owner-lifetime review
+
+Linked the common representation decision and retained the separate actual-
+outcome, non-reentrancy, framing, and retirement obligations for atomics.

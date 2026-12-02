@@ -3,22 +3,22 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** The payload bound and lifetime guarantee of leak-mode Rc and Arc
-- **Rules:** `types.class.discard`, `mem.alloc.guarantees`, `perm.fields`
+- **Rules:** `types.class.discard`, `types.class.discard.fields`, `values.drop.discharges`, `types.logical.held`, `mem.alloc.guarantees`, `perm.fields`
 
 ## Question
 
-May a leak-permitting owner contain arbitrary T: ?Discard, or must its
-payload be Discard?
+What payload condition permits leak-mode ownership without abandoning
+mandatory duties hidden behind Drop? Neither arbitrary T: ?Discard nor a
+T: Discard bound alone provides that guarantee.
 
 ## Options
 
-1. Require T: Discard. Recommend this conservative starting point: checked
-   fields cannot hide arbitrary linear Join, fiber, or restoration duties.
-   It restricts graphs containing linear data, and still needs the library's
-   own allocation-leak rule and a lifetime argument for admitted handles.
-   If every shared handle remains !Discard, a node storing such a handle
-   also fails this bound. Supporting cycles then needs a distinct, explicitly
-   leak-admitted handle class; a wrapper cannot silently discard linear fields.
+1. Require T: Discard plus an additional cleanup/admissibility argument.
+   Discard by itself is insufficient: values.drop.discharges allows a wrapper
+   to contain linear fields because Drop consumes them. Skipping Drop by
+   leaking the wrapper can hide precisely those duties. A node containing
+   a linear shared handle may similarly become Discard by implementing Drop;
+   that does not make it safe to omit that destructor in a cycle.
 2. Admit T: ?Discard with explicit exceptions to mandatory consumption and
    a confinement rule for obligations that must never be leaked. More
    expressive, but changes what clients may conclude from linearity.
@@ -32,6 +32,10 @@ a scope share hidden through a dependent/existential field; a handle to
 borrowed storage; final release returning a linear T outside leak mode.
 No choice is accepted here, and no automatic graph-reclamation theorem is
 assumed. An erased ledger cannot enumerate runtime garbage.
+Include a Discard wrapper that owns a Join or scope-restoration obligation
+and would consume it in Drop. Passing the wrapper into a permanent cycle
+must not bypass that obligation. [RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md)
+distinguishes actual dropping, erased discharge, and permitted leaking.
 
 ## Log
 
@@ -39,3 +43,10 @@ assumed. An erased ledger cannot enumerate runtime garbage.
 
 Recorded this question separately after reviewing the threading proposal.
 No normative rule or trust entry changes here.
+
+### 2026-12-01, storage and owner-lifetime review
+
+Withdrew the earlier claim that Discard excludes linear holdings. The RFC's
+fresh review identified the Drop exception; a payload-only bound is not yet
+a complete leak-admission rule. The predecessor remains a preserved proposal,
+not an accepted change to Discard or mandatory cleanup.

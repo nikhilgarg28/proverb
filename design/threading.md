@@ -1,8 +1,14 @@
 # Threads, access permissions, and shared ownership
 
 - **Status:** proposed
+- **Follow-up:** [draft RFC 0001: storage and owner lifetimes](rfcs/0001-threading-storage-and-lifetimes.md)
 - **Tracks:** [native threads](../issues/threads.md)
 - **Open decisions:** listed separately in [Options and decisions](#options-and-decisions)
+
+This record is preserved as the predecessor proposal. RFC 0001 carries the
+current draft revisions to storage placement, fiber-owner lifetime, and
+group reclamation. It also corrects the claim below that Discard excludes
+linear holdings: a checked Drop implementation can consume linear fields.
 
 ## Problem and scope
 

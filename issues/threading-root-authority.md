@@ -23,6 +23,22 @@ ordinary shared borrows cannot be captured by an unscoped job.
    the parent without it, and borrowing Host to spawn cannot simultaneously
    move that same owner into the job.
 
+## Scoped use and implementation order
+
+A synchronous closure scope can borrow root authority through Needs for
+the full call, without choosing a new child-entry grant. Its lifetime,
+concurrent shared-use, and child/result confinement contract still needs
+admission. This is a scoped alternative, not a way to keep the borrowed
+root in an unscoped job. It does not create exclusive access to shared
+allocator/runtime values whose own methods require &mut.
+
+The owned-thread slice includes this decision and the reach theorem if it
+promises simultaneous root use by parent and child. Without that promise,
+owned rootless work with proved operations, or owned transfer of a root,
+is still meaningful. [RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md)
+makes these dependencies explicit so a closure-scoped implementation may
+proceed first without implicitly settling unscoped root grants.
+
 ## Admission
 
 Specify the subset request, parent evidence, child grant, startup rollback,
@@ -39,3 +55,9 @@ whichever design is accepted second must use the first's decided boundary.
 
 Recorded this question separately after reviewing the threading proposal.
 No normative rule or trust entry changes here.
+
+### 2026-12-01, storage and owner-lifetime review
+
+Distinguished shared Needs within a synchronous scope from unscoped root
+creation/transfer. Retained explicit root admission for the conventional
+unscoped worker API while acknowledging useful rootless owned jobs.

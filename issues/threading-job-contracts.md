@@ -32,9 +32,20 @@ the live handle. ThreadRuntime and Worker supply no implicit roots.
 Recommend validating a named wrapper first; do not present an unchecked
 closure adapter as existing syntax.
 
+A fiber-capable fresh entry also needs the Worker retirement contract in
+[RFC 0001](../design/rfcs/0001-threading-storage-and-lifetimes.md): authoritative
+fiber obligations return before normal thread teardown, including handles
+or cleanup receipts exported to another thread. An Out containing an
+unretired fiber does not satisfy that contract. The zero/zero entry sketch
+does not constrain every nested helper to start with an empty scheduler.
+
 ## Log
 
 ### 2026-12-01, threading review
 
 Recorded this question separately after reviewing the threading proposal.
 No normative rule or trust entry changes here.
+
+### 2026-12-01, storage and owner-lifetime review
+
+Added the worker-lifetime condition to the job-contract acceptance cases.
