@@ -1,6 +1,6 @@
 # RFC 0006: Code organization, configuration and tests
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/code-organization.md
 - **Supersedes:** none
 
@@ -346,7 +346,10 @@ location and operand text. A message is an f-literal or a StaticStr expression
 (including a string literal); dynamic text can be captured by the f-literal.
 Evaluate an optional message only on the failure path;
 its expression still has to type/proof check there and satisfy the usual ownership
-and permission requirements. Shared input borrows remain active until formatting
+and permission requirements. A message cannot return, break, continue or use ?
+to reach a destination outside its evaluation: a failure must not escape the
+fatal path and become a passing test. Control flow wholly inside a nested loop,
+closure or local try remains ordinary. Shared input borrows remain active until formatting
 finishes. If diagnostics themselves abort, the test still fails.
 
 debug! retains the existing f-literal grammar with place captures: it does not
@@ -569,28 +572,17 @@ an error through the fixed exit signature. Abort need not produce a report.
 | `test.integration` | `litmus-packages/code-organization/integration.accept.json`, `litmus-packages/code-organization/integration.reject.json` |
 | `test.selection` | `litmus-packages/code-organization/workflow.accept.json` |
 | `test.cache` | `litmus-packages/code-organization/workflow.accept.json` |
-
 | `test.termination` | `litmus-packages/code-organization/termination.accept.json`, `litmus-packages/code-organization/wrong-result.reject.json`, `litmus-packages/code-organization/linear-error.accept.json`, `litmus-packages/code-organization/linear-error.reject.json` |
-
 | `test.report` | `litmus-packages/code-organization/report-abort.accept.json`, `litmus-packages/code-organization/test-result.accept.json` |
-
 | `ops.abort` | `litmus-packages/code-organization/report-abort.accept.json`, `litmus-packages/code-organization/assert-evaluation.accept.json` |
-
 | `builtin.syntax` | `litmus-packages/code-organization/bang-namespace.accept.json`, `litmus-packages/code-organization/bang-namespace.reject.json` |
-
 | `mod.std.builtin` | `litmus-packages/code-organization/bang-namespace.accept.json`, `litmus-packages/code-organization/builtin-import.reject.json` |
-
 | `logic.forms` | `litmus-packages/code-organization/logical-capture.accept.json`, `litmus-packages/code-organization/logical-held.accept.json`, `litmus-packages/code-organization/logical-held.reject.json` |
-
 | `logic.capture` | `litmus-packages/code-organization/logical-capture.accept.json`, `litmus-packages/code-organization/logical-capture.reject.json` |
-
 | `logic.prove` | `litmus-packages/code-organization/logical-prove.accept.json`, `litmus-packages/code-organization/logical-prove.reject.json` |
-
 | `ops.assert` | `litmus-packages/code-organization/assert-library.accept.json`, `litmus-packages/code-organization/assert-library.reject.json` |
-
-| `builtin.assert` | `litmus-packages/code-organization/assert-evaluation.accept.json`, `litmus-packages/code-organization/assert-borrow.accept.json`, `litmus-packages/code-organization/assert-borrow.reject.json` |
-
-| `text.debug` | `litmus-packages/code-organization/debug-elision.accept.json`, `litmus-packages/code-organization/debug-elision.reject.json`, `litmus-packages/code-organization/debug-proof.reject.json` |
+| `builtin.assert` | `litmus-packages/code-organization/assert-evaluation.accept.json`, `litmus-packages/code-organization/assert-borrow.accept.json`, `litmus-packages/code-organization/assert-borrow.reject.json`, `litmus-packages/code-organization/assert-message-escape.reject.json` |
+| `text.debug` | `litmus-packages/code-organization/debug-elision.accept.json`, `litmus-packages/code-organization/debug-elision.reject.json`, `litmus-packages/code-organization/debug-proof.reject.json`, `litmus-packages/code-organization/debug-format.reject.json` |
 
 The fixtures are design cases. In particular cfg/cache, harness isolation and
 selection cases include `scenario.txt` observations for a future runner; they
@@ -710,3 +702,14 @@ select unit/integration modes explicitly, count actual child creation for two
 successful tests, and re-export a crate-visible item publicly. These are paper
 boundary corrections, not new execution claims. Repository checks are recorded
 in the PR alongside the pending parser/harness limitations.
+
+
+A second fresh read-only review covered the test-return and built-in refinement.
+It found a Held fixture that abandoned its linear result, an assertion message
+that could return out of a failed assertion, and a disabled-debug scenario that
+did not detect skipping format checking. The fixtures now transfer Held, the
+message rule rejects outward control transfers, and a missing-Display case must
+reject with debug enabled or disabled. Additional cases exercise a linear Result
+success payload and detect reversed/duplicated equality-operand evaluation.
+The reviewer verified the three corrections and found no remaining semantic
+blocker in that refinement. These remain paper boundaries, not executed semantics.

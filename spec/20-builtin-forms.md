@@ -30,7 +30,11 @@ is an f-literal or an expression expected to have type std::text::StaticStr
 f-literal. Optional message
 expressions are checked in the failure branch and evaluated only there; input
 borrows remain valid until diagnostics finish. Message evaluation, comparisons
-and formatting obey ordinary permission, ownership and control-flow rules.
+and formatting obey ordinary permission and ownership rules. A message may not
+return, break, continue or propagate ? to a destination outside its evaluation.
+Targets inside nested loops, closures or local try blocks remain ordinary.
+Once a condition/comparison has failed, message evaluation cannot turn that
+failure into a normal return from the test or its enclosing code.
 The wrapper requires the chosen comparison/diagnostic traits. It may not hide a
 move from a borrowed place or manufacture a permission. On failure it emits
 bounded diagnostics through the fatal diagnostic adapter and aborts. If message
