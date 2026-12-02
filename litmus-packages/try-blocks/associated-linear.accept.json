@@ -6,6 +6,6 @@
   "rfc": "0002",
   "entry": "app",
   "files": {
-    "app/main.prvb": "interface Slot { type Item: ?Discard; }\nstruct Holder {}\nstruct Ticket: !Discard {}\nimpl Slot for Holder { type Item = Ticket; }\n"
+    "app/main.prvb": "trait Slot { type Item: ?Discard; }\nstruct Holder {}\n#[derive(!Discard)]\nstruct Ticket {}\nimpl Slot for Holder { type Item = Ticket; }\n"
   }
 }

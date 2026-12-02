@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** adoption and implementation of RFC 0002
-- **Rules:** `ops.try`, `ops.try.linear`, `ops.try.fact`, `ops.try.block`, `ops.try.target`, `ops.try.residual`, `ops.try.control`, `ops.try.interface`, `gen.assoc.discard`, `ops.try.laws`, `ops.try.standard`, `ops.try.cleanup`, `ops.try.join`, `elab.table`
+- **Rules:** `ops.try`, `ops.try.linear`, `ops.try.fact`, `ops.try.block`, `ops.try.target`, `ops.try.residual`, `ops.try.control`, `ops.try.trait`, `gen.assoc.discard`, `ops.try.laws`, `ops.try.standard`, `ops.try.cleanup`, `ops.try.join`, `elab.table`
 
 ## Question
 

@@ -7,6 +7,6 @@
   "rfc": "0002",
   "entry": "app",
   "files": {
-    "app/main.prvb": "import std::ops::{Try, TryView};\nfn f(input: Option<u32>) -> Option<u32> {\n    let before = snap(input);\n    let mapping = Option<u32>::try_view(before);\n    let x = input?;\n    let known: @(match before { Some(v) => v === snap(x), None => false }) = _;\n    Some(x)\n}\n"
+    "app/main.prvb": "use std::ops::{Try, TryView};\nfn f(input: Option<u32>) -> Option<u32> {\n    let before = snap(input);\n    let mapping = Option<u32>::try_view(before);\n    let x = input?;\n    let known: @(match before { Some(v) => v === snap(x), None => false }) = _;\n    Some(x)\n}\n"
   }
 }

@@ -20,6 +20,7 @@ IDS = [
     (r"values\.drop\.interface", "values.drop.trait"),
     (r"(?<![\w.])mod\.import", "mod.use"),
     (r"types\.class\.syntax", "types.class.derive"),
+    (r"ops\.try\.interface", "ops.try.trait"),
     (r"litmus/gen-interface/", "litmus/gen-trait/"),
 ]
 

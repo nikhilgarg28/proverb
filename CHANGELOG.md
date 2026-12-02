@@ -11,7 +11,7 @@ only the current rules; the history lives here.
   included, with `import` and `export` reserved; a class is written in
   `#[derive(..)]`, and the compiler derives `Copy`, `Logical` and
   `!Discard`. The words are Rust's because the constructs are.
-- Twenty-six rule ids that carried the old words are renamed, among them
+- Twenty-seven rule ids that carried the old words are renamed, among them
   `gen.interface` to `gen.trait`, `mod.import` to `mod.use` and
   `types.class.syntax` to `types.class.derive`. An RFC may rename ids
   until the first alpha.
