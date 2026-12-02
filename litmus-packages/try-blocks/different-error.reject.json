@@ -1,0 +1,18 @@
+{
+  "question": "Are different Result error types rejected without explicit mapping?",
+  "spec": [
+    "ops.try.residual"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f(a: Result<u32, u32>, b: Result<bool, bool>) -> Result<(u32, bool), u32> {\n    try { (a?, b?) }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "ResultResidual<bool> does not match ResultResidual<u32>"
+  }
+}

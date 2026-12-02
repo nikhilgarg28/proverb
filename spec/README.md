@@ -33,6 +33,7 @@ predate numbered RFCs without changing their status.
 | [14-elaboration](14-elaboration.md) | The translation from the surface language to the core |
 | [15-text](15-text.md) | Strings, characters, literals, formatting |
 | [16-modules](16-modules.md) | Modules, packages, visibility |
+| [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
 
 ## Conventions
 

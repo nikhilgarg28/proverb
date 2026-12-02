@@ -220,21 +220,31 @@ let x = match replace(&mut self.slots[n], Empty) {
 };
 ```
 
-## Error propagation
+## Error propagation (proposed revisions)
+
+The following three revisions are proposed by [RFC 0002](../design/rfcs/0002-try-blocks.md).
+Their accepted predecessor remains on the base branch until owner acceptance.
 
 r[ops.try]
-Postfix `?` is bound to the `Try` interface. On a failure value it returns
-from the enclosing function with that failure; otherwise it yields the
-success value. There is no implicit conversion of the error type.
+Postfix `?` uses the designated Try implementation of its operand. It
+evaluates that operand once and calls branch: Continue yields its payload,
+while Break reconstructs the failure at the nearest propagation destination
+under `ops.try.control`. Operand and destination residuals must match under
+`ops.try.residual`; there is no implicit error conversion.
 
 r[ops.try.linear]
-`?` is rejected where a linear value is live, since returning would skip its
-consumption. A value whose type is a parameter marked `?Discard` counts as
-linear.
+A `?` exit must discharge the linear obligations in the scopes it leaves,
+including live temporaries and potentially linear `?Discard` values.
+An obligation may be consumed, transferred in the result, or discharged by
+an existing required scope exit; it is never implicitly discarded. Values
+whose scopes are not left may stay live, subject to the ordinary join rules.
+Returning a failure must also establish the function's declared postcondition.
 
 r[ops.try.fact]
-After `let x = e?;`, the fact that `e` was a success with payload `x` is
-known.
+After `let x = e?;`, the continuing path knows that Try::view of the
+operand's captured entry snapshot equals Continue of x's snapshot.
+This describes the evaluated value, not a re-evaluation of e; it supplies
+no permission and does not survive a join unless the ordinary rules carry it.
 
 ## Loops
 

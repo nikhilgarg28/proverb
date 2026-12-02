@@ -1,0 +1,18 @@
+{
+  "question": "Is returning the block carrier rejected when the enclosing function returns u32?",
+  "spec": [
+    "ops.try.control"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f(early: bool) -> u32 {\n    let result: Option<u32> = try { if early { return None; } 7u32 };\n    match result { Some(x) => x, None => 0u32 }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "return expects u32, the enclosing function result"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "question": "Is a failure-only fact unavailable on the continuing path?",
+  "spec": [
+    "ops.try.fact"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::ops::{Try, TryView};\nfn f(input: Option<u32>) -> Option<u32> {\n    let before = snap(input);\n    let mapping = Option<u32>::try_view(before);\n    let x = input?;\n    let wrong: @(match before { Some(_) => false, None => true }) = _;\n    Some(x)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove the operand was None on the continuing path"
+  }
+}

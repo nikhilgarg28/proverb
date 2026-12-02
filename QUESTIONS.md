@@ -40,6 +40,12 @@ A function of `std` may be a trusted declaration: no body, and a contract that i
 
 **Blocks:** declaring the token rules, the memory primitives and the lifetime rules in `std` · **Raised:** 2026-12-01, core revision
 
+### [Try blocks, lawful carriers and linear cleanup](issues/try-blocks.md)
+
+Should Proverb adopt [RFC 0002](../design/rfcs/0002-try-blocks.md), its proposed rules and paper examples?
+
+**Blocks:** adoption and implementation of RFC 0002 · **Raised:** 2026-12-01, RFC 0002
+
 ### [Cleanup on early exit](issues/cleanup-on-early-exit.md)
 
 Cleanup on early exit: `?` is refused while a linear value is live, so fallible code over linear containers nests `match`.

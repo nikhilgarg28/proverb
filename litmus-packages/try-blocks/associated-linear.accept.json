@@ -1,0 +1,11 @@
+{
+  "question": "May a potentially linear associated type be instantiated with Ticket?",
+  "spec": [
+    "gen.assoc.discard"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "interface Slot { type Item: ?Discard; }\nstruct Holder {}\nstruct Ticket: !Discard {}\nimpl Slot for Holder { type Item = Ticket; }\n"
+  }
+}

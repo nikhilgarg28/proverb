@@ -230,6 +230,7 @@ fn safe_path(path: &str) -> bool {
 /// dependencies resolved, or acceptance verdicts run by this checker.
 fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
     let mut out = Vec::new();
+    let mut unparsed_count = 0;
     for path in repo::files(&root.join("litmus-packages"), "json") {
         let path = repo::rel(root, &path);
         let text = fs::read_to_string(root.join(&path)).unwrap_or_default();
@@ -246,7 +247,7 @@ fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
         };
         for key in object.keys() {
             if ![
-                "question", "spec", "rfc", "issue", "entry", "files", "error",
+                "question", "spec", "rfc", "issue", "entry", "files", "error", "unparsed",
             ]
             .contains(&key.as_str())
             {
@@ -299,6 +300,21 @@ fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
             );
             continue;
         };
+        let unparsed = value.get("unparsed").and_then(|v| v.as_object());
+        if value.get("unparsed").is_some() && unparsed.is_none_or(|o| o.is_empty()) {
+            report.error(&path, "unparsed must map source paths to nonempty reasons");
+        }
+        for (file, reason) in unparsed.into_iter().flatten() {
+            if !files.contains_key(file)
+                || !file.ends_with(".prvb")
+                || reason.as_str().is_none_or(|s| s.trim().is_empty())
+            {
+                report.error(
+                    &path,
+                    "unparsed names a source file in files and explains its pending syntax",
+                );
+            }
+        }
         for (file, contents) in files {
             if !safe_path(file) || file.split('/').count() < 2 || !contents.is_string() {
                 report.error(&path, format!("invalid virtual file `{file}`"));
@@ -306,7 +322,16 @@ fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
             }
             if file.ends_with(".prvb") {
                 let text = contents.as_str().unwrap();
-                if let Some(d) = proverb_syntax::parse(text).diags.first() {
+                let parsed = proverb_syntax::parse(text);
+                if unparsed.is_some_and(|o| o.contains_key(file)) {
+                    unparsed_count += 1;
+                    if parsed.diags.is_empty() {
+                        report.error(
+                            &path,
+                            format!("{file}: now parses; remove its unparsed entry"),
+                        );
+                    }
+                } else if let Some(d) = parsed.diags.first() {
                     report.error(&path, format!("{file}: does not parse: {}", d.message));
                 }
             }
@@ -358,7 +383,21 @@ fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
             outcome,
         });
     }
+    if unparsed_count > 0 {
+        report.warn(format!("{unparsed_count} RFC fixture sources have pending syntax; neither parsing nor semantic verdicts validated"));
+    }
     out
+}
+
+pub fn package_note(root: &Path, path: &str) -> &'static str {
+    let value = fs::read_to_string(root.join(path))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+    if value.as_ref().and_then(|v| v.get("unparsed")).is_some() {
+        "paper RFC case; pending syntax, verdict not executed"
+    } else {
+        "paper package case; verdict not executed"
+    }
 }
 
 pub fn check(root: &Path, rules: &[repo::Rule], examples: &[repo::Example], report: &mut Report) {
@@ -611,7 +650,7 @@ pub fn pr_check(
                     })
             };
             if meaning(&before) != meaning(&after) {
-                expectations.push(format!("{path}: a package example's files, entry or expected error changed or was removed"));
+                expectations.push(format!("{path}: a package example's files, entry, syntax validation or expected error changed or was removed"));
             }
         }
     }
@@ -819,6 +858,41 @@ mod tests {
         assert!(r.errors.iter().any(|e| e.contains("error.path")));
     }
     #[test]
+    fn pending_syntax_is_explicit_reported_and_removed_once_parseable() {
+        let f = Fixture::new();
+        let path = "litmus-packages/a/yes.accept.json";
+        let mut case = serde_json::json!({"question":"Can it?", "spec":["a.b"], "rfc":"0001", "entry":"app", "files":{"app/main.prvb":"fn f() { try { let x = 1u32; x }; }"}});
+        f.put(path, &case.to_string());
+        let mut r = Report::default();
+        packages(&f.0, &mut r);
+        assert!(r.errors.iter().any(|e| e.contains("does not parse")));
+        case["unparsed"] = serde_json::json!({"app/main.prvb":"try grammar pending"});
+        f.put(path, &case.to_string());
+        let mut r = Report::default();
+        packages(&f.0, &mut r);
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains("1 RFC fixture sources"))
+        );
+        assert!(package_note(&f.0, path).contains("pending syntax"));
+        case["files"]["app/main.prvb"] = "fn f() {}".into();
+        f.put(path, &case.to_string());
+        let mut r = Report::default();
+        packages(&f.0, &mut r);
+        assert!(r.errors.iter().any(|e| e.contains("now parses")));
+        case["unparsed"] = serde_json::json!({"missing.prvb":"", "app/main.prvb":false});
+        f.put(path, &case.to_string());
+        let mut r = Report::default();
+        packages(&f.0, &mut r);
+        assert!(
+            r.errors
+                .iter()
+                .any(|e| e.contains("explains its pending syntax"))
+        );
+    }
+    #[test]
     fn package_expectations_are_guarded_but_question_edits_are_not() {
         let f = Fixture::new();
         let path = "litmus-packages/a/no.reject.json";
@@ -828,6 +902,12 @@ mod tests {
         let at_base = |p: &str| (p == path).then(|| old.to_string());
         pr_check(&f.0, &[('M', path.into())], &at_base, &mut vec![], &mut exp);
         assert!(exp.is_empty());
+        let mut syntax: serde_json::Value = serde_json::from_str(old).unwrap();
+        syntax["unparsed"] = serde_json::json!({"app/a.prvb":"pending"});
+        f.put(path, &syntax.to_string());
+        pr_check(&f.0, &[('M', path.into())], &at_base, &mut vec![], &mut exp);
+        assert_eq!(exp.len(), 1);
+        exp.clear();
         f.put(path, &old.replace("fn a", "fn b"));
         pr_check(&f.0, &[('M', path.into())], &at_base, &mut vec![], &mut exp);
         assert_eq!(exp.len(), 1);

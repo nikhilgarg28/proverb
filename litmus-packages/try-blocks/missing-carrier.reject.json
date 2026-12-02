@@ -1,0 +1,18 @@
+{
+  "question": "Is a carrier annotation required even when an operand uses Option?",
+  "spec": [
+    "ops.try.target"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f() {\n    let result = try { Some(7u32)? };\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "try block needs an expected carrier type"
+  }
+}

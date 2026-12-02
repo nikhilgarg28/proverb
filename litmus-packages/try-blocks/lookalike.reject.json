@@ -1,0 +1,18 @@
+{
+  "question": "Do conventional variant names fail to opt a type into Try?",
+  "spec": [
+    "ops.try.interface"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "enum Lookalike { Ok(u32), Err(u32) }\nfn f(input: Lookalike) -> Result<u32, u32> { try { input? } }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Lookalike does not implement std::ops::Try"
+  }
+}

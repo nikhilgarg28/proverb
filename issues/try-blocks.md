@@ -1,0 +1,41 @@
+# Try blocks, lawful carriers and linear cleanup
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** adoption and implementation of RFC 0002
+- **Rules:** `ops.try`, `ops.try.linear`, `ops.try.fact`, `ops.try.block`, `ops.try.target`, `ops.try.residual`, `ops.try.control`, `ops.try.interface`, `gen.assoc.discard`, `ops.try.laws`, `ops.try.standard`, `ops.try.cleanup`, `ops.try.join`, `elab.table`
+
+## Question
+
+Should Proverb adopt [RFC 0002](../design/rfcs/0002-try-blocks.md), its
+proposed rules and paper examples?
+
+| Decision | Recommendation | Alternative / consequence |
+|---|---|---|
+| T1: local propagation | `try { ... }`, automatic success wrapping and lexical `?` destinations; other exits retain their targets | Keep explicit matches/helpers; no local syntax |
+| T2: carrier typing | Expected type from an annotation/signature, exact nominal Residual agreement, explicit conversion | Infer a family with a new generics mechanism or special-case std; that needs a separate decision |
+| T3: lawful user protocol | A total pure snapshot view and checked contracts for branch/from_output/from_residual; linear Self and associated payloads allowed | Unchecked conventions weaken proofs; a closed Option/Result switch excludes user types |
+| T4: live linear values | Check the scopes actually crossed; outer resources may survive a local exit, inner ones must be consumed/transferred | Preserve the blanket ban, losing the explicit-cleanup pattern |
+| T5: joins and scopes | Keep existing join compatibility, pinned tokens, lifetime nonescape and ordered cleanup; no rollback or new drop flags | Infer conditional ownership or arbitrary deferred cleanup, a broader feature |
+| T6: examples before parser support | Per-file `unparsed` reasons in RFC package fixtures, reported as pending and removed once parseable | New-syntax RFCs cannot pass artifact checks before their parser is implemented |
+
+The RFC recommends these together. A different choice requires updating
+the rules and boundary cases before acceptance. This issue is open; writing
+or merging a proposed RFC does not record an owner acceptance.
+
+## Related work
+
+[Cleanup on early exit](cleanup-on-early-exit.md) remains open for resources
+created inside a fallible block and cleanup needing runtime arguments.
+The proposal supplies a local destination, not general defer/errdefer.
+The existing implemented-core/interface gap also remains an implementation
+constraint; no specialization or trusted-body bypass is authorized here.
+
+## Log
+
+### 2026-12-01, RFC 0002
+
+Raised at the owner's request for try blocks, a lawful Try interface,
+user-defined carriers and linear cleanup. The RFC is design-only apart
+from explicit paper-fixture validation in xtask. No semantic case or law
+proof has been executed.

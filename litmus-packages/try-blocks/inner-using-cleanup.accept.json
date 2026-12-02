@@ -1,0 +1,14 @@
+{
+  "question": "Does a local exit release a using scope inside the try block before the continuation?",
+  "spec": [
+    "ops.try.cleanup"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::lifetime::LendMut;\nfn f(input: Option<()>) -> Option<u32> {\n    let mut n = 1u32;\n    let result: Option<u32> = try {\n        using r = n.lend_mut();\n        input?;\n        *r\n    };\n    n = 2u32;\n    result\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
+  }
+}

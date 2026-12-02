@@ -78,6 +78,8 @@ Single-file examples use [litmus/](../../litmus/README.md). Package
 boundaries use [litmus-packages/](../../litmus-packages/README.md), whose
 virtual trees and expected verdicts are design fixtures until a runner
 implements the relevant stage. Never report them as compiler-tested.
+An explicit per-file `unparsed` reason in that format holds new RFC syntax
+until a parser build exists; checks and context report it as pending.
 
 `pr-check` requires added and changed spec rules to be listed in an RFC
 changed in that PR, protects decided RFCs, and reports changes to package
