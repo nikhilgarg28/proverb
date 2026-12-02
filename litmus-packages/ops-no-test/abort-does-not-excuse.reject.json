@@ -1,0 +1,15 @@
+{
+  "question": "Does holding Abort make an unbounded addition a tested one?",
+  "spec": [
+    "ops.no-test"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "// A test is written, never implied by the permissions a function holds.\nfn total(a: u32, b: u32) -> u32 needs(&Abort) {\n    a + b\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

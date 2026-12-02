@@ -16,11 +16,11 @@ An implementation's member must satisfy the interface's contract (`gen.interface
 
 **Blocks:** implementations whose own contract is stronger than the interface's · **Raised:** 2026-12-01, core revision
 
-### [Choices for fungible contracts](issues/fungible-contracts.md)
+### [Choices for contracts: fungible entries and capabilities](issues/fungible-contracts.md)
 
 RFC 0003 (`design/rfcs/0003-fungible-contracts.md`) proposes that a `needs` or `gives` block may hold only types of which any two values that exist together are the same, that the type of each entry is determined by the function's ordinary parameters and results, and that a call may then take any permission of that type from scope.
 
-**Blocks:** permission lookup in elaboration (`elab.perm-search`); the capability and threading proposals of pull requests 37 and 39, which rest on calls taking permissions from scope · **Raised:** 2026-12-01, RFC 0003 drafted
+**Blocks:** permission lookup in elaboration (`elab.perm-search`); the threading proposal of pull request 39, which rests on calls taking permissions from scope; the contracts of `abort`, `assert`, the integer operators and the containers in `std`; what an entry may need · **Raised:** 2026-12-01, RFC 0003 drafted
 
 ### [Qualification when a proposition and a type share a name](issues/proposition-namespace-qualification.md)
 

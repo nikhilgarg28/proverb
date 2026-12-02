@@ -1,0 +1,15 @@
+{
+  "question": "Can a function make a root permission that it was not given?",
+  "spec": [
+    "perm.root"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "// Abort is not a struct and no rule creates one.\nfn sneak() {\n    let a = Abort { };\n    abort() # (&a)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Abort cannot be constructed"
+  }
+}

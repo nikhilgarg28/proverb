@@ -1,9 +1,9 @@
-# Choices for fungible contracts
+# Choices for contracts: fungible entries and capabilities
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** permission lookup in elaboration (`elab.perm-search`); the capability and threading proposals of pull requests 37 and 39, which rest on calls taking permissions from scope
-- **Rules:** `fn.contract.only`, `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `perm.state.choose`, `elab.perm-search`, `mem.trusted`, `ops.using`, `perm.fungible`, `perm.fungible.builtin`, `fn.contract.fungible`, `fn.contract.determined`, `fn.contract.find`, `fn.contract.find.choice`
+- **Blocks:** permission lookup in elaboration (`elab.perm-search`); the threading proposal of pull request 39, which rests on calls taking permissions from scope; the contracts of `abort`, `assert`, the integer operators and the containers in `std`; what an entry may need
+- **Rules:** `fn.contract.only`, `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `perm.state.choose`, `elab.perm-search`, `mem.trusted`, `ops.using`, `perm.fungible`, `perm.fungible.builtin`, `fn.contract.fungible`, `fn.contract.determined`, `fn.contract.find`, `fn.contract.find.choice`, `overview.rule.signatures`, `ops.split`, `ops.abort`, `ops.assert`, `ops.int.convert`, `mem.containers.sys`, `static.mut.acquire`, `trust.import.all-trusted`, `perm.root`, `fn.entry.roots`, `ops.abort.authority`, `ops.no-test`, `ops.as.value`, `ops.assurance`, `mem.alloc.heap`, `static.mut.globals`, `trust.import.roots`
 
 ## Question
 
@@ -11,7 +11,13 @@ RFC 0003 (`design/rfcs/0003-fungible-contracts.md`) proposes that a
 `needs` or `gives` block may hold only types of which any two values that
 exist together are the same, that the type of each entry is determined by
 the function's ordinary parameters and results, and that a call may then
-take any permission of that type from scope. It leaves these to the owner. Each is argued in the RFC.
+take any permission of that type from scope. It also proposes that
+authority travels in the same channel: four root permissions granted only
+to an entry, `abort` needing one of them, no built-in operation testing at
+run time, one family of containers that take their allocator, and the
+operating system reached through a value. It leaves these to the owner.
+Each is argued in the RFC. F1 to F9 are the first part and F10 to F25 the
+second.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
@@ -24,6 +30,22 @@ take any permission of that type from scope. It leaves these to the owner. Each 
 | F7 | Under D the memory primitives that leave an index to the permission found are rejected as written. Which repair does each take? | `cell_ref(p, f)` and `free(p, n)` take the index, which keeps lookup, and the range primitives take the permission, `range_at(p, i, &r)`, one argument where the indices are three. Or every primitive takes the index. Or every primitive takes the permission | The first |
 | F8 | A type parameter that no ordinary parameter mentions is fixed by a written type argument, as in `size_of<T>()`. May it occur in an entry's type? | No: the rule has no exception, and allowing it later breaks nothing. Or yes: a type parameter is exempt, the entry's type then following from the instance and the arguments | No, for now |
 | F9 | May an entry's type mention the state of an earlier entry, as a range whose bound is a field of one? | Yes, with entries taken in order; the earlier entry's state is the same whichever permission is taken. Or no. The proposed text says neither | Yes |
+| F10 | Does authority start at an entry? | Yes: an executable's `main` and each defined `extern fn` may list root permissions in `needs`, which are granted at the boundary, and an ordinary call discharges them. Or authority stays ambient | Yes |
+| F11 | How are the roots defined? | A closed set of four built-in permission types, `Abort`, `Heap`, `Host`, `Globals`. Or only what the core's own operations take is built in, and the rest is declared in the standard library through a form the entry rule recognizes | The closed set |
+| F12 | Does `abort` take `&Abort`, in the core as in the library, and `assert` with it? | Yes. Or `abort` stays free | Yes |
+| F13 | Does any built-in operation test at run time? | No: arithmetic, the compound assignments, a narrowing `as` and signed `MIN / -1` are proved, and a test is written. Or they stay tested and need `&Abort`. Or the enclosing signature chooses, tested where it lists `Abort`. Or the scope chooses, proved where the bound is a known fact | No |
+| F14 | How is a test written, and how does one function serve a caller with a proof and a caller without? | `Assurance`, a library interface with `Proved` and `Asserted`, passed as an ordinary argument, the bound a proof of `A::exempt() \|\| p`. Or the bound as an associated proof type with `intro` and `weaken`. Or two functions | The first |
+| F15 | What does `as` convert? | Integer types and `char` to `u32`, never changing a value, with no obligation where every source value fits and a proof otherwise; not bound to an interface. Or an interface a program implements | The first |
+| F16 | How are containers given memory? | One family, each taking its allocator at every call, with `System` made from `Heap`; no container has `Drop`. Or the everyday containers stay bound to the system allocator and keep `Drop`, and allocation needs `&Heap` | The first, at the owner's direction; its cost is cleanup |
+| F17 | How is the operating system reached? | A runtime value that owns `Host`; a subsystem is an interface, and `Io` builds on all of them. Or a root permission for each subsystem | The first |
+| F18 | May a root permission be stored in a field? | Yes, as `perm.fields` says, with guarantees stated over reach. Or a class of types is barred from holding one | Yes |
+| F19 | Does `acquire` of a `static mut` need `&Globals`? | Yes, as a gate on acquisition. Or `acquire` stays free | Yes |
+| F20 | Does a trusted import list the root of each operation it performs? | Yes. Or its contract says nothing of authority | Yes |
+| F21 | Does `debug` stay ambient? | Yes, as a named diagnostic exception. Or it needs a root | Yes |
+| F22 | May an `extern fn` that lists a root be a callback address? | No: `fn.pointer.from` has no exception. Or an exception at the foreign boundary | No |
+| F23 | The second part changes decided examples that have been counted and not read: up to 42 with arithmetic, 4 with `as`, 6 that call `abort` or `assert`, 15 with a container bound to the system allocator, 3 that `acquire`, 3 with a `main`, and 5 in the core's syntax. Which change, and are the changes approved? | Read each and list the changes in the RFC before it is marked proposed, then approve. Or approve in principle now | Read first |
+| F24 | In a development build, does a function generic in its assurance keep its test when given `Proved`? | Yes: one copy with a dictionary, and a test that cannot fire. Or such functions are specialized in development builds too | Yes |
+| F25 | Is `()` both a logical and a runtime type? | Yes, said in `types.logical`; it has one value and no size. Or a named empty permission, with the existing uses of `()` changed to it | Yes |
 
 ## Least committal choice
 
@@ -106,3 +128,38 @@ D rejects the declarations of `cell_ref`, the range primitives, `free` and
 `Scope::exit` as they stand, and changes eight decided examples where A
 changed five. It raises F7, F8 and F9, which the owner has not answered;
 the examples follow the recommended option of each.
+
+### 2026-12-02, the capability proposal folded in
+
+The owner asked that this pull request take in the capability proposal of
+pull request 37 and become a single proposal about `needs` and `gives`.
+The RFC, the proposed rules and the examples now have a second part, with
+nine more rules and thirty more package cases, and F10 to F25.
+
+In the conversations that led to it the owner said: an entry declaring
+what it needs, and being given the language's permissions that way, is
+right (F10); storing a capability is acceptable (F18); the operating
+system has two levels, subsystems and bundles (F17); every built-in
+operation should be proved, with arithmetic and `as` written as the
+proved form and a test always written, so that the compiler has no special
+case for a tested form (F13); the names are `Assurance`, `Asserted` and
+`Proved` (F14); `as` rejects a pair of types outside its set, converts
+directly where every value fits and otherwise means the proved narrowing
+(F15); and every collection takes its allocator, with no separate
+allocator-taking family (F16). The owner was content with `()` either way
+(F25). These are the recommended options, and are decided when the owner
+decides this issue.
+
+Three things in the second part are the writer's and not the owner's. The
+bound is written `A::exempt() || p`, a proposition, where the discussion
+had an associated proof type; that form needs no associated type that
+takes a proposition, and lets `linear` carry a bound through a generic
+function. The assurance is an ordinary argument, where the discussion had
+a type argument, because `fn.contract.determined` with the recommended F8
+rejects the other. And `System` is made from `Heap` and holds it, since
+with one family the allocator argument already says where memory comes
+from.
+
+F11, F12, F19 to F22 and F24 carry over the recommendations of pull
+request 37 as it stood after its review. F23 is new: the decided examples
+the second part changes have been counted and not read.

@@ -1,0 +1,11 @@
+{
+  "question": "Is a conversion to a type that holds every value of the source accepted with nothing to prove?",
+  "spec": [
+    "ops.as.value"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn wide(x: u8) -> u32 { x as u32 }\n\nfn code(c: char) -> u32 { c as u32 }\n"
+  }
+}

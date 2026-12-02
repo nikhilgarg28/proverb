@@ -1,0 +1,11 @@
+{
+  "question": "Does an imported system call list the root permission for what it does?",
+  "spec": [
+    "trust.import.roots"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import \"unistd.h\" {\n    trusted \"POSIX getpid: the process identifier; always succeeds\"\n    fn getpid() -> i32 needs(&Host);\n}\n\nfn id() -> i32 needs(&Host) {\n    getpid()\n}\n"
+  }
+}

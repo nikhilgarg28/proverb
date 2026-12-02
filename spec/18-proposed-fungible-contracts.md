@@ -1,11 +1,14 @@
-# 18. Proposed: fungible contracts (RFC 0003)
+# 18. Proposed: contracts, fungibility and capabilities (RFC 0003)
 
 **Every rule in this chapter is proposed by
 [RFC 0003](../design/rfcs/0003-fungible-contracts.md). None is accepted
-and none is implemented.** If the RFC is accepted, `perm.fungible` and
-`perm.fungible.builtin` move to chapter 8, the four `fn.contract.` rules
-move to chapter 4, and the existing rules listed at the end of this
-chapter are revised as it says.
+and none is implemented.** If the RFC is accepted, `perm.fungible`,
+`perm.fungible.builtin` and `perm.root` move to chapter 8, the
+`fn.contract.` rules and `fn.entry.roots` move to chapter 4,
+`ops.abort.authority`, `ops.no-test`, `ops.as.value` and `ops.assurance`
+move to chapter 6, `mem.alloc.heap` moves to chapter 9, `static.mut.globals`
+to chapter 3 and `trust.import.roots` to chapter 11, and the existing rules
+listed at the end of this chapter are revised as it says.
 
 ## The interface
 
@@ -33,9 +36,10 @@ that they agree, as two fractions of one cell agree on the value stored
 ([mem.frac](09-memory.md)).
 
 r[perm.fungible.builtin]
-Every proof type `@P`, `Token<R>(loc, v)` and every tuple of `Fungible`
-types is `Fungible`, and no implementation is written for any of them. A
-logical struct or enum is `Fungible` only through an implementation.
+Every proof type `@P`, `Token<R>(loc, v)`, every root permission
+([perm.root](#root-permissions)) and every tuple of `Fungible` types is
+`Fungible`, and no implementation is written for any of them. A logical
+struct or enum is `Fungible` only through an implementation.
 
 ## Contracts
 
@@ -65,6 +69,115 @@ Where several permissions in scope have the type, the one taken is the one
 with no name that came into scope last, or, where every one has a name,
 the named one that came into scope last.
 
+## Root permissions
+
+r[perm.root]
+`Abort`, `Heap`, `Host` and `Globals` are permission types declared by the
+specification, beside `Token`. They take no parameters and have no fields.
+No token rule yields one, no literal builds one, and no function returns
+one that it was not given. In every other way a root permission is an
+ordinary permission: it is never `Copy`, it is `Discard`, it is borrowed by
+`&`, and it may be a field ([perm.fields](08-permissions.md)).
+
+| Root | Holding it authorizes |
+|---|---|
+| `Abort` | Ending the process abnormally |
+| `Heap` | Obtaining a block from the system allocator |
+| `Host` | Every other interaction with the operating system |
+| `Globals` | Acquiring a `static mut` |
+
+What an operation does inside the host is part of the operation and needs
+no second root. Returning a block needs the block's token
+([mem.alloc.block](09-memory.md)) and no root.
+
+r[fn.entry.roots]
+An entry is the function selected as an executable's `main`, or a defined
+`extern fn`. The `needs` block of an entry may hold root permissions, by
+value, each at most once, and nothing else. When an entry is entered from
+outside checked code, one permission of each type it lists exists at the
+start of its body. A root permission comes to exist in no other way. A
+call of the same function from Proverb code is an ordinary call, and
+discharges its `needs` block as any call does. An `extern fn` that lists a
+root gives no function pointer, as no function with a `needs` block does
+([fn.pointer.from](04-functions.md)).
+
+## Stopping, arithmetic and conversion
+
+r[ops.abort.authority]
+`abort` needs `&Abort`: `fn abort() -> ! needs(&Abort)`. In the core,
+`abort` takes the borrowed permission as an operand, and the core checker
+rejects an `abort` that has none. `assert` is a library function that
+calls `abort`, and needs `&Abort`.
+
+r[ops.no-test]
+No built-in operation tests at run time. `+`, `-`, `*`, negation, the
+compound assignments, a conversion by `as` to a type that does not hold
+every value of the source type, and the division of the least value of a
+signed type by -1 are proved: that the result is a value of its type is an
+obligation at the use, discharged as a hole. Holding `Abort` does not
+change this. A test is written, as an `assert` or as an operation that
+takes an assurance ([ops.assurance](#stopping-arithmetic-and-conversion)).
+
+r[ops.as.value]
+`x as T` is defined where the type of `x` and `T` are both integer types,
+and from `char` to `u32`. Its result has the value of `x`. Where every
+value of the source type is a value of `T` there is no obligation.
+Otherwise, that `x` is a value of `T` is an obligation at the use
+([ops.no-test](#stopping-arithmetic-and-conversion)). `as` converts no
+other pair of types.
+
+r[ops.assurance]
+`Assurance` is the library interface of ways to be sure of a bound.
+
+```
+interface Assurance: Copy {
+    type Token: Fungible;                    // what handling a failure needs
+    logic fn exempt() -> Prop;               // whether a false bound is handled at run time
+    fn fail(self) -> ! needs(&Token, @(exempt()));
+}
+```
+
+`Proved` implements it with `Token = ()` and `exempt()` false, so its
+`fail` cannot be reached. `Asserted` implements it with `Token = Abort`
+and `exempt()` true; its `fail` calls `abort`, and `Asserted::new` gives
+the fact `Asserted::exempt()`. Each operation of
+[ops.no-test](#stopping-arithmetic-and-conversion) has a method on its
+type that takes an assurance as its last ordinary argument, needs
+`&A::Token` and a proof of `A::exempt() || p`, where `p` is the bound, and
+calls `fail` where `p` is false:
+
+```
+fn add<A: Assurance>(self, b: u32, how: A) -> (r: u32)
+    needs(&A::Token, @(A::exempt() || self + b < pow2(32)))
+    gives(@(r === self + b))
+```
+
+`a + b` is `a.add(b, Proved)`, and each operator likewise. The language
+knows the operators' methods and nothing else of the interface.
+
+## Allocation, global state and imports
+
+r[mem.alloc.heap]
+`System` is the system allocator. It holds `Heap`, and it is made only by
+`System::new`, which takes `Heap` by value. Memory is obtained from the
+system allocator in no other way. Every container that allocates takes its
+allocator at each call that may allocate or free
+([mem.containers](09-memory.md)). No container is bound to an allocator by
+its type alone, and none implements `Drop`: it is ended by a call that
+takes the allocator.
+
+r[static.mut.globals]
+`acquire` of a `static mut` needs `&Globals`. `release` needs no root.
+What `acquire` gives is an ordinary memory permission, and storage reached
+through it is read and written by whoever holds that permission.
+
+r[trust.import.roots]
+A trusted declaration asserts, besides its frame
+([trust.import.all-trusted](11-trust-and-c.md)), that the function
+performs no operation of a root ([perm.root](#root-permissions)) unless
+its `needs` block borrows that root. A function that performs two needs
+both. Returning a block that the function was given needs none.
+
 ## Existing rules this chapter would revise
 
 These revisions are not in force. The rules named keep their accepted text
@@ -79,3 +192,19 @@ until the owner decides the RFC.
 | `ops.using`, `life.lend` | `Scope::exit` has a key that `&self` does not determine, and takes it as an ordinary parameter: `fn exit(&self, k: Key) needs(Token<k>)`. `using` passes the key |
 | `gen.interface.perm`, `gen.std.iter`, `fn.closure.move.needs`, and `Scope` | The associated permission types `Needs` and `Token<k>` are declared `: Fungible` |
 | `mem.tokens`, `mem.alloc.block`, `life.types` | The standard library implements `Fungible` for the five memory permissions, for `Block` and for `Alive` |
+| `overview.rule.signatures` | Holds as stated, with `debug` ([text.debug](15-text.md)) named as its one exception |
+| `overview.aborts` | A program stops abnormally in one way, `abort`. A failed `assert`, an `Asserted` operation that fails and an allocation failure that the caller turns into an abort are library functions that call it |
+| `perm.token`, `perm.define`, `mod.std.builtin` | `Token` and the four roots are the primitive permission types; every other permission is defined from `Token`. The specification declares the roots |
+| `types.logical` | Says that `()` is the one type that is both a logical type and a runtime type. It has one value and no size, so no rule tells the two apart |
+| `ops.split` | The checked column is withdrawn and its operations join the proved column ([ops.no-test](#stopping-arithmetic-and-conversion)) |
+| `ops.abort`, `ops.assert` | Need `&Abort` ([ops.abort.authority](#stopping-arithmetic-and-conversion)) |
+| `ops.checked.elide`, `compile.overflow` | Withdrawn: there is no built-in test to omit or to promise |
+| `ops.int.convert` | Restated by [ops.as.value](#stopping-arithmetic-and-conversion). `T::narrow(x, how)` joins `truncate` and `try_from` as the conversion that takes an assurance |
+| `core.check.prim`, and the core's `abort` | The checked primitives that may abort leave the core. `abort` takes a permission operand |
+| `core.check.foreign`, and the entry obligations of the launcher | Root permissions by value are admitted in the `needs` block of an entry, and nothing else is ([fn.entry.roots](#root-permissions)) |
+| `mem.containers.sys` | Withdrawn. There is one family of containers, each taking its allocator: `Vec<a, T>` is the container written `VecIn<a, T>`, and no `Vec<T>` is bound to `System` |
+| `mem.alloc.failure` | "A type bound to the system allocator may abort instead" goes. A function that takes an allocator returns a `Result`, and a caller that would rather stop says so with `or_abort`, which needs `&Abort` |
+| `mem.alloc.sys` | The trusted declaration of the allocating function needs `&Heap` |
+| `static.mut.acquire` | Needs `&Globals` ([static.mut.globals](#allocation-global-state-and-imports)) |
+| `trust.import.all-trusted` | Gains the clause of [trust.import.roots](#allocation-global-state-and-imports) |
+| `trust.base` | Gains the grant of [fn.entry.roots](#root-permissions) |

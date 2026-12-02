@@ -1,0 +1,11 @@
+{
+  "question": "May a root permission be moved into a field, so that a value carries the authority?",
+  "spec": [
+    "perm.root"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Blocking { host: Host, calls: u64 }\n\nimpl Blocking {\n    fn new() -> Blocking needs(host: Host) {\n        Blocking { host: host, calls: 0u64 }\n    }\n}\n\nfn main() -> u32 needs(Host) {\n    let io = Blocking::new();\n    0u32\n}\n"
+  }
+}
