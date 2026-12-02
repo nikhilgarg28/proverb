@@ -370,13 +370,11 @@ that must keep a fact about its position is written over a range.
 
 ## Scopes
 
-The Needs changes here are the separate Scope companion patch of
-[RFC 0005](../design/rfcs/0005-code-organization.md), requested by the owner.
-They specify the contract; they do not claim frontend implementation.
-
 r[ops.using]
 `using name = e;` enters a scope that lasts to the end of the enclosing
-block. `e` is a place whose type implements `Scope`. The statement
+block. `e` is a place whose type implements `Scope`. This is the Scope
+companion revision of [RFC 0005](../design/rfcs/0005-code-organization.md);
+frontend support is not implemented by the spec patch. The statement
 
 1. evaluates `e`;
 2. borrows its associated `Needs` permission mutably for the `enter` call,
