@@ -1,0 +1,11 @@
+{
+  "question": "Does a logical result determine a `gives` entry?",
+  "spec": [
+    "fn.contract.determined.gives"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::lifetime::{Alive, Lifetime};\n\n// The function makes the lifetime: k is a result, and the entry's type follows from it.\nfn make() -> (k: Lifetime)\n    gives(Alive(k))\n{ .. }\n"
+  }
+}

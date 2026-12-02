@@ -1,0 +1,11 @@
+{
+  "question": "May a defined extern fn list the root permissions its foreign caller is taken to grant?",
+  "spec": [
+    "fn.entry.roots"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "pub extern fn decode(x: u32) -> u32 needs(Abort) {\n    if x == 0u32 { abort() }\n    x\n}\n"
+  }
+}

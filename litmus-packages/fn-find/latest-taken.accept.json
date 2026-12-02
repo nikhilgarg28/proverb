@@ -1,0 +1,11 @@
+{
+  "question": "Of two named permissions of one type, is the one that came into scope last taken?",
+  "spec": [
+    "fn.contract.find.choice"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::mem::{PointsTo};\n\nfn stash(p: Ptr<u8>) needs(PointsTo<u8>(p.addr, 1/2)) { .. }\n\nfn two(p: Ptr<u8>)\n    needs(a: PointsTo<u8>(p.addr, 1/2), b: PointsTo<u8>(p.addr, 1/2))\n{\n    stash(p);                          // takes b, which came into scope after a\n    stash(p) # (a);\n}\n"
+  }
+}

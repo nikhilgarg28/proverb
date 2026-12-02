@@ -1,0 +1,11 @@
+{
+  "question": "Is a permission with no name taken before a named one that came into scope later?",
+  "spec": [
+    "fn.contract.find.choice"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::mem::{PointsTo};\n\nfn stash(p: Ptr<u8>) needs(PointsTo<u8>(p.addr, 1/2)) { .. }\n\nfn two(p: Ptr<u8>)\n    needs(PointsTo<u8>(p.addr, 1/2), b: PointsTo<u8>(p.addr, 1/2))\n{\n    stash(p);                          // takes the one with no name, though b came later\n    stash(p) # (b);\n}\n"
+  }
+}

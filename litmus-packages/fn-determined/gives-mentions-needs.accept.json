@@ -1,0 +1,11 @@
+{
+  "question": "May the type of a gives entry mention an entry of the needs block?",
+  "spec": [
+    "fn.contract.determined.gives"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::mem::{Range};\n\nstruct Header(a: Addr): Logical { len: Nat }\n\n// The header is taken before the function runs, so its length is known where the range is given.\nfn open(p: Ptr<u8>)\n    needs(h: Header(p.addr))\n    gives(Range<u8>(p.addr, 0, h.len, 1))\n{ .. }\n"
+  }
+}

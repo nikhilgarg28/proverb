@@ -1,0 +1,15 @@
+{
+  "question": "May an executable's entry need something that is not a root permission?",
+  "spec": [
+    "fn.entry.roots"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "// Nothing outside the program can supply a proof.\nfn main() -> u32 needs(@(1 < 2)) {\n    0u32\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "an entry may need only root permissions"
+  }
+}

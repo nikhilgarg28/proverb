@@ -1,0 +1,11 @@
+{
+  "question": "Is an addition accepted, with no test, when the bound follows from a known fact?",
+  "spec": [
+    "ops.no-test"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn next(i: usize, n: usize) -> usize\n    needs(@(i < n))\n{\n    i + 1\n}\n"
+  }
+}

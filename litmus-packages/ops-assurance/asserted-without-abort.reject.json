@@ -1,0 +1,15 @@
+{
+  "question": "Is an Asserted operation accepted in a function that holds no Abort?",
+  "spec": [
+    "ops.assurance"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::ops::{Asserted};\n\nfn area(w: u32, h: u32) -> u32 {\n    prove(Asserted::exempt()) by Asserted::exempted();\n    w.mul<Asserted>(h)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no permission of type Abort"
+  }
+}

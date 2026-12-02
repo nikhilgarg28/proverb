@@ -1,0 +1,16 @@
+{
+  "question": "Is a parameter that only a gives entry mentions left for the call to write?",
+  "spec": [
+    "fn.contract.determined.gives",
+    "fn.contract.determined"
+  ],
+  "rfc": "0003",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "import std::lifetime::{Alive, Lifetime};\n\n// Neither a parameter nor a result determines k, so the caller says which lifetime it means.\nfn make<k: Lifetime>()\n    gives(Alive(k))\n{ .. }\n\nfn start() {\n    make();\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "write the generic argument k"
+  }
+}
