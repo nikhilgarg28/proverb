@@ -203,13 +203,15 @@ impl Ck {
 // ---------------------------------------------------------------- running
 
 #[derive(Debug, PartialEq)]
-struct Seen { marks: Vec<usize>, places: BTreeMap<String, i64>, returned: bool }
+struct Seen { marks: Vec<usize>, places: BTreeMap<String, i128>, returned: bool }
 
-struct Run { scopes: Vec<Vec<(String, i64)>>, marks: Vec<usize>, broken: Option<u32>, stuck: bool }
+/// Values are mathematical integers, as in the prover: `i128` cannot
+/// overflow on programs this small.
+struct Run { scopes: Vec<Vec<(String, i128)>>, marks: Vec<usize>, broken: Option<u32>, stuck: bool }
 impl Run {
-    fn get(&self, n: &str) -> i64 { self.scopes.iter().rev().flat_map(|s| s.iter().rev()).find(|(k, _)| k == n).map(|x| x.1).unwrap_or(0) }
-    fn set(&mut self, n: &str, v: i64) { match self.scopes[0].iter_mut().find(|(k, _)| k == n) { Some(e) => e.1 = v, None => self.scopes[0].push((n.into(), v)) } }
-    fn t(&self, t: &T) -> i64 { match t { T::Int(k) => *k, T::Var(n) => self.get(n), T::Add(a, b) => self.t(a).wrapping_add(self.t(b)) } }
+    fn get(&self, n: &str) -> i128 { self.scopes.iter().rev().flat_map(|s| s.iter().rev()).find(|(k, _)| k == n).map(|x| x.1).unwrap_or(0) }
+    fn set(&mut self, n: &str, v: i128) { match self.scopes[0].iter_mut().find(|(k, _)| k == n) { Some(e) => e.1 = v, None => self.scopes[0].push((n.into(), v)) } }
+    fn t(&self, t: &T) -> i128 { match t { T::Int(k) => *k as i128, T::Var(n) => self.get(n), T::Add(a, b) => self.t(a) + self.t(b) } }
     fn p(&self, q: &P) -> bool { let (a, b) = (self.t(&q.a), self.t(&q.b)); match q.op { Op::Lt => a < b, Op::Le => a <= b, Op::Eq => a == b, Op::Ne => a != b } }
     fn go(&mut self, code: &[S]) -> bool {
         for s in code {
@@ -219,7 +221,7 @@ impl Run {
                 S::Let(n, t) => { let v = self.t(t); self.scopes.last_mut().unwrap().push((n.clone(), v)); }
                 S::Set(n, t) => { let v = self.t(t); self.set(n, v); }
                 S::SetSuch(n, q) => {
-                    let pick = (0..40).map(|i: i64| if i % 2 == 0 { i / 2 } else { -(i + 1) / 2 }).find(|v| { self.set(n, *v); self.p(q) });
+                    let pick = (0..40).map(|i: i128| if i % 2 == 0 { i / 2 } else { -(i + 1) / 2 }).find(|v| { self.set(n, *v); self.p(q) });
                     // No value found: this run says nothing about what follows.
                     match pick { Some(v) => self.set(n, v), None => { self.stuck = true; return false; } }
                 }
@@ -236,7 +238,7 @@ impl Run {
 
 /// `None` when the run could not choose a value for a place.
 fn run(code: &[S], inputs: &[(&str, i64)]) -> Option<(Seen, Option<u32>)> {
-    let mut r = Run { scopes: vec![inputs.iter().map(|(n, v)| (n.to_string(), *v)).collect()], marks: vec![], broken: None, stuck: false };
+    let mut r = Run { scopes: vec![inputs.iter().map(|(n, v)| (n.to_string(), *v as i128)).collect()], marks: vec![], broken: None, stuck: false };
     let returned = !r.go(code);
     if r.stuck { return None; }
     // Only the caller's places are compared; a template's locals are its own.
@@ -401,7 +403,14 @@ fn kinds_fit(m: &Macro, u: &Use) -> bool {
 }
 
 #[derive(Debug, PartialEq)]
-enum Verdict { Agreed, Rejected, OnlyExpansion, Fallback }
+enum Verdict {
+    /// Accepted by both routes. `ran` says whether the two were also run and compared.
+    Agreed { ran: bool },
+    Rejected,
+    OnlyExpansion,
+    /// Checked by expansion because one place was passed twice.
+    Fallback { accepted: bool },
+}
 
 /// `Err` is a counterexample to safety or to behavior.
 fn judge(m: &Macro, u: &Use, w: &Weak) -> Result<Verdict, String> {
@@ -411,13 +420,19 @@ fn judge(m: &Macro, u: &Use, w: &Weak) -> Result<Verdict, String> {
     // different places. A use that passes one place twice is checked by
     // expansion instead.
     let places: Vec<&String> = u.args.iter().filter_map(|a| match a { Arg::Place(p) => Some(p), _ => None }).collect();
-    if !w.allow_alias && places.iter().collect::<BTreeSet<_>>().len() != places.len() { return Ok(Verdict::Fallback); }
+    if !w.allow_alias && places.iter().collect::<BTreeSet<_>>().len() != places.len() {
+        let full = inst(&d.resolved, u);
+        if check_use(&full, u).is_err() { return Ok(Verdict::Fallback { accepted: false }); }
+        let inputs: Vec<(&str, i64)> = CALLER.iter().copied().zip(u.inputs).collect();
+        if let Some((_, Some(id))) = run(&full, &inputs) { return Err(format!("the prover accepted requirement {id}, which is false when run (one place passed twice)")); }
+        return Ok(Verdict::Fallback { accepted: true });
+    }
     let (full, res) = (inst(&d.resolved, u), inst(&d.residue, u));
     let (by_expansion, by_residue) = (check_use(&full, u), check_use(&res, u));
     if by_residue.is_err() { return Ok(if by_expansion.is_ok() { Verdict::OnlyExpansion } else { Verdict::Rejected }); }
     if let Err(e) = by_expansion { return Err(format!("safety: accepted through the residue, but the expansion is rejected: {e}")); }
     let inputs: Vec<(&str, i64)> = CALLER.iter().copied().zip(u.inputs).collect();
-    let Some((a, broken)) = run(&full, &inputs) else { return Ok(Verdict::Agreed) };
+    let Some((a, broken)) = run(&full, &inputs) else { return Ok(Verdict::Agreed { ran: false }) };
     if let Some(id) = broken { return Err(format!("the prover accepted requirement {id}, which is false when run")); }
     if !w.forget_conds {
         match run(&res, &inputs) {
@@ -425,7 +440,7 @@ fn judge(m: &Macro, u: &Use, w: &Weak) -> Result<Verdict, String> {
             b => return Err(format!("behavior: the expansion did {a:?}\n  the residue predicts {:?}", b.map(|x| x.0))),
         }
     }
-    Ok(Verdict::Agreed)
+    Ok(Verdict::Agreed { ran: !w.forget_conds })
 }
 
 // ---------------------------------------------------------------- the acceptance cases
@@ -561,7 +576,7 @@ fn gen_use(r: &mut Rng, m: &Macro, binder: bool) -> Use {
     }).collect();
     let inputs = [r.below(7) as i64 - 3, r.below(7) as i64 - 3, r.below(7) as i64 - 3, r.below(2) as i64];
     // Entry facts are drawn from predicates that are true of the inputs.
-    let probe = Run { scopes: vec![CALLER.iter().copied().zip(inputs).map(|(n, v)| (n.to_string(), v)).collect()], marks: vec![], broken: None, stuck: false };
+    let probe = Run { scopes: vec![CALLER.iter().copied().zip(inputs).map(|(n, v)| (n.to_string(), v as i128)).collect()], marks: vec![], broken: None, stuck: false };
     let caller: Vec<String> = CALLER.iter().map(|s| s.to_string()).collect();
     let mut entry = vec![];
     for _ in 0..4 { let q = gen_pred(r, &caller); if probe.p(&q) && r.chance(60) { entry.push(q); } }
@@ -569,7 +584,7 @@ fn gen_use(r: &mut Rng, m: &Macro, binder: bool) -> Use {
 }
 
 #[derive(Default, Debug)]
-struct Tally { macros: usize, defined: usize, uses: usize, agreed: usize, only_expansion: usize, fallback: usize, dropped_requires: usize, requires: usize }
+struct Tally { macros: usize, defined: usize, uses: usize, agreed: usize, ran: usize, only_expansion: usize, fallback_ok: usize, fallback_no: usize, dropped_requires: usize, requires: usize }
 
 fn search(seed: u64, macros: usize, uses: usize, w: &Weak) -> (Option<String>, Tally) {
     let mut r = Rng(seed);
@@ -587,9 +602,9 @@ fn search(seed: u64, macros: usize, uses: usize, w: &Weak) -> (Option<String>, T
             t.uses += 1;
             match judge(&m, &u, w) {
                 Err(why) => return (Some(format!("{why}\n  macro: {m:?}\n  use: {u:?}")), t),
-                Ok(Verdict::Agreed) => t.agreed += 1,
+                Ok(Verdict::Agreed { ran }) => { t.agreed += 1; t.ran += ran as usize; }
                 Ok(Verdict::OnlyExpansion) => t.only_expansion += 1,
-                Ok(Verdict::Fallback) => t.fallback += 1,
+                Ok(Verdict::Fallback { accepted }) => if accepted { t.fallback_ok += 1 } else { t.fallback_no += 1 },
                 Ok(Verdict::Rejected) => {}
             }
         }
@@ -636,13 +651,14 @@ fn main() {
     let (mut cex, mut t) = (None, Tally::default());
     for seed in 1..=10u64 {
         let (c, x) = search(seed * 0x9e3779b97f4a7c15, 30_000, 12, &Weak::default());
-        t.macros += x.macros; t.defined += x.defined; t.uses += x.uses; t.agreed += x.agreed; t.only_expansion += x.only_expansion; t.fallback += x.fallback; t.dropped_requires += x.dropped_requires; t.requires += x.requires;
+        t.macros += x.macros; t.defined += x.defined; t.uses += x.uses; t.agreed += x.agreed; t.only_expansion += x.only_expansion; t.ran += x.ran; t.fallback_ok += x.fallback_ok; t.fallback_no += x.fallback_no; t.dropped_requires += x.dropped_requires; t.requires += x.requires;
         if c.is_some() { cex = c; break; }
     }
-    println!("  {} macros, {} accepted at definition; {} uses, {} accepted through the residue and compared", t.macros, t.defined, t.uses, t.agreed);
+    println!("  {} macros, {} accepted at definition; {} uses, {} accepted by both routes", t.macros, t.defined, t.uses, t.agreed);
+    println!("  of those, {} were also run and compared; {} could not be run (no value found for an unknown)", t.ran, t.agreed - t.ran);
     println!("  template requirements established once at the definition: {} of {}", t.dropped_requires, t.requires);
     println!("  uses the expansion accepts and the residue does not: {}", t.only_expansion);
-    println!("  uses sent to expansion because one place was passed twice: {}", t.fallback);
+    println!("  uses sent to expansion because one place was passed twice: {} accepted there, {} rejected", t.fallback_ok, t.fallback_no);
     println!("  disagreements: {}", cex.as_deref().unwrap_or("none"));
     for (what, w) in UNSAFE { println!("  if {what}: {}", if search(7, 60_000, 12, &w).0.is_some() { "counterexample found" } else { "NOT DETECTED" }); }
     for (what, w) in LOSSY { println!("  if {what}: {} valid uses rejected", search(7, 20_000, 12, &w).1.only_expansion); }
@@ -673,7 +689,7 @@ mod tests {
     #[test]
     fn the_acceptance_cases() {
         for (name, m, good, bad) in cases() {
-            assert_eq!(judge(&m, &good, &Weak::default()), Ok(Verdict::Agreed), "{name}: the valid use");
+            assert_eq!(judge(&m, &good, &Weak::default()), Ok(Verdict::Agreed { ran: true }), "{name}: the valid use");
             assert_eq!(judge(&m, &bad, &Weak::default()), Ok(Verdict::Rejected), "{name}: the invalid use");
         }
     }
@@ -701,6 +717,31 @@ mod tests {
         assert!(t.agreed > 20_000, "useful acceptance: {t:?}");
         assert_eq!(t.only_expansion, 0, "{t:?}");
         assert!(t.dropped_requires > 1_000, "some requirements are established once: {t:?}");
+        assert!(t.ran * 10 > t.agreed * 8, "most accepted uses are also run: {t:?}");
+        assert!(t.fallback_ok > 100 && t.fallback_no > 100, "the fallback route is exercised both ways: {t:?}");
+    }
+
+    #[test]
+    fn arithmetic_means_the_same_to_the_prover_and_to_a_run() {
+        // `x < x + 1` is proved once at the definition. It must also be true
+        // when run, at the largest input: integers here do not wrap.
+        let m = Macro { params: vec![Kind::Place, Kind::Val], body: vec![S::Require(1, p(Op::Lt, var("$0"), plus(var("$0"), 1))), S::Splice(None, 1)] };
+        let d = define(&m, &Weak::default()).unwrap();
+        assert_eq!(d.dropped_requires, 1);
+        let u = Use { args: vec![place("x"), val(vec![], T::Int(0))], entry: vec![], inputs: [i64::MAX, 0, 0, 0] };
+        assert_eq!(judge(&m, &u, &Weak::default()), Ok(Verdict::Agreed { ran: true }));
+    }
+
+    #[test]
+    fn one_place_passed_twice_gets_the_verdict_of_expansion() {
+        // The definition proves `$0 <= $0` style facts assuming two places.
+        let m = Macro { params: vec![Kind::Place, Kind::Place], body: vec![S::Set("$0".into(), T::Int(1)), S::Set("$1".into(), T::Int(-2)), S::Require(1, gt0("$0"))] };
+        let two = Use { args: vec![place("x"), place("y")], entry: vec![], inputs: [0, 0, 0, 0] };
+        let one = Use { args: vec![place("x"), place("x")], entry: vec![], inputs: [0, 0, 0, 0] };
+        assert_eq!(judge(&m, &two, &Weak::default()), Ok(Verdict::Agreed { ran: true }));
+        assert_eq!(judge(&m, &one, &Weak::default()), Ok(Verdict::Fallback { accepted: false }));
+        let harmless = Macro { params: vec![Kind::Place, Kind::Place], body: vec![S::Set("$0".into(), T::Int(1)), S::Set("$1".into(), T::Int(2)), S::Require(1, gt0("$0"))] };
+        assert_eq!(judge(&harmless, &one, &Weak::default()), Ok(Verdict::Fallback { accepted: true }));
     }
 
     #[test]

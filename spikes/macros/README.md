@@ -353,7 +353,9 @@ The residue keeps `n` and `k` there, and a residue without private
 computation rejects the valid use.
 
 Over ten seeds: 300,000 macros, 284,835 accepted at definition; 3,600,000
-uses, 1,679,403 accepted through the residue and compared. No
+uses, 1,679,403 accepted by both routes. Of those, 1,466,881 were also
+run and compared; 212,522 could not be run, because no value was found
+for a place whose value is only known to satisfy a predicate. No
 disagreement on safety or behavior, no accepted requirement false when
 run, and no use accepted by expansion and rejected through the residue
 (asserted in the test). 115,915 of 274,721 template requirements were
@@ -366,7 +368,14 @@ Two conditions were found by the tests, not anticipated:
   check that the argument's value was well formed.
 - **What the definition establishes assumes its place arguments are
   different places.** A use passing one place twice is checked by
-  expansion instead (160,086 of the uses above).
+  expansion instead and gets expansion's verdict: 85,757 such uses were
+  accepted and 74,329 rejected. In a compiler the test cannot be
+  spelling: a value and one of its fields overlap.
+
+A review found a third, in the harness: the run used wrapping 64-bit
+addition while the prover reasons about mathematical integers, so
+`x < x + 1` was proved and false at the largest input. The run now uses
+integers that cannot overflow, with a test at that input.
 
 Each of these lets something wrong through, as a counterexample shows:
 allowing one place twice; dropping the template's requirements from the
@@ -406,8 +415,17 @@ So, with facts:
   (`k = n + 100`) would shrink it and is not tried.
 - **Fallback to expansion:** one place passed as two place arguments.
 
+Read the cost table narrowly. The eight requirements are simple
+identities and neither route did any elimination work on them, so it
+shows proof queries avoided, not expensive proofs made cheap.
+
 ## What this does not show
 
+- Following every path separately can repeat the rest of the program
+  once per path. The compiler joins instead, and its join decides which
+  facts remain.
+- Keeping a chain of arithmetic as one term may not be possible when each
+  step has an overflow obligation of its own.
 - Linear integer facts and a toy prover. Proverb's facts, proof terms and
   proof search are not modelled, and neither is the cost of core checking.
 - No join of branches: every path is followed. The compiler joins, and

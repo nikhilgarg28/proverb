@@ -93,10 +93,18 @@ check again when the macro runs.
 
 ### M8. Errors
 
-Recommended: a macro returns `Result<T, Error>` for errors it finds;
-`require` is discharged by the compiler and cannot be observed; there is
-no primitive that reports an error as a side effect. Warnings have no
-place in this and are deferred.
+Working position, recommended by the fourth review and awaiting the
+owner:
+
+- A macro returns `Result<T, Error>` for an error it finds. A helper's
+  `Err` is an ordinary value its caller can handle; an `Err` returned by
+  the macro itself becomes a diagnostic with its span and the use.
+- A failed obligation, `require` included, is not a `Result` and cannot
+  be observed by the macro.
+- A failed use publishes nothing: no declaration it built, and no change
+  it made to a `&mut` subject. The paired example is a macro that assigns
+  the subject's body and then returns `Err`; the body is unchanged.
+- No primitive reports an error as a side effect. Warnings are deferred.
 
 ### M9. Options
 
@@ -105,12 +113,23 @@ functions have no default parameter values.
 
 ### M10. How `#[derive(X)]` finds its macro
 
-- **A.** The trait names it: an attribute on the trait's declaration.
+- **A. The trait names it** in its own declaration.
 - **B.** By type: the one macro in the trait's package returning
   `TraitImpl<S, X>`.
 - **C.** `#[derive(..)]` names the macro, not the trait.
 
-No recommendation. Blocks: `gen.derive`.
+Working position, recommended by the fourth review and awaiting the
+owner: **A**. The association is resolved in the trait's defining scope
+and is part of its package signature, so lookup follows it directly:
+predictable cost, no change when unrelated macros are added, and clear
+errors. It must be readable while declarations are collected, without
+checking a body or a generated implementation. Errors to specify: the
+association is absent and the trait has no `derive impl`; the macro is
+inaccessible; its signature does not fit. Deriving a trait by another
+macro is done by using that macro under its own name. The spelling of
+the association is open (M13).
+
+Blocks: `gen.derive`.
 
 ### M11. The starting operations
 
@@ -139,8 +158,9 @@ in the RFC's exploratory section.
 The check cannot run `require` on real arguments, so it must treat it as
 an assumption about abstract ones.
 
-- **A. In place (recommended).** Each template is checked where it is
-  written, with holes at their abstract types. A `require` that is always
+- **A. In place (working position, recommended by the fourth review).**
+  Each template is checked where it is written, with holes at their
+  abstract types. A `require` that is always
   executed when the template is reached is an assumption; a helper passes
   one on through its contract. Works for macros written in full Proverb.
   Not yet tested.
@@ -610,3 +630,46 @@ This is the stopping point the review proposed for spikes. What remains
 is for the real elaborator: Proverb's own facts and joins, proof cost,
 and core checking. `pr-check` still reports the one authorized error for
 `overview.non-goals`.
+
+### 2026-12-03, fourth review; the pull request prepared for handover
+
+The owner supplied a fourth review, of 2078a66, and asked for the pull
+request to be updated with everything found so far and that review, so
+that it can be handed to an engineer to implement.
+
+Repairs to the facts spike, from the review:
+
+- The run used wrapping 64-bit addition while the prover reasons about
+  mathematical integers, so `x < x + 1` was proved and false at the
+  largest input. The run now uses integers that cannot overflow, with a
+  test at that input.
+- The fallback for one place passed twice was classified and not
+  executed. It now checks the expansion and reports the verdict: 85,757
+  such uses accepted and 74,329 rejected in the sweep, each with a test.
+- "Compared" overstated. Of 1,679,403 uses accepted by both routes,
+  1,466,881 were also run and compared; 212,522 could not be run because
+  no value was found for an unknown. These are now counted separately.
+
+Taken into the RFC, which is rewritten as one document:
+
+- A use means its expansion; reuse is the compiler's strategy; core is
+  always checked.
+- M19's condition for reuse is general: what the definition proved holds
+  only where its assumptions survive substitution. Distinct places is one
+  assumption, and overlap is not decided by spelling.
+- Resources and facts were tested separately. Their combination is an
+  integration obligation for the build.
+- The performance claim is narrowed: the spike shows queries avoided, on
+  requirements that are simple identities, with no elimination steps on
+  either route. Following every path separately can cost exponentially;
+  the compiler's joins change both cost and which facts remain. Keeping
+  a chain as one term may conflict with obligations of checked
+  arithmetic at each step.
+- M8 and M10 take the review's recommendations as working positions.
+  M15 is in place. M21 and M22 replace the older descriptions of
+  signatures and of `Unknown`.
+- The RFC gains an evidence section, an implementation guide in seven
+  steps with a test for each, and a table giving each decision's status.
+
+No further spikes are planned. Rules and examples are next, after the
+owner confirms the working positions.

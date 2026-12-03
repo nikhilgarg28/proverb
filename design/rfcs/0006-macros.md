@@ -6,50 +6,44 @@
 
 ## Summary
 
-Add macros to Proverb. A macro is a function, written in Proverb and run by
-the compiler, that takes declarations, expressions, types and constants and
-returns expressions, types or new declarations. Code is written in
-templates, which are checked once where the macro is defined. A use of the
-macro then checks only the obligations the macro states about its
-arguments.
+Add macros to Proverb. A macro is a function, written in Proverb and run
+by the compiler, that takes declarations, expressions, types and
+constants and returns expressions, types or new declarations. The code it
+generates is written in templates.
+
+**What a macro means is what its expansion means.** A use of a macro is
+accepted exactly when the code it expands to is accepted, and behaves as
+that code behaves. Everything in this RFC about checking a template once,
+or checking less at a use, is a way for the compiler to reach the same
+verdict with less work. It never changes the verdict, and the generated
+core is checked by the core checker like any other core.
+
+This draft is written to be handed to an implementer. It has four parts:
+the design ([Design](#design)); what was tested and what was not
+([Evidence](#evidence)); an order of work with a test for each step
+([Implementation guide](#implementation-guide)); and what is decided,
+assumed and open ([Decisions](#decisions)).
 
 The language's records said it would have no macros. At the owner's
-direction, the pull request that carries this draft removes those
-statements, so that the constraint no longer stands while the design is
-tested. What each said is in the changelog. Three records are affected in
-substance:
+direction this pull request removes those statements; the changelog says
+what each said. `gen.derive` no longer says a derive is not a macro;
+[design/derivation.md](../derivation.md) (accepted) keeps its structural
+shape, which remains beside macros (M1);
+[design/compile-time.md](../compile-time.md) (proposed) still rejects
+compile-time code that computes types, and its objections are answered
+under [Alternatives](#alternatives).
 
-- `gen.derive` said a derive "is not a macro and runs no code when the
-  program is compiled". The sentence is removed. How `#[derive]` reaches a
-  macro is decision M10.
-- [design/derivation.md](../derivation.md) (accepted) began from "Proverb
-  has no macros". Macros supply what it lists as out of reach: per-field
-  options, new named types, new functions with computed names, embedded
-  languages and checked format strings. The owner's answer to M1 is that
-  the structural shape remains beside them.
-- [design/compile-time.md](../compile-time.md) (proposed) rejects
-  compile-time code that computes types. That stands. Its three objections
-  are answered under [Alternatives](#alternatives).
+It depends on three things that are not built: a compile-time evaluator
+([macro-evaluator](../../issues/macro-evaluator.md), shared with
+[constant-functions](../../issues/constant-functions.md)), defaults for
+generic parameters, and a rule for which expressions may be generic
+arguments (both tracked on the RFC 0003 branch).
 
-[design/printing.md](../printing.md) is unchanged in substance; a checked
-format string becomes possible as a library.
-
-It depends on three undecided things: functions that can be evaluated at
-compile time ([constant-functions](../../issues/constant-functions.md);
-the plan for sharing one evaluator is in
-[macro-evaluator](../../issues/macro-evaluator.md)), defaults for generic
-parameters, and which expressions may be generic arguments. The last two
-are tracked on the RFC 0003 branch.
-
-This is a draft for the owner's review. It contains no specification rules
-for macros and no examples yet, and no part of the compiler implements it.
-What has been run is a spike, [spikes/macros](../../spikes/macros/README.md):
-a toy language and a toy macro language in Rust, testing three claims of
-this design. Its results and its limits are under
-[What the spike established](#what-the-spike-established). An earlier
-Python model of a more restricted design, and the profile in
-[Motivation](#motivation), are outside the repository. The section on
-collected items is exploratory and is marked as such.
+It contains no specification rules for macros and no litmus examples yet,
+and no part of the compiler implements it. What has been run is four
+spikes on toy languages, under [spikes/macros](../../spikes/macros/README.md).
+The repository uses "package" for the unit of compilation; the owner
+intends to rename it "crate", and this text will follow.
 
 ## Motivation
 
@@ -132,22 +126,25 @@ macro fn builder<S>(s: Struct<S>) -> Struct {
 }
 ```
 
-The body is ordinary Proverb, restricted to what can be evaluated at
-compile time: pure functions over constants, strings, lists, options,
-user structs and enums, and the values described below. It may call such
-functions from any package. It has no I/O, no foreign calls and no
-trusted functions, and its evaluation is bounded.
+A macro function has two kinds of code, and the compiler treats them
+differently throughout.
+
+- **Ordinary code** is everything outside backticks. It is Proverb,
+  restricted to what the compile-time evaluator can run: pure functions
+  over constants, strings, lists, options, user structs and enums, and
+  the values below. It may call such functions from any package. It has
+  no I/O, no foreign or trusted calls, and its evaluation is bounded. It
+  decides *what* is generated: which items, which members, their names.
+- **Template insides** are the code between backticks. They are the code
+  that is generated.
 
 Names are strings. `s.name + "Builder"` is a `str`; placed where a name is
-expected, it becomes that name. Whether it is a legal identifier is
-checked when the macro is used.
+expected it becomes that name. Whether it is a legal identifier is checked
+when the macro is used.
 
-### What a macro receives and returns
+### Values
 
-Three families of value.
-
-**Declarations** describe things that exist. They are read-only except
-where stated.
+**Declarations** describe things that exist.
 
 ```proverb
 enum Decl<S = Unknown> {
@@ -156,73 +153,79 @@ enum Decl<S = Unknown> {
 }
 
 struct Struct<S = Unknown>  { name: str, ty: Type<S>, generics: List<Generic>,
-                              fields: List<Field<S>>, impls: List<Impl<S>>,
-                              attrs: Attrs, vis: Vis, span: Span }
+                              fields: List<Field<S>>, attrs: Attrs, vis: Vis, span: Span }
 struct Enum<S = Unknown>    { name: str, ty: Type<S>, generics: List<Generic>,
-                              variants: List<Variant<S>>, impls: List<Impl<S>>,
-                              attrs: Attrs, vis: Vis, span: Span }
+                              variants: List<Variant<S>>, attrs: Attrs, vis: Vis, span: Span }
 struct Variant<S = Unknown> { name: str, index: usize, owner: Type<S>,
                               fields: List<Field<S>>, attrs: Attrs, span: Span }
 struct Field<S = Unknown>   { name: str, index: usize, owner: Type<S>,
                               ty: Type, attrs: Attrs, vis: Vis, span: Span }
 
-struct Fn      { name: str, generics: List<Generic>, params: List<Param>,
-                 out: Type, needs: List<Entry>, gives: List<Entry>,
-                 body: Expr, is_method: bool,
-                 attrs: Attrs, vis: Vis, span: Span }
-struct Param   { name: str, index: usize, mode: Mode, ty: Type,
-                 attrs: Attrs, span: Span }
-struct Entry   { mode: Mode, ty: Type, span: Span }
+struct Fn      { name: str, sig: Signature, params: List<Param>, body: Expr,
+                 is_method: bool, attrs: Attrs, vis: Vis, span: Span }
+struct Param   { name: str, index: usize, mode: Mode, ty: Type, attrs: Attrs, span: Span }
 enum   Mode    { Value, Ref, RefMut }
 
-struct Trait   { name: str, generics: List<Generic>, methods: List<Fn>,
-                 attrs: Attrs, span: Span }
+struct Trait   { name: str, generics: List<Generic>, methods: List<Fn>, attrs: Attrs, span: Span }
 struct Impl<S = Unknown>
                { self_ty: Type<S>, methods: List<Fn>, attrs: Attrs, span: Span }
 struct TraitImpl<S = Unknown, Tr = Unknown>
-               { self_ty: Type<S>, of: Trait, methods: List<Fn>,
-                 attrs: Attrs, span: Span }
+               { self_ty: Type<S>, of: Trait, methods: List<Fn>, attrs: Attrs, span: Span }
 struct Static  { name: str, ty: Type, attrs: Attrs, vis: Vis, span: Span }
 ```
 
-A tuple struct has fields named `"0"`, `"1"`. `&` is a mode of a
-parameter or of a `needs` or `gives` entry, never part of a type, so
-`Param.ty` is the type alone.
+- A tuple struct has fields named `"0"`, `"1"`.
+- `&` is a mode of a parameter or of a `needs` or `gives` entry, never
+  part of a type. `Param.ty` is the type alone.
+- **`Signature` is opaque and complete** (M21). It holds everything a
+  function's signature has: generics, parameters with modes, the result
+  and its mode, `needs` and `gives` with their names and modes, dependent
+  results. `f.sig` can be placed whole in a template, to declare a
+  function with the same signature. The public fields of `Fn` are a
+  summary for reading. A macro does not rebuild a signature from them.
 
-**Code** is opaque: it can be placed in a template and asked for the
-metadata below, and nothing else.
+**Code** can be placed in a template and asked for the fields shown.
 
 ```proverb
-enum Code { Expr(Expr), Pat(Pat), Type(Type) }
-
-struct Expr<T = Unknown> { ty: Option<Type<T>>, span: Span, source: str }
-struct Pat<T = Unknown>  { ty: Option<Type<T>>, span: Span, source: str }
+struct Expr<T = Unknown> { span: Span, source: str }
+struct Pat<T = Unknown>  { span: Span, source: str }
 struct Type<T = Unknown> { .. }
 ```
-
-`Type` is opaque. It cannot be compared, matched on or traced back to a
-declaration. A decision that depends on a type goes through a trait bound;
-a decision about which members to generate goes through names and
-attributes. This restriction is what allows names to be computed before
-types are resolved ([Pipeline](#pipeline)).
 
 **Constants** are everything else a macro may take: `bool`, integers,
 `str`, and enums, structs, tuples, `Option` and `List` built from them.
 The argument is a constant expression in the caller's scope.
 
-The generic parameters are ordinary. `Expr<T>` is an expression known to
-have type `T`; `Struct<S>` is the declaration of type `S`, and a
-`Field<S>` is one of its fields. `Unknown` is a zero-sized type, and a
-value indexed by a known type converts implicitly to the same value
-indexed by `Unknown`. `e.typed<T>()` goes back, returning an `Option`.
-The second parameter of `TraitImpl` is a value parameter of type `Trait`,
-so `TraitImpl<S, Eq>` is an implementation of `Eq` for `S`.
+Four things about these values are not what the struct syntax suggests,
+and the compiler supplies them (M22):
 
-A macro creates a declaration by writing it in a template. The result is a
-value like any other: `b.fields` can be read, `b.add_impl(i)` attaches an
-implementation whose self type must be `b.ty`, and another macro can be
-called on it, as in `derive_partial_eq(b)`. A type created this way is named
-through its binding (`b.ty`); it needs no generic parameter.
+- **`Unknown` is not a type a value has.** `Expr<Unknown>` means "an
+  expression of some type the compiler knows and this macro has not
+  named". `Expr<T>` is an expression known to have type `T`. A value
+  indexed by a type converts implicitly to the same value indexed by
+  `Unknown`.
+- **A value carries identity, not spelling.** A `Field` placed in a
+  template is that field, not a name to be looked up again. A local a
+  template introduces is a new binding no other code can name. A
+  reference written in a template resolves where the macro is defined.
+- **A type created by a macro is named through its binding.** After
+  ``let b = `struct ..`;`` the type is `b.ty`, `b.fields` are its fields,
+  and `b.add_impl(i)` requires `i`'s self type to be `b.ty`. Two generated
+  types are different types even if their names are the same string.
+- **`v.bind()` returns one value** for a variant: a pattern, and the
+  expressions it binds, one per field, each known to have that field's
+  type. Two calls give two patterns with separate bindings whose parts
+  correspond field by field.
+
+`TraitImpl`'s second parameter is a value parameter of type `Trait`, so
+`TraitImpl<S, PartialEq>` is an implementation of `PartialEq` for `S`.
+
+**What a macro may not see** (M18, M20). `Type` cannot be compared or
+matched, and cannot be traced back to a declaration. In code that decides
+names or signatures, nothing about a type can be inspected at all. In
+code that generates the inside of a function body, a type with no open
+type parameter may be compared for equality and asked its size, which is
+the target's.
 
 ### Templates
 
@@ -231,23 +234,22 @@ category its context expects: an expression, a pattern, a type or a
 declaration.
 
 `$( .. )` is the one way to leave a template. What is inside it is
-ordinary Proverb, evaluated when the macro runs, and its value is placed
-at that position. `$name` and `$name.field` are short for `$(name)` and
+ordinary code, evaluated when the macro runs, and its value is placed at
+that position. `$name` and `$name.field` are short for `$(name)` and
 `$(name.field)`.
-
-What a value becomes depends on where it is placed:
 
 | Value | Position | Becomes |
 |---|---|---|
 | `str` | a name | that name |
 | `str`, integer, `bool`, other constants | an expression | a literal |
-| `Field`, `Variant` | a member or constructor name | its name |
+| `Field`, `Variant` | a member or constructor | that member |
 | `Type` | a type | that type |
 | `Expr`, `Pat` | an expression, a pattern | itself |
-| `Fn`, `Static` | an expression | a path to it |
-| `Trait` | a trait position | a path to it |
+| `Signature` | after `fn` | the whole signature, name included |
+| `Fn`, `Static` | an expression | a reference to it |
+| `Trait` | a trait position | a reference to it |
 
-Two rules are particular to templates.
+Rules particular to templates:
 
 - A `for` directly inside `$( .. )` collects: its value is the values of
   its body, in order. An `if` without `else` contributes nothing when
@@ -256,18 +258,13 @@ Two rules are particular to templates.
   statement) may appear only inside the `$( .. )` whose position gives it
   a category. It cannot be bound, stored or returned. Whole expressions,
   patterns, types and declarations can.
-
-Names written in a template refer to what they mean where the macro is
-defined. A local variable a template introduces cannot be seen by code
-passed in from the caller, and the reverse.
-
-An expression that mentions a variable bound inside a template must not
-leave the scope of that binding. The macro's definition is rejected if it
-can; a check when the macro runs is the backstop.
+- An expression that mentions a variable bound inside a template must not
+  be placed outside the scope of that binding. The definition is rejected
+  where this can be seen; a check when the macro runs is the backstop.
 
 ### Using a macro
 
-The macro's signature decides where it may be used.
+The signature decides where a macro may be used.
 
 | Signature | Use | Effect |
 |---|---|---|
@@ -276,45 +273,35 @@ The macro's signature decides where it may be used.
 | No declaration parameter; returns `Expr` | `name!(..)` in an expression | Replaced by the result |
 | The same; returns `Type`, `Pat` or declarations | `name!(..)` in a type, a pattern or a module | Replaced by the result |
 
-Attributes on fields, variants and parameters are never macros. They are
-data, written `#[attr(Value)]` with a constant of a declared type, and
-read with `f.attrs.has<Skip>()` and `f.attrs.get<Rename>()`. `attr` is
-also allowed on statics and functions.
-
-Arguments are parsed according to the parameter's type: an `Expr`
-parameter takes an expression, `Pat` a pattern, `Type` a type, and any
-other type a constant expression. The arguments of `name!(..)` are
-therefore kept as balanced text until `name` is resolved. A macro cannot
-define a macro.
-
-A last parameter written `..xs: List<X>` takes the remaining arguments.
-`List<Expr<T>>` requires them to share a type; `List<Expr>` lets each have
-its own.
-
-Options are one struct parameter, and `key = value` in an attribute fills
-its fields; unwritten fields take the struct's default. Macros have no
-default parameter values, as functions have none.
-
-```proverb
-struct InstrumentOpts { level: Level }
-macro fn instrument(f: &mut Fn, opts: InstrumentOpts) {
-    f.body = `{ let _span = trace::enter($(f.name), $(opts.level)); $(f.body) }`;
-}
-```
-
-A macro with a `&mut` subject may assign `body` only. The name, parameters
-and contract of the function are unchanged by construction, so its callers
-are unaffected. Macros without `&mut` on one item do not depend on their
-order; those with it run in the order written.
-
-A macro's own `needs` states what its result takes from the scope where it
-is used:
-
-```proverb
-macro fn assert(cond: Expr<bool>) -> Expr<()> needs Panic {
-    `if !$cond { panic($("assertion failed: " + cond.source)); }`
-}
-```
+- **Data attributes.** Attributes on fields, variants and parameters are
+  never macros. They are written `#[attr(Value)]` with a constant of a
+  declared type and read with `f.attrs.has<Skip>()` and
+  `f.attrs.get<Rename>()`. `attr` is also allowed on statics and
+  functions.
+- **Arguments** are parsed by the parameter's type: `Expr` takes an
+  expression, `Pat` a pattern, `Type` a type, anything else a constant
+  expression. The arguments of `name!(..)` are kept as balanced text until
+  `name` is resolved. A macro cannot define a macro.
+- **Variadics.** A last parameter written `..xs: List<X>` takes the
+  remaining arguments.
+- **Options** are one struct parameter; `key = value` in an attribute
+  fills its fields, and unwritten fields take the struct's default.
+- **Changing an item.** A macro with a `&mut` subject may assign a
+  function's `body` and nothing else. Name, signature and contract are
+  unchanged by construction. Macros without `&mut` on one item do not
+  depend on their order; those with it run in the order written.
+- **`needs` on a macro** states what its result takes from the scope
+  where it is used.
+- **`#[derive(X)]`** (M10). The trait `X` names its derive macro in its
+  own declaration. `#[derive(X)]` on an item runs that macro. A trait
+  that names none is derived through the structural shape if it has a
+  `derive impl`, and is an error otherwise. The association is part of
+  the trait's package signature and is read while declarations are
+  collected; finding it never requires checking a body or a generated
+  implementation. It is an error for the named macro to be missing,
+  inaccessible from the trait, or to have a signature that is not
+  "a struct, enum or declaration of `S`, to `TraitImpl<S, X>`". A macro
+  that derives a trait by another route is used by its own name.
 
 ### Obligations and errors
 
@@ -323,28 +310,19 @@ must establish at each use.
 
 ```proverb
 f.ty.require(Serialize);       // this field's type implements Serialize
-d.require_fields(Eq);          // every field's type implements Eq
+d.require_fields(PartialEq);   // every field's type implements PartialEq
 args[i].require(Display);      // this argument's type implements Display
 ```
 
 It returns nothing. A macro cannot ask whether a trait is implemented and
-branch on the answer, because the answer could depend on implementations
-that other macros generate. After a `require`, the template is checked
-assuming the condition. When it fails at a use, the compiler reports it at
-the field or argument:
+branch on the answer. When it fails at a use, the compiler reports it at
+the field or argument, naming the macro that required it.
 
-```
-error: `Point` cannot derive `Eq`
-  --> src/geo.prvb:4:5
-   |
- 2 | #[derive(Eq)]
-   |          -- required by this derive
- 4 |     tag: Label,
-   |     ^^^^^^^^^^ `Label` does not implement `Eq`
-```
+For a generic type, the bounds of a generated implementation
+(`impl<A: Eq> Eq for Pair<A>`) are written in the template. They are not
+inferred from `require`; a `require` is checked under them.
 
-An error the macro finds itself (a malformed format string, two attributes
-that conflict) is returned:
+Errors (M8):
 
 ```proverb
 struct Error { span: Span, message: str, notes: List<(Span, str)> }
@@ -352,184 +330,109 @@ struct Error { span: Span, message: str, notes: List<(Span, str)> }
 macro fn format(fmt: str, ..args: List<Expr>) -> Result<Expr<String>, Error>
 ```
 
-`Err` becomes a compiler error at its span, with the use of the macro
-noted. Spans come from the values the macro holds, including a range
-within a string argument. A macro that cannot fail returns its value
-directly. An abort while the macro runs is reported as a fault in the
-macro, with the chain of calls inside it.
+- A helper's `Err` is an ordinary value its caller can handle.
+- An `Err` returned by the macro itself becomes a compiler error at its
+  span, with the use of the macro noted.
+- A failed `require`, or any other failed obligation, is not a `Result`
+  and cannot be observed by the macro.
+- **A use that fails publishes nothing.** If a macro changes its subject
+  and then returns `Err`, the subject is unchanged and no declaration it
+  built is added. The same holds when an obligation fails or the macro
+  aborts.
+- An abort while the macro runs is reported as a fault in the macro, with
+  the chain of calls inside it.
 
-For a generic type, the bounds of a generated implementation
-(`impl<A: Eq> Eq for Pair<A>`) are written in the template. They are not
-inferred from `require`; a `require` is checked under them.
+### Two stages
 
-### What is checked, and when
+A use of an item macro is evaluated once, as a pure function of its
+inputs, but its result is consumed in two stages with different powers
+(M20). The compiler enforces the difference by what each stage can reach.
 
-A macro is checked once, in the package that defines it. Its ordinary code
-is type-checked as Proverb. Each template is checked with the macro's
-arguments abstract: `S` is some type, a `Field<S>` is some member of it
-whose type is `f.ty`, an `Expr<T>` is some expression of type `T`, and each
-`require` is an assumption. What remains for each use is a list:
+**The names stage** produces an outline: the items and members the macro
+generates, their names, their signatures and the heads of generated
+implementations. Function bodies in it are not yet generated.
 
-- the `require` conditions;
-- conditions on computed structure: generated names are legal and
-  distinct, a constructed value names every field once, a `match` covers
-  every variant;
-- the macro's `needs`, against the scope of the use;
-- any placement the definition could not check, because no parameter type
-  and no `require` says enough about it.
+- It can read: the item's own declaration as written, its attributes, the
+  attribute's arguments, and the results of ordinary compile-time
+  functions.
+- It cannot read: any type's resolution; a function body or its source
+  text; whether a trait is implemented; the list of a type's
+  implementations; anything about another item.
+- So its result depends on nothing but the item and the macro, and can be
+  computed before names and types are resolved.
 
-The last item is the fallback. A macro written against `Unknown`
-throughout still works, and each of its uses is checked after expansion.
-The build reports which macros do this.
+**The body stage** fills the outline. It can read resolved types as
+allowed above. It cannot add, remove or rename anything in the outline;
+doing so is an error in the macro.
 
-```proverb
-macro fn impl_zero(..ts: List<Type>) -> List<TraitImpl> {
-    ts.map(|t| `impl Zero for $t { fn zero() -> Self { 0 } }`)
-}
-```
+A macro may state the pattern of names it generates (M23): fixed names, a
+prefix or suffix on the subject's name, a prefix or suffix on its field
+names, each with the type or module the name belongs to. This is a
+checked promise: the macro may generate fewer names than stated, and
+generating one outside the statement is an error. A macro that states
+nothing may generate any name. Patterns let the compiler and an editor
+answer "who could generate this name" without running unrelated macros.
 
-Nothing here says `0` has type `$t`, so each generated implementation is
-checked when `impl_zero!(u8, u16)` is used.
+### Which macros can run, and name collisions
 
-A generated implementation of a trait with laws, or with a contract
-against the type's model (`gen.derive.checked`), owes the same proofs as a
-written one. Decision M2 is where they come from.
+A macro's ordinary code is checked like any other code, but earlier: when
+collecting a package's declarations first needs it (M17). A macro can be
+used in the module and package that define it.
 
-### How the definition check knows what `require` established
+- A macro whose ordinary code mentions only names written in source can
+  run.
+- A macro whose ordinary code mentions a generated name can run once some
+  item, all of whose macros can run, generates that name.
+- This is a least fixed point. A macro left out of it is an error: either
+  it needs a name only its own expansion would provide, or nothing
+  provides the name.
 
-The macro is not run on real arguments when it is defined, so a `require`
-cannot be evaluated then. The check has to treat it as the source of an
-assumption about an abstract argument. Two ways to do that, which
-decision M15 chooses between:
+That a macro can run says nothing about whether the names it generates
+are free. **Collisions are checked separately, over the whole package,
+after every macro that can run has run**: a generated name that is
+already written, or generated twice, rejects the item whose macro
+generated it.
 
-- **In place.** Each template is checked where it is written. Its holes
-  have the types the macro's code gives them: `f` is a `Field<S>`, so
-  `self.$f` has the abstract type `f.ty`. A `require` on `f` that is
-  always executed when the template is reached adds `f.ty: Trait` to what
-  the template may assume; `require_fields` adds it for every field of the
-  declaration. A `require` inside a helper function counts if the helper's
-  contract says so. This is ordinary flow reasoning over the macro's code,
-  and it is what the rest of this RFC describes.
-- **On a representative.** The compiler runs the macro once on an invented
-  use: a declaration with one field of each kind the macro can
-  distinguish, every field of its own unknown type. Whatever the macro
-  required of those types while it ran is what is known about them, and
-  the expansion is then checked as ordinary code. `require` needs no
-  special treatment, and helpers need no contracts. It is sound only for
-  macros whose behavior depends on their input through a fixed set of
-  tests; a macro that branches on a field's name, on a count or on the
-  contents of a string has paths the representative does not take.
+For a macro defined in another package, the checked form of its ordinary
+code is part of that package's signature. A package that defines macros
+must check them, and the functions they call, before its signature
+exists.
 
-The spike implements the second, because it is small, and uses it to find
-which conditions any definition check needs.
+### What a use must check
 
-### What the spike established
+This is the rule (M19):
 
-[spikes/macros](../../spikes/macros/README.md) models structs with typed
-fields and two attributes, a small expression language with a checker, and
-macros built from templates, loops over filtered field lists, attribute
-tests, computed names and `require`. It has no enums, no `match`, and no
-general macro code. Its results:
+> A template may reuse checking performed at its definition. Each use
+> checks the actual arguments and every obligation that arises from their
+> interaction with the template. Whatever the compiler checks in place of
+> the expansion must conservatively preserve the typing, binding,
+> ownership, permission, control-flow and logical dependencies that an
+> argument can affect or observe. A construct that cannot be summarized
+> adequately is checked by ordinary expansion. Simple placement may reduce
+> the work that remains but is not a condition for correctness. Generated
+> core is checked by the core checker as any other core is.
 
-- **Checked once agrees with checking every expansion.** Over ten seeds,
-  545,612 random macros were accepted by the definition check, and
-  3,676,532 of their uses passed their obligations; in none did the
-  ordinary checker reject the expansion.
-- **Eight conditions are each needed.** Removing any one produces a
-  disagreement. Seven were expected. The eighth was found by the test:
-  when loops nest, the template holds two fields at once, and they may
-  have different types even when they are of the same kind. The first
-  version of the check missed this and accepted a macro that compared two
-  such fields. Checking in place does not have this problem, since two
-  loop variables have two abstract types.
-- **Names before types.** A builder's generated names are the same in
-  every order of processing a package whose types refer to each other's
-  generated types. A variant that asks whether a field's type is known
-  yet gives different names in different orders, and the definition check
-  rejects it.
-- **The fallback is real.** The macro that writes `0` at a type it knows
-  nothing about is classified for checking at each use.
+How the definition is checked (M15): in place. Each template is checked
+where it is written, with its holes at the types the macro's code gives
+them. A `require` is an assumption for a template only where control flow
+guarantees it ran, or a helper's contract says it did. Running the macro
+on an invented representative input is a testing aid; it does not justify
+accepting a definition.
 
-A second spike, on the pipeline (M17), models every stage as a memoized
-query. A macro is used in the crate that defines it. Which macros can run
-is a least fixed point: one whose ordinary code mentions a generated name
-can run once a struct whose macros can all run generates it. 300,000
-random crates give the same names, owners, bodies, verdicts and
-collisions in whatever order they are asked, and 30,000 crates with 30
-edits each match a rebuild after every edit. It type-checks nothing, so
-it does not measure the cost of checking a macro's ordinary code early.
+What the spikes established about the split, as a starting point for the
+compiler and not as part of the language:
 
-Two further spikes concern what a use must still check (M19). With
-moves, borrows, permissions and early exits, checking a template once and
-keeping only what an argument can observe of it accepts exactly what
-checking the expansion accepts, over 3.6 million random uses, and the two
-behave alike. With facts, the same holds once branch conditions and the
-private computation they depend on are kept, and 42% of the template's
-own requirements were established once. Neither models Proverb's proofs
-or its core checker.
+| | |
+|---|---|
+| **Reused from the definition** | Typing and ownership of the template's own code; scope of its quotations; private computation nothing later depends on; requirements the template proves about itself |
+| **Checked at every use** | Each argument in full wherever it is placed, including its value when the template ignores the result; the template's operations on argument places and exposed binders; its permission operations; exits; the conditions of branches around any of these; the private computation those depend on; requirements the definition could not establish; every `require`; legality and distinctness of computed names; that a construction names every field once and a `match` covers every variant; the macro's `needs` |
+| **Checked by expansion** | A use whose arguments may designate overlapping storage where the definition assumed they do not; arguments captured by a closure; an argument whose result is a borrow or a moved value; a macro that selects among quotations by computing on its input; any use of a macro whose definition could not be checked |
 
-What it does not establish: that an in-place check of macros written in
-full Proverb is sound, or its cost in the compiler. The spike's timing
-(obligations at about half the cost of rechecking, in a toy checker) says
-only that the direction is right.
-
-**Proofs (M2).** The owner's expectation is that templates are ordinary
-Proverb, so a proof can be established generically, and failing that,
-certainly after instantiation. Two findings:
-
-- In the spike's toy logic, the contract of a derived comparison ("true
-  exactly when every field is equal") is established once on the
-  representative, and then holds on every use tried. A version that skips
-  some fields is not established once; it holds on the uses with nothing
-  skipped and fails on the rest, where checking the instance catches it.
-  The toy logic is a truth table over one atom per field. It is not
-  Proverb's prover, and a fixed representative is not an induction over
-  fields.
-- The real compiler could not be used. The code a derive of `PartialEq`
-  would generate for a three-field struct was written by hand and given to
-  `proverb check`. It reports P0300: methods of a trait implementation,
-  `==` on models, and a contract stating equality field by field are not
-  translated to the core yet. So "certainly after instantiation" is
-  untested until elaboration covers them.
-
-### Pipeline
-
-Tentative. The owner has accepted this outline as the starting point, with
-the details to be settled by building and measuring it.
-
-Where a macro is defined: parse; check as above; store its ordinary code in
-a form the compiler can evaluate, each template as checked core with
-holes, and the list of remaining conditions.
-
-Where macros are used:
-
-1. Parse. Arguments of `name!(..)` stay as text.
-2. Resolve the macro named by each attribute and each call in a module.
-3. Names. Run each macro on an item with templates' function bodies not
-   yet evaluated and types not yet resolved. This gives the names of new
-   items and members and the heads of new implementations. It reads only
-   the item's own syntax and the attribute's arguments, so its result does
-   not depend on any other item or on order.
-4. Resolve names and signatures for the package. Generated signatures are
-   the stored ones with types filled in.
-5. Every implementation head is known, generated ones included.
-6. Check function bodies. A call to a macro whose result type is declared
-   is checked like a call to a generic function: expected types flow into
-   the arguments, and the macro does not run. A macro returning bare `Expr`
-   runs here, and its arguments are checked with no expected type.
-7. For each use, run the macro in full and discharge the list above. The
-   result is the template and the values of its holes, not expanded
-   source.
-8. Translate to core by filling the holes of the checked template.
-9. Check core, erase, generate code.
-
-A type error inside generated code is reported to the macro's author at
-its definition. A user sees errors about names (step 3) and about
-conditions on their own types and arguments (step 7).
-
-Changing a macro's body, with its names and signature unchanged, reruns
-steps 7 to 9 for its uses. A macro package must be checked before a
-package that uses it is; it need not be compiled to machine code.
+Anything proved at the definition was proved under assumptions about the
+arguments. It may be reused only where those assumptions hold after the
+arguments are substituted. Distinct places is one such assumption, and
+identical spelling is not the test for it: a whole value and one of its
+fields overlap, as may two indexed elements.
 
 ### Tools
 
@@ -538,14 +441,17 @@ package that uses it is; it need not be compiled to machine code.
 - A macro is a function and can be called in a test on a declaration
   written in the test.
 - An editor asks for a type's generated members with the same query the
-  compiler uses in step 3.
+  names stage answers.
+- The compile-time log reports, for each macro, what was checked at its
+  definition and what at each use, and why a use fell back to expansion.
 
 There is no way yet for a macro to print or to warn.
 
 ### Worked cases
 
-A derive over structs and enums. `v.bind()` gives a pattern for a variant
-and one expression per field it binds.
+These are paper examples. None has been parsed or run.
+
+A derive over structs and enums:
 
 ```proverb
 macro fn derive_partial_eq<S>(d: Decl<S>) -> TraitImpl<S, PartialEq> {
@@ -559,27 +465,31 @@ macro fn derive_partial_eq<S>(d: Decl<S>) -> TraitImpl<S, PartialEq> {
                 }`,
                 Decl::Enum(e) => `match (self, other) {
                     $(for v in e.variants {
-                        let (pa, xs) = v.bind();
-                        let (pb, ys) = v.bind();
-                        `($pa, $pb) => {
-                            $(for (x, y) in xs.zip(ys) { `if $x != $y { return false; }` })
+                        let (a, b) = (v.bind(), v.bind());
+                        `($a.pat, $b.pat) => {
+                            $(for (x, y) in a.fields.zip(b.fields) { `if $x != $y { return false; }` })
                             true
                         }`
                     })
                     _ => false,
                 }`,
+                _ => return Err(Error::at(d.span, "PartialEq is derived for structs and enums")),
             })
         }
     }`
 }
 ```
 
+It does not generate the proof that `eq` meets the trait's contract
+against the type's model, which `gen.derive.checked` requires. That is
+M2, parked.
+
 Per-field options:
 
 ```proverb
 macro fn derive_serialize<S>(s: Struct<S>) -> TraitImpl<S, Serialize> {
     let fs = s.fields.filter(|f| !f.attrs.has<Skip>());
-    for f in fs { f.ty.require(Serialize); }
+    fs.require_all(Serialize);
     `impl Serialize for S {
         fn serialize<W: Writer>(&self, w: &mut W) {
             w.begin($(s.name), $(fs.len()));
@@ -594,7 +504,8 @@ macro fn derive_serialize<S>(s: Struct<S>) -> TraitImpl<S, Serialize> {
 ```
 
 Expression macros. In `vec`, the element type flows from the expected
-type of the call into each argument.
+type of the call into each argument, and the macro does not run until
+types are known.
 
 ```proverb
 macro fn vec<T>(..elems: List<Expr<T>>) -> Expr<Vec<T>> {
@@ -606,52 +517,30 @@ macro fn vec<T>(..elems: List<Expr<T>>) -> Expr<Vec<T>> {
 macro fn matches<T>(e: Expr<T>, p: Pat<T>) -> Expr<bool> {
     `match $e { $p => true, _ => false }`
 }
+```
 
-macro fn format(fmt: str, ..args: List<Expr>) -> Result<Expr<String>, Error> {
-    let parts = parse_format(fmt)?;
-    Ok(`{ let mut out = String::new();
-          $(for p in parts {
-              match p {
-                  Part::Text(t)    => `out.push_str($t);`,
-                  Part::Display(i) => { args[i].require(Display);
-                                        `Display::fmt(&$(args[i]), &mut out);` }
-                  Part::Debug(i)   => { args[i].require(Debug);
-                                        `Debug::fmt(&$(args[i]), &mut out);` }
-              }
-          })
-          out }`)
+A wrapper, and a failed use that leaves nothing behind:
+
+```proverb
+struct InstrumentOpts { level: Level }
+
+macro fn instrument(f: &mut Fn, opts: InstrumentOpts) -> Result<(), Error> {
+    f.body = `{ let _span = trace::enter($(f.name), $(opts.level)); $(f.body) }`;
+    if f.attrs.has<NoTrace>() {
+        return Err(Error::at(f.span, "instrument on a function marked NoTrace"));
+    }
+    Ok(())
 }
 ```
 
-A type generated from a trait. As written this serves only methods a
-function pointer can hold (`fn.pointer.from`): no `needs` or `gives`, no
-open generic parameter, a value result. `f.sig` places a whole signature,
-`f.args()` passes the parameters on, and `f.fn_type()` is the type of a
-pointer to the function.
+The assignment to `f.body` precedes the `Err`. The function keeps its
+original body.
+
+An argument placed twice evaluates twice. A macro that wants a value
+twice binds it first:
 
 ```proverb
-macro fn mock(t: Trait) -> Struct {
-    let mut m = `struct $("Mock" + t.name) {
-        $(for f in t.methods { `$("on_" + f.name): Option<$(f.fn_type())>,` })
-    }`;
-    m.add_impl(`impl $t for $m.ty {
-        $(for f in t.methods {
-            `fn $(f.sig) { (self.$("on_" + f.name).unwrap())($(f.args())) }`
-        })
-    }`);
-    m
-}
-```
-
-A language in a string, whose result type is computed. This is the case
-that runs during body checking.
-
-```proverb
-macro fn sql(q: str, ..args: List<Expr>) -> Result<Expr, Error> {
-    let plan = plan_query(read_schema()?, q)?;
-    Ok(`{ struct Row { $(for c in plan.cols { `$(c.name): $(c.ty),` }) }
-          db::run<Row>($q, [$(for a in args { `&$a,` })]) }`)
-}
+macro fn square(e: Expr<i64>) -> Expr<i64> { `{ let x = $e; x * x }` }
 ```
 
 ### What is not covered
@@ -663,6 +552,13 @@ macro fn sql(q: str, ..args: List<Expr>) -> Result<Expr, Error> {
 - Changing a type's fields, or a function's signature under the same name.
 - Reading files other than through a tracked, compiler-provided read; no
   network.
+- Mocks of arbitrary traits. A function pointer cannot hold a method with
+  `needs` or `gives`, an open generic parameter or a non-value result
+  (`fn.pointer.from`), so the mock sketched in earlier drafts serves only
+  a subset. It is left out until that subset is specified.
+- A macro whose result type is not declared (bare `Expr`), which would
+  have to run while its caller's body is being type-checked. It is M6 and
+  is not in the first build.
 
 ### Exploratory: collected items
 
@@ -695,24 +591,27 @@ pointer type would have to match exactly, contract included.
 ## Rules
 
 No rule for macros is written yet. The rules and their examples follow
-once the decisions in [macro-choices](../../issues/macro-choices.md) are
-made, and the RFC stays draft until they exist. The intended areas, not
-yet rule identifiers:
+the decisions in [macro-choices](../../issues/macro-choices.md), and the
+RFC stays draft until they exist. The intended areas, not yet rule
+identifiers:
 
-- macro functions: what one may contain and call;
-- macro values: the declaration, code and constant values and their
-  operations;
-- templates: placement by position, the two template rules, scoping;
-- uses: attribute and call forms, argument parsing, subjects taken by
-  mutable reference, options;
-- obligations and returned errors;
-- what is checked at a definition and what at a use;
-- how a derive reaches a macro;
-- data attributes on fields, variants, parameters, statics and functions.
+- macro functions: ordinary code and template insides; what ordinary code
+  may contain and call;
+- macro values: declarations, code, constants, identity, `Unknown`,
+  signatures;
+- templates: placement by position, collection, parts of constructs,
+  scope;
+- uses: attribute, derive and call forms, argument parsing, mutable
+  subjects, options;
+- obligations, returned errors, and that a failed use publishes nothing;
+- the two stages and what each may read;
+- which macros can run; collisions;
+- that a use means its expansion.
 
-Two existing rules lose a sentence in this pull request, at the owner's
-direction: the derive rule no longer says a derive is not a macro, and
-the built-in forms rule no longer ends "Proverb has no macros".
+Three existing rules lose a sentence in this pull request, at the owner's
+direction: the derive rule no longer says a derive is not a macro, the
+built-in forms rule no longer ends "Proverb has no macros", and the
+non-goals rule no longer lists macros.
 
 | Rule | Examples |
 |---|---|
@@ -720,28 +619,25 @@ the built-in forms rule no longer ends "Proverb has no macros".
 | `logic.forms` | `litmus/values-element/fact-about-old-version-kept.accept.prvb` |
 
 Neither rule had an example. The one added for `gen.derive` is the
-program in the specification's own text, and the one cited for
-`logic.forms` is an existing decided example that uses three of the
-forms. Neither has a rejected counterpart here, because the sentences
-removed said what the language lacks, which no example tests.
-
-The non-goals rule in chapter 1 no longer lists macros either. The
-owner allowed that removal without an example: no example can test a
-sentence about what the language lacks, so `cargo xtask pr-check` reports
-that one rule as changed without an RFC row.
+program in the specification's own text; the one cited for `logic.forms`
+is an existing decided example that uses three of the forms. Neither has
+a rejected counterpart, because the sentences removed said what the
+language lacks, which no example tests. For the same reason the non-goals
+rule has no example; the owner allowed that change without one, and
+`cargo xtask pr-check` reports it as the one error on this pull request.
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
 | Types and interfaces | Generated implementations take part in trait resolution; their heads are known before bodies are checked. Needs generic parameter defaults and a value parameter of type `Trait` |
-| Contracts, logic and proofs | A macro's `needs` is what its result takes from the caller's scope. A generated function carries a written contract. Proofs owed by a generated implementation are decision M2 |
-| Ownership and permissions | Generated code is checked like written code. `Mode` exposes `&` and `&mut` on parameters and entries. A wrapper keeps the function's `needs` and `gives` |
+| Contracts, logic and proofs | A macro's `needs` is what its result takes from the caller's scope. Facts flow both ways between a template and its arguments, and what is checked in place of an expansion must preserve them. Proofs owed by a generated implementation are M2 |
+| Ownership and permissions | Generated code is checked like written code. An argument placed twice is evaluated twice. `Mode` exposes `&` and `&mut` on parameters and entries |
 | Erasure and runtime behavior | None at run time: a macro leaves only the code it generates |
-| Modules, compilation and caching | A new stage before name resolution and one after type resolution. A package depends on the checked form of the macros it uses, not only on signatures |
-| C interoperability | None proposed. Binding generators become possible as libraries |
+| Modules, compilation and caching | Collecting declarations can demand the checking of a macro's ordinary code. A package's signature includes the checked form of the macros it exports, and each trait's derive macro. "A body change rechecks nothing else" ([performance.md](../performance.md)) gains an exception: a macro's ordinary code, and the functions it calls, are dependencies of every use |
+| C interoperability | None proposed |
 | Diagnostics | Errors in templates go to the macro's author; errors at a use name the user's field or argument. `proverb expand` shows generated code |
-| Trust model and Lean model | If generated instances are not checked by the core checker, the template checker joins what is trusted (decision M4). The Lean model is unaffected: macros are gone before core |
+| Trust model and Lean model | Unchanged. Every generated instance becomes ordinary core and is checked by the core checker (M4), so nothing about macros is trusted. The Lean model does not see macros |
 
 ## Alternatives
 
@@ -783,7 +679,7 @@ The three objections in [compile-time.md](../compile-time.md):
 | System | Like this design | Unlike |
 |---|---|---|
 | Scala 3 quotes and splices | Typed `Expr[T]`, quotes with splices, checked at the definition; a transparent inline call may have a type known only after expansion | Offers full reflection over expression trees; cannot add visible members to a type in its stable form; derivation goes through `Mirror` |
-| Swift macros | Attached and freestanding roles; an attached macro declares the names it introduces | Works on syntax in a separate process; each expansion is type-checked. A return type here says what kind of thing is generated, not which names (M23) |
+| Swift macros | Attached and freestanding roles; an attached macro declares the names it introduces | Works on syntax in a separate process; each expansion is type-checked. Here a return type says what kind of thing is generated, and the optional name pattern (M23) says which names |
 | Template Haskell, typed | Typed quotations | Declarations are generated untyped; ordering by declaration groups |
 | Rust | `#[derive]`, attribute and call forms | Tokens in and out; no type information; checked at each use |
 | Zig `comptime` | The meta language is the language | Types are values; checked at each instantiation; reified types have no methods |
@@ -797,48 +693,192 @@ transforming expression trees. The rule that names come from an item's own
 syntax is the lesson of Haxe. Declaring introduced structure in the
 signature is Swift's idea, carried here by return types.
 
-## Unresolved questions
+## Evidence
+
+Four spikes under [spikes/macros](../../spikes/macros/README.md), each on
+a toy language written for it. Each states a property, searches random
+programs for a counterexample, and then removes each condition in turn to
+show the search finds one. Their code is the most precise statement of
+what was tested, and several of their rules were arrived at only after a
+test failed.
+
+| Spike | Shows | Does not show |
+|---|---|---|
+| `main.rs` | A definition check that accepts a template agrees with checking every expansion, for typing, traits and structure; eight conditions each needed | Enums, `match`, general macro code. It checks on a representative, which M15 does not adopt |
+| `bin/pipeline.rs` | A macro used where it is defined; the fixed point for which macros can run; collisions kept separate; the same result in any order of evaluation; incremental rechecking equal to a rebuild after random edits | Any type checking; more than one package; parallelism |
+| `bin/quote.rs` | With moves, borrows, permissions and early exits, checking a template once and keeping only what an argument can observe accepts exactly what expansion accepts, and runs alike | Facts; closures; scope-free borrows; an argument's result that is a borrow or moved value |
+| `bin/facts.rs` | The same with facts and path conditions crossing in both directions; 42% of a template's own requirements established once; the fallback for one place passed twice gives expansion's verdict | Proverb's facts and proof terms; joins; the two spikes combined |
+
+Corrections that tests forced, each now a rule above or a note in the
+implementation guide:
+
+- Two fields of one kind may have different types (nested loops).
+- "Skip an expansion that leads back to the asking macro" depends on
+  evaluation order. The fixed point does not.
+- During revalidation, a dependency still being computed counts as
+  changed; a result computed inside a cycle is not kept; what it read is
+  passed up.
+- A branch of what is checked in place of an expansion has no value of
+  its own.
+- An argument's value is checked even when the template ignores its
+  result.
+- What the definition proves assumes its place arguments do not overlap.
+
+Not established anywhere: the cost of any of this in the compiler; the
+effect of the compiler's joins on what facts survive; proofs for derived
+implementations; and the combination of resources with facts, for example
+a fact that becomes available when a borrow or a permission ends. The
+last is an integration obligation for the build.
+
+The profile in [Motivation](#motivation) is one derive-heavy Rust crate on
+one machine. Its generator and raw output are in
+`spikes/macros/rust-profile`. It motivates the design and predicts
+nothing about Proverb.
+
+## Implementation guide
+
+The order below builds the meaning first and the savings last. Steps 1 to
+4 give a complete, correct implementation in which every use is expanded
+and checked in full. That implementation is the reference: steps 5 and 6
+must agree with it, and are tested against it.
+
+Before any of it: the rules and examples for this RFC, reviewed and
+accepted (the repository does not implement a draft); generic parameter
+defaults; and a decision on M3's evaluator.
+
+**Step 0. The evaluator.** Run checked core of a marked subset of
+ordinary functions: integers, `bool`, `str`, `List`, `Option`, structs,
+enums, closures, local mutation. Bounded. No I/O, foreign or trusted
+calls. Every read it performs is recorded (step 4 needs this).
+*Done when* a test suite of pure functions gives the same results
+evaluated and compiled.
+
+**Step 1. Expression macros, by expansion.** `macro fn`; backtick
+templates parsed in the category their context expects; `$( .. )`;
+`name!(..)` with arguments kept as balanced text until `name` resolves,
+then parsed by parameter type; hygiene by identity (M22). A use is
+expanded to ordinary syntax with identities attached, then resolved,
+type-checked, elaborated and core-checked as if written.
+*Done when* `vec`, `matches`, `square` and `assert` work; an argument
+placed twice is evaluated twice; a template local cannot be named by an
+argument, nor a caller's local by a template; an expression placed
+outside its binder's scope is rejected.
+
+**Step 2. Item macros and the two stages.** Attribute and derive forms;
+declaration values; `add_impl`; the names stage producing an outline with
+deferred bodies, under the reads listed in [Two stages](#two-stages); the
+body stage filling it. Enforce the stages by capability, not by
+convention: give the names stage an interface that has no way to ask
+about a type. The trait-names-its-macro association (M10) in signature
+metadata.
+*Done when* the builder and both derives above work; a macro that reads a
+type in the names stage is rejected; a body stage that adds a name is
+rejected; `#[derive(X)]` reports each of the three association errors.
+
+**Step 3. Readiness, collisions, errors.** On-demand checking of a
+macro's ordinary code; the fixed point; collisions over the whole package
+afterwards; `Result` errors; `&mut` subjects limited to `body`; a failed
+use publishes nothing.
+*Done when* a macro, its helper and its options struct work in the
+package that defines them; a macro needing its own output, and two
+needing each other's, are rejected with both named; a macro that becomes
+able to run in a later round and generates a taken name is reported as a
+collision; the `instrument` case above leaves the body unchanged.
+`pipeline.rs` has each of these as a test to port.
+
+**Step 4. Dependencies and incremental rechecking.** A use depends on the
+macro's ordinary code, every function it called, its arguments, the
+subject as written, the compiler version and the target. Keep an index of
+generated names updated from the difference between an item's old and
+new names, so that a lookup, including one that found nothing, depends on
+its own entry.
+*Done when* a randomized test of edits (change, add and delete items)
+gives the same generated names, owners, bodies, verdicts and collisions
+as a rebuild, as `pipeline.rs` does; and the counts of what is rechecked
+after each kind of edit in its README are met or bettered.
+
+**Step 5. Checking a template at its definition.** In place (M15), with
+`require` as an assumption only where it is known to have run. Report
+template errors at the definition. At this step uses are still expanded
+and checked in full, so this adds diagnostics and no risk.
+*Done when* an ill-typed template is reported at its definition without
+any use; no definition is rejected whose every use would have passed, on
+the corpus of macros written so far.
+
+**Step 6. Checking less at a use.** Only now. For each macro, derive what
+a use must still check ([What a use must check](#what-a-use-must-check))
+and check that in place of the expansion. Keep the full route behind a
+flag and run both in continuous integration:
+
+- anything accepted by the reduced route must be accepted by expansion;
+- report anything expansion accepts and the reduced route does not;
+- the core checker runs on every instance in both.
+
+Start with the narrowest case: expression macros whose arguments are
+each placed once, outside closures, with no place arguments. Widen one
+construct at a time, each with the differential test. Fall back to
+expansion for everything in the third row of the table above.
+*Done when* the differential tests pass on the corpus and on generated
+macros, and the compile-time log shows the saving per macro.
+
+Things to get right that are easy to get wrong:
+
+- A use means its expansion. If the reduced route and expansion ever
+  disagree, expansion is right.
+- Do not test overlap of place arguments by comparing spelling.
+- Do not use the result of a `require` to choose what to generate.
+- Do not let the body stage see a different input from the names stage.
+  One evaluation, cached; the outline is immutable once produced.
+- Do not report "macro can run" as "its names are free".
+- A stated name pattern is checked. An unchecked pattern would let a
+  lookup wrongly conclude a name does not exist.
+- Proofs established at a definition hold under its assumptions only.
+
+## Decisions
 
 The owner's queue is [macro-choices](../../issues/macro-choices.md),
-M1 to M23. Each says what it blocks. The recommendations in short:
+which has the reasoning for each. Status here: **decided** by the owner;
+**working** means adopted for drafting on a reviewer's recommendation and
+awaiting the owner; **open**.
 
-| | Question | Recommendation |
-|---|---|---|
-| M1 | Does the structural shape remain? | Both remain. **The owner agrees** |
-| M2 | Proofs owed by generated implementations | Written in the template and checked at each use, until shown checkable once. The owner expects once to be possible; untested in the compiler |
-| M3 | The compile-time evaluator | A marked subset of ordinary functions, shared with constants. **The owner agrees**; built for macros first ([macro-evaluator](../../issues/macro-evaluator.md)) |
-| M4 | Core-checking generated instances | Always, in the first build; reconsidered once measured |
-| M5 | Sharing one body in development builds | Later; specialize from the template first |
-| M6 | Bare `Expr` results | Allowed from the start |
-| M7 | Escaping bound variables | Reject at the definition, check again at run |
-| M8 | Returned errors and no error primitive | As written above |
-| M9 | Options as one struct | As written above |
-| M10 | How a trait names its derive macro | Open; three options in the issue |
-| M11 | The starting set of operations on values | `bind`, `sig`, `args`, `fn_type`, `require`, `require_fields`, `add_impl`, `typed` |
-| M12 | The two template rules | As written above |
-| M13 | Spellings | `macro fn`, backticks, `$( .. )`, `name!(..)`, `#[attr(..)]` |
-| M14 | Collected items | Not in this RFC's rules; a separate design |
-| M15 | How the definition check is done | In place, with `require` as an assumption; the representative as a cross-check in tests |
-| M16 | Classes (`Copy`, `Logical`, `!Discard`) as macros | Open; a sketch in the issue |
-| M17 | Macros and the package signature | A macro's checked form is in its package's signature; a macro used where it is defined is checked on demand, and a cycle is an error |
-| M18 | How opaque a type is | Equality and size allowed when generating a body; no inspection when deciding names or signatures |
-| M19 | What a use must still check | Stated as an obligation: reuse what the definition established, check the arguments and everything their interaction with the template can affect, expand otherwise |
-| M20 | Names and bodies as two stages with different powers | The names stage sees declarations and attributes only; the body stage fills what it produced |
-| M21 | Signatures as a complete, opaque value | Yes; wrappers and mocks restricted to what it can express |
-| M22 | Identity carried by code values | Yes; `Unknown` means some hidden type; `bind` returns a structured value |
-| M23 | A macro may state the pattern of names it generates | Optional, and a checked promise; a name index is designed separately |
+| | Question | Position | Status |
+|---|---|---|---|
+| M1 | Does the structural shape remain? | Yes, beside macros | decided |
+| M2 | Proofs owed by generated implementations | Parked; per instance until shown otherwise | open |
+| M3 | The compile-time evaluator | A marked subset of ordinary functions, shared with constants, built for macros first | decided |
+| M4 | Core-checking generated instances | Always | working |
+| M5 | Sharing one body in development builds | Later | open |
+| M6 | Results of undeclared type | Not in the first build | open |
+| M7 | Expressions escaping a binder | Rejected at the definition; checked again at run | working |
+| M8 | Errors | `Result<T, Error>`; obligations not observable; a failed use publishes nothing | working |
+| M9 | Options | One struct | working |
+| M10 | How `#[derive(X)]` finds its macro | The trait names it | working |
+| M11 | Starting operations on values | `bind`, `sig`, `require`, `require_fields`, `require_all`, `add_impl`, `typed` | working |
+| M12 | Template rules | As written | working |
+| M13 | Spellings | `macro fn`, backticks, `$( .. )`, `name!(..)`, `#[attr(..)]`; the spelling of M10's association and M23's pattern | open |
+| M14 | Collected items | A separate design | open |
+| M15 | How a definition is checked | In place | working |
+| M16 | Classes as macros | Not designed | open |
+| M17 | Macros in their own package | Checked on demand; least fixed point; collisions separate | decided |
+| M18 | How opaque a type is | Nothing in names or signatures; equality and size in bodies, closed types, target size | decided |
+| M19 | What a use must check | The rule quoted above | working |
+| M20 | Two stages with different powers | As written | working |
+| M21 | Signatures | Opaque and complete | working |
+| M22 | Identity | Carried by values | working |
+| M23 | Name patterns | Optional, checked | working |
 
-Sequence, if accepted:
+## Unresolved questions
 
-1. Rules and examples for this RFC; adversarial review; `proposed`.
-2. The compile-time evaluator, built for macros and specified with
-   constants in mind.
-3. Build: templates and their in-place checker, the names stage,
-   expression macros, then item macros.
-4. When elaboration covers trait methods and model equality, repeat the
-   `PartialEq` experiment in the compiler, first on written-out instances
-   and then on a template.
+Blocking the rules: the owner's confirmation of the working positions
+above, M8 and M10 first; and the spellings in M13.
 
-Each step is verified against the spike's property: a macro the definition
-check accepts never expands, at a use that meets its obligations, to code
-the ordinary checker rejects.
+Blocking the build: the rules; the evaluator; generic parameter defaults.
+
+For the build to answer, with measurements: the cost of checking a
+macro's ordinary code early; how much a use saves under the compiler's
+own facts, joins and proof search; whether a chain of private arithmetic
+can be kept as one term given that checked arithmetic has obligations at
+each step; the cost of core-checking every instance.
+
+Deferred: M2, M5, M6, M14, M16; warnings from macros; closures over
+arguments; an argument whose result is a borrow or a moved value.
