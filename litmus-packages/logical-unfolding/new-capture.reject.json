@@ -1,0 +1,20 @@
+{
+  "question": "Does an opening on an old capture fail to authorize a changed value?",
+  "spec": [
+    "logic.unfold.application",
+    "logic.unfold.scope"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S {}\nimpl S { logic fn zero(n: Nat) -> Prop { n === 0 } fn test() { let mut x: u32 = 0; rewrite Self::zero(x) => (x === 0) using unfold!(Self::zero(x)); x = 1; prove(Self::zero(x)); } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}

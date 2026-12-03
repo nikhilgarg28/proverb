@@ -1,0 +1,16 @@
+{
+  "question": "Does compute also need an explicit opening for a free source helper?",
+  "spec": [
+    "logic.fn.opaque"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "logic fn p(n: Nat) -> Prop { n === n }\nlogic fn law(n: Nat) -> @(p(n)) { prove(p(n)) by compute }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "opaque call"
+  }
+}

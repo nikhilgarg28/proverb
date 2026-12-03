@@ -1,0 +1,20 @@
+{
+  "question": "Does a trait bound alone fail to supply an openable operation body?",
+  "spec": [
+    "logic.unfold.generic",
+    "gen.compile"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "trait P { logic fn p(n: Nat) -> Prop; }\nstruct Wrap<T> { value: T }\nimpl<T> Wrap<T> where Wrap<T>: P { logic fn law(n: Nat) -> @(0 === 0) { let equation = unfold!(<Wrap<T> as P>::p(n)); _ } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "abstract trait evidence"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}

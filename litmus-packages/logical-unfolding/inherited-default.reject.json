@@ -1,0 +1,20 @@
+{
+  "question": "Does an inherited default stay opaque even in the same file?",
+  "spec": [
+    "logic.unfold.defaults",
+    "gen.trait.default.contract"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S {}\ntrait P { logic fn p(n: Nat) -> Prop { n === n } }\nimpl P for S {}\nimpl S { logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (n === n) using unfold!(Self::p(n)); _ } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "inherited default"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}

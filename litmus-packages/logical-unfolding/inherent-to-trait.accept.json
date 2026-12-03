@@ -1,0 +1,21 @@
+{
+  "question": "Can a trait law explicitly open a helper from an inherent implementation in its context?",
+  "spec": [
+    "logic.unfold.context",
+    "logic.unfold.lookup",
+    "logic.unfold.application",
+    "logic.unfold.scope",
+    "gen.trait.default.contract",
+    "mod.declaration.complete",
+    "logic.unfold.diagnostic"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\ntrait Law { logic fn law(n: Nat) -> @(S::p(n)); }\nimpl Law for S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ } }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}

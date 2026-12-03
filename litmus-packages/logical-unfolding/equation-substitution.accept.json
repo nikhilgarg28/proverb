@@ -1,0 +1,15 @@
+{
+  "question": "Can an unfolding equation be passed to ordinary substitution?",
+  "spec": [
+    "logic.unfold.scope"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "use std::logical::{sym, subst};\nlogic fn p(n: Nat) -> Prop { n === n }\nlogic fn law(n: Nat) -> @(p(n)) { subst(sym(unfold!(p(n))), |q: Prop| q, prove(n === n)) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "question": "Does an opening fail when its definition depends on the law being established?",
+  "spec": [
+    "logic.unfold.checked"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S {}\ntrait P { logic fn p() -> Prop; logic fn law() -> @(Self::p()); }\nimpl P for S { logic fn p() -> Prop { let h = Self::law(); 0 === 0 } logic fn law() -> @(Self::p()) { rewrite Self::p() => (0 === 0) using unfold!(Self::p()); _ } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cyclic proof dependency"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "question": "Does one opening leave the called helper opaque?",
+  "spec": [
+    "logic.unfold.helpers",
+    "logic.unfold.application"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S {}\nimpl S { logic fn q(n: Nat) -> Prop { n === n } logic fn p(n: Nat) -> Prop { Self::q(n) } logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (Self::q(n)) using unfold!(Self::p(n)); _ } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "opaque call"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}

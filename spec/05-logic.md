@@ -57,9 +57,13 @@ the measure must be smaller, and for an `Int` non-negative; both are proof
 obligations. There is no mutual recursion for now.
 
 r[logic.fn.opaque]
-The body of a logic fn is not visible outside its file . Elsewhere
-the function is known by its signature and by the lemmas its file states
-about it.
+A source logic fn is opaque at calls, including in its declaring module.
+An authorized `unfold!(call)` under chapter 22 produces an ordinary equality
+proof; using that proof follows the existing explicit equality and rewrite rules.
+Obtaining it does not change definitional comparison. An ordinary
+free function permits opening in its declaring module and descendants;
+implementation members additionally require the matching receiver context. Signatures and declared lemmas remain usable
+without an opening. This is a proposed revision under RFC 0008.
 
 r[logic.ops.total]
 Logical operators are total. On unbounded `Int`, for nonzero `b`, `a / b`

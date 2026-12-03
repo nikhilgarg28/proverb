@@ -1,0 +1,21 @@
+{
+  "question": "Does a shared parent fail to grant sibling body access?",
+  "spec": [
+    "logic.unfold.context",
+    "logic.unfold.lookup"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/owner/main.prvb": "pub struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\n",
+    "app/sibling/main.prvb": "use app::owner::S;\nimpl S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ } }\n"
+  },
+  "error": {
+    "path": "app/sibling/main.prvb",
+    "contains": "different implementation context"
+  },
+  "unparsed": {
+    "app/sibling/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}
