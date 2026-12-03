@@ -732,3 +732,20 @@ implementation is checked per type where a `derive impl` is checked once
 (the body is one call, so the difference is small, but the proof that
 the type's contract follows from the shape's would have to be shown to
 carry over). Not decided; nothing in RFC 0006 depends on it.
+
+### 2026-12-03, owner's decisions on the derive link, `derive impl` and templates
+
+- **M10 and M13:** `derive X using m;`, written in the package that
+  declares the trait. Decided.
+- **M24:** retire `derive impl`. `gen.derive` and `gen.derive.impl` are
+  revised in this pull request as proposed revisions: a trait is
+  derivable when it has a derive macro, and a trait whose implementation
+  follows from its shape gets a derive macro that goes through the
+  shape. The shape types and implementations for them are unchanged, so
+  M1 stands. `types.class.derive.compiler` now says no derive macro gives
+  a class. Still to be shown in the build: that the proof a type's
+  contract follows from its shape's carries over to the generated
+  implementation.
+- **Templates:** the owner prefers explicit annotations. A template must
+  have an expected type; a `let` that binds one states its type. The
+  default by leading keyword is removed.

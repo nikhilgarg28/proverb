@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn leak(e: Expr<i64>) -> Expr<i64> {\n    let mut kept = `0`;\n    let inner = `{ let t = $e; $( { kept = `t`; `t` } ) }`;\n    `$inner + $kept`\n}\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn leak(e: Expr<i64>) -> Expr<i64> {\n    let mut kept: Expr<i64> = `0`;\n    let inner: Expr<i64> = `{ let t = $e; $( { kept = `t`; let same: Expr<i64> = `t`; same } ) }`;\n    `$inner + $kept`\n}\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

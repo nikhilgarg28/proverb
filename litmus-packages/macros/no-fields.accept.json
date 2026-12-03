@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn builder<S>(s: Struct<S>) -> Struct {\n    let mut b = `struct $(s.name + \"Builder\") {\n        $(for f in s.fields { `$f: Option<$f.ty>,` })\n    }`;\n    b.add_impl(`impl $b.ty {\n        $(for f in s.fields {\n            `fn $(\"with_\" + f.name)(mut self, v: $f.ty) -> Self { self.$f = Some(v); self }`\n        })\n    }`);\n    b\n}\n\n#[builder]\nstruct Empty {}\n\nfn f(b: EmptyBuilder) -> EmptyBuilder { b }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn builder<S>(s: Struct<S>) -> Struct {\n    let mut b: Struct = `struct $(s.name + \"Builder\") {\n        $(for f in s.fields { `$f: Option<$f.ty>,` })\n    }`;\n    b.add_impl(`impl $b.ty {\n        $(for f in s.fields {\n            `fn $(\"with_\" + f.name)(mut self, v: $f.ty) -> Self { self.$f = Some(v); self }`\n        })\n    }`);\n    b\n}\n\n#[builder]\nstruct Empty {}\n\nfn f(b: EmptyBuilder) -> EmptyBuilder { b }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

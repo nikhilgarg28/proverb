@@ -2,7 +2,7 @@
   "question": "Does #[derive(X)] use the derive macro of X?",
   "spec": [
     "macro.derive",
-    "macro.require"
+    "gen.derive"
   ],
   "rfc": "0006",
   "entry": "app",

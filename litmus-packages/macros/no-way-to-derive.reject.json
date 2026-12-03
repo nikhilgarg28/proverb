@@ -1,7 +1,8 @@
 {
-  "question": "Is deriving a trait with no derive macro and no derive impl rejected?",
+  "question": "Is deriving a trait with no derive macro rejected?",
   "spec": [
-    "macro.derive"
+    "macro.derive",
+    "gen.derive"
   ],
   "rfc": "0006",
   "entry": "app",

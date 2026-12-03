@@ -11,6 +11,11 @@ traits has laws, so a hand-written implementation includes proofs (for
 
 Where do structural implementations come from?
 
+[RFC 0006](rfcs/0006-macros.md), a draft, proposes to retire the
+`derive impl` form described below in favor of a derive macro whose
+generated implementation goes through the shape. The shape itself, and
+implementations written once for the shape types, are unchanged by it.
+
 ## What other languages do
 
 There are three families.

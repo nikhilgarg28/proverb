@@ -26,9 +26,11 @@ assumed and open ([Decisions](#decisions)).
 
 The language's records said it would have no macros. At the owner's
 direction this pull request removes those statements; the changelog says
-what each said. `gen.derive` no longer says a derive is not a macro;
-[design/derivation.md](../derivation.md) (accepted) keeps its structural
-shape, which remains beside macros (M1);
+what each said. `gen.derive` no longer says a derive is not a macro. The structural shape
+of [design/derivation.md](../derivation.md) (accepted) remains (M1), but
+its `derive impl` form is retired in favor of a derive macro that goes
+through the shape (M24), which revises `gen.derive` and
+`gen.derive.impl`;
 [design/compile-time.md](../compile-time.md) (proposed) still rejects
 compile-time code that computes types, and its objections are answered
 under [Alternatives](#alternatives).
@@ -40,7 +42,7 @@ generic parameters, and a rule for which expressions may be generic
 arguments (both tracked on the RFC 0003 branch).
 
 Its proposed rules are [chapter 19](../../spec/19-macros.md) of the
-specification, with 92 package cases as paper examples. No part of the
+specification, with 95 package cases as paper examples. No part of the
 compiler implements it. What has been run is four
 spikes on toy languages, under [spikes/macros](../../spikes/macros/README.md).
 The repository uses "package" for the unit of compilation; the owner
@@ -110,7 +112,7 @@ below is aimed at those two.
 
 ```proverb
 macro fn builder<S>(s: Struct<S>) -> Struct {
-    let mut b = `struct $(s.name + "Builder") {
+    let mut b: Struct = `struct $(s.name + "Builder") {
         $(for f in s.fields { `$f: Option<$f.ty>,` })
     }`;
     b.add_impl(`impl $b.ty {
@@ -210,7 +212,7 @@ and the compiler supplies them (M22):
   template introduces is a new binding no other code can name. A
   reference written in a template resolves where the macro is defined.
 - **A type created by a macro is named through its binding.** After
-  ``let b = `struct ..`;`` the type is `b.ty`, `b.fields` are its fields,
+  ``let b: Struct = `struct ..`;`` the type is `b.ty`, `b.fields` are its fields,
   and `b.add_impl(i)` requires `i`'s self type to be `b.ty`. Two generated
   types are different types even if their names are the same string.
 - **`v.bind()` returns one value** for a variant: a pattern, and the
@@ -234,9 +236,9 @@ A template is code between backticks. It is an ordinary expression of the
 code around it, and its value is an `Expr`, `Pat`, `Type` or declaration
 value. Which one, and so how it is parsed, comes from the type expected
 of it: in `Ok(`impl S {}`)` with a result of `Result<Impl<S>, Error>`,
-`Ok` expects an `Impl<S>`, so the template is an implementation. Where no
-type is expected, a template beginning with an item keyword is a
-declaration and any other is an expression.
+`Ok` expects an `Impl<S>`, so the template is an implementation. A
+template must have an expected type. A `let` that binds one states it:
+``let b: Struct = `struct ..`;``.
 
 `$( .. )` is the one way to leave a template. What is inside it is
 ordinary code, evaluated when the macro runs, and its value is placed at
@@ -301,8 +303,11 @@ The signature decides where a macro may be used.
   that declares the trait `X`, makes the macro `m` the derive macro of
   `X`. `m` takes a struct, enum or declaration of `S` and gives
   `TraitImpl<S, X>`. A trait has at most one. `#[derive(X)]` on an item
-  runs it. A trait with none is derived through the structural shape if
-  it has a `derive impl`, and is an error otherwise. Which macro derives
+  runs it, and is an error for a trait with none. `derive impl` is
+  retired (M24): a trait whose implementation follows from its shape
+  gets a derive macro that goes through the shape, as in
+  `gen.derive.impl`. The classes and `Model` are derived by the compiler
+  as before. Which macro derives
   a trait is part of the package's signature and is read while
   declarations are collected; finding it never requires checking a body
   or a generated implementation. A macro that implements a trait by
@@ -608,7 +613,7 @@ implementer to extend.
 | `macro.value.generated` | `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/impl-for-other-type.reject.json`, `litmus-packages/macros/macro-on-generated.accept.json` |
 | `macro.value.sig` | `litmus-packages/macros/same-signature.accept.json`, `litmus-packages/macros/signature-as-expression.reject.json` |
 | `macro.value.type` | `litmus-packages/macros/type-decides-member.reject.json`, `litmus-packages/macros/size-in-body.accept.json`, `litmus-packages/macros/size-of-open-type.reject.json` |
-| `macro.template` | `litmus-packages/macros/plain-fn-in-template.accept.json`, `litmus-packages/macros/template-default-category.reject.json`, `litmus-packages/macros/template-ok-result.accept.json`, `litmus-packages/macros/template-category.reject.json` |
+| `macro.template` | `litmus-packages/macros/plain-fn-in-template.accept.json`, `litmus-packages/macros/template-without-type.reject.json`, `litmus-packages/macros/template-with-type.accept.json`, `litmus-packages/macros/template-ok-result.accept.json`, `litmus-packages/macros/template-category.reject.json` |
 | `macro.template.splice` | `litmus-packages/macros/signature-as-expression.reject.json`, `litmus-packages/macros/constant-as-literal.accept.json`, `litmus-packages/macros/name-not-identifier.reject.json`, `litmus-packages/macros/type-as-expression.reject.json` |
 | `macro.template.for` | `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/no-fields.accept.json`, `litmus-packages/macros/conditional-member.accept.json`, `litmus-packages/macros/skipped-member-absent.reject.json` |
 | `macro.template.part` | `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/stored-arm.reject.json` |
@@ -620,26 +625,35 @@ implementer to extend.
 | `macro.use.options` | `litmus-packages/macros/options.accept.json`, `litmus-packages/macros/unknown-option.reject.json` |
 | `macro.use.needs` | `litmus-packages/macros/expr-source.accept.json`, `litmus-packages/macros/needs-missing.reject.json` |
 | `macro.use.expansion` | `litmus-packages/macros/new-body-type.reject.json`, `litmus-packages/macros/bound-once.accept.json`, `litmus-packages/macros/placed-twice.reject.json`, `litmus-packages/macros/borrow-across-argument.reject.json`, `litmus-packages/macros/borrow-ends-first.accept.json`, `litmus-packages/macros/argument-returns.accept.json` |
-| `macro.derive` | `litmus-packages/macros/macro-on-generated.accept.json`, `litmus-packages/macros/derive-by-macro.accept.json`, `litmus-packages/macros/no-way-to-derive.reject.json`, `litmus-packages/macros/two-derive-macros.reject.json`, `litmus-packages/macros/derive-macro-elsewhere.reject.json`, `litmus-packages/macros/derive-wrong-subject.reject.json`, `litmus-packages/macros/derive-macro-wrong-result.reject.json`, `litmus-packages/macros/derive-macro-by-name.accept.json`, `litmus-packages/macros/requirement-met.accept.json` |
+| `macro.derive` | `litmus-packages/macros/macro-on-generated.accept.json`, `litmus-packages/macros/derive-by-macro.accept.json`, `litmus-packages/macros/no-way-to-derive.reject.json`, `litmus-packages/macros/two-derive-macros.reject.json`, `litmus-packages/macros/derive-macro-elsewhere.reject.json`, `litmus-packages/macros/derive-wrong-subject.reject.json`, `litmus-packages/macros/derive-macro-wrong-result.reject.json`, `litmus-packages/macros/derive-macro-by-name.accept.json`, `litmus-packages/macros/derive-through-shape.accept.json`, `litmus-packages/macros/requirement-met.accept.json` |
 | `macro.attr` | `litmus-packages/macros/conditional-member.accept.json`, `litmus-packages/macros/skipped-member-absent.reject.json`, `litmus-packages/macros/macro-on-field.reject.json`, `litmus-packages/macros/attribute-value.accept.json`, `litmus-packages/macros/attribute-unknown-type.reject.json`, `litmus-packages/macros/attribute-twice.reject.json`, `litmus-packages/macros/names-from-attributes.accept.json` |
-| `macro.require` | `litmus-packages/macros/derive-by-macro.accept.json`, `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/requirement-unmet.reject.json`, `litmus-packages/macros/requirement-as-test.reject.json`, `litmus-packages/macros/requirement-on-argument.reject.json` |
+| `macro.require` | `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/requirement-unmet.reject.json`, `litmus-packages/macros/requirement-as-test.reject.json`, `litmus-packages/macros/requirement-on-argument.reject.json` |
 | `macro.require.bounds` | `litmus-packages/macros/bound-written.accept.json`, `litmus-packages/macros/bound-missing.reject.json` |
 | `macro.error` | `litmus-packages/macros/typed-check.accept.json`, `litmus-packages/macros/template-ok-result.accept.json`, `litmus-packages/macros/error-returned.reject.json`, `litmus-packages/macros/error-not-returned.accept.json`, `litmus-packages/macros/err-without-result.reject.json`, `litmus-packages/macros/helper-error-handled.accept.json` |
 | `macro.error.atomic` | `litmus-packages/macros/failed-use-adds-nothing.reject.json`, `litmus-packages/macros/successful-use-changes-body.accept.json` |
 | `macro.stage` | `litmus-packages/macros/type-decides-member.reject.json`, `litmus-packages/macros/names-from-body.reject.json`, `litmus-packages/macros/names-from-attributes.accept.json`, `litmus-packages/macros/order-of-items.accept.json` |
 | `macro.ready` | `litmus-packages/macros/order-of-items.accept.json`, `litmus-packages/macros/same-package.accept.json`, `litmus-packages/macros/needs-generated-name.accept.json`, `litmus-packages/macros/needs-own-output.reject.json`, `litmus-packages/macros/needs-each-other.reject.json`, `litmus-packages/macros/later-macro-collides.reject.json` |
 | `macro.collision` | `litmus-packages/macros/generated-names-distinct.accept.json`, `litmus-packages/macros/collides-with-written.reject.json`, `litmus-packages/macros/two-macros-one-name.reject.json`, `litmus-packages/macros/members-collide.reject.json`, `litmus-packages/macros/later-macro-collides.reject.json` |
-| `gen.derive` | `litmus-packages/macros/derive-list.accept.json` |
+| `gen.derive` | `litmus-packages/macros/derive-list.accept.json`, `litmus-packages/macros/derive-by-macro.accept.json`, `litmus-packages/macros/no-way-to-derive.reject.json` |
+| `gen.derive.impl` | `litmus-packages/macros/derive-through-shape.accept.json`, `litmus-packages/macros/derive-impl-retired.reject.json` |
+| `types.class.derive.compiler` | `litmus-packages/rust-spellings/derived-copy-used-twice.accept.json`, `litmus-packages/rust-spellings/class-implemented.reject.json` |
 | `logic.forms` | `litmus/values-element/fact-about-old-version-kept.accept.prvb` |
 
-`gen.derive` and `logic.forms` each lose a
-sentence in this pull request, at the owner's direction (the first no
-longer says a derive is not a macro, the second no longer ends "Proverb
-has no macros"); neither has a rejected example, because the sentences
-removed said what the language lacks, which no example tests. For the
-same reason the non-goals rule in chapter 1, which no longer lists macros,
-has no example; the owner allowed that change without one, and
-`cargo xtask pr-check` reports it as the one error on this pull request.
+Existing rules this pull request changes, each at the owner's direction:
+
+- `gen.derive` and `gen.derive.impl` are revised to retire `derive impl`
+  (M24): a trait is derivable when it has a derive macro, and a trait
+  whose implementation follows from its shape gets a derive macro that
+  goes through the shape.
+- `types.class.derive.compiler` said no `derive impl` gives a class; it
+  now says no derive macro does. Its meaning and examples are unchanged.
+- `logic.forms` no longer ends "Proverb has no macros". It has no rejected
+  example, because the sentence removed said what the language lacks,
+  which no example tests.
+- The non-goals rule in chapter 1 no longer lists macros and has no
+  example for the same reason; the owner allowed that change without one,
+  and `cargo xtask pr-check` reports it as the one error on this pull
+  request.
 
 Not in the rules: anything the decision table marks open.
 
@@ -865,7 +879,7 @@ awaiting the owner; **open**.
 
 | | Question | Position | Status |
 |---|---|---|---|
-| M1 | Does the structural shape remain? | Yes, beside macros | decided |
+| M1 | Does the structural shape remain? | Yes: the shape types and implementations for them | decided |
 | M2 | Proofs owed by generated implementations | Parked; per instance until shown otherwise | open |
 | M3 | The compile-time evaluator | A marked subset of ordinary functions, shared with constants, built for macros first | decided |
 | M4 | Core-checking generated instances | Always | working |
@@ -874,10 +888,10 @@ awaiting the owner; **open**.
 | M7 | Expressions escaping a binder | Rejected at the definition; checked again at run | working |
 | M8 | Errors | `Result<T, Error>`, typed as in any function; obligations not observable; a failed use publishes nothing | decided, in outline |
 | M9 | Options | One struct | working |
-| M10 | How `#[derive(X)]` finds its macro | `derive X using m;` in the trait's package | working |
+| M10 | How `#[derive(X)]` finds its macro | `derive X using m;` in the trait's package | decided |
 | M11 | Starting operations on values | `bind`, `sig`, `require`, `require_fields`, `require_all`, `add_impl`, `typed` | working |
-| M12 | Template rules | As written | working |
-| M13 | Spellings | `macro fn`, backticks, `$( .. )`, `name!(..)`, `#[attr(..)]`, `require`, `Any` (decided); `derive X using m;` (working) | mostly decided |
+| M12 | Template rules | As written; a template always has an expected type | working |
+| M13 | Spellings | `macro fn`, backticks, `$( .. )`, `name!(..)`, `#[attr(..)]`, `require`, `Any`, `derive X using m;` | decided |
 | M14 | Collected items | A separate design | open |
 | M15 | How a definition is checked | In place | working |
 | M16 | Classes as macros | Not designed | open |
@@ -888,12 +902,12 @@ awaiting the owner; **open**.
 | M21 | Signatures | Opaque and complete | working |
 | M22 | Identity | Carried by values | working |
 | M23 | Stating the names a macro generates | Dropped: it would restrict what a macro can name for a saving the name index already gives | decided |
-| M24 | Should `derive impl` become a derive macro? | Open; see the issue | open |
+| M24 | Should `derive impl` become a derive macro? | Yes: `derive impl` is retired | decided |
 
 ## Unresolved questions
 
-Blocking the rules: the owner's confirmation of the working positions
-above, M10's spelling first.
+Blocking acceptance: the owner's confirmation of the working positions
+above.
 
 Blocking the build: the rules; the evaluator; generic parameter defaults.
 

@@ -288,7 +288,7 @@ r[types.class.derive.compiler]
 `Copy`, `Logical` and `!Discard` are derived by the compiler, which checks
 what each class requires of the type's fields (`types.class.copy`,
 `types.class.logical`, `types.class.discard`). No implementation of a
-class is written, and no `derive impl` gives one.
+class is written, and no derive macro gives one.
 
 r[types.class.perms]
 A permission is move-only or linear, never `Copy`.

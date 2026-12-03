@@ -88,10 +88,9 @@ r[macro.template]
 A template is code between backticks. It is an expression of the ordinary code
 around it. It is parsed as an expression, a pattern, a type or a declaration,
 whichever the type expected of it names, and its value is the corresponding
-`Expr`, `Pat`, `Type` or declaration value. Where no type is expected, a
-template that begins with `struct`, `enum`, `fn`, `impl`, `trait` or `static`
-is a declaration and any other is an expression. A template that does not
-parse in its category is rejected where the macro is declared.
+`Expr`, `Pat`, `Type` or declaration value. A template of which no type is
+expected is rejected; a `let` that binds one states its type. A template that
+does not parse in its category is rejected where the macro is declared.
 
 r[macro.template.splice]
 `$( e )` in a template evaluates the ordinary code `e` when the macro runs and
@@ -178,8 +177,10 @@ r[macro.derive]
 is written in the package that declares `X`, and a trait has at most one. The
 first parameter of `m` is `Struct<S>`, `Enum<S>` or `Decl<S>` and its result
 is `TraitImpl<S, X>` or `Result<TraitImpl<S, X>, Error>`. `#[derive(X)]` on an
-item uses `m` on it. A trait with no derive macro is derived as `gen.derive`
-states. Which macro derives a trait is known from declarations alone.
+item uses `m` on it, and is rejected for a trait with no derive macro. The
+classes and `Model`, which the compiler derives, are not traits with derive
+macros and are unaffected. Which macro derives a trait is known from
+declarations alone.
 
 r[macro.attr]
 `#[attr(v)]` on a field, variant, parameter, static or function attaches the

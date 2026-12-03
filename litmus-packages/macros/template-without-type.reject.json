@@ -1,5 +1,5 @@
 {
-  "question": "Is a template with no expected type an expression, not a type?",
+  "question": "Is a template bound by a let with no type rejected?",
   "spec": [
     "macro.template"
   ],
@@ -13,6 +13,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "expected Type, found Expr"
+    "contains": "this template needs a type: write let t: Type"
   }
 }

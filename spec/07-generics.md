@@ -267,10 +267,15 @@ are compared by the equivalence of `ModelOf<K>`.
 
 ## Deriving
 
+`gen.derive` and `gen.derive.impl` are revised as proposed by
+[RFC 0006](../design/rfcs/0006-macros.md), which retires `derive impl`.
+Their accepted predecessors remain on the base branch until owner
+acceptance.
+
 r[gen.derive]
 `#[derive(A, B)]` on a struct or enum asks for implementations of the
-traits named. A derivable trait is one whose library declares how an
-implementation follows from a type's shape.
+traits named. A derivable trait is one that has a derive macro
+(`macro.derive`).
 
 r[gen.derive.shape]
 The compiler gives each struct and enum a *shape*: a type built from `Unit`,
@@ -296,17 +301,19 @@ struct Point { x: i32, y: i32 }
 ```
 
 r[gen.derive.impl]
-A trait is made derivable by implementing it for the shape types and
-writing one `derive impl`, which says how the implementation for a type
-follows from the one for its shape. A `derive impl` applies only to a type
+A trait whose implementation for a type follows from the one for its shape
+is made derivable by implementing it for the shape types and giving it a
+derive macro whose generated implementation goes through the shape. There
+is no `derive impl`. The generated implementation exists only for a type
 that names the trait in `#[derive]`, so coherence is unaffected.
 
 ```
 impl<A: Clone, B: Clone> Clone for Pair<A, B> { .. }           // with its contract proved, once
 
-derive impl<T: Shaped> Clone for T where ShapeOf<T>: Clone {
-    fn clone(&self) -> T { T::from_shape(self.shape().clone()) }
+macro fn clone_by_shape<S>(s: Struct<S>) -> TraitImpl<S, Clone> {
+    `impl Clone for S { fn clone(&self) -> S { S::from_shape(self.shape().clone()) } }`
 }
+derive Clone using clone_by_shape;
 ```
 
 r[gen.derive.model]
