@@ -1,0 +1,19 @@
+{
+  "question": "Can visible members share an implementation context across source files?",
+  "spec": [
+    "logic.unfold.context",
+    "logic.unfold.lookup",
+    "logic.unfold.dependencies",
+    "mod.check"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/a.prvb": "pub struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\n",
+    "app/main.prvb": "impl S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ } }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}

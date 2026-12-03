@@ -1,0 +1,15 @@
+{
+  "question": "Does an alias preserve the underlying receiver context?",
+  "spec": [
+    "logic.unfold.context"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S {}\ntype Alias = S;\nimpl S { logic fn p(n: Nat) -> Prop { n === n } }\nimpl Alias { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ } }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}

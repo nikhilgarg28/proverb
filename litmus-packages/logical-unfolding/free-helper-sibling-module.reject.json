@@ -1,0 +1,21 @@
+{
+  "question": "Does a public free helper remain opaque in a sibling module?",
+  "spec": [
+    "logic.unfold.helpers",
+    "logic.fn.opaque"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/a/main.prvb": "pub logic fn p(n: Nat) -> Prop { n === n }\n",
+    "app/b/main.prvb": "use app::a::p;\nlogic fn law(n: Nat) -> @(p(n)) { rewrite p(n) => (n === n) using unfold!(p(n)); _ }\n"
+  },
+  "error": {
+    "path": "app/b/main.prvb",
+    "contains": "outside the defining module subtree"
+  },
+  "unparsed": {
+    "app/b/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}

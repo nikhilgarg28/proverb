@@ -1,0 +1,20 @@
+{
+  "question": "Must an opening discharge the logical call's declared proof argument?",
+  "spec": [
+    "logic.unfold.application",
+    "logic.unfold.checked"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S {}\nimpl S { logic fn p(n: Nat, h: @(n === 0)) -> Prop { 0 === 0 } logic fn law() -> @(0 === 0) { let equation = unfold!(Self::p(1, _)); _ } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}

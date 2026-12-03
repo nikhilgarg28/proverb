@@ -1,0 +1,20 @@
+{
+  "question": "Does a local import alias fail to move a sibling helper body into the caller module?",
+  "spec": [
+    "logic.unfold.helpers"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/owner/main.prvb": "pub logic fn p(n: Nat) -> Prop { n === n }\n",
+    "app/sibling/main.prvb": "use app::owner::p as local;\nlogic fn law(n: Nat) -> @(local(n)) { rewrite local(n) => (n === n) using unfold!(local(n)); _ }\n"
+  },
+  "error": {
+    "path": "app/sibling/main.prvb",
+    "contains": "outside the defining module subtree"
+  },
+  "unparsed": {
+    "app/sibling/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}

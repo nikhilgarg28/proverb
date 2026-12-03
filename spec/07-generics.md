@@ -81,9 +81,10 @@ An implementation may define a method that has a default. Its definition is
 checked against the declared contract, as for any method.
 
 r[gen.trait.default.contract]
-A caller knows the declared contract of a trait method and never its
-body, whether or not the type is known and whether or not it defines the
-method itself.
+A caller knows a trait method by its declared contract. Its logical body is
+available only through an explicit opening authorized by chapter 22; a
+concrete receiver alone grants no opening. Inherited defaults stay opaque.
+This is a proposed revision under RFC 0008.
 
 ```
 trait Iterator {
@@ -164,8 +165,9 @@ r[gen.compile]
 A generic function has one meaning under two strategies. A development
 build passes trait dictionaries; a release build specializes. The ABI is
 the same. Code is checked against the signatures of what it uses
-([mod.check](16-modules.md)), so a change to a function's body does not
-recheck its callers.
+([mod.check](16-modules.md)), except for explicit proof-body dependencies
+under chapter 22 (proposed by RFC 0008). Calls alone remain signature-only
+in both profiles; specialization grants no additional proof visibility.
 
 ## Standard traits
 

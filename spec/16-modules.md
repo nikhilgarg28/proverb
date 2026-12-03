@@ -257,15 +257,17 @@ not: if package `a` uses package `b`, then `b` does not use `a`, directly or
 through others.
 
 r[mod.check]
-Every item is checked against the declarations of the items it uses and
-never against their bodies, in the same file or elsewhere. A change to a
-body rechecks nothing else.
+An item is checked against declarations, except for explicitly opened logical
+bodies authorized under chapter 22. A body change invalidates proofs depending
+on that opening; ordinary calls to unchanged signatures do not cause rechecking.
+This is a proposed revision under RFC 0008.
 
 r[mod.declaration.complete]
-Everything about an item that other code can depend on is in its
-declaration: its types, contract, class, visibility, and for a type its
-fields, layout and model. Nothing is inferred from a body and made
-visible outside it.
+An item's exported guarantees come from its declaration: types, contract,
+class, visibility and, for a type, fields, layout and model. A proof may
+add a local body dependency through an authorized explicit opening under
+chapter 22; this does not add an inferred guarantee to the item's public
+signature. This is a proposed revision under RFC 0008.
 
 r[mod.signature]
 A package has a signature: the declarations of its `pub` items, with the

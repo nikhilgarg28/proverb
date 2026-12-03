@@ -1,0 +1,20 @@
+{
+  "question": "Does opening p(a) leave p(b) opaque without an explicit equality rewrite?",
+  "spec": [
+    "logic.unfold.application",
+    "logic.unfold.scope"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\nimpl S { logic fn law(a: Nat,b: Nat) -> @(Self::p(b)) { rewrite Self::p(a) => (a === a) using unfold!(Self::p(a)); _ } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "opaque call"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
+  }
+}
