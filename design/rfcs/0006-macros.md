@@ -451,11 +451,13 @@ general macro code. Its results:
   nothing about is classified for checking at each use.
 
 A second spike, on the pipeline (M17), models every stage as a memoized
-query. A macro is used in the crate that defines it; cycles are found;
-300,000 random crates give the same names and verdicts in whatever order
-they are asked; and 30,000 crates with 30 edits each match a rebuild after
-every edit. It type-checks nothing, so it does not measure the cost of
-checking a macro's ordinary code early.
+query. A macro is used in the crate that defines it. Which macros can run
+is a least fixed point: one whose ordinary code mentions a generated name
+can run once a struct whose macros can all run generates it. 300,000
+random crates give the same names, owners, bodies, verdicts and
+collisions in whatever order they are asked, and 30,000 crates with 30
+edits each match a rebuild after every edit. It type-checks nothing, so
+it does not measure the cost of checking a macro's ordinary code early.
 
 What it does not establish: that an in-place check of macros written in
 full Proverb is sound, or its cost in the compiler. The spike's timing
@@ -811,11 +813,11 @@ M1 to M23. Each says what it blocks. The recommendations in short:
 | M16 | Classes (`Copy`, `Logical`, `!Discard`) as macros | Open; a sketch in the issue |
 | M17 | Macros and the package signature | A macro's checked form is in its package's signature; a macro used where it is defined is checked on demand, and a cycle is an error |
 | M18 | How opaque a type is | Equality and size allowed when generating a body; no inspection when deciding names or signatures |
-| M19 | Expression arguments and resources | Placed once, in order, outside closures and loops, or the use is checked after expansion |
+| M19 | Expression arguments and resources | Simple placement makes a template eligible for cheaper checking; every use still validates resource effects |
 | M20 | Names and bodies as two stages with different powers | The names stage sees declarations and attributes only; the body stage fills what it produced |
 | M21 | Signatures as a complete, opaque value | Yes; wrappers and mocks restricted to what it can express |
 | M22 | Identity carried by code values | Yes; `Unknown` means some hidden type; `bind` returns a structured value |
-| M23 | A macro may state the pattern of names it generates | Optional; lets a lookup ask one item |
+| M23 | A macro may state the pattern of names it generates | Optional, and a checked promise; a name index is designed separately |
 
 Sequence, if accepted:
 

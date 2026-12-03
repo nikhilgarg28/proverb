@@ -121,21 +121,29 @@ item's check. A query asked for while it is being computed is a cycle.
 1. Yes. A builder macro, its helper, its options struct, a struct using
    it and a function calling a generated method check together in one
    crate. A macro whose ordinary code needs a name it generates is
-   reported as a cycle, as are two macros that need each other's output;
-   one needing the other's is fine.
-2. Yes: 300,000 random crates, each asked in five different orders, give
-   the same names and the same accepted items. This needed one rule that
-   was not obvious. When a macro's ordinary code mentions a generated
-   name, the search for who generates it must skip an expansion that
-   leads back to the macro, and must not treat that as an error unless the
-   name is found nowhere else.
-3. Yes: 30,000 random crates with 30 random edits each match a rebuild
-   after every edit. Getting there took three corrections, each found by
-   the test: a dependency still being computed counts as changed during
-   revalidation; a result computed inside a cycle is not kept; and what
-   such a discarded computation read is passed up to the query the cycle
-   leads back to. Without recording that a macro read its helper, the test
-   finds a stale result.
+   rejected, as are two macros that need each other's output; one needing
+   the other's is fine.
+2. Yes, under this rule for which macros can run: a macro whose ordinary
+   code mentions only written names can; one that mentions a generated
+   name can once some struct, all of whose macros can run, generates that
+   name. That is a least fixed point, so it cannot depend on order. Over
+   300,000 random crates, each asked in five orders, the generated names
+   and their owners, the generated bodies, the accepted items and the
+   colliding names all agree.
+
+   The first version used a different rule: search the expansions for the
+   name and skip one that leads back to the asking macro. An external
+   review pointed out that the test compared too little. With bodies and
+   collisions added to the comparison, that rule was shown to depend on
+   order when several macros wait on each other, and it was replaced.
+3. Yes: 30,000 random crates with 30 random edits each (changing, adding
+   and deleting items, with macros whose generated names can collide with
+   each other and with written names) match a rebuild after every edit,
+   on everything in the comparison above. Not recording that a macro read
+   its helper, or that body generation read the macro, is caught as a
+   stale result. Three corrections to revalidation were found on the way:
+   a dependency still being computed counts as changed; a result computed
+   inside a cycle is not kept; what it read is passed up.
 
    On 2,000 structs using one macro and 2,000 functions calling generated
    methods, the queries rerun after an edit:
@@ -145,17 +153,19 @@ item's check. A query asked for while it is being computed is a cycle.
    | One function body | that function's check |
    | The inside of the macro's template | every use's bodies; no names, no function |
    | The helper, returning the same value | the helper |
-   | A field added to one struct | that struct's names and bodies, the name table, and every lookup of a generated name (2,002), after which nothing else |
+   | A field added to one struct | that struct's names and bodies, the name table, and every lookup of a generated name and every collision test (2,002 each), after which nothing else |
    | The helper, so that every generated name changes | everything that uses the macro or a generated name |
 
-   The fourth row is a cost: with one table of names, any change to
-   generated names revalidates every lookup of a generated name. A
-   macro that states the pattern of names it generates would let a lookup
-   ask one item.
+   The fourth row is a cost of keeping one table of names. Two separate
+   remedies: an index of names updated from the difference between an
+   item's old and new names, so a lookup depends on its own entry; and
+   macros that state the pattern of names they generate, so unrelated
+   macros need not run to answer a lookup.
 
 Two things the names stage must not do are enforced and tested: it cannot
 read a type, and the body stage cannot add a name the names stage did not
-produce.
+produce. A generated name that is already taken rejects the item that
+generated it and is reported for the crate.
 
 ## What this does not show
 
@@ -164,6 +174,7 @@ produce.
 - Times are of string tables in a toy and say nothing about the compiler.
 - One crate only; no signatures crossing crates.
 - No parallel execution.
+- Renaming an item is covered only as a deletion and an addition.
 
 # The Rust profile
 

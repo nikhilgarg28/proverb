@@ -30,26 +30,27 @@ enum Item {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Q {
-    Input(String), Items, Written(String), FnValue(String), MacroReady(String),
+    Input(String), Items, Written(String), FnValue(String), MacroPre(String), Ready, MacroReady(String), Clash(String),
     Skeleton(String), NameTable, Lookup(String), Bodies(String), Check(String), CheckAll,
 }
 
 fn kind(q: &Q) -> &'static str {
     match q {
         Q::Input(_) => "input", Q::Items => "items", Q::Written(_) => "written", Q::FnValue(_) => "helper value",
-        Q::MacroReady(_) => "macro check", Q::Skeleton(_) => "names", Q::NameTable => "name table",
+        Q::MacroPre(_) => "macro check", Q::Ready => "macro order", Q::MacroReady(_) => "macro ready", Q::Clash(_) => "clash", Q::Skeleton(_) => "names", Q::NameTable => "name table",
         Q::Lookup(_) => "lookup", Q::Bodies(_) => "bodies", Q::Check(_) => "item check", Q::CheckAll => "all",
     }
 }
 
 struct Memo { value: String, deps: Vec<Q>, changed: u64, verified: u64 }
-struct Frame { q: Q, deps: Vec<Q>, cyclic: bool, reentered: bool }
+struct Frame { q: Q, deps: Vec<Q>, cyclic: bool }
 
 #[derive(Clone, Copy, Default)]
 struct Mut {
     bypass_helper: bool,  // a macro reads its helper's value without recording that it did
     no_cutoff: bool,      // a recomputed query always counts as changed
     types_in_names: bool, // the names stage may look up a field's type
+    bypass_body: bool,    // body generation reads the macro without recording that it did
 }
 
 #[derive(Default)]
@@ -74,18 +75,19 @@ impl Db {
         self.items.insert(name.into(), (item, self.rev));
     }
 
-    fn get(&mut self, q: &Q) -> String {
-        self.record(q);
-        self.fetch(q)
+    fn remove(&mut self, name: &str) {
+        self.rev += 1;
+        self.items_rev = self.rev;
+        self.items.remove(name);
     }
 
-    fn record(&mut self, q: &Q) {
+    fn get(&mut self, q: &Q) -> String {
         if let Some(top) = self.stack.last_mut() { if !top.deps.contains(q) { top.deps.push(q.clone()); } }
+        self.fetch(q)
     }
 
     fn fetch(&mut self, q: &Q) -> String {
         if let Some(i) = self.stack.iter().position(|f| &f.q == q) {
-            self.stack[i].reentered = true;
             for f in &mut self.stack[i + 1..] { f.cyclic = true; }
             return "!cycle".into();
         }
@@ -104,7 +106,7 @@ impl Db {
                 }
             }
         }
-        self.stack.push(Frame { q: q.clone(), deps: vec![], cyclic: false, reentered: false });
+        self.stack.push(Frame { q: q.clone(), deps: vec![], cyclic: false });
         *self.runs.entry(kind(q)).or_default() += 1;
         let v = self.compute(q);
         let f = self.stack.pop().unwrap();
@@ -152,22 +154,15 @@ impl Db {
         self.items.iter().filter(|(_, (it, _))| matches!(it, Item::Struct { .. })).map(|(n, _)| n.clone()).collect()
     }
 
-    /// A name in a macro's ordinary code that is not written in the crate:
-    /// look for it among generated names, without forcing the expansion
-    /// that is waiting on this macro.
-    fn find_generated(&mut self, m: &str, t: &str) -> Result<(), String> {
-        let mut skipped = false;
-        for s in self.structs() {
-            let q = Q::Skeleton(s);
-            self.stack.last_mut().unwrap().reentered = false;
-            let v = self.fetch(&q);
-            // An expansion that leads back to this macro cannot supply the
-            // name. It is skipped, and what it read was passed up to us.
-            if self.stack.last().unwrap().reentered { skipped = true; continue; }
-            self.record(&q);
-            if v.lines().any(|l| l == t) { return Ok(()); }
+    /// The names one struct's macros generate, given each macro's checked form.
+    fn names_of(s: &str, fields: &[(String, String)], forms: &[String]) -> Vec<String> {
+        let mut out = vec![];
+        for r in forms {
+            let p: Vec<&str> = r.split('|').collect();
+            out.push(format!("{s}{}", p[1]));
+            if p[2] == "true" { for (f, _) in fields { out.push(format!("{s}{}::{}{f}", p[1], p[4])); } }
         }
-        Err(if skipped { format!("!cycle: macro {m} needs {t}, which may come from its own expansion") } else { format!("!macro {m} refers to unknown {t}") })
+        out
     }
 
     fn compute(&mut self, q: &Q) -> String {
@@ -188,7 +183,9 @@ impl Db {
                 }
                 v
             }
-            Q::MacroReady(m) => {
+            // A macro's ordinary code, checked on its own: its helpers run, and
+            // the names it mentions that are not written in the crate are listed.
+            Q::MacroPre(m) => {
                 let Some(Item::Macro { helpers, needs, suffix, per_field, reads_type, .. }) = self.item(m) else { return format!("!{m} is not a macro") };
                 let mut prefix = String::new();
                 for h in helpers {
@@ -198,11 +195,57 @@ impl Db {
                     if v.starts_with('!') { return v; }
                     prefix += &v;
                 }
+                let mut open = vec![];
                 for t in needs {
                     if PRIMS.contains(&t.as_str()) || !self.get(&Q::Written(t.clone())).is_empty() { continue; }
-                    if let Err(e) = self.find_generated(m, &t) { return e; }
+                    open.push(t);
                 }
-                format!("ok|{suffix}|{per_field}|{reads_type}|{prefix}")
+                format!("ok|{suffix}|{per_field}|{reads_type}|{prefix}|{}", open.join(","))
+            }
+            // Which macros can run. A macro whose ordinary code mentions only
+            // written names can. One that mentions a generated name can once
+            // some struct, all of whose macros can run, generates that name.
+            // This is the least fixed point, so it does not depend on order.
+            Q::Ready => {
+                self.get(&Q::Items);
+                let macros: Vec<String> = self.items.iter().filter(|(_, (it, _))| matches!(it, Item::Macro { .. })).map(|(n, _)| n.clone()).collect();
+                let pre: BTreeMap<String, String> = macros.iter().map(|m| (m.clone(), self.get(&Q::MacroPre(m.clone())))).collect();
+                let open = |m: &str| -> Vec<String> { pre[m].split('|').nth(5).unwrap_or("").split(',').filter(|x| !x.is_empty()).map(String::from).collect() };
+                let mut ready: BTreeSet<String> = macros.iter().filter(|m| !pre[*m].starts_with('!') && open(m).is_empty()).cloned().collect();
+                if macros.iter().any(|m| !pre[m].starts_with('!') && !open(m).is_empty()) {
+                    let structs: Vec<(String, Item)> = self.structs().into_iter().filter_map(|s| self.item(&s).map(|it| (s, it))).collect();
+                    loop {
+                        let mut avail = BTreeSet::new();
+                        for (s, it) in &structs {
+                            let Item::Struct { fields, uses } = it else { continue };
+                            if uses.iter().all(|m| ready.contains(m)) {
+                                let forms: Vec<String> = uses.iter().map(|m| pre[m].clone()).collect();
+                                if forms.iter().any(|f| f.split('|').nth(3) == Some("true")) { continue; }
+                                avail.extend(Self::names_of(s, fields, &forms));
+                            }
+                        }
+                        let more: Vec<String> = macros.iter().filter(|m| !ready.contains(*m) && !pre[*m].starts_with('!') && open(m).iter().all(|t| avail.contains(t))).cloned().collect();
+                        if more.is_empty() { break; }
+                        ready.extend(more);
+                    }
+                }
+                macros.iter().map(|m| {
+                    if ready.contains(m) { format!("{m}=ok") }
+                    else if pre[m].starts_with('!') { format!("{m}={}", pre[m]) }
+                    else { format!("{m}=!cycle or unknown: macro {m} needs {}, which no expansion that can run without it provides", open(m).join(", ")) }
+                }).collect::<Vec<_>>().join("\n")
+            }
+            Q::MacroReady(m) => {
+                let r = self.get(&Q::Ready);
+                match r.lines().find_map(|l| l.strip_prefix(&format!("{m}="))) {
+                    Some("ok") => self.get(&Q::MacroPre(m.clone())),
+                    Some(e) => e.to_string(),
+                    None => format!("!{m} is not a macro"),
+                }
+            }
+            Q::Clash(s) => {
+                let t = self.get(&Q::NameTable);
+                t.lines().find(|l| l.starts_with(&format!("!{s}: generated name"))).unwrap_or("").to_string()
             }
             Q::Skeleton(s) => {
                 let Some(Item::Struct { fields, uses }) = self.item(s) else { return format!("!{s} is not a struct") };
@@ -255,7 +298,8 @@ impl Db {
                 let Some(Item::Struct { uses, .. }) = self.item(s) else { return "!".into() };
                 let mut salts = vec![];
                 for m in uses {
-                    let Some(Item::Macro { body_refs, body_adds, body_salt, .. }) = self.item(&m) else { return "!".into() };
+                    let it = if self.m.bypass_body { self.items.get(&m).map(|x| x.0.clone()) } else { self.item(&m) };
+                    let Some(Item::Macro { body_refs, body_adds, body_salt, .. }) = it else { return "!".into() };
                     if body_adds { return format!("!body of {m} adds a member the names stage did not produce"); }
                     for r in body_refs {
                         let l = self.get(&Q::Lookup(r.clone()));
@@ -274,6 +318,8 @@ impl Db {
                         for (_, t) in fields { let l = self.get(&Q::Lookup(t.clone())); if l.is_empty() || l.starts_with('!') { return format!("!unresolved type {t}"); } }
                         let b = self.get(&Q::Bodies(n.clone()));
                         if b.starts_with('!') { return b; }
+                        let e = self.get(&Q::Clash(n.clone()));
+                        if !e.is_empty() { return e; }
                     }
                     Some(Item::Macro { .. }) => { let r = self.get(&Q::MacroReady(n.clone())); if r.starts_with('!') { return r; } }
                     None => return "!missing".into(),
@@ -289,15 +335,24 @@ impl Db {
     }
 
     /// What the crate means, without the wording of errors: the generated
-    /// names, and which items are accepted.
-    fn summary(&mut self) -> (BTreeSet<String>, BTreeMap<String, bool>) {
+    /// names with their owners, the generated bodies, which items are
+    /// accepted, and which generated names collide.
+    fn summary(&mut self) -> Summary {
         let all = self.get(&Q::CheckAll);
         let table = self.get(&Q::NameTable);
         let names = table.lines().filter(|l| !l.starts_with('!')).map(String::from).collect();
+        let collisions = table.lines().filter_map(|l| l.strip_suffix(" is already taken")).map(|l| l.rsplit("name ").next().unwrap().to_string()).collect();
         let ok = all.lines().map(|l| { let (n, v) = l.split_once(": ").unwrap(); (n.to_string(), v == "ok") }).collect();
-        (names, ok)
+        let bodies = self.structs().into_iter().map(|s| {
+            let b = self.get(&Q::Bodies(s.clone()));
+            (s, if b.starts_with('!') { "!".to_string() } else { b })
+        }).collect();
+        Summary { names, bodies, ok, collisions }
     }
 }
+
+#[derive(Debug, PartialEq)]
+struct Summary { names: BTreeSet<String>, bodies: BTreeMap<String, String>, ok: BTreeMap<String, bool>, collisions: BTreeSet<String> }
 
 fn db(items: &[(&str, Item)]) -> Db {
     let mut d = Db::default();
@@ -343,13 +398,13 @@ fn gen_item(r: &mut Rng, name: &str) -> Item {
         "S" => {
             let mut fields = vec![];
             for f in ["a", "b", "c"] { if r.chance(55) { fields.push((f.to_string(), r.pick(&TYPES))); } }
-            Item::Struct { fields, uses: r.some(&["MA", "MB"], 45) }
+            Item::Struct { fields, uses: r.some(&["MA", "MB", "MC"], 40) }
         }
         "h" => Item::Fn { refs: if name == "h0" && r.chance(30) { strs(&["h1"]) } else { vec![] }, ret: r.pick(&["with_", "set_", ""]), salt: r.below(3) as u32 },
         "M" => Item::Macro {
-            helpers: r.some(&["h0", "h1"], 50),
+            helpers: r.some(&["h0", "h1", "h2"], 40),
             needs: r.some(&["S0", "S0B", "S1B", "S2View", "Nope"], 14),
-            suffix: if name == "MA" { "B".into() } else { "View".into() },
+            suffix: if r.chance(80) { if name == "MA" { "B".into() } else { "View".into() } } else { r.pick(&["B", "View", ""]) },
             per_field: r.chance(70), reads_type: false,
             body_refs: r.some(&NAMES, 10), body_adds: r.chance(3), body_salt: r.below(3) as u32,
         },
@@ -358,8 +413,15 @@ fn gen_item(r: &mut Rng, name: &str) -> Item {
 }
 
 const ITEMS: [&str; 10] = ["S0", "S1", "S2", "h0", "h1", "MA", "MB", "f0", "f1", "f2"];
+/// Items that edits may add, delete and add again. `S0B` and `S1B` are
+/// structs whose names a macro may also generate.
+const EXTRA: [&str; 6] = ["S3", "S0B", "S1B", "MC", "f3", "h2"];
 
-fn gen_crate(r: &mut Rng) -> Vec<(&'static str, Item)> { ITEMS.iter().map(|n| (*n, gen_item(r, n))).collect() }
+fn gen_crate(r: &mut Rng) -> Vec<(&'static str, Item)> {
+    let mut c: Vec<_> = ITEMS.iter().map(|n| (*n, gen_item(r, n))).collect();
+    for n in EXTRA { if r.chance(30) { c.push((n, gen_item(r, n))); } }
+    c
+}
 
 /// The same crate, asked in different orders, must mean the same thing.
 fn order_disagreement(seed: u64, crates: usize) -> Option<String> {
@@ -370,7 +432,7 @@ fn order_disagreement(seed: u64, crates: usize) -> Option<String> {
         for _ in 0..4 {
             let mut d = db(&c);
             for _ in 0..6 {
-                let n = ITEMS[r.below(ITEMS.len())].to_string();
+                let n = c[r.below(c.len())].0.to_string();
                 let q = match r.below(5) { 0 => Q::Check(n), 1 => Q::NameTable, 2 if n.starts_with('M') => Q::MacroReady(n), 3 if n.starts_with('S') => Q::Skeleton(n), _ => Q::Lookup(r.pick(&NAMES)) };
                 d.get(&q);
             }
@@ -382,20 +444,28 @@ fn order_disagreement(seed: u64, crates: usize) -> Option<String> {
 }
 
 /// After any sequence of edits, the incremental result must equal a
-/// rebuild from nothing.
+/// rebuild from nothing. Edits change an item, add one, or delete one.
 fn incremental_disagreement(seed: u64, crates: usize, edits: usize, m: Mut) -> Option<String> {
     let mut r = Rng(seed);
     for _ in 0..crates {
-        let mut c = gen_crate(&mut r);
+        let mut c: Vec<(&'static str, Item)> = gen_crate(&mut r);
         let mut d = db(&c);
         d.m = m;
         d.summary();
         for _ in 0..edits {
-            let i = r.below(c.len());
-            c[i].1 = gen_item(&mut r, c[i].0);
-            d.set(c[i].0, c[i].1.clone());
+            let what;
+            if r.chance(20) {
+                let n = EXTRA[r.below(EXTRA.len())];
+                if let Some(i) = c.iter().position(|(k, _)| *k == n) { c.remove(i); d.remove(n); what = format!("deleting {n}"); }
+                else { let it = gen_item(&mut r, n); d.set(n, it.clone()); c.push((n, it)); what = format!("adding {n}"); }
+            } else {
+                let i = r.below(c.len());
+                c[i].1 = gen_item(&mut r, c[i].0);
+                d.set(c[i].0, c[i].1.clone());
+                what = format!("editing {}", c[i].0);
+            }
             let (inc, scratch) = (d.summary(), db(&c).summary());
-            if inc != scratch { let diff: Vec<_> = inc.1.iter().filter(|(k, v)| scratch.1[*k] != **v).collect(); return Some(format!("after editing {}: differs on {diff:?} (incremental value shown)\n  names equal: {}\n  crate: {c:?}", c[i].0, inc.0 == scratch.0)); }
+            if inc != scratch { return Some(format!("after {what}:\n  incremental  {inc:?}\n  from nothing {scratch:?}\n  crate: {c:?}")); }
         }
     }
     None
@@ -462,7 +532,7 @@ mod tests {
     #[test]
     fn a_macro_is_usable_in_its_own_crate() {
         let mut d = db(&same_crate());
-        let (names, ok) = d.summary();
+        let Summary { names, ok, .. } = d.summary();
         assert!(names.contains("RequestBuilder::with_url=Request"));
         assert!(ok.values().all(|v| *v), "{ok:?}");
     }
@@ -472,8 +542,8 @@ mod tests {
         let mut c = same_crate();
         c[2].1 = mac(&["prefix"], &["RequestBuilder"], "Builder", &[]);
         let mut d = db(&c);
-        assert!(d.get(&Q::MacroReady("builder".into())).contains("!cycle"));
-        assert!(!d.summary().1["Request"]);
+        assert!(d.get(&Q::MacroReady("builder".into())).starts_with("!cycle"));
+        assert!(!d.summary().ok["Request"]);
     }
 
     #[test]
@@ -482,10 +552,10 @@ mod tests {
             ("A", mac(&[], &["YV"], "B", &[])), ("B", mac(&[], &["XB"], "V", &[])),
             ("X", st(&[("a", "u32")], &["A"])), ("Y", st(&[("a", "u32")], &["B"])),
         ];
-        assert!(db(&c).summary().1.values().all(|v| !*v));
+        assert!(db(&c).summary().ok.values().all(|v| !*v));
         c[1].1 = mac(&[], &[], "V", &[]);
         let mut d = db(&c);
-        let (names, ok) = d.summary();
+        let Summary { names, ok, .. } = d.summary();
         assert!(ok.values().all(|v| *v), "{ok:?}");
         assert!(names.contains("XB=X") && names.contains("YV=Y"));
     }
@@ -518,6 +588,21 @@ mod tests {
     }
 
     #[test]
+    fn an_unrecorded_read_by_body_generation_gives_a_stale_body() {
+        assert!(incremental_disagreement(2, 2_000, 30, Mut { bypass_body: true, ..Mut::default() }).is_some());
+    }
+
+    #[test]
+    fn a_generated_name_that_is_taken_rejects_the_item_and_is_reported() {
+        let mut d = db(&[("M", Item::Macro { helpers: vec![], needs: vec![], suffix: String::new(), per_field: false, reads_type: false, body_refs: vec![], body_adds: false, body_salt: 0 }), ("S", st(&[], &["M"]))]);
+        let s = d.summary();
+        assert!(s.collisions.contains("S") && !s.ok["S"], "{s:?}");
+        let mut d = db(&[("A", mac(&[], &[], "X", &[])), ("B", mac(&[], &[], "X", &[])), ("S", st(&[("a", "u32")], &["A", "B"]))]);
+        let s = d.summary();
+        assert!(s.collisions.contains("SX") && !s.ok["S"], "{s:?}");
+    }
+
+    #[test]
     fn edits_recheck_only_what_they_affect() {
         let n = 300;
         let mut d = big(n);
@@ -540,8 +625,8 @@ mod tests {
 
         let r = after(&mut d, "prefix", |it| if let Item::Fn { ret, .. } = it { *ret = "set_".into() });
         assert_eq!(z(&r, "names"), n + 1, "{r:?}");
-        assert!(!d.summary().1["g7"] && !d.summary().1["main"]);
-        assert!(d.summary().1["other"]);
+        assert!(!d.summary().ok["g7"] && !d.summary().ok["main"]);
+        assert!(d.summary().ok["other"]);
     }
 
     #[test]

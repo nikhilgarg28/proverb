@@ -248,12 +248,27 @@ A macro that places an argument twice evaluates it twice; one that
 places it under a closure or a loop changes when, how often and in what
 context it runs. Requiring a trait of its type settles none of this.
 
-Recommended: the definition check accepts a template without further
-work when each expression argument is placed exactly once on every path,
-in the order of the arguments, and not inside a closure or a loop the
-template introduces. A macro that wants a value twice binds it to a
-local first. Any other template is checked after expansion at each use.
-Core checking of every instance (M4) keeps this sound either way.
+Recommended, as revised after the second review: placing each expression
+argument exactly once on every path, in the order of the arguments, and
+not inside a closure or a loop the template introduces, makes a template
+*eligible for cheaper checking*. It is not enough on its own. A template
+can meet it and still introduce a borrow that overlaps a later argument:
+
+```proverb
+{
+    let saved = &x;    // first argument, placed once
+    x = 1;             // second argument, placed once
+    observe(saved);
+}
+```
+
+So every use still validates the arguments' effects on resources against
+the context the expansion puts them in. A template outside the simple
+form is checked in full after expansion. No part of that validation is
+removed without evidence from the quotation model. An alternative to
+study there is evaluating each argument into a fresh local first, which
+is simpler to check and changes when arguments are evaluated and
+borrowed, so it would be a deliberate choice of meaning.
 
 Blocks: the rules for what is checked at a definition.
 
@@ -304,10 +319,27 @@ A macro's return type says what kind of declaration it generates, not
 its name. So finding who generates `FooBuilder` means running the names
 stage of every item, and the pipeline spike shows the cost: any change to
 generated names revalidates every lookup of a generated name. An
-optional statement of the pattern (a fixed name, the subject's name with
-a suffix, a prefix on field names) would let a lookup ask one item and
-let an editor answer without running the macro. A macro without one
-still works. Recommended as optional.
+optional statement of the pattern would let a lookup ask fewer items and
+let an editor answer without running the macro.
+
+Recommended, as revised after the second review:
+
+- Optional. A macro without a pattern still works.
+- A checked promise, not a hint: the stated set may include names the
+  macro does not emit, and emitting a name outside it is an error.
+  Otherwise a lookup could skip an expansion and wrongly conclude a name
+  does not exist.
+- A small vocabulary: fixed names; a prefix or suffix on the subject's
+  name; a prefix or suffix on its field names; and "anything".
+- A pattern says where a name lives (`FooBuilder::with_x` is a member of
+  `FooBuilder`), and it narrows who may produce a name without picking
+  one producer: overlaps and collisions are still checked.
+
+Separately, and whether or not patterns exist, the compiler should keep
+an index of names updated from the difference between an item's old and
+new generated names, so a lookup depends on its own entry (including a
+lookup that found nothing). Patterns save running unrelated macros; the
+index saves invalidating unrelated lookups.
 
 ### Addition to M18
 
@@ -480,3 +512,31 @@ own crate works; cycles are reported; 300,000 random crates give the same
 result in any order of questions; 30,000 crates with 30 edits each match
 a rebuild. Three corrections to the incremental scheme and one to the
 search for a generated name were found by the tests. It checks no code.
+
+### 2026-12-03, second review and repairs to the pipeline spike
+
+The owner supplied a second review, of df957ad. Taken from it:
+
+- **M19** is reworded: the placement rule is eligibility for cheaper
+  checking, not a sufficient condition. The review's counterexample (a
+  borrow introduced between two arguments) is in the text.
+- **M23** is reworded: optional, checked promises, a small vocabulary,
+  and a name index designed independently.
+- **The pipeline spike's comparison was too weak**, as the review showed
+  with two cases: a stale generated body passed, and a collision was
+  detected but every item still counted as accepted. The comparison now
+  includes generated bodies, name owners and colliding names; a collision
+  rejects the item that generated the name; edits add and delete items;
+  and macros can generate colliding names.
+- **With the stronger comparison the spike's own rule failed.** "Search
+  for the name, skipping an expansion that leads back to the macro" gave
+  different results in different orders when several macros waited on
+  each other. It is replaced by a least fixed point over which macros can
+  run, which the review's last point asks for in other words: skipping is
+  an evaluation strategy, and the rule has to be stated independently of
+  it. All tests pass under the new rule, including the ten-seed sweep.
+
+Next, agreed by both reviews: a small quotation model with moves,
+borrows, one linear permission, branching, early exit and a binder,
+comparing definition checking plus use-site composition against checking
+the expanded program, with evaluation traces.
