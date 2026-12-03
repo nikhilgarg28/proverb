@@ -246,7 +246,15 @@ impl Lower<'_> {
         for (v, pass) in values.iter().zip(&abi.args) {
             match pass {
                 Pass::Void => (),
-                Pass::Scalar(_) | Pass::Pointer | Pass::Stack(_) => args.push(v.v.clone()),
+                Pass::Scalar(_) | Pass::Pointer => args.push(v.v.clone()),
+                Pass::Stack(_) => {
+                    // A field may be only four-byte aligned. The SysV byval
+                    // pointer promises an eight-byte-aligned copy, not extra
+                    // alignment on the source field.
+                    let ptr = self.stack(v.ty);
+                    self.store(&ptr, v);
+                    args.push(ptr);
+                }
                 Pass::Chunks(n) => args.extend(self.chunks(v, *n)),
             }
         }

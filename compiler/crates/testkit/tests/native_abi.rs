@@ -234,6 +234,41 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
                 ),
             ],
         };
+        // The nested record begins at byte 4, so its address cannot carry
+        // the eight-byte alignment required by a native stack-argument copy.
+        p.structs.push(StructDecl {
+            linear: false,
+            invariants: vec![],
+            name: "Outer".into(),
+            linkage: Linkage::Export("Outer".into()),
+            copy: true,
+            plain: true,
+            fields: vec![
+                ("prefix".into(), Ty::Int(32)),
+                ("record".into(), ty.clone()),
+            ],
+        });
+        p.fns.push(function(
+            "nested",
+            vec![param("x", Ty::Named("Outer".into()))],
+            ty.clone(),
+            Some(Stmt::Block(vec![
+                Stmt::Var("out".into(), ty.clone()),
+                Stmt::Assign(
+                    Place::Loc("out".into()),
+                    RVal::Call(
+                        "foreign_echo".into(),
+                        vec![Arg::Val(Operand::Copy(Place::Field(
+                            "x".into(),
+                            "record".into(),
+                        )))],
+                        vec![],
+                        vec![],
+                    ),
+                ),
+                Stmt::Ret(Operand::Move(Place::Loc("out".into())), vec![]),
+            ])),
+        ));
         // Multiple declarations may bind the same C implementation.
         let mut alias = p.fns[0].clone();
         alias.name = "foreign_echo_alias".into();
@@ -259,7 +294,7 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
             proverb_backend_c::Binding::External("foreign_echo".into()),
         );
         let source = format!(
-            "{}\n#include <stdio.h>\nRecord foreign_echo(Record x) {{ x.field0 += 123; return x; }}\nint main(void) {{ Record r = {{0}}; r.field0 = 7; Record out = echo(r); if (out.field0 != 130 || echo_alias(r).field0 != 130) return 1; puts(\"ABI OK\"); return 0; }}\n",
+            "{}\n#include <stdio.h>\nRecord foreign_echo(Record x) {{ x.field0 += 123; return x; }}\nint main(void) {{ Record r = {{0}}; r.field0 = 7; Record out = echo(r); if (out.field0 != 130 || echo_alias(r).field0 != 130 || nested((Outer){{ .prefix = 5, .record = r }}).field0 != 130) return 1; puts(\"ABI OK\"); return 0; }}\n",
             proverb_backend_c::header(&ir).unwrap()
         );
         for (llvm, optimize) in [(false, false), (false, true), (true, false), (true, true)] {
