@@ -603,6 +603,19 @@ mod tests {
     }
 
     #[test]
+    fn a_producer_that_becomes_ready_later_is_still_checked_for_collisions() {
+        // B can run only after A's expansion of S1 exists. Both then generate S2X.
+        // Readiness says B can run; it does not say its names are free.
+        let mut d = db(&[
+            ("A", mac(&[], &[], "X", &[])), ("B", mac(&[], &["S1X"], "X", &[])),
+            ("S1", st(&[("a", "u32")], &["A"])), ("S2", st(&[("a", "u32")], &["A", "B"])),
+        ]);
+        assert!(d.get(&Q::MacroReady("B".into())).starts_with("ok"));
+        let s = d.summary();
+        assert!(s.collisions.contains("S2X") && !s.ok["S2"] && s.ok["S1"], "{s:?}");
+    }
+
+    #[test]
     fn edits_recheck_only_what_they_affect() {
         let n = 300;
         let mut d = big(n);

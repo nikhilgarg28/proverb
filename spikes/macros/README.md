@@ -162,6 +162,10 @@ item's check. A query asked for while it is being computed is a cycle.
    macros that state the pattern of names they generate, so unrelated
    macros need not run to answer a lookup.
 
+Readiness says a macro can run; it does not say its names are free. A
+macro that becomes able to run in a later round and then generates a
+name another has generated is reported as a collision, and tested.
+
 Two things the names stage must not do are enforced and tested: it cannot
 read a type, and the body stage cannot add a name the names stage did not
 produce. A generated name that is already taken rejects the item that
@@ -175,6 +179,122 @@ generated it and is reported for the crate.
 - One crate only; no signatures crossing crates.
 - No parallel execution.
 - Renaming an item is covered only as a deletion and an addition.
+
+# Macros: what must a use still check about ownership?
+
+A third spike, `src/bin/quote.rs`, for decision M19. Run it with
+`cargo test --release --bin quote` and `cargo run --release --bin quote`.
+
+## The question
+
+A template places argument expressions into code of its own. Arguments
+move values, borrow places, use permissions and can return. Which part of
+ownership checking can be done once for the template, and what must each
+use still check?
+
+## What was tried
+
+A small language with integers, a resource type that is moved, shared and
+exclusive borrows that last for the scope of the variable holding them,
+two permissions that must be held as on entry at every exit, `if`, early
+`return`, a body run twice, and blocks. It has a checker and an
+interpreter.
+
+A macro takes value arguments (expressions), place arguments (a variable
+it may borrow, move or assign) and may expose one binder to its
+arguments. Its template has locals of its own, which no argument can
+name, and quotations that are stored, passed through a helper and placed
+later.
+
+- **At the definition**, the template is checked once with its arguments
+  abstract, and its *residue* is kept: everything it does that an argument
+  could observe. That is each placement of an argument, in order;
+  operations on argument places and on the exposed binder; permission
+  operations; early returns; and the branches, repetition and scopes
+  around any of those. The template's own computation is dropped.
+- **At a use**, the residue is checked with the real arguments, by the
+  ordinary checker. The expansion is not checked.
+
+Success criteria, each a test:
+
+- **Safety.** What the definition check and the residue accept, the
+  ordinary checker accepts on the full expansion.
+- **Behavior.** The expansion is run, then the residue is run taking the
+  same branches. They must agree on which arguments ran, in what order
+  and how often, on permission operations, on resources consumed, on
+  whether it returned early, and on the resources and permissions left.
+- **Useful acceptance.** Named valid uses must be accepted, and the
+  random search must accept many.
+- **Scope.** A stored quotation placed after its binder is rejected.
+- **Sensitivity.** Each part of the residue is removed in turn and a
+  counterexample must appear.
+- **Cost.** Checker nodes visited at the definition and at a use.
+
+## The answers
+
+Eleven hand-written cases, each with a use that must pass and (where one
+exists) a use that must fail, behave as intended through the residue and
+by expansion: a borrow held across a later argument; a borrow that ends
+first; two arguments consuming; a place moved by the template before a
+later argument; a permission released between arguments; a permission
+passed from one argument to the next; an argument returning while the
+template holds a permission; an argument placed twice; an argument's
+result kept across a later argument; an exposed binder; a template
+returning past an argument's permission.
+
+Over ten seeds: 300,000 random macros, 257,019 accepted at definition;
+3,600,000 uses, 1,331,554 accepted through the residue and compared with
+the expansion. No disagreement on safety or behavior. In this model the
+residue is also exact: no use is accepted by expansion and rejected
+through the residue. (The first version rejected 43,667 such uses,
+because a branch of the residue was given a value type. That is fixed.)
+
+Removing any of these from the residue produces a counterexample: moves
+and assignments of argument places; borrows of argument places;
+permission operations; early returns; every placement of an argument
+after the first. Accepting an unbound name at the definition does too.
+
+What a use costs, in checker nodes:
+
+| Placements | Template's own statements per placement | Nesting | Definition | Use, residue | Use, expansion | Saved |
+|---|---|---|---|---|---|---|
+| 1 | 0 | 0 | 8 | 12 | 12 | 0% |
+| 1 | 10 | 0 | 128 | 12 | 72 | 83% |
+| 1 | 100 | 0 | 1,208 | 12 | 612 | 98% |
+| 4 | 10 | 0 | 494 | 39 | 279 | 86% |
+| 16 | 10 | 0 | 1,958 | 147 | 1,107 | 86% |
+| 4 | 10 | 8 | 542 | 47 | 303 | 84% |
+| 4 | 0 | 0 | 14 | 39 | 39 | 0% |
+| 16 | 0 | 0 | 38 | 147 | 147 | 0% |
+
+So:
+
+- **Reused from the definition:** typing of the template's own code,
+  ownership of its locals, and the scope of its quotations.
+- **Still checked at every use:** each argument in full, at each place it
+  is put, against the resources and permissions in force there; the
+  template's operations on argument places and binders; its permission
+  operations; exits.
+- **Simple placement is not what makes this sound.** The residue handles
+  an argument placed twice or under repetition. Assuming one placement
+  and dropping the rest is unsound.
+- **A template that is only placements saves nothing**, since the
+  arguments are the cost.
+
+## What this does not show
+
+- Borrows last for a scope. The compiler's are finer.
+- No closures, so no argument captured and run later.
+- No references stored in values or returned.
+- No facts or proofs. In Proverb a template also gives its arguments
+  facts (the condition of an `if` around a placement) and takes facts
+  from them. A residue for Proverb has to carry those, and how large that
+  makes it is not measured.
+- Quotations are fixed when the macro is defined. A macro that chooses
+  among them by computing on its input is not modelled.
+- Work is counted in visits by a toy checker.
+- The residue is checked by the surface checker. Core checking of the
+  expansion is a separate matter and stays.
 
 # The Rust profile
 

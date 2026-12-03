@@ -540,3 +540,29 @@ Next, agreed by both reviews: a small quotation model with moves,
 borrows, one linear permission, branching, early exit and a binder,
 comparing definition checking plus use-site composition against checking
 the expanded program, with evaluation traces.
+
+### 2026-12-03, quotation spike
+
+The owner asked for the third spike with explicit success criteria:
+safety, behavior, useful acceptance, scope, sensitivity to weakening, and
+cost. `spikes/macros/src/bin/quote.rs`; results in the spike's README.
+
+In short, for M19: checking the template once and keeping its *residue*
+(placements of arguments, operations on argument places and exposed
+binders, permission operations, exits, and the control flow around them)
+lets a use be checked without the template's own code. Over 3.6 million
+random uses the residue accepts exactly what the expansion accepts, and
+the two agree on evaluation order, counts, exits and resources left.
+Every part of the residue is needed. A use still checks each argument in
+full wherever it is placed. Simple placement is neither needed for this
+nor sufficient without it.
+
+What this suggests for the rule, not yet decided: state M19 in terms of
+the residue, with simple placement as a property that makes the residue
+small, not as the condition for soundness. Not covered: facts and proofs
+flowing between a template and its arguments, closures, finer borrows.
+
+The owner's pipeline invariant is recorded and tested in the pipeline
+spike: readiness establishes that a producer can run, not that a name it
+generates resolves uniquely; a producer that becomes ready in a later
+round is still checked for collisions.
