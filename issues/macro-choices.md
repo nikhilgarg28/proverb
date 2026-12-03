@@ -191,12 +191,26 @@ Generated declarations are part of a package's signature, so:
    signature exists. This is a bounded exception to "dependents start
    before bodies are checked", and it is the remaining serial part. It
    should be measured and shown in the compile-time log.
-2. **Using a macro in the package that defines it.**
-   - **A. Not allowed (recommended at first).** A macro is used only from
-     another package. The signature is then built in one pass.
-   - **B. Allowed, in layers.** The package's macro functions and what
-     they call are checked first, then its declarations are collected.
-     That needs an order within a package, which nothing else does.
+2. **Using a macro in the package that defines it.** The owner wants no
+   restriction here, not even a separate module if that can be avoided.
+   The proposal is to check a macro on demand, with the same checker:
+   - A macro function has two parts. Its ordinary code decides names and
+     structure. The insides of its templates are code to be generated.
+   - When collecting declarations first meets a use of a macro, the
+     macro's ordinary code and the functions it calls are resolved and
+     type-checked then, ahead of the rest, and the result is kept. This is
+     the same check every item gets, done earlier for these items.
+   - The insides of templates are checked in the ordinary type-checking
+     phase with everything else, when every generated name exists.
+   - If checking a macro's ordinary code needs a name that the macro
+     itself generates, directly or through other macros, that is a cycle
+     and an error naming the macros involved.
+
+   The cost is that collecting declarations is no longer one pass
+   followed by a merge: it can demand the checking of some bodies. An
+   alternative, interpreting the macro's ordinary code untyped for names
+   and checking it later, would avoid that but gives macro code two
+   meanings; not recommended.
 3. **An item's cache key** gains the identity of each macro applied to it
    and that macro's arguments.
 
@@ -213,6 +227,18 @@ recommendation for M4 changes to B (always checked) for the first build,
 with A reconsidered once its cost is measured.
 
 Blocks: where the names stage sits, and the build order of packages.
+
+### M18. How opaque a type is
+
+The RFC makes `Type` fully opaque. The owner is open to relaxing it for
+type equality and size. Proposal: a type may be compared, and its size
+asked, in code that produces the inside of a function body. It may not be
+inspected in code that decides names or signatures, because those are
+computed before types are resolved. In the first build this is enforced
+when the macro runs: inspecting a type during the names stage is an error
+in the macro. A check at the macro's definition can follow.
+
+Blocks: the rule for `Type`'s operations.
 
 ## Where
 
@@ -307,3 +333,16 @@ the recommendation on M4 to always checking instances in the first build.
 Also noted: the resolve stage already rewrites format literals
 ([design/printing.md](../design/printing.md)), so a `format!` macro is an
 illustration in the RFC, not a need.
+
+### 2026-12-03, owner's answers on M17 and opacity
+
+- Open to relaxing type opacity a little, for size and type equality.
+  Recorded as M18.
+- M17: does not want macros restricted to crates other than the one that
+  uses them. A separate module would be acceptable at worst, and ideally
+  not needed. His intuition is that macro functions can be checked in the
+  typing phase with everything else. M17's second point is rewritten to
+  an on-demand check with cycle detection.
+- Terminology is moving to Rust's: a crate is the unit this RFC calls a
+  package, and a package is a collection of crates. An RFC for that is to
+  be raised. This RFC's wording follows once it lands.

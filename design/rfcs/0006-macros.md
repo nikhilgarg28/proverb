@@ -780,7 +780,7 @@ signature is Swift's idea, carried here by return types.
 ## Unresolved questions
 
 The owner's queue is [macro-choices](../../issues/macro-choices.md),
-M1 to M17. Each says what it blocks. The recommendations in short:
+M1 to M18. Each says what it blocks. The recommendations in short:
 
 | | Question | Recommendation |
 |---|---|---|
@@ -800,7 +800,8 @@ M1 to M17. Each says what it blocks. The recommendations in short:
 | M14 | Collected items | Not in this RFC's rules; a separate design |
 | M15 | How the definition check is done | In place, with `require` as an assumption; the representative as a cross-check in tests |
 | M16 | Classes (`Copy`, `Logical`, `!Discard`) as macros | Open; a sketch in the issue |
-| M17 | Macros and the package signature | A macro's checked form is in its package's signature; no use in the defining package at first |
+| M17 | Macros and the package signature | A macro's checked form is in its package's signature; a macro used where it is defined is checked on demand, and a cycle is an error |
+| M18 | How opaque a type is | Equality and size allowed when generating a body; no inspection when deciding names or signatures |
 
 Sequence, if accepted:
 
