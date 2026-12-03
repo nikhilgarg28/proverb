@@ -1,6 +1,6 @@
 # RFC 0007: Inline module interfaces and checked implementations
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/module-interfaces.md
 - **Supersedes:** none
 
@@ -156,14 +156,21 @@ checked instances of its chosen type; do not define new impl heads on a slot.
 Module type slots use existing associated-type logical parameters and bounds,
 not general type-parameterized associated types. Ordinary slots require Discard;
 the proposed RFC 0002 `?Discard` escape, if used, is the existing extension, not
-an implicit linearity waiver. The first nominal opaque forms are sized runtime
+an implicit linearity waiver. Logical function kind must be determined from
+the interface: Logical alone may hide a permission, while Logical + Copy
+excludes one. If a deferred slot could change pure-versus-resource classification,
+reject that signature until its public constraints determine the kind. Do not
+assume purity from an implementation that happens to choose Int.
+The first nominal opaque forms are sized runtime
 struct/enum/union declarations. Fully declared logical/permission wrappers and
 associated permission slots remain usable. An opaque nominal logical/permission
 kind marker is explicitly deferred, rather than inferring a public resource
 classification from hidden fields.
 
 Opaque nominal defaults remain move-only and Discard. Copy and !Discard are
-declared with the existing class attributes. Derive requests in the interface
+declared with the existing class attributes. A Discard representation may hold
+linear fields when its interface declares a checked Drop instance consuming
+them, exactly as for ordinary types; !Discard and Drop remain incompatible. Derive requests in the interface
 are obligations checked over the completed representation. No hidden automatic
 Copy, comparison instance or public shape projection is inferred. A structural
 ModelOf remains opaque to outside proofs. Public custom model equations and
@@ -202,7 +209,10 @@ impl mod storage {
 
 Traits gain plain-data associated constants, with ordinary constant-expression
 restrictions, no parameters and no trait-level initializer defaults initially.
-They do not select instances. A required trait item is an obligation for its
+They do not select instances. Read a unique associated member as T::WIDTH, or
+explicitly select it as <T as Trait<Args>>::WIDTH; a generic T needs the bound.
+Ambiguous short reads fail, and neither spelling infers an instance from a
+constant value or associated output. A required trait item is an obligation for its
 future implementers; only the concrete Source-for-Reader declaration creates
 this module's completion obligation. Fixed associated definitions in that
 declaration are public equations; deferred ones remain abstract. A caller that
@@ -210,7 +220,9 @@ needs Item = u32 must get that equation from the interface.
 
 An undeclared impl for Reader is rejected, whether Reader is opaque or concrete.
 Moving the impl to another module or descendant of the same crate does not
-escape this rule. An extra inherent method is likewise rejected. Imported
+escape this rule. An extra externally usable inherent method is likewise rejected. Private
+inherent helper methods may be added inside the owning impl mod; their
+visibility does not escape the module and its descendants. Imported
 receiver types with an interface-owned trait also require declared instances.
 A wholly private helper type can have its own instances; they remain subject
 to global coherence and cannot expose the helper or additional public instances.
@@ -262,7 +274,13 @@ need their existing admission rules and trust reporting; a semicolon adds none.
 
 Source interface text and compiler metadata are different. A client can check a
 function on [u8; codec::WIDTH] symbolically, but needs the completed width for
-layout/code generation. A private field or hidden constant change can invalidate
+layout/code generation. Symbolic opacity is transitive: an ordinary constant
+initialized from a deferred constant or size_of/align_of of an opaque type
+retains those symbolic leaves when unfolded by a proof. Completed numeric values
+used in artifacts cannot leak back through constant folding. Ordinary symbolic
+algebra and facts established by a runtime comparison remain available; hidden
+values cannot justify skipping semantic checking of a branch. A private field
+or hidden constant change can invalidate
 that code without changing the public proof contract. Ancestor-private users,
 logical unfolding, release specialization and inlining also record the actual
 dependencies. No stable ABI, fixed object-file boundary, or universal no-rebuild
@@ -295,38 +313,40 @@ use the pending-syntax mechanism; no verdict has been executed by a compiler.
 | `iface.contents` | `litmus-packages/module-interfaces/contents.accept.json`, `litmus-packages/module-interfaces/contents.reject.json` |
 | `iface.names` | `litmus-packages/module-interfaces/header-resolution.accept.json`, `litmus-packages/module-interfaces/header-resolution.reject.json` |
 | `iface.visibility` | `litmus-packages/module-interfaces/visibility.accept.json`, `litmus-packages/module-interfaces/visibility.reject.json` |
-| `iface.private` | `litmus-packages/module-interfaces/private-helper.accept.json`, `litmus-packages/module-interfaces/private-helper.reject.json` |
-| `iface.signature` | `litmus-packages/module-interfaces/signature.accept.json`, `litmus-packages/module-interfaces/signature.reject.json`, `litmus-packages/module-interfaces/needs.accept.json`, `litmus-packages/module-interfaces/needs.reject.json`, `litmus-packages/module-interfaces/sealed-signature.accept.json`, `litmus-packages/module-interfaces/sealed-signature.reject.json` |
-| `iface.fixed` | `litmus-packages/module-interfaces/fixed-body.accept.json`, `litmus-packages/module-interfaces/fixed-body.reject.json`, `litmus-packages/module-interfaces/fixed-constant.accept.json`, `litmus-packages/module-interfaces/fixed-constant.reject.json` |
-| `iface.body` | `litmus-packages/module-interfaces/checked-body.accept.json`, `litmus-packages/module-interfaces/checked-body.reject.json` |
+| `iface.private` | `litmus-packages/module-interfaces/private-helper.accept.json`, `litmus-packages/module-interfaces/private-helper.reject.json`, `litmus-packages/module-interfaces/private-method.accept.json`, `litmus-packages/module-interfaces/private-method.reject.json` |
+| `iface.signature` | `litmus-packages/module-interfaces/signature.accept.json`, `litmus-packages/module-interfaces/signature.reject.json`, `litmus-packages/module-interfaces/needs.accept.json`, `litmus-packages/module-interfaces/needs.reject.json`, `litmus-packages/module-interfaces/sealed-signature.accept.json`, `litmus-packages/module-interfaces/sealed-signature.reject.json`, `litmus-packages/module-interfaces/permission-mode.accept.json`, `litmus-packages/module-interfaces/permission-mode.reject.json` |
+| `iface.fixed` | `litmus-packages/module-interfaces/fixed-body.accept.json`, `litmus-packages/module-interfaces/fixed-body.reject.json`, `litmus-packages/module-interfaces/fixed-constant.accept.json`, `litmus-packages/module-interfaces/fixed-constant.reject.json`, `litmus-packages/module-interfaces/instance-fixed-body.accept.json`, `litmus-packages/module-interfaces/instance-fixed-body.reject.json` |
+| `iface.body` | `litmus-packages/module-interfaces/checked-body.accept.json`, `litmus-packages/module-interfaces/checked-body.reject.json`, `litmus-packages/module-interfaces/linear-cleanup.accept.json`, `litmus-packages/module-interfaces/linear-cleanup.reject.json` |
 | `iface.type.member` | `litmus-packages/module-interfaces/type-member.accept.json`, `litmus-packages/module-interfaces/type-member.reject.json` |
-| `iface.type.abstract` | `litmus-packages/module-interfaces/type-equality.accept.json`, `litmus-packages/module-interfaces/type-equality.reject.json` |
+| `iface.type.abstract` | `litmus-packages/module-interfaces/type-equality.accept.json`, `litmus-packages/module-interfaces/type-equality.reject.json`, `litmus-packages/module-interfaces/associated-equality.accept.json`, `litmus-packages/module-interfaces/associated-equality.reject.json` |
 | `mod.declaration.complete` | `litmus-packages/module-interfaces/type-equality.accept.json`, `litmus-packages/module-interfaces/type-equality.reject.json` |
 | `iface.type.nominal` | `litmus-packages/module-interfaces/nominal.accept.json`, `litmus-packages/module-interfaces/nominal.reject.json` |
 | `iface.type.concrete` | `litmus-packages/module-interfaces/concrete-type.accept.json`, `litmus-packages/module-interfaces/concrete-type.reject.json` |
-| `iface.type.classes` | `litmus-packages/module-interfaces/class-profile.accept.json`, `litmus-packages/module-interfaces/class-profile.reject.json`, `litmus-packages/module-interfaces/no-copy-leak.accept.json`, `litmus-packages/module-interfaces/no-copy-leak.reject.json` |
+| `iface.type.classes` | `litmus-packages/module-interfaces/class-profile.accept.json`, `litmus-packages/module-interfaces/class-profile.reject.json`, `litmus-packages/module-interfaces/no-copy-leak.accept.json`, `litmus-packages/module-interfaces/no-copy-leak.reject.json`, `litmus-packages/module-interfaces/linear-cleanup.accept.json`, `litmus-packages/module-interfaces/linear-cleanup.reject.json`, `litmus-packages/module-interfaces/drop-discharge.accept.json`, `litmus-packages/module-interfaces/drop-discharge.reject.json` |
 | `iface.type.model` | `litmus-packages/module-interfaces/model-opacity.accept.json`, `litmus-packages/module-interfaces/model-opacity.reject.json` |
 | `iface.constant` | `litmus-packages/module-interfaces/constant-definition.accept.json`, `litmus-packages/module-interfaces/constant-definition.reject.json` |
 | `const.item` | `litmus-packages/module-interfaces/constant-definition.accept.json`, `litmus-packages/module-interfaces/constant-definition.reject.json` |
-| `iface.constant.abstract` | `litmus-packages/module-interfaces/constant-opacity.accept.json`, `litmus-packages/module-interfaces/constant-opacity.reject.json` |
-| `const.use` | `litmus-packages/module-interfaces/constant-opacity.accept.json`, `litmus-packages/module-interfaces/constant-opacity.reject.json` |
-| `iface.associated` | `litmus-packages/module-interfaces/associated-constant.accept.json`, `litmus-packages/module-interfaces/associated-constant.reject.json`, `litmus-packages/module-interfaces/associated-type.accept.json`, `litmus-packages/module-interfaces/associated-type.reject.json` |
+| `iface.constant.abstract` | `litmus-packages/module-interfaces/constant-opacity.accept.json`, `litmus-packages/module-interfaces/constant-opacity.reject.json`, `litmus-packages/module-interfaces/associated-value.accept.json`, `litmus-packages/module-interfaces/associated-value.reject.json`, `litmus-packages/module-interfaces/constant-alias-opacity.accept.json`, `litmus-packages/module-interfaces/constant-alias-opacity.reject.json`, `litmus-packages/module-interfaces/layout-constant-opacity.accept.json`, `litmus-packages/module-interfaces/layout-constant-opacity.reject.json` |
+| `const.use` | `litmus-packages/module-interfaces/constant-opacity.accept.json`, `litmus-packages/module-interfaces/constant-opacity.reject.json`, `litmus-packages/module-interfaces/constant-alias-opacity.accept.json`, `litmus-packages/module-interfaces/constant-alias-opacity.reject.json` |
+| `iface.associated` | `litmus-packages/module-interfaces/associated-constant.accept.json`, `litmus-packages/module-interfaces/associated-constant.reject.json`, `litmus-packages/module-interfaces/associated-type.accept.json`, `litmus-packages/module-interfaces/associated-type.reject.json`, `litmus-packages/module-interfaces/associated-equality.accept.json`, `litmus-packages/module-interfaces/associated-equality.reject.json`, `litmus-packages/module-interfaces/associated-value.accept.json`, `litmus-packages/module-interfaces/associated-value.reject.json`, `litmus-packages/module-interfaces/trait-requirement.accept.json`, `litmus-packages/module-interfaces/trait-requirement.reject.json` |
 | `gen.trait` | `litmus-packages/module-interfaces/associated-constant.accept.json`, `litmus-packages/module-interfaces/associated-constant.reject.json` |
 | `gen.trait.members` | `litmus-packages/module-interfaces/associated-constant.accept.json`, `litmus-packages/module-interfaces/associated-constant.reject.json` |
 | `mod.vis.trait` | `litmus-packages/module-interfaces/associated-constant.accept.json`, `litmus-packages/module-interfaces/associated-constant.reject.json` |
-| `iface.defaults` | `litmus-packages/module-interfaces/trait-default.accept.json`, `litmus-packages/module-interfaces/trait-default.reject.json` |
-| `iface.instance` | `litmus-packages/module-interfaces/trait-instance.accept.json`, `litmus-packages/module-interfaces/trait-instance.reject.json`, `litmus-packages/module-interfaces/outside-extension.accept.json`, `litmus-packages/module-interfaces/outside-extension.reject.json` |
+| `iface.defaults` | `litmus-packages/module-interfaces/trait-default.accept.json`, `litmus-packages/module-interfaces/trait-default.reject.json`, `litmus-packages/module-interfaces/default-selection.accept.json`, `litmus-packages/module-interfaces/default-selection.reject.json` |
+| `iface.instance` | `litmus-packages/module-interfaces/trait-instance.accept.json`, `litmus-packages/module-interfaces/trait-instance.reject.json`, `litmus-packages/module-interfaces/outside-extension.accept.json`, `litmus-packages/module-interfaces/outside-extension.reject.json`, `litmus-packages/module-interfaces/private-method.accept.json`, `litmus-packages/module-interfaces/private-method.reject.json`, `litmus-packages/module-interfaces/drop-discharge.accept.json`, `litmus-packages/module-interfaces/drop-discharge.reject.json` |
 | `iface.instance.private` | `litmus-packages/module-interfaces/trait-helper.accept.json`, `litmus-packages/module-interfaces/trait-helper.reject.json` |
 | `iface.coherence` | `litmus-packages/module-interfaces/coherence.accept.json`, `litmus-packages/module-interfaces/coherence.reject.json` |
 | `iface.nested` | `litmus-packages/module-interfaces/nested.accept.json`, `litmus-packages/module-interfaces/nested.reject.json` |
 | `iface.privacy` | `litmus-packages/module-interfaces/descendant.accept.json`, `litmus-packages/module-interfaces/descendant.reject.json` |
 | `iface.cfg` | `litmus-packages/module-interfaces/cfg.accept.json`, `litmus-packages/module-interfaces/cfg.reject.json` |
-| `iface.complete` | `litmus-packages/module-interfaces/completeness.accept.json`, `litmus-packages/module-interfaces/completeness.reject.json` |
+| `iface.complete` | `litmus-packages/module-interfaces/completeness.accept.json`, `litmus-packages/module-interfaces/completeness.reject.json`, `litmus-packages/module-interfaces/trait-requirement.accept.json`, `litmus-packages/module-interfaces/trait-requirement.reject.json` |
 | `iface.logic` | `litmus-packages/module-interfaces/logic.accept.json`, `litmus-packages/module-interfaces/logic.reject.json` |
 | `iface.storage` | `litmus-packages/module-interfaces/storage.accept.json`, `litmus-packages/module-interfaces/storage.reject.json` |
 | `static.item` | `litmus-packages/module-interfaces/storage.accept.json`, `litmus-packages/module-interfaces/storage.reject.json` |
-| `iface.layout` | `litmus-packages/module-interfaces/symbolic-layout.accept.json`, `litmus-packages/module-interfaces/symbolic-layout.reject.json` |
+| `iface.layout` | `litmus-packages/module-interfaces/symbolic-layout.accept.json`, `litmus-packages/module-interfaces/symbolic-layout.reject.json`, `litmus-packages/module-interfaces/layout-constant-opacity.accept.json`, `litmus-packages/module-interfaces/layout-constant-opacity.reject.json` |
 | `mod.signature` | `litmus-packages/module-interfaces/symbolic-layout.accept.json`, `litmus-packages/module-interfaces/symbolic-layout.reject.json` |
+| `iface.associated.lookup` | `litmus-packages/module-interfaces/associated-lookup.accept.json`, `litmus-packages/module-interfaces/associated-lookup.reject.json`, `litmus-packages/module-interfaces/associated-bound.accept.json`, `litmus-packages/module-interfaces/associated-bound.reject.json` |
+| `iface.type.kind` | `litmus-packages/module-interfaces/logical-classification.accept.json`, `litmus-packages/module-interfaces/logical-classification.reject.json` |
 
 ## Interactions
 
@@ -435,3 +455,18 @@ Validation results and independent review are recorded in the PR. The current
 compiler does not implement these constructs. Repository checks validate the
 record, rule provenance, fixture metadata and supported parsing only; they do
 not validate the new source semantics, proof soundness, runtime behavior or speed.
+
+### Independent review
+
+A fresh review session, which did not write the proposal, checked the rules and
+fixtures against the affected existing specification. Findings corrected private
+inherent-helper visibility, preservation of Drop-based linear-field discharge,
+transitive constant/layout opacity, abstract-slot logical kind classification,
+associated-constant lookup, default override selection and rejection isolation.
+The revised proposal has no remaining blocker reported by that review.
+
+There are 100 new paper package cases. The reviewer ran `cargo xtask check` on
+the revised tree: 604 rules, 334 single-source examples, 98 issues; 0 errors and
+15 warnings. Warnings cover pending syntax and existing coverage categories.
+This is a design review and structural check, not source execution or a proof of
+the proposed abstraction mechanism. Final committed-tree checks are in the PR.

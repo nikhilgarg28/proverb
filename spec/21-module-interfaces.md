@@ -119,6 +119,17 @@ ownership anchor: declared bounds select existing checked instances for its
 completion; a new impl head cannot target an unresolved slot. A module-owned
 instance requires a nominal type, not ownership laundered through a type alias.
 
+r[iface.type.kind]
+Every logical function's pure-versus-resource-step classification must follow
+from the interface signature and public bounds before completion. A Logical
+bound alone does not exclude permissions; Logical + Copy does. If a deferred
+slot could change that classification, the signature is rejected in this version
+rather than treating the function as pure provisionally. A visibly resource-step
+signature remains a resource step regardless of a slot's choice. Completion
+must satisfy the declared kind constraints; it cannot turn an exported pure
+term into a permission-processing action. Ordinary logical/permission uses and
+contract well-formedness still constrain slots as in gen.trait.perm.
+
 r[iface.type.nominal]
 `struct S;`, `enum E;` and `union U;` in an interface are opaque sized nominal
 runtime declarations, not empty/unit definitions. Each carries its full generic
@@ -139,8 +150,10 @@ r[iface.type.classes]
 Opaque nominal types have the interface's explicit class/derive profile and
 ordinary defaults (move-only and Discard unless declared otherwise). Completions
 repeat no class/derive annotations and must satisfy that profile. A non-Copy
-field invalidates a promised Copy type; a linear field invalidates promised
-Discard. Hidden representation properties cannot add public Copy, Discard,
+field invalidates a promised Copy type. Discard is validated under the ordinary
+field and Drop rules: linear fields require an interface-declared checked Drop
+instance that consumes them, or the type must instead be declared !Discard;
+!Discard and Drop remain incompatible. Hidden representation properties cannot add public Copy, Discard,
 derived traits or methods. A requested derive is checked against the completed
 representation, not trusted.
 
@@ -167,7 +180,14 @@ in ordinary value, logical and const-index positions, with the usual required
 proofs, but its hidden value cannot justify outside type equalities, branch
 refinements or proofs. An interface initializer or exported checked lemma can
 publish the needed equality. Constant evaluation may instantiate the symbol
-for artifacts only after semantic checking against the interface view.
+for artifacts only after semantic checking against the interface view. Opacity
+is transitive: an ordinary constant alias or expression containing a deferred
+constant retains symbolic leaves in proofs. The same applies to size_of and
+align_of of an opaque type. Unfolding an outside constant exposes that symbolic
+expression, never the compiler's completed numeric artifact value. Ordinary
+symbolic reasoning and branch-local facts from an explicit runtime comparison
+remain allowed; using the hidden value to skip semantic checking of a branch
+is not allowed.
 
 r[iface.associated]
 Traits may declare plain-data associated constants `const N: T;` as well as
@@ -182,10 +202,20 @@ no declared concrete instance remain obligations of future trait implementers,
 not of the enclosing module. Qualified access uses the selected ordinary trait
 instance; no reverse instance search is added.
 
+r[iface.associated.lookup]
+`T::N` reads an associated constant only when ordinary visible instance/bound
+lookup supplies one unambiguous member. `<T as Trait<Args>>::N` explicitly names
+the trait application; it still requires its instance or generic bound and the
+member's visibility. Neither spelling searches from an expected constant value
+or associated output. Multiple same-named associated constants in distinct
+traits may coexist; ambiguous short access is rejected rather than selecting
+by source order. In a generic body the result is symbolic unless its public
+constraints establish its value.
+
 r[iface.defaults]
 A body in a trait declaration remains an overridable default under
 gen.trait.default.override, not a fixed definition of a concrete instance.
-A concrete instance in the interface lists every method: a declaration reserves
+A concrete instance in the interface accounts for every method: a declaration reserves
 an override completion, a body fixes that override, and omission selects an
 available trait default. An omitted required method is an incomplete instance
 declaration. The implementation cannot replace a selected default unless the
@@ -195,10 +225,11 @@ trait signature/contract; associated type defaults are not added.
 ## Instances, checking and compilation
 
 r[iface.instance]
-Every trait instance for an interface nominal type and every inherent member
-of it must be declared by its owning module interface. No implementation block,
-descendant or other module can add an unlisted instance/member in the defining
-crate. Each declared instance's head, bounds and associated declarations are
+Every trait instance for an interface nominal type and every externally usable
+inherent member of it must be declared by its owning module interface. The
+owning implementation may add private inherent helpers under iface.private.
+No descendant or other module can add an unlisted instance or inherent member
+in the defining crate, and no implementation may add an unlisted trait instance. Each declared instance's head, bounds and associated declarations are
 fixed; its completion resides in the owning module implementation. This closes
 the owning crate's extension surface without granting private/scoped instances.
 A lawful downstream impl of a downstream-owned trait remains subject to ordinary

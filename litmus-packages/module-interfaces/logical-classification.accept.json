@@ -1,0 +1,15 @@
+{
+  "question": "Must the interface establish whether a logical function can be a pure term? (allowed)",
+  "spec": [
+    "iface.type.kind"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub type E: Logical + Copy; pub logic fn identity(x: E) -> E; }\nimpl mod m { type E = Int; logic fn identity(x: E) -> E { x } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  }
+}

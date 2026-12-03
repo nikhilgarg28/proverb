@@ -351,7 +351,9 @@ argument or an array length it is that integer. In logical code it is its
 model, and its value is known: evaluation sees through it. Proposed RFC 0007
 excepts an interface-deferred constant: outside its privileged implementation
 context its value is symbolic under `iface.constant.abstract`, even when the
-compiler knows the initializer for artifact generation.
+compiler knows the initializer for artifact generation. This exception is
+transitive through ordinary constant expressions, including size_of/align_of
+of interface-opaque types; unfolding those expressions preserves symbolic leaves.
 
 ```
 const BLOCK: usize = 4096;

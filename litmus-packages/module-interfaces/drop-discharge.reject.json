@@ -1,0 +1,20 @@
+{
+  "question": "Can declared Drop discharge linear fields of an opaque Discard aggregate? (rejected)",
+  "spec": [
+    "iface.type.classes",
+    "iface.instance"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub struct AutoTicket; }\nimpl mod m { #[derive(!Discard)] struct Ticket {} struct AutoTicket { ticket: Ticket } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Discard representation with a linear field requires a declared checked Drop instance"
+  }
+}

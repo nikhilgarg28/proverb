@@ -21,7 +21,7 @@ because its preparation was authorized.
 | I4: visibility | Interface-only modifiers; completions reject modifiers; extras private | Repeated checked modifiers add redundancy; ignored modifiers mislead |
 | I5: definitions/defaults | Interface concrete definitions final; trait method defaults retain normal semantics, concrete override choice declared | Placement-dependent final trait methods would be a separate trait feature |
 | I6: associated choices | Deferred module/instance types and constants remain abstract outside; publish equations in interface | Publishing hidden choices makes implementation edits change client assumptions |
-| I7: nominal opacity | Sized runtime struct/enum/union completions, explicit classes/models; abstract type slots add no ownership | Opaque nominal logical/permission kinds need an explicit public classification protocol |
+| I7: nominal opacity | Sized runtime struct/enum/union completions, explicit classes/models; abstract slots add no ownership and cannot hide pure/resource classification | Opaque nominal logical/permission kinds need an explicit public classification protocol |
 | I8: instances | All interface-type instances/members in owning crate declared; private helper instances globally coherent | Scoped/private instances need new evidence and selection rules |
 | I9: downstream traits | Preserve lawful downstream-owned trait instances | Globally sealing a type against new traits is a separate restriction |
 | I10: associated constants | Plain-data, no parameters/default initializers initially; concrete interface may fix/defer values | General compile-time execution or associated defaults broaden this proposal |
@@ -47,3 +47,12 @@ types/constants, keep inline modules only, prevent implementation-only instance
 leakage, keep fixed interface bodies and favor a single implementation block.
 The proposal explicitly preserves ordinary trait-default behavior and records
 the narrower initial opaque/associated-constant scope for review.
+
+### 2026-12-02, independent RFC review
+
+The fresh review corrected the private inherent-helper boundary, preserved
+Drop discharge of linear fields, made hidden constant/layout opacity transitive,
+required public pure/resource classification, specified associated-constant
+lookup and strengthened the paper boundary cases. No remaining blocker was
+reported on re-review. RFC 0007 is proposed; this issue remains open for the
+owner's decision. No new compiler behavior or semantic test execution is claimed.
