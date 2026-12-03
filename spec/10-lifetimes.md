@@ -126,12 +126,14 @@ trait Lend    { fn lend(&self) -> &Lending<Self>; }            // one implementa
 trait LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
 
 impl<T: ?Discard> Scope for Lending<T> {
+    type Needs = ();
     type Key = Lifetime;
     type Inside<k> = Ref<k, T>;
     type Token<k> = Alive(k);
 
-    fn enter(&self) -> (k: Lifetime, r: Ref<k, T>) gives(Alive(k));
-    fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }
+    fn enter(&self) -> (k: Lifetime, r: Ref<k, T>)
+        needs(&mut ()) gives(Alive(k));
+    fn exit<k: Lifetime>(&self) needs(&mut (), alive: Alive(k)) { end(alive); }
 }
 
 let mut n = 5u32;
@@ -140,6 +142,10 @@ let mut n = 5u32;
     bump(r);
 }                                          // k ends; n is whatever r last held
 ```
+
+Both Lending and LendingMut define `Needs = ()`; the empty requirement adds
+no token, runtime argument or extra condition to the trusted lending rules.
+This is the Scope companion change of RFC 0006.
 
 `Lend` and `LendMut` are derived traits
 ([gen.impl.no-blanket](07-generics.md)). `lend`, `lend_mut` and the two

@@ -121,8 +121,9 @@ exception is a *derived trait*: a trait declared with exactly one
 blanket implementation, which no other implementation may add to.
 
 r[gen.impl.coherence]
-An implementation lives in the module of the trait or the module of the
-type. At most one implementation of a trait exists for a type.
+Proposed by RFC 0006: an implementation lives in the crate of the trait or
+the underlying type. At most one applicable implementation exists across
+the resolved crate graph, indexed before bodies are checked (`mod.coherence`).
 
 r[gen.impl.no-specialization]
 There is no specialization: no implementation overrides another.

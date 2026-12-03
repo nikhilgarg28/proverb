@@ -1,0 +1,20 @@
+{
+  "question": "Can distinct modules each name a helper (boundary)?",
+  "spec": [
+    "mod.module",
+    "mod.names.collision"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod a { fn helper() {} fn helper() {} }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "duplicate declaration"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

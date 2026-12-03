@@ -1,0 +1,17 @@
+{
+  "question": "Are assertion operands evaluated once, messages lazy, and failures always enabled?",
+  "spec": [
+    "builtin.assert",
+    "ops.abort"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::text::StaticStr;\nfn next(n: &mut u32) -> u32 { let before = n; n += 1u32; before }\nfn message(n: &mut u32) -> StaticStr { n += 1u32; \"message\" }\nfn step(n: &mut u32, expected: u32) -> u32 { assert!(n == expected); n += 1u32; 0u32 }\n#[test]\nfn once() {\n    let mut n = 0u32;\n    let mut messages = 0u32;\n    assert_eq!(next(&mut n), 0u32, message(&mut messages));\n    assert_eq!(n, 1u32);\n    assert_eq!(messages, 0u32);\n    assert!(next(&mut n) == 1u32);\n    assert_eq!(n, 2u32);\n    let mut order = 0u32;\n    assert_eq!(step(&mut order, 0u32), step(&mut order, 1u32));\n    assert_eq!(order, 2u32);\n}\n#[test]\nfn failure() { assert_eq!(1u32, 2u32, \"different\"); }\n",
+    "app/scenario.txt": "Select the library unit-test target with test=true. Check all active bodies before execution. once passes. failure aborts with different, caller location and operand source/renderings, in development and release with debug disabled. Inject missing/disabled diagnostic output: the runtime observation fails even if the process aborts. This is an accepted-source runtime boundary, not a compile rejection.\nReversing equality operand evaluation makes step fail; evaluating an operand twice also fails.\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; this is a paper semantic case."
+  }
+}

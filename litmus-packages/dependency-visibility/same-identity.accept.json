@@ -1,0 +1,19 @@
+{
+  "question": "Are direct and transitive uses of the same resolved package identity compatible?",
+  "spec": [
+    "mod.dependency.identity",
+    "pkg.identity.nominal"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n\n[dependencies]\nbridge = { path = \"../bridge\", public = false }\ntokens = { path = \"../tokens-v1\", public = false }\n",
+    "app/src/lib.prvb": "fn consume(value: tokens::Token) {}\nfn main() { consume(bridge::make()); }\n",
+    "bridge/Proverb.toml": "manifest-version = 1\n[package]\nname = \"bridge\"\n\n[dependencies]\ntokens = { path = \"../tokens-v1\", public = true }\n",
+    "bridge/src/lib.prvb": "pub fn make() -> tokens::Token { tokens::make() }\n",
+    "tokens-v1/Proverb.toml": "manifest-version = 1\n[package]\nname = \"tokens\"\n",
+    "tokens-v1/src/lib.prvb": "pub struct Token { value: u32 }\npub fn make() -> Token { Token { value: 0u32 } }\n",
+    "tokens-v2/Proverb.toml": "manifest-version = 1\n[package]\nname = \"tokens\"\n",
+    "tokens-v2/src/lib.prvb": "pub struct Token { value: u32 }\npub fn make() -> Token { Token { value: 0u32 } }\n"
+  }
+}

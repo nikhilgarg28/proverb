@@ -1,0 +1,22 @@
+{
+  "question": "Does a public re-export retain its dependency exposure requirement? (boundary)",
+  "spec": [
+    "mod.dependency.exposure",
+    "mod.dependency.import"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ndep = { path = \"../dep\", public = false }\n",
+    "app/src/lib.prvb": "pub use dep::Token;\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"1.0.0\"\n",
+    "dep/src/lib.prvb": "pub struct Token { value: u32 }\npub fn make() -> Token { Token { value: 0u32 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no public dependency path to dep"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module/re-export grammar awaits implementation; paper case."
+  }
+}

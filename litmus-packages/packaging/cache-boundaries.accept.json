@@ -1,0 +1,15 @@
+{
+  "question": "Does a dependency body edit retain unchanged semantic client checks?",
+  "spec": [
+    "pkg.cache"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { dep::value() }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"1.0.0\"\n",
+    "dep/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Build once. Change only dep::value body from 1u32 to 2u32: recheck dep body and necessary generated/link artifacts while reusing app type/proof work when actual semantic/lookup inputs stay equal. Then change dep::value result type to bool and body to true: app must be rechecked and rejected because its declared result remains u32. Observe work/dependency counters; skipping app rechecking or blanket rechecking for the body-only change fails the scenario. This case isolates semantic checking; it makes no claim to execute a layout/specialization cache test.\n"
+  }
+}

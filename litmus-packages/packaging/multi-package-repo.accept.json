@@ -1,0 +1,17 @@
+{
+  "question": "Can two packages in one repository select different commits?",
+  "spec": [
+    "pkg.identity",
+    "pkg.git.releases",
+    "pkg.fetch",
+    "pkg.resolve"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ncodec = { package = \"github.com/acme/toolkit/codec\", version = \"^1.4.0\" }\ntransport = { package = \"github.com/acme/toolkit/transport\", version = \"^2.0.0\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/remote.json": "{\n  \"repository\": \"https://github.com/acme/toolkit.git\",\n  \"tags\": {\n    \"codec/v1.4.2\": \"C1\",\n    \"transport/v2.0.3\": \"C2\"\n  },\n  \"snapshots\": {\n    \"C1\": {\n      \"codec/Proverb.toml\": \"manifest-version = 1\\n[package]\\nname = \\\"codec\\\"\\nversion = \\\"1.4.2\\\"\\nidentity = \\\"github.com/acme/toolkit/codec\\\"\\n\",\n      \"codec/src/lib.prvb\": \"pub fn value() {}\",\n      \"unrelated/Proverb.toml\": \"invalid TOML [\"\n    },\n    \"C2\": {\n      \"transport/Proverb.toml\": \"manifest-version = 1\\n[package]\\nname = \\\"transport\\\"\\nversion = \\\"2.0.3\\\"\\nidentity = \\\"github.com/acme/toolkit/transport\\\"\\n\",\n      \"transport/src/lib.prvb\": \"pub fn value() {}\"\n    }\n  }\n}",
+    "app/scenario.txt": "Select codec C1 and transport C2, validate only selected manifests and sources, use repo prefix acme/toolkit and subdirectories codec/transport. Reject the runner behavior if it forces a common commit, parses unrelated invalid manifests, probes toolkit/codec as a repository, or compiles unselected members. Repeat with both tags at one commit and observe shared acquisition cache use, not two independent clones.\n"
+  }
+}

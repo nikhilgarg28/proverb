@@ -1,0 +1,22 @@
+{
+  "question": "Does pub(crate) stay private from a sibling binary?",
+  "spec": [
+    "mod.package",
+    "mod.package.name",
+    "mod.vis"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub(crate) fn value() -> u32 { 1u32 }\n",
+    "app/src/main.prvb": "fn main() -> u32 { app::value() }\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "item is private to its crate"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

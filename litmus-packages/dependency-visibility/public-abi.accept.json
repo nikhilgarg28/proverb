@@ -1,0 +1,14 @@
+{
+  "question": "May a published C layout name a type from a public dependency?",
+  "spec": [
+    "mod.dependency.representation"
+  ],
+  "rfc": "0006",
+  "entry": "http",
+  "files": {
+    "http/Proverb.toml": "manifest-version = 1\n[package]\nname = \"http\"\n\n[dependencies]\nstorage = { path = \"../storage\", public = true }\n",
+    "http/src/lib.prvb": "#[derive(Copy)]\npub extern struct Cache { entries: storage::Table }\n",
+    "storage/Proverb.toml": "manifest-version = 1\n[package]\nname = \"storage\"\n",
+    "storage/src/lib.prvb": "#[derive(Copy)]\npub extern struct Table { value: u32 }\n"
+  }
+}

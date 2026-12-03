@@ -1,0 +1,17 @@
+{
+  "question": "Can cyclic modules check against complete declarations?",
+  "spec": [
+    "mod.cycles",
+    "mod.signature",
+    "mod.check"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod a { pub fn f(x: u32) -> u32 { super::b::g(x) } }\nmod b { pub fn g(x: u32) -> u32 { if false { super::a::f(x) } else { x } } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

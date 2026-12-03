@@ -76,7 +76,7 @@ r[ops.assert]
 `fn assert(c: bool) gives(@c)` is a library function that aborts when `c` is
 false. It turns a run-time test into a fact. There are no checked variants
 of proved operations; `assert` before the operation is the checked form.
-Its body is ordinary checked code that branches on `c` and calls `abort`,
+Its body is ordinary checked code that branches on `c` and calls `abort!()`,
 so it adds nothing to what is trusted.
 
 r[ops.checked.option]
@@ -372,26 +372,52 @@ that must keep a fact about its position is written over a range.
 
 r[ops.using]
 `using name = e;` enters a scope that lasts to the end of the enclosing
-block. `e` is a place whose type implements `Scope`. The statement
+block. `e` is a place whose type implements `Scope`. This is the Scope
+companion revision of [RFC 0006](../design/rfcs/0006-code-organization.md);
+frontend support is not implemented by the spec patch. The statement
 
 1. evaluates `e`;
-2. calls `enter` on it, binds `name` to the value `enter` returns, and
+2. borrows its associated `Needs` permission mutably for the `enter` call,
+   calls `enter` on it, binds `name` to the value `enter` returns, and
    brings the key and the permission `enter` gives into scope;
 3. holds the place `e` shared for the rest of the block, as `let _ = &e;`
    would ([values.alias](03-values-and-places.md));
-4. calls `exit` on the place at the end of the block and before every
-   `return`, `break`, `continue` and `?` that leaves the block.
+4. borrows `Needs` mutably again and calls `exit` on the place at the end
+   of the block and before every `return`, `break`, `continue` and `?`
+   that leaves the block.
 
 ```
 trait Scope {
+    type Needs;                       // a permission required for each call
     type Key: Logical;                 // names one entry
     type Inside<k: Key>;               // what the name is bound to
     type Token<k: Key>;                // the permission held while inside
 
-    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Token<k>);
-    fn exit<k: Key>(&self) needs(Token<k>);
+    fn enter(&self) -> (k: Key, x: Inside<k>)
+        needs(&mut Needs) gives(Token<k>);
+    fn exit<k: Key>(&self) needs(&mut Needs, Token<k>);
 }
 ```
+
+r[ops.using.needs]
+Scope::Needs is an associated permission type, or the empty tuple (). Its
+implementation definition is normalized before permission lookup at entry
+and each inserted exit. A nonempty requirement must have one matching,
+mutably borrowable permission at each such call. Its mutable borrow ends
+when that call returns: the body may borrow, move or temporarily consume
+that permission under ordinary rules, provided every reaching exit again
+satisfies the requirement. Needs is not pinned for the block. Missing,
+ambiguous, shared-only or still-borrowed authority is an error at the using
+or at the control-flow edge whose inserted exit cannot be satisfied.
+
+r[ops.using.storage]
+Adding Needs does not permit changing the shared-held scope place. Mutation
+through an accessor still requires its ordinary exclusive authority over a
+separate referent. Any storage identity required by a scope must appear in
+its declared types/contracts; associated Needs cannot capture a runtime
+local or the value of self. Scope implementations that require a particular
+store use stable logical indices in the scope type and permission type.
+A permission is erased and cannot itself store runtime observations.
 
 r[ops.using.block]
 `using name = e { body }` means `{ using name = e; body }` and has the
@@ -439,5 +465,6 @@ fn pick(xs: &Vec<User>, allowed: &Set<Id>) -> u32 {
 ## Termination and abort
 
 r[ops.abort]
-`fn abort() -> !` terminates the process. Nothing is unwound and no
-destructor runs.
+`abort!()` has type ! and terminates the process. Nothing is unwound and no
+destructor or using exit runs. Its bang spelling grants no permission and
+does not change the separately governed abort-capability policy.

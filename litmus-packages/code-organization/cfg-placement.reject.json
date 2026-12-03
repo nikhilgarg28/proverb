@@ -1,0 +1,16 @@
+{
+  "question": "Can cfg select whole modules instead of individual fields (boundary)?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct S { #[cfg(test)] a: u32 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cfg is not allowed on a field"
+  }
+}

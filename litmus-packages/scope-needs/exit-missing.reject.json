@@ -1,0 +1,18 @@
+{
+  "question": "Does consuming Needs in the body leave an invalid implicit exit?",
+  "spec": [
+    "ops.using.needs",
+    "core.check.enter.token",
+    "elab.hold"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn consume<S: Scope>() needs(S::Needs) {}\nfn run<S: Scope>(s: &S) needs(S::Needs) { using x = s; consume<S>(); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "missing mutable Scope::Needs at exit"
+  }
+}

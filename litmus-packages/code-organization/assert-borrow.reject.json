@@ -1,0 +1,19 @@
+{
+  "question": "Can a failure message mutate an operand still shared-borrowed for diagnostics?",
+  "spec": [
+    "builtin.assert"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::text::StaticStr;\nfn message(x: &mut u32) -> StaticStr { x = 9u32; \"changed\" }\nfn check(x: u32, y: u32) { let mut a = x; assert_eq!(a, y, message(&mut a)); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a is shared-borrowed by assertion diagnostics"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; this is a paper semantic case."
+  }
+}

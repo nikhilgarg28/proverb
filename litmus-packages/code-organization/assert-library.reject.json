@@ -1,0 +1,16 @@
+{
+  "question": "Does an assert in one branch fail to prove a fact on another reaching path?",
+  "spec": [
+    "ops.assert"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn checked(c: bool) gives(@c) { if c { assert(c); } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove c on the false branch"
+  }
+}

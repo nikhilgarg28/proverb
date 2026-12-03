@@ -1,0 +1,19 @@
+{
+  "question": "Does authority with a different stable index fail exact lookup?",
+  "spec": [
+    "ops.using.needs"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Scope, Alive};\nfn run<k: Lifetime, j: Lifetime, S: Scope<Needs = Alive(k)>>(s: &S) needs(&mut Alive(j), @(k !== j)) { using x = s; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "missing exact Scope::Needs"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "Associated-type equality in a trait bound is specified by gen.assoc but not parsed yet; paper boundary for normalized Needs."
+  }
+}

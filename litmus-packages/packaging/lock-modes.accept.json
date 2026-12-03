@@ -1,0 +1,15 @@
+{
+  "question": "Do locked, offline and frozen builds enforce distinct constraints?",
+  "spec": [
+    "pkg.lock",
+    "pkg.lock.locked",
+    "pkg.lock.offline"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Fake root lock L covers the selected graph: locked may fetch missing immutable inputs but may not select another revision; offline may resolve from cached metadata and must report its candidate scope; frozen may do neither network access nor reselection. Add a selected test dependency absent from L: locked fails without editing L. Offer a differing dependency-local lock: it cannot replace the root selection. Every forbidden action is observed by the fake fetcher and lock writer.\n"
+  }
+}

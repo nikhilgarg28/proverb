@@ -1,0 +1,14 @@
+{
+  "question": "Does a satisfying lock retain immutable source after a tag moves?",
+  "spec": [
+    "pkg.git",
+    "pkg.lock"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ncodec = { package = \"github.com/acme/codec\", tag = \"v1.4.2\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Existing root lock records codec at C1/H1 and its full edge graph. v1.4.2 now names C2/H2. Ordinary and locked builds must use C1/H1, without changing lock or following C2. If acquired bytes differ from H1, report integrity failure rather than rewriting the lock. A dependency-local lock selecting C2 is ignored.\n"
+  }
+}

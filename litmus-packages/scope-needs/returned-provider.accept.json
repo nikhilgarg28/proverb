@@ -1,0 +1,12 @@
+{
+  "question": "May Needs move through a helper and return before the inserted exit?",
+  "spec": [
+    "ops.using.needs"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Scope, Alive};\nfn transfer<S: Scope>() needs(n: S::Needs) gives(S::Needs) {}\nfn run<S: Scope>(s: &S) needs(S::Needs) { using x = s; transfer<S>(); }\n"
+  }
+}

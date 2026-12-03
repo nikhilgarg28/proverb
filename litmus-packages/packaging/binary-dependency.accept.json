@@ -1,0 +1,14 @@
+{
+  "question": "Do external source dependencies require a library? (allowed)",
+  "spec": [
+    "pkg.target"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\nother = { path = \"../other\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "other/Proverb.toml": "manifest-version = 1\n[package]\nname = \"other\"\nversion = \"1.0.0\"\n",
+    "other/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n"
+  }
+}

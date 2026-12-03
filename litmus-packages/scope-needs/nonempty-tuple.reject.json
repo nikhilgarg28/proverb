@@ -1,0 +1,16 @@
+{
+  "question": "Does the empty exception avoid adding nonempty mutable tuple decomposition?",
+  "spec": [
+    "perm.tuple"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Alive;\nfn invalid<k: Lifetime>() needs(&mut (Alive(k), Alive(k))) {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nonempty tuple permission cannot be needed mutably"
+  }
+}

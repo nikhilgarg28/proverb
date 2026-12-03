@@ -1,0 +1,13 @@
+{
+  "question": "Can nested entries sequentially borrow one Needs without holding it?",
+  "spec": [
+    "ops.using.needs",
+    "core.check.enter"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn touch<S: Scope>() needs(&mut S::Needs) {}\nfn run<S: Scope>(a: &S, b: &S) needs(&mut S::Needs) { using outer = a; using inner = b { touch<S>(); } touch<S>(); }\n"
+  }
+}
