@@ -697,7 +697,7 @@ the built-in forms rule no longer ends "Proverb has no macros".
 
 | Rule | Examples |
 |---|---|
-| `gen.derive` | `litmus/gen-derive/derive-list.accept.prvb` |
+| `gen.derive` | `litmus-packages/macros/derive-list.accept.json` |
 | `logic.forms` | `litmus/values-element/fact-about-old-version-kept.accept.prvb` |
 
 Neither rule had an example. The one added for `gen.derive` is the
