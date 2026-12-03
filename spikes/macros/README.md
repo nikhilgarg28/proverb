@@ -86,3 +86,89 @@ One Rust file, no dependencies.
 - The toy logic is not Proverb's prover, and a fixed representative is not
   an induction over a list of fields.
 - The timing printed by `cargo run` compares two toy checkers.
+
+# Macros: does the pipeline hold together?
+
+A second spike, `src/bin/pipeline.rs`, for decision M17 and the review of
+the RFC. Run it with `cargo test --release --bin pipeline` and
+`cargo run --release --bin pipeline`; add `-- sweep` for the larger
+search.
+
+## The questions
+
+1. Can a macro be used in the crate that defines it, with no rule about
+   where it is placed and no fixed order of items?
+2. Do generated names come out the same whatever is asked first?
+3. After an edit, is the incremental result the one a rebuild gives, and
+   what is rechecked?
+
+## What was tried
+
+A crate is a set of items: structs that use macros, functions that refer
+to names (generated ones included), helper functions that macros call,
+and macros. A macro has ordinary code (helpers it calls, names it needs,
+the names it generates) and template insides (names the generated bodies
+refer to). Nothing is type-checked; an item's check is that every name it
+mentions resolves.
+
+Every stage is a memoized query that records what it read: a helper's
+value, the check of a macro's ordinary code, the names an item's macros
+generate, the table of all names, a lookup, the generated bodies, an
+item's check. A query asked for while it is being computed is a cycle.
+
+## The answers
+
+1. Yes. A builder macro, its helper, its options struct, a struct using
+   it and a function calling a generated method check together in one
+   crate. A macro whose ordinary code needs a name it generates is
+   reported as a cycle, as are two macros that need each other's output;
+   one needing the other's is fine.
+2. Yes: 300,000 random crates, each asked in five different orders, give
+   the same names and the same accepted items. This needed one rule that
+   was not obvious. When a macro's ordinary code mentions a generated
+   name, the search for who generates it must skip an expansion that
+   leads back to the macro, and must not treat that as an error unless the
+   name is found nowhere else.
+3. Yes: 30,000 random crates with 30 random edits each match a rebuild
+   after every edit. Getting there took three corrections, each found by
+   the test: a dependency still being computed counts as changed during
+   revalidation; a result computed inside a cycle is not kept; and what
+   such a discarded computation read is passed up to the query the cycle
+   leads back to. Without recording that a macro read its helper, the test
+   finds a stale result.
+
+   On 2,000 structs using one macro and 2,000 functions calling generated
+   methods, the queries rerun after an edit:
+
+   | Edit | Reruns |
+   |---|---|
+   | One function body | that function's check |
+   | The inside of the macro's template | every use's bodies; no names, no function |
+   | The helper, returning the same value | the helper |
+   | A field added to one struct | that struct's names and bodies, the name table, and every lookup of a generated name (2,002), after which nothing else |
+   | The helper, so that every generated name changes | everything that uses the macro or a generated name |
+
+   The fourth row is a cost: with one table of names, any change to
+   generated names revalidates every lookup of a generated name. A
+   macro that states the pattern of names it generates would let a lookup
+   ask one item.
+
+Two things the names stage must not do are enforced and tested: it cannot
+read a type, and the body stage cannot add a name the names stage did not
+produce.
+
+## What this does not show
+
+- No code is type-checked, so nothing here measures the cost of checking
+  a macro's ordinary code early.
+- Times are of string tables in a toy and say nothing about the compiler.
+- One crate only; no signatures crossing crates.
+- No parallel execution.
+
+# The Rust profile
+
+`rust-profile/` holds the generator and the raw `-Ztime-passes` output
+behind the table in the RFC's Motivation: `gen.py` writes `src/lib.rs`
+(200 structs, 60 enums, derives behind features), and each `tp_*.txt` is
+one build. rustc 1.97, two cores, `CARGO_INCREMENTAL=0`. It is one
+derive-heavy crate on one machine, and a motivation, not a prediction.

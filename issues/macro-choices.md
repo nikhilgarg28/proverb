@@ -240,6 +240,82 @@ in the macro. A check at the macro's definition can follow.
 
 Blocks: the rule for `Type`'s operations.
 
+### M19. Expression arguments and resources
+
+An expression has more than a type. It may consume a value, borrow a
+place, need a permission, establish a fact, or leave by `return` or `?`.
+A macro that places an argument twice evaluates it twice; one that
+places it under a closure or a loop changes when, how often and in what
+context it runs. Requiring a trait of its type settles none of this.
+
+Recommended: the definition check accepts a template without further
+work when each expression argument is placed exactly once on every path,
+in the order of the arguments, and not inside a closure or a loop the
+template introduces. A macro that wants a value twice binds it to a
+local first. Any other template is checked after expansion at each use.
+Core checking of every instance (M4) keeps this sound either way.
+
+Blocks: the rules for what is checked at a definition.
+
+### M20. Two stages with different powers
+
+"Names before types" has to be enforced by what each stage can reach,
+not by `Type` being opaque. Proposed contract:
+
+- The names stage produces a fixed outline: items, members, signatures
+  and implementation heads, with bodies left as deferred generators. It
+  can read the item's own declaration and attributes and call ordinary
+  compile-time functions. It cannot read a function body's text, an
+  expression's type, `typed`, the list of a type's implementations, or
+  anything of another item.
+- The body stage fills the outline. It cannot add, remove or rename
+  anything in it.
+- Both are one evaluation of a pure function, cached; values computed
+  outside a template and used in both are the same value.
+
+The pipeline spike enforces and tests both halves. Recommended.
+
+### M21. Signatures
+
+`Fn` as drafted cannot carry everything a signature has: the mode of an
+accessor's result, the names of contract entries that later entries
+refer to, dependent results. Recommended: `f.sig` is a complete, opaque
+value owned by the compiler, which can be placed whole and asked simple
+questions; the public fields are a summary. A wrapper keeps the
+signature and may not need more than the function already has. A mock
+serves only methods a function pointer can hold (`fn.pointer.from`), and
+the macro reports the others.
+
+### M22. Identity
+
+Names stay strings where a macro computes them. Code built from them
+carries what the compiler knows: which field or variant a name refers
+to, which scope a local belongs to, where a reference resolves. A field
+placed in a template is that field, not its spelling. `Unknown` on a
+code value means "of some type the compiler knows", not a zero-sized
+type. `v.bind()` returns one structured value whose parts are known to
+correspond across two bindings of the same variant, not two lists.
+Recommended; this is machinery the RFC understated by calling the value
+types ordinary generics.
+
+### M23. Stating the names a macro generates
+
+A macro's return type says what kind of declaration it generates, not
+its name. So finding who generates `FooBuilder` means running the names
+stage of every item, and the pipeline spike shows the cost: any change to
+generated names revalidates every lookup of a generated name. An
+optional statement of the pattern (a fixed name, the subject's name with
+a suffix, a prefix on field names) would let a lookup ask one item and
+let an editor answer without running the macro. A macro without one
+still works. Recommended as optional.
+
+### Addition to M18
+
+Type equality and size are answered only for a type with no open type
+parameter, and size is the target's. Inside a generic function, asking
+about a parameter is rejected, so that a development build passing
+dictionaries and a release build specializing cannot differ.
+
 ## Where
 
 [design/rfcs/0006-macros.md](../design/rfcs/0006-macros.md)
@@ -367,3 +443,40 @@ Taken from that, as the working choice for the rules and the first build:
   B), so a mistake in the template check or in a macro can cause a
   rejection, never an unsound acceptance. Where a construct cannot be
   checked at the definition, it is checked at each use or not offered.
+
+### 2026-12-03, external review and the pipeline spike
+
+The owner supplied a review of the pull request at 194dc8e and agreed
+that the pipeline approach should be validated.
+
+Accepted from the review, as new decisions or changes: an expression is
+more than its type (M19); the phase boundary needs enforcing by
+capability, with `Fn.body.source`, `Expr.ty`, `typed` and implementation
+lists as leaks (M20); signatures are incomplete and the mock example
+violates `fn.pointer.from` (M21, and a note on the example); hygiene and
+the value types need compiler-owned identity (M22); return types do not
+state introduced names, which the RFC's comparison with Swift overstated
+(M23); type equality and size need a rule for generic code and targets
+(addition to M18). Also corrected: the derive example implemented `eq`
+under `Eq`, which belongs to `PartialEq`. The profile's generator and raw
+output are now in `spikes/macros/rust-profile`.
+
+Agreed and already the position: `require` in place needs more than
+statement dominance, and is to stay deliberately incomplete with
+fallback; the first spike validates a restricted model and its residual
+check reuses the ordinary checker; proofs over generated structure need
+an induction principle (M2, parked).
+
+Further points taken for the rules and the build, not yet written up:
+cache keys cover the macro, everything it calls, the compiler version,
+the target and any tracked file; `design/performance.md` says a body
+change rechecks nothing else, which needs an exception for a macro's
+ordinary code; the edge cases the review lists become examples; a build
+reports which parts of each macro are checked once and which at each
+use.
+
+Pipeline spike, `spikes/macros/src/bin/pipeline.rs`: a macro used in its
+own crate works; cycles are reported; 300,000 random crates give the same
+result in any order of questions; 30,000 crates with 30 edits each match
+a rebuild. Three corrections to the incremental scheme and one to the
+search for a generated name were found by the tests. It checks no code.

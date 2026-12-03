@@ -221,7 +221,7 @@ so `TraitImpl<S, Eq>` is an implementation of `Eq` for `S`.
 A macro creates a declaration by writing it in a template. The result is a
 value like any other: `b.fields` can be read, `b.add_impl(i)` attaches an
 implementation whose self type must be `b.ty`, and another macro can be
-called on it, as in `derive_eq(b)`. A type created this way is named
+called on it, as in `derive_partial_eq(b)`. A type created this way is named
 through its binding (`b.ty`); it needs no generic parameter.
 
 ### Templates
@@ -450,6 +450,13 @@ general macro code. Its results:
 - **The fallback is real.** The macro that writes `0` at a type it knows
   nothing about is classified for checking at each use.
 
+A second spike, on the pipeline (M17), models every stage as a memoized
+query. A macro is used in the crate that defines it; cycles are found;
+300,000 random crates give the same names and verdicts in whatever order
+they are asked; and 30,000 crates with 30 edits each match a rebuild after
+every edit. It type-checks nothing, so it does not measure the cost of
+checking a macro's ordinary code early.
+
 What it does not establish: that an in-place check of macros written in
 full Proverb is sound, or its cost in the compiler. The spike's timing
 (obligations at about half the cost of rechecking, in a toy checker) says
@@ -530,9 +537,9 @@ A derive over structs and enums. `v.bind()` gives a pattern for a variant
 and one expression per field it binds.
 
 ```proverb
-macro fn derive_eq<S>(d: Decl<S>) -> TraitImpl<S, Eq> {
-    d.require_fields(Eq);
-    `impl Eq for S {
+macro fn derive_partial_eq<S>(d: Decl<S>) -> TraitImpl<S, PartialEq> {
+    d.require_fields(PartialEq);
+    `impl PartialEq for S {
         fn eq(&self, other: &Self) -> bool {
             $(match d {
                 Decl::Struct(s) => `{
@@ -605,7 +612,9 @@ macro fn format(fmt: str, ..args: List<Expr>) -> Result<Expr<String>, Error> {
 }
 ```
 
-A type generated from a trait. `f.sig` places a whole signature,
+A type generated from a trait. As written this serves only methods a
+function pointer can hold (`fn.pointer.from`): no `needs` or `gives`, no
+open generic parameter, a value result. `f.sig` places a whole signature,
 `f.args()` passes the parameters on, and `f.fn_type()` is the type of a
 pointer to the function.
 
@@ -763,7 +772,7 @@ The three objections in [compile-time.md](../compile-time.md):
 | System | Like this design | Unlike |
 |---|---|---|
 | Scala 3 quotes and splices | Typed `Expr[T]`, quotes with splices, checked at the definition; a transparent inline call may have a type known only after expansion | Offers full reflection over expression trees; cannot add visible members to a type in its stable form; derivation goes through `Mirror` |
-| Swift macros | Attached and freestanding roles; an attached macro declares the names it introduces | Works on syntax in a separate process; each expansion is type-checked |
+| Swift macros | Attached and freestanding roles; an attached macro declares the names it introduces | Works on syntax in a separate process; each expansion is type-checked. A return type here says what kind of thing is generated, not which names (M23) |
 | Template Haskell, typed | Typed quotations | Declarations are generated untyped; ordering by declaration groups |
 | Rust | `#[derive]`, attribute and call forms | Tokens in and out; no type information; checked at each use |
 | Zig `comptime` | The meta language is the language | Types are values; checked at each instantiation; reified types have no methods |
@@ -780,7 +789,7 @@ signature is Swift's idea, carried here by return types.
 ## Unresolved questions
 
 The owner's queue is [macro-choices](../../issues/macro-choices.md),
-M1 to M18. Each says what it blocks. The recommendations in short:
+M1 to M23. Each says what it blocks. The recommendations in short:
 
 | | Question | Recommendation |
 |---|---|---|
@@ -802,6 +811,11 @@ M1 to M18. Each says what it blocks. The recommendations in short:
 | M16 | Classes (`Copy`, `Logical`, `!Discard`) as macros | Open; a sketch in the issue |
 | M17 | Macros and the package signature | A macro's checked form is in its package's signature; a macro used where it is defined is checked on demand, and a cycle is an error |
 | M18 | How opaque a type is | Equality and size allowed when generating a body; no inspection when deciding names or signatures |
+| M19 | Expression arguments and resources | Placed once, in order, outside closures and loops, or the use is checked after expansion |
+| M20 | Names and bodies as two stages with different powers | The names stage sees declarations and attributes only; the body stage fills what it produced |
+| M21 | Signatures as a complete, opaque value | Yes; wrappers and mocks restricted to what it can express |
+| M22 | Identity carried by code values | Yes; `Unknown` means some hidden type; `bind` returns a structured value |
+| M23 | A macro may state the pattern of names it generates | Optional; lets a lookup ask one item |
 
 Sequence, if accepted:
 

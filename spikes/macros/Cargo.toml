@@ -3,5 +3,6 @@ name = "macro-spike"
 version = "0.0.0"
 edition = "2021"
 publish = false
+default-run = "macro-spike"
 
 [workspace]
