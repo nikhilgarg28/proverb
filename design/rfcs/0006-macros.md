@@ -21,8 +21,7 @@ substance:
 
 - `gen.derive` said a derive "is not a macro and runs no code when the
   program is compiled". The sentence is removed. How `#[derive]` reaches a
-  macro is decision M10. The non-goals rule in chapter 1 still lists
-  macros, for the reason given under [Rules](#rules).
+  macro is decision M10.
 - [design/derivation.md](../derivation.md) (accepted) began from "Proverb
   has no macros". Macros supply what it lists as out of reach: per-field
   options, new named types, new functions with computed names, embedded
@@ -706,10 +705,10 @@ program in the specification's own text, and the one cited for
 forms. Neither has a rejected counterpart here, because the sentences
 removed said what the language lacks, which no example tests.
 
-The non-goals rule in chapter 1 still lists macros. The repository check
-requires an example for any rule whose text changes, and that rule has
-none that could honestly be written for this change. It is left for the
-owner: see the pull request.
+The non-goals rule in chapter 1 no longer lists macros either. The
+owner allowed that removal without an example: no example can test a
+sentence about what the language lacks, so `cargo xtask pr-check` reports
+that one rule as changed without an RFC row.
 
 ## Interactions
 
@@ -781,14 +780,14 @@ signature is Swift's idea, carried here by return types.
 ## Unresolved questions
 
 The owner's queue is [macro-choices](../../issues/macro-choices.md),
-M1 to M16. Each says what it blocks. The recommendations in short:
+M1 to M17. Each says what it blocks. The recommendations in short:
 
 | | Question | Recommendation |
 |---|---|---|
 | M1 | Does the structural shape remain? | Both remain. **The owner agrees** |
 | M2 | Proofs owed by generated implementations | Written in the template and checked at each use, until shown checkable once. The owner expects once to be possible; untested in the compiler |
 | M3 | The compile-time evaluator | A marked subset of ordinary functions, shared with constants. **The owner agrees**; built for macros first ([macro-evaluator](../../issues/macro-evaluator.md)) |
-| M4 | Core-checking generated instances | In release and continuous-integration builds; skipped in development builds |
+| M4 | Core-checking generated instances | Always, in the first build; reconsidered once measured |
 | M5 | Sharing one body in development builds | Later; specialize from the template first |
 | M6 | Bare `Expr` results | Allowed from the start |
 | M7 | Escaping bound variables | Reject at the definition, check again at run |
@@ -801,6 +800,7 @@ M1 to M16. Each says what it blocks. The recommendations in short:
 | M14 | Collected items | Not in this RFC's rules; a separate design |
 | M15 | How the definition check is done | In place, with `require` as an assumption; the representative as a cross-check in tests |
 | M16 | Classes (`Copy`, `Logical`, `!Discard`) as macros | Open; a sketch in the issue |
+| M17 | Macros and the package signature | A macro's checked form is in its package's signature; no use in the defining package at first |
 
 Sequence, if accepted:
 

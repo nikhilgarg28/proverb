@@ -13,9 +13,9 @@ removed while a design for them is tested. No rule for macros is added.
 - `gen.derive` said a derive "is not a macro and runs no code when the
   program is compiled". The sentence is removed.
 - `logic.forms` ended "Proverb has no macros." The sentence is removed.
-- Chapter 12 gave macros as "Not planned". It now names the draft and
-  what it waits for. `overview.non-goals` still lists macros: changing a
-  rule's text needs an example, and none fits.
+- `overview.non-goals` listed "no macros" among the first version's
+  omissions; chapter 12 gave macros as "Not planned". The first no longer
+  lists them, and the second names the draft and what it waits for.
 - `DECISIONS.md` had the row "No macros: compile time, and everything
   stays typed". It is removed.
 - The design records for derivation, printing, the compiler, the standard

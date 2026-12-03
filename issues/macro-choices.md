@@ -172,6 +172,47 @@ which is written with `!` and is the absence of a class. No
 recommendation yet. Blocks nothing in RFC 0006; it would change
 `types.class.derive`.
 
+### M17. Macros and the package signature
+
+[design/performance.md](../design/performance.md) and
+[design/compiler.md](../design/compiler.md) (both accepted) fix three
+things the pipeline in the RFC has to meet. A package's signature is made
+from declarations alone, and its dependents start when the signature
+exists, before its bodies are checked. Everything another item depends on
+is in the declaration. The item is the unit of parallel work.
+
+Generated declarations are part of a package's signature, so:
+
+1. **A macro's checked form belongs to the signature of the package that
+   defines it.** A dependent cannot collect its own declarations without
+   running the macros it uses. So a package that defines macros must
+   check those functions, and the functions they call, before its
+   signature exists. This is a bounded exception to "dependents start
+   before bodies are checked", and it is the remaining serial part. It
+   should be measured and shown in the compile-time log.
+2. **Using a macro in the package that defines it.**
+   - **A. Not allowed (recommended at first).** A macro is used only from
+     another package. The signature is then built in one pass.
+   - **B. Allowed, in layers.** The package's macro functions and what
+     they call are checked first, then its declarations are collected.
+     That needs an order within a package, which nothing else does.
+3. **An item's cache key** gains the identity of each macro applied to it
+   and that macro's arguments.
+
+The rule that generated names and signatures come from the item's own
+declaration is what keeps "everything another item depends on is in the
+declaration" true; without it the signature would depend on other
+packages' bodies.
+
+This also bears on M4. The accepted structure has the core checker see
+every program, with a rejection there being the compiler's fault. Filling
+a template's holes gives ordinary core, so checking each instance there
+adds nothing to what is trusted and leaves the Lean model alone. The
+recommendation for M4 changes to B (always checked) for the first build,
+with A reconsidered once its cost is measured.
+
+Blocks: where the names stage sits, and the build order of packages.
+
 ## Where
 
 [design/rfcs/0006-macros.md](../design/rfcs/0006-macros.md)
@@ -250,3 +291,18 @@ on `==` over models and on a contract stating equality field by field), so the o
 option B and found a condition B needs that A does not, for nested loops.
 
 Still open: M2, and M4 to M16.
+
+### 2026-12-03, owner's direction (later)
+
+The owner allowed `overview.non-goals` to drop "no macros" in this pull
+request without an example, noting he will not accept the pull request
+until the implementation is done. He also said to spend no more time on
+proofs for generated code for now; M2 waits.
+
+### 2026-12-03, reading the accepted compiler structure
+
+Added M17 from design/performance.md and design/compiler.md, and changed
+the recommendation on M4 to always checking instances in the first build.
+Also noted: the resolve stage already rewrites format literals
+([design/printing.md](../design/printing.md)), so a `format!` macro is an
+illustration in the RFC, not a need.
