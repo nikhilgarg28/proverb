@@ -10,13 +10,17 @@ r[mod.module]
 A module is a logical namespace declared by `mod`, inline or in a source
 file. Each crate has a root module. Declarations and imports belong to that
 module, not to a physical file shared by several modules. A module has one
-definition; source directories alone introduce no names.
+definition; source directories alone introduce no names. Proposed RFC 0007
+adds an inline interface/implementation pair as one definition under
+`iface.declaration`, not two modules.
 
 r[mod.names.collision]
 Two declarations or imports with the same name in the same module and
 namespace conflict, even if both are private or both select the same item.
 Distinct child modules may have same-named private declarations. Inactive
-configuration branches contribute no declarations or collisions.
+configuration branches contribute no declarations or collisions. Proposed RFC
+0007 matching interface completions (`iface.names`) complete one binding rather
+than conflict with it; unrelated same-name declarations still conflict.
 
 r[mod.package]
 A package is the manifest and versioned distribution unit. It contains at
@@ -138,7 +142,7 @@ descendants. Explicit visibility may widen it within the restrictions of
 
 r[mod.vis.trait]
 Every trait member inherits the trait's visibility: required and
-default runtime methods, logical methods and laws, and associated types.
+default runtime methods, logical methods and laws, and associated types (plus proposed RFC 0007 associated constants).
 Neither a member declaration nor its implementation accepts a separate
 visibility modifier. The implementation's module does not restrict the
 member's inherited visibility. Signature, lookup and contract checks
@@ -284,7 +288,10 @@ r[mod.declaration.complete]
 Everything about an item that other code can depend on is in its
 declaration: its types, contract, class, visibility, and for a type its
 fields, layout and model. Nothing is inferred from a body and made
-visible outside it.
+visible outside it. Proposed RFC 0007 distinguishes an abstract interface view
+from checked representation metadata: deferred type/constant definitions are
+not public equations (`iface.type.abstract`, `iface.constant.abstract`), while
+code generation still requires completed layout information (`iface.layout`).
 
 r[mod.signature]
 Each module has a declaration signature sufficient for its dependents,
@@ -293,7 +300,10 @@ contracts and relevant implementation-index entries. A crate's exported
 signature contains its externally reachable API and re-export identities.
 Signatures are produced from declarations before runtime bodies are checked.
 A module can be checked and compiled using dependency signatures without
-checking their bodies. Each signature and artifact is configuration-specific.
+checking their bodies. Each signature and artifact is configuration-specific. Proposed RFC 0007
+interface modules expose a sealed semantic view and separate completed artifact
+metadata (`iface.layout`); declarations alone can provisionally check clients,
+but cannot generate code that needs an unavailable representation.
 
 *(informative)* Modules are separately compilable and items remain units of
 parallel checking and caching within them. Visibility limits source access,

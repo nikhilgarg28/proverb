@@ -1,0 +1,15 @@
+{
+  "question": "Does the declared ownership class constrain opaque completion? (allowed)",
+  "spec": [
+    "iface.type.classes"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { #[derive(Copy)] pub struct S; }\nimpl mod m { struct S { n: u32 } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  }
+}

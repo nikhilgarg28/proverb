@@ -1,0 +1,19 @@
+{
+  "question": "Can clients infer Copy from a hidden representation? (rejected)",
+  "spec": [
+    "iface.type.classes"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub struct S; }\nimpl mod m { struct S { n: u32 } }\nfn twice(x: m::S) -> (m::S, m::S) { (x, x) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "x was moved; m::S is not declared Copy"
+  }
+}

@@ -37,6 +37,7 @@ predate numbered RFCs without changing their status.
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Proposed target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Proposed reserved bang syntax and assertion wrappers (RFC 0006) |
+| [21-module-interfaces](21-module-interfaces.md) | Proposed inline module interfaces and checked implementations (RFC 0007) |
 
 ## Conventions
 

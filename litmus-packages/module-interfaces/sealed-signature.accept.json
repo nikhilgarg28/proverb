@@ -1,0 +1,15 @@
+{
+  "question": "Is signature matching performed before revealing hidden representation equalities? (allowed)",
+  "spec": [
+    "iface.signature"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub type E; pub fn f(x: E) -> E; }\nimpl mod m { type E = u32; fn f(x: E) -> E { x } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  }
+}

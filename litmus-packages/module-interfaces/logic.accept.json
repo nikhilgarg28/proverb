@@ -1,0 +1,15 @@
+{
+  "question": "Must a deferred lemma be proved rather than admitted as an axiom? (allowed)",
+  "spec": [
+    "iface.logic"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub logic fn fact() -> @(true); }\nimpl mod m { logic fn fact() -> @(true) { _ } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  }
+}

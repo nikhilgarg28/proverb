@@ -1,0 +1,15 @@
+{
+  "question": "Must an implementation for an interface type be declared in the interface? (allowed)",
+  "spec": [
+    "iface.instance"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub trait T { fn f(&self) -> u32; } pub struct S {} impl T for S { fn f(&self) -> u32; } }\nimpl mod m { impl T for S { fn f(&self) -> u32 { 1u32 } } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "question": "Does a deferred type member require one definition? (allowed)",
+  "spec": [
+    "iface.type.member"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub type Element; }\nimpl mod m { type Element = u32; }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  }
+}

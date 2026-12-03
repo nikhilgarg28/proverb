@@ -1,0 +1,19 @@
+{
+  "question": "Can an opaque nominal type be completed without changing its identity? (rejected)",
+  "spec": [
+    "iface.type.nominal"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub struct S; }\nimpl mod m { type S = u32; }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "opaque struct S requires a struct representation, not a type alias"
+  }
+}

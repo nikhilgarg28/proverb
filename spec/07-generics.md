@@ -5,7 +5,8 @@
 r[gen.trait]
 A trait is declared with the keyword `trait`: `trait Ord: Eq { .. }`. It
 declares members: runtime functions, logic functions, and associated
-types. A type parameter may be bounded by traits:
+types. Proposed RFC 0007 also adds plain-data associated constants under
+`iface.associated`. A type parameter may be bounded by traits:
 `fn max<T: Ord>(..)`.
 
 r[gen.param.scope]
@@ -19,7 +20,7 @@ r[gen.trait.members]
 A trait implementation supplies only members declared by that
 trait. Helpers belong in ordinary implementations or declarations
 outside the trait member list. Required, default and logical members
-and associated types inherit the trait's visibility under
+and associated types (and proposed RFC 0007 associated constants) inherit the trait's visibility under
 `mod.vis.trait`.
 
 r[gen.trait.super]
