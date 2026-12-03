@@ -7,9 +7,9 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
-    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { dep::value() }\n",
     "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"1.0.0\"\n",
     "dep/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
-    "app/scenario.txt": "Build once, then change only dep value body from 1u32 to 2u32. Recheck dep body and required code/link artifacts; reuse app type/proof work if its actual signature/lookup dependencies are unchanged. Repeat changing a public type or contract: affected clients must recheck. A private layout edit invalidates dependent layouts/code even if its semantic surface stays equal. Record work counters; blanket invalidation or skipped necessary checking is a failing observation.\n"
+    "app/scenario.txt": "Build once. Change only dep::value body from 1u32 to 2u32: recheck dep body and necessary generated/link artifacts while reusing app type/proof work when actual semantic/lookup inputs stay equal. Then change dep::value result type to bool and body to true: app must be rechecked and rejected because its declared result remains u32. Observe work/dependency counters; skipping app rechecking or blanket rechecking for the body-only change fails the scenario. This case isolates semantic checking; it makes no claim to execute a layout/specialization cache test.\n"
   }
 }

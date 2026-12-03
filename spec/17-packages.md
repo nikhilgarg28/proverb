@@ -47,8 +47,9 @@ does not build unrelated sibling binaries or tests.
 r[pkg.crate.dependencies]
 The package dependencies table declares source requirements. A crate's
 dependencies table maps local source aliases to those requirements, or to
-its package's library using local-crate. Only used requirements participate
-in the selected build graph. An alias must be unique in that crate and may
+its package's library using local-crate. Only requirements named by selected
+crate edges participate in the build graph; bodies and runtime reachability
+do not determine whether a declared edge exists. An alias must be unique in that crate and may
 not shadow std, crate, self or super. A table's presence, even empty, disables
 default edges for that crate. With no explicit table, the library inherits
 the package dependencies as shorthand; a sole binary in a package without a
@@ -203,7 +204,8 @@ other members. Independently named packages may share a repository.
 
 r[pkg.override]
 Only the root may explicitly replace a dependency's source, consistently for
-that identity across the graph. The override supersedes source selectors while retaining version/cfg
+that identity across the graph. Override tables in dependencies are ignored by their consumers.
+The root override supersedes source selectors while retaining version/cfg
 requirements. A path edge does not implicitly override another
 edge's remote requirement. An override records replacement provenance and must
 declare the same identity; cross-identity substitution is deferred. All resulting

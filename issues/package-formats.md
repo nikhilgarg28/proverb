@@ -30,6 +30,19 @@ selectors and stable-major ranges are not blocked on a central registry.
 
 ## Log
 
+### 2026-12-01, package-management specification
+
+Recorded the remaining format choices while specifying the owner-approved
+domain identity and decentralized distribution model. The owner requested
+a specification PR covering the package-management discussion.
+
+### 2026-12-01, PR #36 review
+
+Added the omitted self-name alternatives, local identity/path equivalence,
+fetched sibling requirements, and host-specific repository/subdirectory split.
+The review exposed these as open choices, not implementation details that
+the first resolver should guess.
+
 ### 2026-12-02, owner consolidation request
 
 Collected remaining wire/platform decisions from PR #36 while incorporating

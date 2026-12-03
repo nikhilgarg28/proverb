@@ -1,7 +1,7 @@
 {
   "question": "Can an edge shadow the toolchain std root?",
   "spec": [
-    "pkg.import"
+    "pkg.crate.dependencies"
   ],
   "rfc": "0006",
   "entry": "app",

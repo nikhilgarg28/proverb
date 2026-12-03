@@ -1,6 +1,6 @@
 # RFC 0006: Code organization, packages, configuration and tests
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/code-organization.md
 - **Supersedes:** none
 
@@ -846,7 +846,7 @@ an error through the fixed exit signature. Abort need not produce a report.
 | `pkg.cache` | `litmus-packages/packaging/binary-only-fetch.accept.json`, `litmus-packages/packaging/cache-boundaries.accept.json` |
 | `pkg.check` | `litmus-packages/packaging/dependency-check.accept.json`, `litmus-packages/packaging/dependency-check.reject.json`, `litmus-packages/packaging/no-hooks.reject.json` |
 | `pkg.compatibility` | `litmus-packages/packaging/compatibility.accept.json` |
-| `pkg.crate.dependencies` | `litmus-packages/packaging/binary-only-fetch.accept.json`, `litmus-packages/packaging/explicit-edge.accept.json`, `litmus-packages/packaging/explicit-edge.reject.json`, `litmus-packages/packaging/missing-catalogue.reject.json` |
+| `pkg.crate.dependencies` | `litmus-packages/packaging/binary-only-fetch.accept.json`, `litmus-packages/packaging/explicit-edge.accept.json`, `litmus-packages/packaging/explicit-edge.reject.json`, `litmus-packages/packaging/missing-catalogue.reject.json`, `litmus-packages/packaging/reserved-alias.reject.json` |
 | `pkg.dev-dependencies` | `litmus-packages/packaging/development-edge.accept.json`, `litmus-packages/packaging/development-edge.reject.json` |
 | `pkg.discovery` | `litmus-packages/packaging/authorized-domain.accept.json`, `litmus-packages/packaging/authorized-domain.reject.json` |
 | `pkg.fetch` | `litmus-packages/packaging/binary-only-fetch.accept.json`, `litmus-packages/packaging/git-path-snapshot.accept.json`, `litmus-packages/packaging/multi-package-repo.accept.json` |
@@ -855,7 +855,7 @@ an error through the fixed exit signature. Abort need not produce a report.
 | `pkg.identity.nominal` | `litmus-packages/dependency-visibility/same-identity.accept.json`, `litmus-packages/dependency-visibility/distinct-identities.reject.json` |
 | `pkg.identity` | `litmus-packages/packaging/identity-mismatch.reject.json`, `litmus-packages/packaging/multi-package-repo.accept.json` |
 | `pkg.identity.declaration` | `litmus-packages/packaging/authorized-domain.accept.json`, `litmus-packages/packaging/authorized-domain.reject.json`, `litmus-packages/packaging/identity-mismatch.reject.json` |
-| `pkg.import` | `litmus-packages/packaging/explicit-edge.accept.json`, `litmus-packages/packaging/explicit-edge.reject.json`, `litmus-packages/packaging/reserved-alias.reject.json` |
+| `pkg.import` | `litmus-packages/packaging/explicit-edge.accept.json`, `litmus-packages/packaging/explicit-edge.reject.json` |
 | `pkg.lock` | `litmus-packages/packaging/lock-modes.accept.json`, `litmus-packages/packaging/moved-tag.accept.json` |
 | `pkg.lock.locked` | `litmus-packages/packaging/lock-modes.accept.json` |
 | `pkg.lock.offline` | `litmus-packages/packaging/lock-modes.accept.json` |
@@ -1007,3 +1007,14 @@ reject with debug enabled or disabled. Additional cases exercise a linear Result
 success payload and detect reversed/duplicated equality-operand evaluation.
 The reviewer verified the three corrections and found no remaining semantic
 blocker in that refinement. These remain paper boundaries, not executed semantics.
+
+
+A third fresh read-only review covered packaging, manifests, independent Git
+selections and the folded visibility rules. It found otherwise-unsatisfiable
+inputs in two rejection scenarios, a cache scenario without a dependent client,
+and a reserved-alias citation pointing at the wrong rule. The scenarios now
+provide matching release/outside-source inputs, app calls the dependency whose
+signature is mutated, and the alias case cites the reservation rule. The reviewer
+verified those fixes and found no remaining blocker in this consolidation.
+Concrete fixture manifests and RFC TOML blocks were syntax-audited separately;
+no package resolution, fetching, semantic verdict or cache behavior was executed.
