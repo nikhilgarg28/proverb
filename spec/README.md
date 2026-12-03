@@ -34,6 +34,7 @@ predate numbered RFCs without changing their status.
 | [15-text](15-text.md) | Strings, characters, literals, formatting |
 | [16-modules](16-modules.md) | Modules, packages, visibility |
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
+| [19-macros](19-macros.md) | Proposed macros: functions the compiler runs, and templates (RFC 0006) |
 
 ## Conventions
 

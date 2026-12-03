@@ -1,0 +1,18 @@
+{
+  "question": "May a match arm be bound to a variable?",
+  "spec": [
+    "macro.template.part"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn odd(e: Expr<u32>) -> Expr<u32> {\n    let arm = `0u32 => 1u32,`;\n    `match $e { $arm _ => 0u32 }`\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a template for part of a construct cannot be bound"
+  }
+}

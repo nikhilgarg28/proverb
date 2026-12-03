@@ -1,0 +1,19 @@
+{
+  "question": "Is a member that the condition left out absent?",
+  "spec": [
+    "macro.template.for",
+    "macro.attr"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nstruct Skip;\n\nmacro fn getters<S>(s: Struct<S>) -> Impl<S> {\n    `impl S { $(for f in s.fields {\n        if !f.attrs.has<Skip>() { `fn $(\"get_\" + f.name)(&self) -> &$f.ty { &self.$f }` }\n    }) }`\n}\n\n#[getters]\nstruct P { x: u32, #[attr(Skip)] secret: u32 }\n\nfn f(p: &P) -> &u32 { p.get_secret() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "P has no method get_secret"
+  }
+}

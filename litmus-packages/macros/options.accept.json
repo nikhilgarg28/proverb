@@ -1,0 +1,14 @@
+{
+  "question": "Do key = value arguments fill an options struct, with defaults?",
+  "spec": [
+    "macro.use.options"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\n#[derive(Default)]\nstruct Opts { prefix: str, upper: bool }\n\nmacro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> {\n    `impl S { $(for f in s.fields { `fn $(o.prefix + f.name)(&self) -> &$f.ty { &self.$f }` }) }`\n}\n\n#[getters(prefix = \"get_\")]\nstruct P { x: u32 }\n\nfn f(p: &P) -> &u32 { p.get_x() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  }
+}

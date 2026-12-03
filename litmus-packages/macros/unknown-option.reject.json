@@ -1,0 +1,18 @@
+{
+  "question": "Is a key that is not a field of the options struct rejected?",
+  "spec": [
+    "macro.use.options"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\n#[derive(Default)]\nstruct Opts { prefix: str }\n\nmacro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S {}` }\n\n#[getters(prefx = \"get_\")]\nstruct P { x: u32 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Opts has no field prefx"
+  }
+}

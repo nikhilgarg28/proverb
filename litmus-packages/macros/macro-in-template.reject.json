@@ -1,0 +1,18 @@
+{
+  "question": "May a template declare a macro?",
+  "spec": [
+    "macro.fn.no-macro"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn maker() -> Fn { `macro fn inner() -> Expr<u32> { `1u32` }` }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a template cannot declare a macro"
+  }
+}

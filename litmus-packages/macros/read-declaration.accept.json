@@ -1,0 +1,14 @@
+{
+  "question": "May a macro read a struct's name and field count?",
+  "spec": [
+    "macro.value.decl"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn describe<S>(s: Struct<S>) -> Impl<S> {\n    `impl S { fn describe() -> (str, usize) { ($(s.name), $(s.fields.len())) } }`\n}\n\n#[describe]\nstruct Pair { a: u32, b: u32 }\n\nfn f() -> (str, usize) { Pair::describe() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  }
+}

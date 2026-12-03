@@ -1,0 +1,18 @@
+{
+  "question": "May a body ask the size of a type with an open parameter?",
+  "spec": [
+    "macro.value.type"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn total_size<S>(s: Struct<S>) -> Impl<S> {\n    `impl S { fn total() -> usize { $(s.fields.map(|f| f.ty.size()).sum()) } }`\n}\n\n#[total_size]\nstruct Wrap<T> { inner: T }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the size of T is not known here"
+  }
+}

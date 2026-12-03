@@ -673,3 +673,21 @@ Taken into the RFC, which is rewritten as one document:
 
 No further spikes are planned. Rules and examples are next, after the
 owner confirms the working positions.
+
+### 2026-12-03, rules and examples; the owner on errors and spellings
+
+The owner asked for the rules and a rich set of examples, in this pull
+request if possible. Chapter 19 of the specification has 31 proposed
+rules, and `litmus-packages/macros/` has 88 paper cases for them, each
+rule with an accepted and a rejected case.
+
+- **M8:** the owner is fine with returning errors. He found it odd that
+  examples returned `Err` from macros whose signature showed no `Result`
+  and never wrote `Ok`. That was a mistake in the examples, now fixed:
+  `macro.error` says a macro's ordinary code is typed as any function's,
+  so a macro that can fail declares `Result<T, Error>` and returns `Ok`
+  or `Err` on every path.
+- **M13:** the owner asked for proposals on how a trait is linked to its
+  derive macro, and on spellings generally, to discuss. The rules use
+  `derive macro fn` as a working spelling. Proposals are in the pull
+  request discussion; nothing is decided.

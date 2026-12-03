@@ -1,0 +1,18 @@
+{
+  "question": "Is a use whose evaluation does not end rejected at the use?",
+  "spec": [
+    "macro.fn.code"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nfn spin(n: u64) -> u64 { spin(n + 1) }\n\nmacro fn forever() -> Expr<u64> { let n = spin(0); `$n` }\n\nfn f() -> u64 { forever!() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "evaluating forever exceeded the limit"
+  }
+}

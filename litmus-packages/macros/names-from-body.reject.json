@@ -1,0 +1,18 @@
+{
+  "question": "May a generated name depend on a function's body?",
+  "spec": [
+    "macro.stage"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn by_body(f: Fn) -> Fn {\n    let n = if f.body.source.len() > 10 { \"long_\" } else { \"short_\" };\n    `fn $(n + f.name)() {}`\n}\n\n#[by_body]\nfn one() -> u32 { 1u32 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a function's body cannot be read when deciding what is generated"
+  }
+}

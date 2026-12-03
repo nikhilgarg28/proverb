@@ -1,0 +1,14 @@
+{
+  "question": "Is an attribute's value read with its fields?",
+  "spec": [
+    "macro.attr"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nstruct Rename { to: str }\n\nmacro fn keys<S>(s: Struct<S>) -> Impl<S> {\n    `impl S { fn keys() -> [str; $(s.fields.len())] { [$(for f in s.fields {\n        let k = f.attrs.get<Rename>().map(|r| r.to).unwrap_or(f.name);\n        `$k,`\n    })] } }`\n}\n\n#[keys]\nstruct User { #[attr(Rename { to: \"id\" })] user_id: u64, name: str }\n\nfn f() -> [str; 2] { User::keys() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  }
+}

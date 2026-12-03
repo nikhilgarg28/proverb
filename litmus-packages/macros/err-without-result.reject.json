@@ -1,0 +1,18 @@
+{
+  "question": "May a macro whose result is not a Result return Err?",
+  "spec": [
+    "macro.error"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn nonempty<S>(s: Struct<S>) -> Impl<S> {\n    if s.fields.len() == 0 { return Err(Error::at(s.span, \"empty\")); }\n    `impl S {}`\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected Impl<S>, found Result"
+  }
+}

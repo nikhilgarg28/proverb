@@ -1,0 +1,18 @@
+{
+  "question": "May two macros each need a name the other generates?",
+  "spec": [
+    "macro.ready"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn first<S>(s: Struct<S>) -> Struct {\n    let probe: BSecond = BSecond {};\n    `struct $(s.name + \"First\") {}`\n}\n\nmacro fn second<S>(s: Struct<S>) -> Struct {\n    let probe: AFirst = AFirst {};\n    `struct $(s.name + \"Second\") {}`\n}\n\n#[first]\nstruct A {}\n\n#[second]\nstruct B {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "first cannot run: it needs BSecond"
+  }
+}

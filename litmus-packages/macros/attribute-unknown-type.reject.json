@@ -1,0 +1,15 @@
+{
+  "question": "Is an attribute of an undeclared type rejected where it is written?",
+  "spec": [
+    "macro.attr"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nstruct Rename { to: str }\n\nstruct User { #[attr(Renam { to: \"id\" })] user_id: u64 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Renam is not declared"
+  }
+}

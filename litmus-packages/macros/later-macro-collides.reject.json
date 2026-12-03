@@ -1,0 +1,19 @@
+{
+  "question": "Is a macro that can run only after another still checked for collisions?",
+  "spec": [
+    "macro.collision",
+    "macro.ready"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn view<S>(s: Struct<S>) -> Struct { `struct $(s.name + \"View\") {}` }\n\nmacro fn late<S>(s: Struct<S>) -> Struct {\n    let probe: AView = AView {};\n    `struct $(s.name + \"View\") {}`\n}\n\n#[view]\nstruct A {}\n\n#[view]\n#[late]\nstruct B {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "BView is generated twice"
+  }
+}
