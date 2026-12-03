@@ -164,3 +164,21 @@ measured-region callgrind counts. Sources and optimized binary hashes are kept.
 `associated-component-preflight.json` retains the initial source-order-sensitive
 preflight and the shared-fragment implementation on chains of 8–128 traits.
 These are type-stage measurements, not full builds or preservation evidence.
+
+## LLVM backend measurement
+
+The paired PR59/LLVM entries record a 100-function, seven-unit workload, three
+samples per backend/profile. On that host, median full pipeline times at the
+LLVM head were C O0 262.39 ms, C O2 503.80 ms, Cranelift dev 39.95 ms,
+Cranelift speed 41.50 ms, LLVM O0 135.41 ms and LLVM O3 1,259.66 ms. LLVM O3's
+median optimization stage alone was 1,176.42 ms, including verification after
+each pass. LLVM object generation and linking are separate columns. C's
+external compilation dominates its total; no C compilation is hidden in LLVM.
+These are compile-time observations, not generated-program speed comparisons.
+
+The small-stage core instruction counts were 13,473,930 at the PR59 base and
+13,475,211 at the LLVM head (+0.01%). The shared preparation time was 0.164 /
+0.169 ms on one worker. Full `bench --record` runs on both revisions encountered
+the existing 120 parser-corpus syntax errors and therefore did not write a
+record. The recorded `--only small` pairs exclude that failing parser workload;
+the separate full backend pipeline records cover all three backends.
