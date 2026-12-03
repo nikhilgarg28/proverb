@@ -65,8 +65,9 @@ If the core checker never sees a generated instance, the template checker
 is trusted.
 
 - **A. Checked in release and continuous-integration builds, skipped in
-  development builds (recommended).**
-- **B. Always checked.** Nothing new is trusted; every use pays.
+  development builds.**
+- **B. Always checked (recommended for the first build; see M17).**
+  Nothing new is trusted; every use pays.
 - **C. Never checked.** The template checker enters
   [TRUST.md](../design/TRUST.md).
 
