@@ -624,7 +624,7 @@ fn runtime_certificates_use_trait_laws_in_both_profiles_and_backends() {
                 fixture.name
             );
             assert_eq!(
-                run_cranelift(program, release).unwrap(),
+                run_native(program, release).unwrap(),
                 fixture.lean.outcome,
                 "{}: Cranelift",
                 fixture.name
