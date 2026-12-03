@@ -182,3 +182,12 @@ The small-stage core instruction counts were 13,473,930 at the PR59 base and
 the existing 120 parser-corpus syntax errors and therefore did not write a
 record. The recorded `--only small` pairs exclude that failing parser workload;
 the separate full backend pipeline records cover all three backends.
+
+## Generated-program runtime
+
+[`runtime/`](runtime/README.md) contains an extensible source benchmark suite,
+its append-only `log.jsonl`, machine metadata, optional hardware/simulated
+instruction profiles, C-relative comparisons and HTML history reports.
+`--record` adds a reviewed local observation; CI stores automated history and
+raw samples in the repository's separate `runtime-results` branch. Runtime
+measurements are separate from the compiler execution measurements above.
