@@ -1,0 +1,15 @@
+{
+  "question": "Is a local path based on its declaring manifest?",
+  "spec": [
+    "pkg.path"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+    "app/src/lib.prvb": "fn f() { dep::value(); }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"1.0.0\"\n",
+    "dep/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Invoke with explicit app root while cwd is an unrelated directory. ../dep resolves beside app, never relative to cwd.\n"
+  }
+}

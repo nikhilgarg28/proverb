@@ -1,0 +1,18 @@
+{
+  "question": "Do external source dependencies require a library? (boundary)",
+  "spec": [
+    "pkg.target"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\nother = { path = \"../other\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "other/Proverb.toml": "manifest-version = 1\n[package]\nname = \"other\"\nversion = \"1.0.0\"\n\n[crates.tool]\nkind = \"bin\"\nroot = \"src/main.prvb\"\n",
+    "other/src/main.prvb": "fn main() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "dependency other has no library"
+  }
+}

@@ -8,7 +8,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "mod a { pub struct S { n: u32 } }\nmod b { fn f() -> super::a::S { super::a::S { n: 1u32 } } }\n"
   },
   "error": {

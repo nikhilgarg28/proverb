@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "struct NotPrintable { id: u32 }\nfn check(x: NotPrintable) { debug!(f\"{x}\"); }\n",
     "app/scenario.txt": "Reject in both enabled and disabled debug configurations. If disabled debug is removed before checking, this case incorrectly accepts.\n"
   },

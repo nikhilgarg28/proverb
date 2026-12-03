@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn aborts() -> TestResult { assert(false); Ok(()) }\n#[test]\nfn survives() -> TestResult { Ok(()) }\n#[test]\nfn also_survives() -> TestResult { Ok(()) }\n",
     "app/scenario.txt": "Select the library unit-test target with test=true. Check every active test body before execution.\nWith jobs=1 and fail-fast unset: aborts is reported failed, survives is still run and passes, the overall command fails. A zero exit without a framed outcome also fails. Run again to ensure no worker reuse. Not executed.\nIn a second invocation select survives and also_survives, jobs=1. Instrument the host process-creation adapter: observe two distinct successful spawn calls, each followed by execution of exactly one test and reaping of its child. A recycled worker must produce fewer spawn calls and fail this assertion, even if both tests pass. Do not use PID alone: the OS can reuse it after reaping. The test adapter records process incarnations at actual creation, not a new label per test.\n"
   }

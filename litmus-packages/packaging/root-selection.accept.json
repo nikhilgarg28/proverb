@@ -1,0 +1,13 @@
+{
+  "question": "Does a missing local manifest avoid editing a parent?",
+  "spec": [
+    "pkg.root"
+  ],
+  "rfc": "0006",
+  "entry": "workspace/app",
+  "files": {
+    "workspace/Proverb.toml": "manifest-version = 1\n[package]\nname=\"parent\"\n",
+    "workspace/app/src/lib.prvb": "fn f() {}\n",
+    "workspace/app/scenario.txt": "Run proverb add in workspace/app, which has no manifest. Report the missing local manifest; searching upward or editing workspace/Proverb.toml is forbidden."
+  }
+}

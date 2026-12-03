@@ -1,0 +1,21 @@
+{
+  "question": "Does module loading stop at another package boundary? (boundary)",
+  "spec": [
+    "pkg.source"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n",
+    "app/src/lib.prvb": "mod child;\n",
+    "app/src/child/Proverb.toml": "manifest-version = 1\n[package]\nname = \"child\"\nversion = \"1.0.0\"\n",
+    "app/src/child/mod.prvb": "pub fn value() {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "module crosses package boundary"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module/re-export grammar awaits implementation; paper case."
+  }
+}

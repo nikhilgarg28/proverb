@@ -1,0 +1,18 @@
+{
+  "question": "Does explicit root selection control the workspace lock?",
+  "spec": [
+    "pkg.workspace",
+    "pkg.root"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[workspace]\nmembers = [\"codec\", \"transport\"]\n[dependencies]\ncodec = { path = \"codec\" }\n",
+    "app/src/lib.prvb": "fn f() { codec::value(); }\n",
+    "app/codec/Proverb.toml": "manifest-version = 1\n[package]\nname = \"codec\"\nversion = \"1.0.0\"\n",
+    "app/codec/src/lib.prvb": "pub fn value() {}\n",
+    "app/transport/Proverb.toml": "manifest-version = 1\n[package]\nname = \"transport\"\nversion = \"1.0.0\"\n",
+    "app/transport/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "Selecting app as workspace root with member codec uses app/Proverb.lock; selecting app/codec directly uses codec as root and never searches parents. Selecting codec does not build transport. Observe lock paths and selected graph rather than assuming package membership adds edges.\n"
+  }
+}

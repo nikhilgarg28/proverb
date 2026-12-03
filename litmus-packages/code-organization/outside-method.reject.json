@@ -6,9 +6,9 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n[dependencies]\ndep={path=\"../dep\"}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n[dependencies]\ndep={path=\"../dep\"}\n",
     "app/src/lib.prvb": "mod ext { pub trait T { fn n(&self) -> u32; } impl T for dep::S { fn n(&self) -> u32 { 1u32 } } }\nmod user { fn f(s: &dep::S) -> u32 { s.n() } }\n",
-    "dep/proverb.toml": "[package]\nname=\"dep\"\nversion=\"0.1.0\"\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname=\"dep\"\nversion=\"0.1.0\"\n",
     "dep/src/lib.prvb": "pub struct S {}\n"
   },
   "error": {

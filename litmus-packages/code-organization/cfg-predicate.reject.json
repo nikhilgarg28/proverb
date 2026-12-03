@@ -7,7 +7,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n[cfg]\nflags=[\"trace\"]\n[cfg.values]\nbackend=[\"scalar\",\"vector\"]\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n[cfg]\nflags=[\"trace\"]\n[cfg.values]\nbackend=[\"scalar\",\"vector\"]\n",
     "app/src/lib.prvb": "#[cfg(trcae)]\nfn f() {}\n"
   },
   "error": {

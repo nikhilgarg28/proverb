@@ -7,7 +7,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
     "app/src/lib.prvb": "use std::lifetime::Scope;\nfn run<S: Scope>(s: &S, input: Option<()>) -> Option<()> needs(&mut S::Needs) { using x = s; input?; Some(()) }\n"
   }
 }

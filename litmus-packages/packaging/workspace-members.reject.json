@@ -1,0 +1,20 @@
+{
+  "question": "Does workspace membership require an explicit source edge? (boundary)",
+  "spec": [
+    "pkg.workspace"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[workspace]\nmembers = [\"codec\", \"transport\"]\n",
+    "app/src/lib.prvb": "fn f() { codec::value(); }\n",
+    "app/codec/Proverb.toml": "manifest-version = 1\n[package]\nname = \"codec\"\nversion = \"1.0.0\"\n",
+    "app/codec/src/lib.prvb": "pub fn value() {}\n",
+    "app/transport/Proverb.toml": "manifest-version = 1\n[package]\nname = \"transport\"\nversion = \"1.0.0\"\n",
+    "app/transport/src/lib.prvb": "pub fn value() {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no direct dependency alias codec"
+  }
+}

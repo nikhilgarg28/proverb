@@ -1,9 +1,9 @@
-# Modules, configuration and testing
+# Code organization, packaging, configuration and testing
 
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** source organization migration, cfg implementation and native test harness
-- **Rules:** `mod.module`, `mod.vis`, `mod.coherence`, `cfg.selection`, `test.declaration`, `test.termination`, `test.report`, `test.isolation`, `builtin.syntax`, `builtin.assert`, `text.debug`
+- **Rules:** `mod.module`, `mod.vis`, `mod.coherence`, `cfg.selection`, `test.declaration`, `test.termination`, `test.report`, `test.isolation`, `builtin.syntax`, `builtin.assert`, `text.debug`, `pkg.manifest`, `pkg.fetch`, `pkg.crate.dependencies`, `mod.dependency.exposure`
 
 ## Question
 
@@ -27,12 +27,21 @@ This issue makes the remaining precise boundaries reviewable, not silently accep
 | O11: built-in syntax | Reserve bare name!(...) for fixed built-ins, checked assertion wrappers, no general macros; debug! alone is removable | Ordinary functions cannot provide the same capture and lazy evaluation |
 | O12: error reporting | Explicit consuming IntoTestFailure, bounded owned diagnostics, always-enabled fatal output adapter over existing diagnostic trust boundary | Blanket formatting may discard linear errors; removable debug output loses failures |
 
+| O13: package/crate units | One library per package, multiple binaries/tests and multiple independently versioned packages per repository | Several libraries in a package share a version and complicate selection |
+| O14: manifest | Proverb.toml format 1; shared source catalogue and explicit per-crate edges with a simple-library shorthand | Implicit dependencies in every crate couple libraries to CLI-only packages |
+| O15: distribution | Authority/package-path identities, fixed GitHub repo/subdir split, authorized domain discovery, repository snapshot fetch cache | Registry-only discovery is unnecessary; package-only acquisition can come later |
+| O16: selection | One instance/cfg set per identity, lock preference, Git release ranges; path siblings select the same snapshot | Independent packages may use different commits; same identity conflicts require resolution |
+| O17: visibility | Private crate edges by default; public closure covers contracts/models/traits/C layouts and re-exports | Package-wide exposure could let one sibling authorize another's API |
+| O18: remaining formats | Preserve explicit wire/native/registry follow-ups in package-formats | Paper manifests do not authorize guessed discovery/lock protocols |
+
 ## Related work
 
 RFC 0002 supplies local try boundaries; it remains proposed. Root capabilities
 are governed by the executable-entry rules and their own open decisions.
-The existing dependency-visibility/package-management proposals must reconcile
-manifest keys and exported crate signatures before combined implementation.
+The dependency-visibility proposal and registry-free package model are now
+consolidated in RFC 0006. PR #43 retains the original RFC 0001 review history;
+PR #36 retains the predecessor package record. Wire formats remain in
+[package-formats](package-formats.md).
 No feature-union or resolver policy is adopted by spelling cfg like Rust.
 Scope::Needs is recorded in RFC 0006 for traceability, with its actual spec
 patch in a separate stacked PR, as requested. No second RFC is created.
@@ -53,3 +62,12 @@ reserved bang syntax for built-ins. Requested updating the existing RFC.
 The revision preserves linear cleanup through consuming report/error conversion
 and distinguishes removable debug output from always-enabled failure diagnostics.
 The record remains proposed pending the complete RFC decision; main is unchanged.
+
+### 2026-12-02, owner packaging request
+
+Requested consolidating packaging/manifests and public/private dependencies into
+the code organization RFC. Confirmed one library per package, multiple packages
+per Git repo, independently versioned package selections and shared repository
+snapshot fetching. Added O13–O18 and concrete crate-edge/repository boundaries.
+The full record remains proposed; no implementation or semantic acceptance is
+claimed merely by combining the records.

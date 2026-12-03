@@ -1,0 +1,18 @@
+{
+  "question": "Does a library selection avoid resolving a CLI-only requirement?",
+  "spec": [
+    "pkg.fetch",
+    "pkg.crate.dependencies",
+    "pkg.cache"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"1.0.0\"\n[dependencies]\ndep={path=\"../dep\"}\nbad_cli={package=\"acme.dev/unavailable\",version=\"^1.0.0\"}\n[crates.lib]\nkind=\"lib\"\nroot=\"src/lib.prvb\"\n[crates.lib.dependencies]\ndep={dependency=\"dep\"}\n[crates.tool]\nkind=\"bin\"\nroot=\"src/bin/tool.prvb\"\n[crates.tool.dependencies]\nbad_cli={dependency=\"bad_cli\"}\n",
+    "app/src/lib.prvb": "fn f() { dep::value(); }\n",
+    "app/src/bin/tool.prvb": "fn main() { let invalid: u32 = true; }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname=\"dep\"\n",
+    "dep/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "Select only app library. No unavailable dependency discovery or tool body checking occurs. Select tool separately: unavailable dependency fails; after supplying it, ordinary type checking rejects the invalid body. Do not claim the library-only pass validates the binary. Observe fetch/build inputs, not merely linked output.\n"
+  }
+}

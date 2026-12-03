@@ -1,0 +1,14 @@
+{
+  "question": "May a public contract name a predicate from a public dependency?",
+  "spec": [
+    "mod.dependency.logical"
+  ],
+  "rfc": "0006",
+  "entry": "http",
+  "files": {
+    "http/Proverb.toml": "manifest-version = 1\n[package]\nname = \"http\"\n\n[dependencies]\nfacts = { path = \"../facts\", public = true }\n",
+    "http/src/lib.prvb": "pub fn keep(n: u32) -> (r: u32) needs(@(facts::ok(n))) gives(@(facts::ok(r))) { n }\n",
+    "facts/Proverb.toml": "manifest-version = 1\n[package]\nname = \"facts\"\n",
+    "facts/src/lib.prvb": "pub logic fn ok(n: Nat) -> Prop { n > 0 }\npub logic fn same(n: Nat) -> @(n === n) { _ }\n#[derive(Logical)]\npub struct Key {}\npub logic fn zero() -> Key { Key {} }\n"
+  }
+}

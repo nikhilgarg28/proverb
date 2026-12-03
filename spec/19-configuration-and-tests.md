@@ -8,8 +8,8 @@ these syntax, manifest or harness additions is implemented by this record.
 r[org.targets]
 The default library root is `src/lib.prvb`, the default executable root is
 `src/main.prvb`, and extra executables have roots `src/bin/name.prvb` or
-`src/bin/name/main.prvb`. A manifest can give an explicit root for a named
-target; one target name has one root. `bin.prvb` is not an automatic alias.
+`src/bin/name/main.prvb`. Proverb.toml can give an explicit root for a named
+target under pkg.target; one target name has one root. `bin.prvb` is not an automatic alias.
 Integration targets are `tests/name.prvb` or `tests/name/main.prvb`.
 Directory and file forms for the same target conflict. Roots define distinct
 crates even in one package; an executable uses the package library through

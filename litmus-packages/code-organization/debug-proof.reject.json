@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "fn check() { debug!(f\"observed\"); prove!(false) by compute; }\n",
     "app/scenario.txt": "Reject with debug enabled and disabled; debug exports no proof or divergence assumption.\n"
   },

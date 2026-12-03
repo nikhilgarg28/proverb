@@ -1,0 +1,18 @@
+{
+  "question": "Does an external interface implementation expose an otherwise private dependency?",
+  "spec": [
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0006",
+  "entry": "http",
+  "files": {
+    "http/Proverb.toml": "manifest-version = 1\n[package]\nname = \"http\"\n\n[dependencies]\ninspect = { path = \"../inspect\", public = false }\n",
+    "http/src/lib.prvb": "pub struct Item {}\nimpl inspect::Inspect for Item { fn inspect(&self) -> u32 { 0u32 } }\n",
+    "inspect/Proverb.toml": "manifest-version = 1\n[package]\nname = \"inspect\"\n",
+    "inspect/src/lib.prvb": "pub trait Inspect { fn inspect(&self) -> u32; }\n"
+  },
+  "error": {
+    "path": "http/src/lib.prvb",
+    "contains": "public implementation mentions private dependency inspect"
+  }
+}

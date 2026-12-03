@@ -11,3 +11,5 @@ not an executed result. The erasure rule has no artificial source rejection:
 its negative test is removing an effectful enter/exit and observing failure.
 The concrete timer/allocator prototypes also need real storage constructors,
 clock adapters and a proved implementation; RFC sketches omit those pieces.
+
+Manifests follow the consolidated RFC 0006 Proverb.toml format, version 1.

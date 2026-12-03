@@ -1,0 +1,16 @@
+{
+  "question": "Is the versioned declarative schema checked? (boundary)",
+  "spec": [
+    "pkg.manifest"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 999\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "unsupported manifest version"
+  }
+}

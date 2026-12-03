@@ -1,0 +1,18 @@
+{
+  "question": "Can a shared catalogue field authorize exposure in explicit crate mode?",
+  "spec": [
+    "mod.dependency.visibility"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\n[dependencies]\ndep={path=\"../dep\",public=true}\n[crates.lib]\nkind=\"lib\"\nroot=\"src/lib.prvb\"\n[crates.lib.dependencies]\ndep={dependency=\"dep\"}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname=\"dep\"\n",
+    "dep/src/lib.prvb": "pub fn value() {}\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "public must be declared on the crate edge in explicit mode"
+  }
+}

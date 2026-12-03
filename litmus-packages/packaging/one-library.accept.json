@@ -1,0 +1,14 @@
+{
+  "question": "Can a package have a library and binaries but not two libraries? (allowed)",
+  "spec": [
+    "pkg.target",
+    "mod.package"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[crates.lib]\nkind = \"lib\"\nroot = \"src/lib.prvb\"\n[crates.inspect]\nkind = \"bin\"\nroot = \"src/bin/inspect.prvb\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/src/bin/inspect.prvb": "fn main() {}\n"
+  }
+}

@@ -7,7 +7,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "use std::test::{IntoTestFailure, TestFailure};\n#[derive(!Discard)]\nstruct Error { code: u32 }\nimpl IntoTestFailure for Error {\n    fn into_test_failure(self) -> TestFailure {\n        let Error { code } = self;\n        TestFailure::message(\"released error\")\n    }\n}\n#[test]\nfn sample() -> Result<(), Error> { Err(Error { code: 7u32 }) }\n",
     "app/scenario.txt": "Select the library unit-test target with test=true. Check all active bodies before execution. The test fails with released error; no resource is silently discarded.\n"
   }

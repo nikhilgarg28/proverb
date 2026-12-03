@@ -1,4 +1,4 @@
-# RFC 0006: Code organization, configuration and tests
+# RFC 0006: Code organization, packages, configuration and tests
 
 - **Status:** proposed
 - **Issue:** issues/code-organization.md
@@ -7,7 +7,9 @@
 ## Summary
 
 Use explicit modules, descendant privacy and distinct package/crate identities.
-Add whole-declaration conditional compilation and ordinary tests with a return-value protocol, with a process-isolated harness and fast incremental edit/run workflow.
+Add registry-free packages, crate-specific public/private dependencies, whole-
+declaration cfg, and ordinary tests with a return-value protocol and isolated
+processes. Keep the incremental edit/run workflow fine-grained.
 A module remains separately compilable; items remain independently checked
 and cached inside it. File layout does not make a crate a body-compilation unit.
 
@@ -22,6 +24,18 @@ The agreed Scope::Needs extension is included below for one-record traceability.
 Its normative patch and boundary examples are a separate stacked PR, without
 a second RFC. It does not make the whole testing proposal accepted, and the
 module/testing proposal can be reviewed without merging that scope patch.
+
+
+This record consolidates the package/manifest design from
+[PR #36](https://github.com/nikhilgarg28/proverb/pull/36) and the proposed public/private
+dependency design from [RFC 0001 / PR #43](https://github.com/nikhilgarg28/proverb/pull/43).
+The original branch records and review history are preserved there. RFC 0001
+was never accepted; this is a consolidation of proposals, not a claim of formal
+supersession of an accepted numbered RFC. Its six rule identifiers are retained,
+with crate-based edges, module opacity and re-exports replacing its old assumptions.
+The earlier package record's authority-based identity and lock policies are
+retained; its one-crate package and directory-module organization are replaced
+by the owner's newer direction. The consolidated RFC remains proposed.
 
 ## Motivation
 
@@ -62,7 +76,7 @@ a namespace with declarations and a compilation signature. A file is storage
 for one out-of-line module or a tree of inline modules. They are not synonyms.
 
 ```text
-proverb.toml
+Proverb.toml
 src/
   lib.prvb                  library crate root
   main.prvb                 default executable crate root
@@ -148,6 +162,244 @@ requirement. This preserves Proverb's lookup model rather than implicitly
 adopting all trait-lookup semantics from another language. Existing collision
 rules remain in force; adding an impl can introduce a diagnosed method collision.
 
+### Packages, manifests and registry-free distribution
+
+One package has at most one library, plus binary and test crates. A repository
+can contain any number of packages with separate manifests, identities and
+versions. A workspace coordinates selected members and a root lockfile without
+adding dependencies or private access. Fetching a repository does not select
+all its members for checking or compilation.
+
+```text
+github.com/acme/toolkit
+  Proverb.toml                 optional workspace root
+  codec/Proverb.toml           package github.com/acme/toolkit/codec
+  codec/src/lib.prvb
+  codec/src/bin/inspect.prvb
+  transport/Proverb.toml       independently versioned package
+  transport/src/lib.prvb
+```
+
+The canonical manifest and lock filenames are `Proverb.toml` and `Proverb.lock`,
+retaining the earlier package proposal's casing. The lowercase illustrative
+fixtures introduced by this RFC are migrated in this revision; other RFCs'
+historical fixtures are not silently rewritten. There is no case-insensitive
+fallback. Commands select a directory explicitly (default `.`), not by searching
+parents. Loose-source/core modes remain explicit and do not discover or fetch
+dependencies from source imports.
+
+The complete initial semantic table inventory is below. Unknown keys or wrong
+types are errors except within metadata. A manifest is data, never a build script.
+Wire encodings for discovery, locks and source digests remain separately listed
+implementation prerequisites; this table does not claim those protocols exist.
+
+| Table | Fields and defaults |
+|---|---|
+| Root | Required `manifest-version = 1`; tables listed here only |
+| package | Required identifier `name`; optional `identity`, `version`, `publish` (Boolean, default false); identity requires version. Version is a stable numeric MAJOR.MINOR.PATCH, allowing zero-major metadata. Local packages may omit identity/version. publish governs future publication commands, not whether Git source can be fetched. |
+| dependencies | Source requirement entries keyed by identifiers: either `path`, or `package` plus exactly one of `version`, `tag`, `branch`, `rev`; a remote entry may add `git` and `subdirectory` location constraints. Optional `cfg` is a list of declared selections. `public` is permitted only for shorthand edges described below. |
+| crates.NAME | Required `kind = "lib"`, `"bin"` or `"test"` and `root`; optional dependencies subtable. Names are unique within the package. Relative roots stay within the package. Explicit entries replace inferred targets as specified by pkg.target. |
+| crates.NAME.dependencies | Alias entries have exactly one of `dependency = "CATALOGUE_KEY"` or `local-crate = "LIBRARY_NAME"`, and optional Boolean public (default false). A local edge cannot select itself. |
+| dev-dependencies | Same source entries as dependencies, available only in this package's test configurations; all edges private (public omitted/false only). Aliases cannot collide with active normal aliases. |
+| cfg | `flags` list and `values` map of key to allowed strings; semantics under cfg.inputs |
+| workspace | Explicit `members` list of relative package directories; no wildcard discovery; root may also contain package |
+| overrides | Root-only table keyed by full requested identity; each replacement has path or authorized git/rev/subdirectory. Replacement identity must match. |
+| metadata | Uninterpreted user tables; do not affect resolution or execute code |
+
+A manifest must contain package, workspace, or both. An explicit library name
+overrides the conventional library target; otherwise its target key is `lib`.
+The conventional main target key is `main`; other binary/test keys come from
+their conventional filenames. Inferred name collisions are diagnosed, not
+resolved by directory order. The default alias for the package's library is its
+package.name, independent of the target key. An explicit alias can differ.
+
+Here is the full form for a package with a library and CLI:
+
+```toml
+manifest-version = 1
+
+[package]
+name = "codec"
+identity = "github.com/acme/toolkit/codec"
+version = "1.4.0"
+
+[dependencies]
+bytes = { package = "acme.dev/bytes", version = "^2.1.0" }
+args = { package = "github.com/acme/args", version = "^1.0.0" }
+
+[crates.codec]
+kind = "lib"
+root = "src/lib.prvb"
+[crates.codec.dependencies]
+bytes = { dependency = "bytes", public = true }
+
+[crates.inspect]
+kind = "bin"
+root = "src/bin/inspect.prvb"
+[crates.inspect.dependencies]
+codec = { local-crate = "codec" }
+args = { dependency = "args" }
+```
+
+Source requirements are shared declarations, not automatically imported edges.
+An explicit dependencies table, including an empty one, specifies that crate's
+whole ordinary edge set. Catalogue public fields are forbidden whenever an
+explicit ordinary crate table is present: exposure then belongs only to edges.
+Without an explicit table the library uses catalogue entries as shorthand;
+a sole binary in a library-less package does likewise. Other binaries get no
+external catalogue edges. Binaries and integration tests without explicit tables
+have a private default edge to their own library under package.name. A dev table
+adds test-only edges and cannot shadow ordinary ones. Unit tests inherit their
+crate's edges; dependencies never inherit test=true. These defaults preserve the
+simple lib/main layout without making a CLI-only dependency a library dependency.
+
+For a simple library, this shorter form defines its implicit dependency edge:
+
+```toml
+manifest-version = 1
+[package]
+name = "client"
+version = "1.0.0"
+[dependencies]
+codec = { package = "github.com/acme/toolkit/codec", version = "^1.4.0" }
+```
+
+External edges always select a package's one library, so no external crate
+selector is necessary. A binary-only package is not a source library dependency;
+tool installation/invocation is separate future tooling. A package with two
+libraries must split them into two packages, optionally in one workspace/repo.
+
+### Identity, Git selection and fetching
+
+| Identity component | Example | Role |
+|---|---|---|
+| Canonical package | github.com/acme/toolkit/codec | Naming authority plus package path |
+| Selected instance | Release 1.4.2 at a full Git commit | Root resolution |
+| Defining crate | lib or an explicit crate key | Nominal identity, coherence and visibility |
+| Consumer alias | wire | Source import root; does not rename definitions |
+| Source locator | repository URL + codec directory | Acquisition, not nominal identity |
+| Source digest | Algorithm-tagged digest of selected bytes | Integrity and cache input, not a type identity |
+
+GitHub maps exactly owner/repository to a Git repository and the remaining path
+to a package directory. No repository-boundary probing is allowed. Thus
+github.com/acme/toolkit/codec selects codec/Proverb.toml in acme/toolkit.
+Independent identities such as acme.dev/codec can authorize a repository and
+subdirectory through static HTTPS discovery. Both mapping and manifest identity
+must agree; a repository cannot claim someone else's authority by self-declaration.
+Explicit URLs do not bypass that check. Credentials remain outside committed
+metadata, and private authentication failures never fall back to public names.
+
+The initial transport fetches the repository tree at the required commit into
+a shared Git cache; it need not fetch all history. Multiple packages at one
+revision share source storage. Different packages may select different revisions
+of the same repository and keep separate immutable snapshots. Sharing a repo
+does not unify versions. Only selected crate edges are resolved and compiled;
+an invalid unrelated package manifest in a fetched tree is not a build input.
+
+A path dependency within a fetched repo is deliberately different: ../common
+means common in that same commit, not an arbitrary checkout on the user's machine
+and not an independently selected release. It imposes that exact sibling snapshot.
+To independently version common, use its canonical identity and a version range.
+All fetched sibling packages must declare their distributed identities. A path
+escaping the fetched tree is rejected. Local development paths may use siblings;
+module loading may never cross package boundaries even when the files are nearby.
+
+Version ranges work directly over Git release tags. A repository-root package
+uses v1.4.2; a nested codec package uses codec/v1.4.2 (or the full nested path).
+The tagged manifest must have the requested identity and matching version.
+Exact tag/rev selectors remain exact, while explicit branch selectors are locked
+to commits. Range requests use stable >=1 major releases initially: =1.4.2 or
+^1.4.0 (below 2.0.0). Zero-major packages remain usable via exact tags/revisions;
+broader SemVer syntax is a tracked follow-up, not guessed by the first resolver.
+
+One selected instance per canonical package identity and one user-cfg set per
+identity remain the initial policy. A compatible existing lock wins; otherwise
+prefer newer eligible releases satisfying every active constraint. Conflicting
+dependency chains are errors. Visibility does not enable duplicate versions.
+Two versions of the same identity cannot coexist merely because both edges are
+private, while two independently named packages in one repo can select different
+commits. The representation keeps identity, selection and contents separate.
+
+One root lock covers selected normal/test crate edges, package instances and cfg.
+Dependencies' own locks do not dictate consumer versions. A library can still
+commit a development lock. Unused records may remain in the root lock; building
+one target does not activate all recorded edges. --locked requires sufficient
+records and forbids resolution changes, --offline uses only available local
+metadata/source, and --frozen combines them. A moved tag cannot alter a locked
+build; a digest mismatch fails. Locking source does not pin compilers, target
+SDKs or native libraries, and does not guarantee availability or byte-identical
+machine code. Vendored sources must retain identities and integrity metadata.
+
+A workspace explicitly lists packages and shares a root lock when selected.
+It does not search parent directories when a member is selected directly.
+Root-only overrides can replace one identity's source graph-wide, making the
+replacement provenance explicit. They supersede source selectors for that identity
+while preserving version/cfg requirements; same-identity replacements only.
+A plain path edge is not an implicit override, and cross-identity substitution
+is deferred. Mirrors cannot change locked contents; forks/patches must be visible.
+
+### Public/private dependencies and public signatures
+
+The six rules from RFC 0001 are folded here, retaining private-by-default and
+transitive public authorization. Their graph nodes now identify resolved crates,
+not entire packages. A public edge permits exposing the target crate in APIs;
+it grants neither access to its private items nor possession of its permissions.
+Another all-public path may authorize an otherwise private direct dependency.
+A sibling binary's public edge cannot authorize its library's API exposure.
+
+```proverb
+// Allowed when this crate has a public dependency path to bytes.
+pub fn decode(input: bytes::Bytes) -> Message;
+pub use bytes::Bytes;
+```
+
+The checker traverses all public semantic declarations, including unused ones,
+with a visited set: parameter/results, public fields, bounds/associated types,
+client-visible trait implementations, model types, contracts, permissions,
+published laws and required C interfaces/layouts. Transparent aliases and
+re-exports preserve identity; neither can conceal exposure. A consumer of codec
+may spell codec::Bytes through its direct codec edge; spelling bytes::Bytes
+requires a direct bytes alias. Inferred values need no additional alias.
+
+Private runtime fields and equally private structural-model fields alone do not
+expose their implementation dependency. Public class properties and exposed
+model types still do. Ordinary function bodies and proof helpers remain private
+implementation/proof-replay inputs. Logic bodies unfold only within their defining
+module, reconciling RFC 0001's earlier file-opacity assumption. A generated C
+header can expose a private source field's type through an obligatory public layout.
+
+Diagnostics show the originating crate, exposed declaration and shortest missing
+authorization path, with the manifest edge that needs changing. The compiler may
+reuse a client's type/proof checks if its actual semantic dependencies are equal.
+Private visibility does not remove layout, impl-index, proof-replay, specialization
+or linking dependencies. Package/repository fetch granularity does not become
+the unit of compiler invalidation. No measured speedup is claimed by this record.
+
+The one-instance resolver rejects incompatible versions before declaration
+checking. The migrated distinct-identity fixture therefore uses two distinct
+identity-less local package locations, not a graph that pretends the resolver
+admits two versions of one canonical identity.
+
+### Preserved policies and remaining packaging work
+
+This consolidation retains source distribution with ordinary checking, no automatic
+dependency build/install hooks, a graph-wide inventory of trusted foreign contracts,
+and the distinction between source provenance and proof correctness. It creates
+no trust entry. Native library/header requirements remain explicit; a package
+does not silently install OS dependencies or establish ABI validity by name.
+The earlier package record's optional future registry policies (immutable archives,
+authorized namespace ownership, yank retention and publication checks of the
+packaged dependency closure) remain background constraints, not a registry API
+introduced by this RFC. They are retained in the predecessor record linked above.
+
+The follow-up issue records precise discovery/redirect and lock/digest encodings,
+canonical path/symlink equivalence, submodules/file inclusion, broader release
+grammar, native requirement schemas, toolchain pin formats and publication APIs.
+None may be invented silently during implementation. Existing accepted policies
+not changed here retain their prior authority. This revision does not copy or
+reinterpret the predecessor's 71 operation scenarios as executable package tests;
+new registered fixtures explicitly cover the consolidated boundaries.
+
 ### Conditional compilation
 
 Use Rust-shaped attributes and boolean predicates, but gate complete entities:
@@ -169,6 +421,8 @@ inline declaration is inactive. Compiler-owned target facts describe the target,
 not the host. User-defined options are declared in the package manifest:
 
 ```toml
+manifest-version = 1
+
 [package]
 name = "sample"
 version = "0.1.0"
@@ -551,7 +805,7 @@ an error through the fixed exit signature. Abort need not produce a report.
 | `mod.vis.signature` | `litmus-packages/code-organization/public-contract.accept.json`, `litmus-packages/code-organization/public-contract.reject.json` |
 | `mod.prelude` | `litmus-packages/code-organization/prelude-shadow.accept.json`, `litmus-packages/code-organization/prelude-shadow.reject.json`, `litmus-packages/code-organization/bang-namespace.accept.json`, `litmus-packages/code-organization/builtin-import.reject.json` |
 | `mod.vis.trait` | `litmus-packages/code-organization/trait-visibility.accept.json`, `litmus-packages/code-organization/trait-visibility.reject.json` |
-| `mod.package` | `litmus-packages/code-organization/targets.accept.json`, `litmus-packages/code-organization/crate-privacy.accept.json`, `litmus-packages/code-organization/crate-privacy.reject.json` |
+| `mod.package` | `litmus-packages/code-organization/targets.accept.json`, `litmus-packages/code-organization/crate-privacy.accept.json`, `litmus-packages/code-organization/crate-privacy.reject.json`, `litmus-packages/packaging/one-library.accept.json`, `litmus-packages/packaging/one-library.reject.json` |
 | `mod.package.name` | `litmus-packages/code-organization/targets.accept.json`, `litmus-packages/code-organization/crate-privacy.accept.json`, `litmus-packages/code-organization/crate-privacy.reject.json` |
 | `org.targets` | `litmus-packages/code-organization/targets.accept.json`, `litmus-packages/code-organization/targets.reject.json` |
 | `mod.cycles` | `litmus-packages/code-organization/targets.accept.json`, `litmus-packages/code-organization/crate-cycle.reject.json`, `litmus-packages/code-organization/module-cycle.accept.json` |
@@ -588,6 +842,37 @@ an error through the fixed exit signature. Abort need not produce a report.
 | `ops.assert` | `litmus-packages/code-organization/assert-library.accept.json`, `litmus-packages/code-organization/assert-library.reject.json` |
 | `builtin.assert` | `litmus-packages/code-organization/assert-evaluation.accept.json`, `litmus-packages/code-organization/assert-borrow.accept.json`, `litmus-packages/code-organization/assert-borrow.reject.json`, `litmus-packages/code-organization/assert-message-escape.reject.json` |
 | `text.debug` | `litmus-packages/code-organization/debug-elision.accept.json`, `litmus-packages/code-organization/debug-elision.reject.json`, `litmus-packages/code-organization/debug-proof.reject.json`, `litmus-packages/code-organization/debug-format.reject.json` |
+| `mod.dependency.exposure` | `litmus-packages/dependency-visibility/private-interface.reject.json`, `litmus-packages/dependency-visibility/private-result.reject.json`, `litmus-packages/dependency-visibility/public-interface.accept.json`, `litmus-packages/dependency-visibility/public-result.accept.json`, `litmus-packages/dependency-visibility/transitive-private.reject.json`, `litmus-packages/dependency-visibility/transitive-public.accept.json`, `litmus-packages/packaging/re-export.accept.json`, `litmus-packages/packaging/re-export.reject.json`, `litmus-packages/packaging/sibling-exposure.accept.json`, `litmus-packages/packaging/sibling-exposure.reject.json` |
+| `mod.dependency.identity` | `litmus-packages/dependency-visibility/distinct-identities.reject.json`, `litmus-packages/dependency-visibility/same-identity.accept.json`, `litmus-packages/packaging/re-export-consumer.accept.json`, `litmus-packages/packaging/re-export-consumer.reject.json` |
+| `mod.dependency.import` | `litmus-packages/dependency-visibility/direct-import.accept.json`, `litmus-packages/dependency-visibility/inferred-result.accept.json`, `litmus-packages/dependency-visibility/transitive-import.reject.json`, `litmus-packages/packaging/re-export-consumer.accept.json`, `litmus-packages/packaging/re-export-consumer.reject.json`, `litmus-packages/packaging/re-export.accept.json`, `litmus-packages/packaging/re-export.reject.json` |
+| `mod.dependency.logical` | `litmus-packages/dependency-visibility/private-contract.reject.json`, `litmus-packages/dependency-visibility/private-model.reject.json`, `litmus-packages/dependency-visibility/private-proof.accept.json`, `litmus-packages/dependency-visibility/public-contract.accept.json`, `litmus-packages/dependency-visibility/public-model.accept.json` |
+| `mod.dependency.representation` | `litmus-packages/dependency-visibility/private-abi.reject.json`, `litmus-packages/dependency-visibility/private-storage.accept.json`, `litmus-packages/dependency-visibility/public-abi.accept.json`, `litmus-packages/dependency-visibility/public-field.reject.json` |
+| `mod.dependency.visibility` | `litmus-packages/dependency-visibility/default-private-result.reject.json`, `litmus-packages/dependency-visibility/default-private.accept.json`, `litmus-packages/dependency-visibility/non-boolean.reject.json`, `litmus-packages/packaging/sibling-exposure.accept.json`, `litmus-packages/packaging/sibling-exposure.reject.json`, `litmus-packages/packaging/catalogue-public.reject.json` |
+| `pkg.cache` | `litmus-packages/packaging/binary-only-fetch.accept.json`, `litmus-packages/packaging/cache-boundaries.accept.json` |
+| `pkg.check` | `litmus-packages/packaging/dependency-check.accept.json`, `litmus-packages/packaging/dependency-check.reject.json`, `litmus-packages/packaging/no-hooks.reject.json` |
+| `pkg.compatibility` | `litmus-packages/packaging/compatibility.accept.json` |
+| `pkg.crate.dependencies` | `litmus-packages/packaging/binary-only-fetch.accept.json`, `litmus-packages/packaging/explicit-edge.accept.json`, `litmus-packages/packaging/explicit-edge.reject.json`, `litmus-packages/packaging/missing-catalogue.reject.json`, `litmus-packages/packaging/reserved-alias.reject.json` |
+| `pkg.dev-dependencies` | `litmus-packages/packaging/development-edge.accept.json`, `litmus-packages/packaging/development-edge.reject.json` |
+| `pkg.discovery` | `litmus-packages/packaging/authorized-domain.accept.json`, `litmus-packages/packaging/authorized-domain.reject.json` |
+| `pkg.fetch` | `litmus-packages/packaging/binary-only-fetch.accept.json`, `litmus-packages/packaging/git-path-snapshot.accept.json`, `litmus-packages/packaging/multi-package-repo.accept.json` |
+| `pkg.git` | `litmus-packages/packaging/exclusive-selectors.reject.json`, `litmus-packages/packaging/moved-tag.accept.json` |
+| `pkg.git.releases` | `litmus-packages/packaging/multi-package-repo.accept.json`, `litmus-packages/packaging/release-metadata.reject.json` |
+| `pkg.identity.nominal` | `litmus-packages/dependency-visibility/same-identity.accept.json`, `litmus-packages/dependency-visibility/distinct-identities.reject.json` |
+| `pkg.identity` | `litmus-packages/packaging/identity-mismatch.reject.json`, `litmus-packages/packaging/multi-package-repo.accept.json` |
+| `pkg.identity.declaration` | `litmus-packages/packaging/authorized-domain.accept.json`, `litmus-packages/packaging/authorized-domain.reject.json`, `litmus-packages/packaging/identity-mismatch.reject.json` |
+| `pkg.import` | `litmus-packages/packaging/explicit-edge.accept.json`, `litmus-packages/packaging/explicit-edge.reject.json` |
+| `pkg.lock` | `litmus-packages/packaging/lock-modes.accept.json`, `litmus-packages/packaging/moved-tag.accept.json` |
+| `pkg.lock.locked` | `litmus-packages/packaging/lock-modes.accept.json` |
+| `pkg.lock.offline` | `litmus-packages/packaging/lock-modes.accept.json` |
+| `pkg.manifest` | `litmus-packages/packaging/manifest-version.accept.json`, `litmus-packages/packaging/manifest-version.reject.json`, `litmus-packages/packaging/no-hooks.reject.json`, `litmus-packages/packaging/unknown-key.reject.json` |
+| `pkg.override` | `litmus-packages/packaging/root-override.accept.json`, `litmus-packages/packaging/root-override.reject.json` |
+| `pkg.path` | `litmus-packages/packaging/git-path-snapshot.accept.json`, `litmus-packages/packaging/relative-path.accept.json`, `litmus-packages/packaging/remote-path-escape.reject.json` |
+| `pkg.resolve` | `litmus-packages/packaging/exact-diamond.accept.json`, `litmus-packages/packaging/exact-diamond.reject.json`, `litmus-packages/packaging/multi-package-repo.accept.json` |
+| `pkg.root` | `litmus-packages/packaging/root-selection.accept.json`, `litmus-packages/packaging/workspace-root.accept.json` |
+| `pkg.source` | `litmus-packages/packaging/nested-source.accept.json`, `litmus-packages/packaging/nested-source.reject.json` |
+| `pkg.target` | `litmus-packages/packaging/binary-dependency.accept.json`, `litmus-packages/packaging/binary-dependency.reject.json`, `litmus-packages/packaging/one-library.accept.json`, `litmus-packages/packaging/one-library.reject.json` |
+| `pkg.version` | `litmus-packages/packaging/stable-range.accept.json`, `litmus-packages/packaging/stable-range.reject.json` |
+| `pkg.workspace` | `litmus-packages/packaging/workspace-members.accept.json`, `litmus-packages/packaging/workspace-members.reject.json`, `litmus-packages/packaging/workspace-root.accept.json` |
 | `ops.using` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json` |
 | `ops.using.needs` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json`, `litmus-packages/scope-needs/entry-shared.reject.json`, `litmus-packages/scope-needs/exit-present.accept.json`, `litmus-packages/scope-needs/exit-missing.reject.json`, `litmus-packages/scope-needs/exit-return.accept.json`, `litmus-packages/scope-needs/exit-return.reject.json`, `litmus-packages/scope-needs/nested.accept.json`, `litmus-packages/scope-needs/break.accept.json`, `litmus-packages/scope-needs/continue.accept.json`, `litmus-packages/scope-needs/propagate.accept.json`, `litmus-packages/scope-needs/indexed-need.accept.json`, `litmus-packages/scope-needs/indexed-need.reject.json`, `litmus-packages/scope-needs/ambiguous-need.reject.json`, `litmus-packages/scope-needs/returned-provider.accept.json` |
 | `core.syntax.statements` | `litmus-packages/scope-needs/body-reborrow.accept.json`, `litmus-packages/scope-needs/entry-missing.reject.json` |
@@ -599,6 +884,13 @@ an error through the fixed exit signature. Abort need not produce a report.
 | `life.lend` | `litmus-packages/scope-needs/empty.accept.json`, `litmus-packages/scope-needs/lending-held.reject.json` |
 | `ops.using.storage` | `litmus-packages/scope-needs/lending-held.reject.json`, `litmus-packages/scope-needs/receiver-stable.reject.json`, `litmus-packages/scope-needs/separate-storage.accept.json` |
 | `core.dyn.steps` | `litmus-packages/scope-needs/separate-storage.accept.json` |
+
+The packaging root/fetch/lock/cache scenarios describe observable operations,
+not fabricated source-rejection verdicts. pkg.root, pkg.fetch, pkg.lock and its
+mode rules, pkg.cache and pkg.compatibility therefore use acceptance scenarios
+with explicit forbidden observations. The future runner must demonstrate those
+negative observations fail; no semantic execution is claimed here. Source and
+manifest admission boundaries have ordinary accept/reject fixtures.
 
 The fixtures are design cases. In particular cfg/cache, harness isolation and
 selection cases include `scenario.txt` observations for a future runner; they
@@ -680,16 +972,18 @@ process isolation or linear cleanup rules.
 ## Unresolved questions
 
 The decision table in [code-organization](../../issues/code-organization.md)
-records O1–O12. The recommendations above are complete choices for this RFC,
-not silent acceptance of other package/root-capability proposals. Exact manifest
-integration with the independent package-management work must be reconciled before
-its parser build; these fixtures specify the subset this proposal needs.
+records O1–O18. The recommendations above are complete choices for this RFC,
+not silent acceptance of other package/root-capability proposals. The semantic manifest schema and crate-edge
+model are specified here. Wire encodings and platform integrations still require
+the decisions tracked in issues/package-formats.md before their implementation.
 
 Implementation sequence after acceptance:
 
 1. Model module identities, descendant access, re-exports and impl-index semantics;
    migrate old name-binding/privacy fixtures explicitly with owner authorization.
-2. Implement module/target discovery, complete signatures and selected cfg; extend
+2. Model package/crate identities, resolution inputs and the public exposure
+   closure; validate manifest graphs before implementing Git/discovery/locking.
+   Implement module/target discovery, complete signatures and selected cfg; extend
    the virtual-package runner and prove mutations fail relevant cases.
 3. Implement the fixed bang grammar and checked lowering, with explicit migration
    of old spellings and a diagnostic-adapter trust audit. Implement std::test,
@@ -731,6 +1025,16 @@ reject with debug enabled or disabled. Additional cases exercise a linear Result
 success payload and detect reversed/duplicated equality-operand evaluation.
 The reviewer verified the three corrections and found no remaining semantic
 blocker in that refinement. These remain paper boundaries, not executed semantics.
+
+A third fresh read-only review covered packaging, manifests, independent Git
+selections and the folded visibility rules. It found otherwise-unsatisfiable
+inputs in two rejection scenarios, a cache scenario without a dependent client,
+and a reserved-alias citation pointing at the wrong rule. The scenarios now
+provide matching release/outside-source inputs, app calls the dependency whose
+signature is mutated, and the alias case cites the reservation rule. The reviewer
+verified those fixes and found no remaining blocker in this consolidation.
+Concrete fixture manifests and RFC TOML blocks were syntax-audited separately;
+no package resolution, fetching, semantic verdict or cache behavior was executed.
 
 The separate fresh review of the Scope companion found no blocking semantic
 contradiction. Its coverage recommendation added exact indexed Needs, a wrong

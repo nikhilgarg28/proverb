@@ -11,7 +11,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
     "app/src/lib.prvb": "use std::lifetime::Scope;\nfn touch<S: Scope>() needs(&mut S::Needs) {}\nfn run<S: Scope>(s: &S) needs(&mut S::Needs) { using x = s; touch<S>(); }\n"
   }
 }
