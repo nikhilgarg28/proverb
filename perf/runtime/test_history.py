@@ -22,6 +22,27 @@ class History(unittest.TestCase):
         machine['execution']['allowed_cpus'] = [0,1]
         self.assertNotEqual(original, history.fingerprint(machine))
 
+    def test_job_specific_cgroup_path_does_not_split_machine_series(self):
+        machine = {"execution": {"cgroup_cpu_quota": {"visible_limits": [
+            {"path": "job1", "cpu_max": "200000 100000", "cores": 2}]}}}
+        key = history.fingerprint(machine)
+        machine["execution"]["cgroup_cpu_quota"]["visible_limits"][0]["path"] = "job2"
+        self.assertEqual(key, history.fingerprint(machine))
+        machine["execution"]["cgroup_cpu_quota"]["visible_limits"][0]["cpu_max"] = "100000 100000"
+        self.assertNotEqual(key, history.fingerprint(machine))
+
+    def test_unavailable_machine_fields_stay_null(self):
+        with patch('history.read', return_value=None), patch('history.probe', return_value=None), \
+             patch('history.Path.glob', return_value=[]), \
+             patch('history.platform.freedesktop_os_release', return_value={}):
+            machine = history.machine_metadata('runner', 0)
+        self.assertIsNone(machine['cpu']['model'])
+        self.assertIsNone(machine['cpu']['max_mhz'])
+        self.assertIsNone(machine['cpu']['physical_cores'])
+        self.assertIsNone(machine['memory_bytes'])
+        self.assertIsNone(machine['virtualization']['vm'])
+        self.assertEqual(machine['configuration_fingerprint'], history.fingerprint(machine))
+
     def test_quota_uses_strictest_visible_ancestor(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -40,8 +61,10 @@ class History(unittest.TestCase):
         self.assertEqual(running['instructions'], 95)
         with patch('history.shutil.which', return_value=None):
             result = history.counters('perf', [], Path('/unused'))
+            simulated = history.counters('valgrind', [], Path('/unused'))
         self.assertEqual(result['status'], 'unavailable')
         self.assertIsNone(result['values']['instructions'])
+        self.assertEqual(simulated['values'], {'simulated_instructions': None})
 
     def test_matched_round_ratios_and_missing_baseline(self):
         jobs = []
@@ -82,6 +105,21 @@ class History(unittest.TestCase):
         for field in ['source_sha256', 'workload_sha256']:
             changed = copy.deepcopy(job); changed[field] = 'changed'
             self.assertNotEqual(key, report.series_key(run, changed))
+
+    def test_report_separates_series_and_escapes_metadata(self):
+        run = {"run_id": "one", "timestamp_utc": "2026-12-03", "proverb_revision": "abc123",
+               "machine": {"runner_id": "<script>alert(1)</script>", "configuration_fingerprint": "config"},
+               "harness_sha256": "h", "targets": {}, "cc": "gcc", "rustc": "rust", "measurement": {}}
+        job = {"name": "fib", "source_sha256": "s", "workload_sha256": "w", "relative_to_c": None,
+               "comparison": "same-algorithm", "median_ns": 10, "q1_ns": 9, "q3_ns": 11}
+        run["results"] = [job]
+        changed = copy.deepcopy(run); changed["run_id"] = "two"
+        changed["results"][0]["source_sha256"] = "new-source"
+        result = report.render([run, changed], "time")
+        self.assertEqual(result.count('<h2>fib</h2>'), 2)
+        self.assertNotIn('<script>', result)
+        self.assertIn('&lt;script&gt;', result)
+        self.assertIn('No matching observations', report.render([], 'time'))
 
     def test_suite_answers_match_independent_oracles(self):
         import run

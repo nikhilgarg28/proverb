@@ -149,8 +149,8 @@ an unavailable quota has no visible limits. Affinity is recorded separately.
 Clock metadata distinguishes advertised base/min/max frequencies, configured
 frequency bounds, governor and boost status from observed MHz at collection
 start. Unavailable data is `null`; observed MHz is a snapshot, not an average of
-the timed interval. Observed frequency and runner identity are excluded from
-the configuration fingerprint. Kernel, affinity, quotas and other recorded
+the timed interval. Observed frequency, runner identity and job-specific cgroup directory names
+are excluded from the configuration fingerprint. Kernel, affinity, quotas and other recorded
 configuration changes alter it. Compilation target features are separate from
 host-supported ISA features; this suite currently builds baseline x86-64 Linux.
 

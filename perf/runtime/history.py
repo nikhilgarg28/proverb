@@ -67,6 +67,10 @@ def fingerprint(machine):
     config = copy.deepcopy(machine)
     for key in ("runner_id", "configuration_fingerprint", "observed"):
         config.pop(key, None)
+    quota = config.get("execution", {}).get("cgroup_cpu_quota", {})
+    if quota.get("visible_limits") is not None:
+        # Job-specific cgroup directory names are identity, not configuration.
+        quota["visible_limits"] = sorted({item["cpu_max"] for item in quota["visible_limits"]})
     return digest(config)
 
 
@@ -138,7 +142,8 @@ def parse_perf(text):
 def counters(tool, argv, destination):
     """Separate whole-process profiles, including warmup, harness and startup."""
     record = {"tool": tool, "scope": "whole-process-including-validation-and-harness",
-              "status": "unavailable", "values": {"cycles": None, "instructions": None}}
+              "status": "unavailable", "values": ({"cycles": None, "instructions": None} if tool == "perf"
+                                                      else {"simulated_instructions": None})}
     if not shutil.which(tool):
         return {**record, "reason": f"{tool} executable not found"}
     record["version"] = probe([tool, "--version"])
