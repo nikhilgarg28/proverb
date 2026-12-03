@@ -346,3 +346,24 @@ illustration in the RFC, not a need.
 - Terminology is moving to Rust's: a crate is the unit this RFC calls a
   package, and a package is a collection of crates. An RFC for that is to
   be raised. This RFC's wording follows once it lands.
+
+### 2026-12-03, owner's answer on M17 and M18
+
+The owner is fine with either approach for both and left the choice
+open, subject to three requirements: a macro can be used in the module
+and crate that define it; compile time stays good; and the language is
+always sound, even at the cost of some expressiveness.
+
+Taken from that, as the working choice for the rules and the first build:
+
+- **M17:** a macro's ordinary code is checked on demand, by the ordinary
+  checker, when collecting declarations first needs it; template insides
+  are checked in the typing phase; a cycle is an error. The time this
+  adds to collecting declarations goes in the compile-time log.
+- **M18:** type equality and size may be used when generating a body, and
+  not when deciding names or signatures; enforced when the macro runs.
+- **Soundness** does not rest on either. Every generated instance is
+  filled into ordinary core and checked by the core checker (M4, option
+  B), so a mistake in the template check or in a macro can cause a
+  rejection, never an unsound acceptance. Where a construct cannot be
+  checked at the definition, it is checked at each use or not offered.
