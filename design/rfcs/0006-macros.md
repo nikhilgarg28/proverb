@@ -459,6 +459,15 @@ collisions in whatever order they are asked, and 30,000 crates with 30
 edits each match a rebuild after every edit. It type-checks nothing, so
 it does not measure the cost of checking a macro's ordinary code early.
 
+Two further spikes concern what a use must still check (M19). With
+moves, borrows, permissions and early exits, checking a template once and
+keeping only what an argument can observe of it accepts exactly what
+checking the expansion accepts, over 3.6 million random uses, and the two
+behave alike. With facts, the same holds once branch conditions and the
+private computation they depend on are kept, and 42% of the template's
+own requirements were established once. Neither models Proverb's proofs
+or its core checker.
+
 What it does not establish: that an in-place check of macros written in
 full Proverb is sound, or its cost in the compiler. The spike's timing
 (obligations at about half the cost of rechecking, in a toy checker) says
@@ -813,7 +822,7 @@ M1 to M23. Each says what it blocks. The recommendations in short:
 | M16 | Classes (`Copy`, `Logical`, `!Discard`) as macros | Open; a sketch in the issue |
 | M17 | Macros and the package signature | A macro's checked form is in its package's signature; a macro used where it is defined is checked on demand, and a cycle is an error |
 | M18 | How opaque a type is | Equality and size allowed when generating a body; no inspection when deciding names or signatures |
-| M19 | Expression arguments and resources | Simple placement makes a template eligible for cheaper checking; every use still validates resource effects |
+| M19 | What a use must still check | Stated as an obligation: reuse what the definition established, check the arguments and everything their interaction with the template can affect, expand otherwise |
 | M20 | Names and bodies as two stages with different powers | The names stage sees declarations and attributes only; the body stage fills what it produced |
 | M21 | Signatures as a complete, opaque value | Yes; wrappers and mocks restricted to what it can express |
 | M22 | Identity carried by code values | Yes; `Unknown` means some hidden type; `bind` returns a structured value |

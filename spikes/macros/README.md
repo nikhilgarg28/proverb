@@ -296,6 +296,128 @@ So:
 - The residue is checked by the surface checker. Core checking of the
   expansion is a separate matter and stays.
 
+# Macros: do facts crossing a template leave anything to reuse?
+
+A fourth spike, `src/bin/facts.rs`, for decision M19. Run it with
+`cargo test --release --bin facts` and `cargo run --release --bin facts`.
+
+## The question
+
+The third spike dropped a template's own computation from what a use
+checks. But private computation can supply facts an argument needs, and
+an argument can supply facts the template needs. With facts in play, what
+must the residue keep, and is anything left to save?
+
+## What was tried
+
+Integers only, no resources. Places are versioned by substitution, so a
+fact is about the value a place had when the fact was established and
+survives a later write as a fact about the old value. Statements: bind a
+local, write a place, give a place an unknown value satisfying a
+predicate, require a predicate, branch on a predicate, return. Predicates
+are comparisons of linear terms. One small prover serves every route: it
+refutes by Fourier-Motzkin elimination, so "proved" is sound for integers
+and "not proved" may be a miss. Each path through a branch is followed
+separately; there is no join.
+
+- **At the definition**, the template is checked with each argument
+  abstract: its result is unknown and it may have written any place. A
+  requirement of the template that every path proves there is established
+  once.
+- **The residue** is what a use must still check: placements; writes to
+  places; requirements the definition could not establish; exits; the
+  branches around any of those *with their conditions*; and the private
+  computation those depend on.
+- **The reference** expands the macro and checks everything, without the
+  residue.
+- Both are also run on concrete inputs. The runs must agree on which
+  arguments ran, on the final values of the caller's places and on early
+  return, and no requirement the prover accepted may be false when run.
+
+## The answers
+
+Seven acceptance cases, each with a use that must pass and one that must
+fail, behave as intended by both routes: the template branches on
+`x > 0` and the argument requires it; the argument establishes a fact the
+template later requires; the argument changes `x` after a fact about it;
+a fact about the old value of `x` survives a write and says nothing of
+the new value; two branches establish different facts and one returns; a
+fact about an exposed binder; and
+
+```text
+n = splice(a);  k = n + 1;  if k > 0 { splice(b) }
+```
+
+where `b` requiring `x >= 0` passes and `x > 0` fails when `a` is `x`.
+The residue keeps `n` and `k` there, and a residue without private
+computation rejects the valid use.
+
+Over ten seeds: 300,000 macros, 284,835 accepted at definition; 3,600,000
+uses, 1,679,403 accepted through the residue and compared. No
+disagreement on safety or behavior, no accepted requirement false when
+run, and no use accepted by expansion and rejected through the residue
+(asserted in the test). 115,915 of 274,721 template requirements were
+established once at the definition.
+
+Two conditions were found by the tests, not anticipated:
+
+- **An argument's value is checked even when the template ignores its
+  result.** The first residue dropped the unused binding and with it the
+  check that the argument's value was well formed.
+- **What the definition establishes assumes its place arguments are
+  different places.** A use passing one place twice is checked by
+  expansion instead (160,086 of the uses above).
+
+Each of these lets something wrong through, as a counterexample shows:
+allowing one place twice; dropping the template's requirements from the
+residue; forgetting the template's writes, so that a fact about an old
+value passes for the current one; assuming at the definition that an
+argument writes nothing; accepting a name that has left its scope.
+Two weakenings are safe and lose valid uses instead: forgetting what a
+kept branch tests (7,663 valid uses rejected in the sample) and keeping
+no private computation (20,520).
+
+Work at one use, for a template with one argument's result going through
+some private steps before a second argument, and eight requirements the
+template can establish for itself:
+
+| Private steps | Fed into the guard of the next argument | Residue size | Use via residue: visits / proof queries | Use via expansion |
+|---|---|---|---|---|
+| 0 | no | 2 | 5 / 1 | 13 / 9 |
+| 10 | no | 2 | 5 / 1 | 23 / 9 |
+| 100 | no | 2 | 5 / 1 | 113 / 9 |
+| 0 | yes | 3 | 6 / 1 | 14 / 9 |
+| 10 | yes | 13 | 16 / 1 | 24 / 9 |
+| 100 | yes | 103 | 106 / 1 | 114 / 9 |
+
+With 20 private steps not fed forward, the definition costs 38 once; one
+use then costs 44 through the residue against 42 by expansion, two uses
+50 against 84, a hundred uses 638 against 4,200.
+
+So, with facts:
+
+- **Saved:** private computation that nothing later depends on, and
+  requirements the template proves about itself. The second is the
+  larger and more robust saving: proof queries per use fall from 9 to 1
+  whatever else is kept.
+- **Not saved:** private computation that feeds a condition or a
+  requirement that reaches an argument. All of it stays in the residue.
+  The residue here keeps each step; keeping the composed term instead
+  (`k = n + 100`) would shrink it and is not tried.
+- **Fallback to expansion:** one place passed as two place arguments.
+
+## What this does not show
+
+- Linear integer facts and a toy prover. Proverb's facts, proof terms and
+  proof search are not modelled, and neither is the cost of core checking.
+- No join of branches: every path is followed. The compiler joins, and
+  what a join keeps would change what the residue must carry.
+- Not combined with the third spike's resources and borrows.
+- An argument's result that is a borrow or a moved value is in neither
+  spike.
+- The definition treats an argument as able to write every place it can
+  name. A finer summary of what arguments may write is not tried.
+
 # The Rust profile
 
 `rust-profile/` holds the generator and the raw `-Ztime-passes` output

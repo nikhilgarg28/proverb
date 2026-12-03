@@ -248,27 +248,40 @@ A macro that places an argument twice evaluates it twice; one that
 places it under a closure or a loop changes when, how often and in what
 context it runs. Requiring a trait of its type settles none of this.
 
-Recommended, as revised after the second review: placing each expression
-argument exactly once on every path, in the order of the arguments, and
-not inside a closure or a loop the template introduces, makes a template
-*eligible for cheaper checking*. It is not enough on its own. A template
-can meet it and still introduce a borrow that overlaps a later argument:
+Recommended, as revised after the third review and two spikes. The rule
+states an obligation and leaves the method to the compiler:
 
-```proverb
-{
-    let saved = &x;    // first argument, placed once
-    x = 1;             // second argument, placed once
-    observe(saved);
-}
-```
+> A template may reuse checking performed at its definition. Each use
+> checks the actual arguments and every obligation that arises from their
+> interaction with the template. Whatever the compiler checks in place of
+> the expansion must conservatively preserve the typing, binding,
+> ownership, permission, control-flow and logical dependencies that an
+> argument can affect or observe. A construct that cannot be summarized
+> adequately is checked by ordinary expansion. Simple placement may reduce
+> the work that remains but is not a condition for correctness. Generated
+> core is checked by the core checker as any other core is.
 
-So every use still validates the arguments' effects on resources against
-the context the expansion puts them in. A template outside the simple
-form is checked in full after expansion. No part of that validation is
-removed without evidence from the quotation model. An alternative to
-study there is evaluating each argument into a fresh local first, which
-is simpler to check and changes when arguments are evaluated and
-borrowed, so it would be a deliberate choice of meaning.
+"The template's own computation is dropped" is true only of computation
+shown independent of the use. Private computation that supplies a fact an
+argument needs, or a requirement that depends on what an argument did,
+stays as a residual obligation or is covered by a conditional summary
+established at the definition.
+
+Known from the spikes, for the first build:
+
+- Checked at every use: each argument in full wherever it is placed,
+  including its value when the template ignores the result; the
+  template's operations on argument places and exposed binders; its
+  permission operations; exits; branch conditions around any of these;
+  the private computation they depend on; requirements the definition
+  could not establish.
+- Reused: typing and ownership of the template's own code, scope of its
+  quotations, private computation nothing later depends on, and
+  requirements the template proves about itself.
+- Checked by expansion instead: a use that passes one place as two place
+  arguments; and, not yet studied, closures over arguments, an argument
+  whose result is a borrow or a moved value, and a macro that selects
+  quotations by computing on its input.
 
 Blocks: the rules for what is checked at a definition.
 
@@ -566,3 +579,34 @@ The owner's pipeline invariant is recorded and tested in the pipeline
 spike: readiness establishes that a producer can run, not that a name it
 generates resolves uniquely; a producer that becomes ready in a later
 round is still checked for collisions.
+
+### 2026-12-03, third review and the facts spike
+
+The owner supplied a third review, of 78d2c79. Taken from it:
+
+- **M19 is restated** as an obligation on whatever is checked in place of
+  the expansion, with the review's wording adapted, and without making
+  the spikes' slicing part of the language.
+- The quotation spike's test now asserts that the residue rejects
+  nothing the expansion accepts, as a regression check for that model.
+  Its behavior comparison is of resource traces along corresponding
+  paths, not of predicate meaning or integer results; its retained-result
+  case covers integers only. Both limits are now stated.
+- **A fourth spike, on facts** (`spikes/macros/src/bin/facts.rs`), with
+  the review's acceptance cases and its example of private computation
+  guarding a later argument. Results in the spike's README. In short:
+  the residue must keep branch conditions and the private computation
+  they depend on; over 3.6 million random uses it accepts exactly what
+  expansion accepts and the runs agree; 42% of template requirements were
+  established once at the definition. Two conditions were found by the
+  tests: an argument's value is checked even when its result is unused,
+  and definition-time facts assume distinct place arguments, so a use
+  that passes one place twice goes to expansion.
+- On cost: the saving that survives facts is requirements the template
+  proves about itself, and private computation nothing depends on.
+  Computation that feeds a guard around an argument is all kept.
+
+This is the stopping point the review proposed for spikes. What remains
+is for the real elaborator: Proverb's own facts and joins, proof cost,
+and core checking. `pr-check` still reports the one authorized error for
+`overview.non-goals`.

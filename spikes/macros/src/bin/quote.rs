@@ -771,6 +771,7 @@ mod tests {
         let (cex, t) = search(1, 40_000, 12, &Weak::default());
         assert!(cex.is_none(), "{}", cex.unwrap());
         assert!(t.accepted > 20_000, "useful acceptance: {t:?}");
+        assert_eq!(t.full_only, 0, "in this model the residue rejects nothing the expansion accepts: {t:?}");
     }
 
     #[test]
