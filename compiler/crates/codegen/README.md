@@ -41,7 +41,11 @@ Executable emission takes an `Entry` token. `EntrySource::new` selects it
 from `Checked` original core before any obligations can disappear. Erasure
 returns an `Executable` owning immutable runtime IR and the selected index;
 its token cannot be constructed independently or reused with a clone of the
-IR. Both backends check this association before generating a launcher.
+IR. All backends check this association before generating a launcher.
 The original signature must have no inputs, logical parameters, requirements
 or permission results, and must be an ordinary definition returning unit
 or u32. Pure postconditions remain checked. Library emission needs no entry.
+
+`native_layout` computes the shared Linux x86-64 layout for Cranelift and LLVM.
+It is only used after verification; it does not establish source soundness.
+Extern layouts obey C field order/padding. Other layouts remain private.

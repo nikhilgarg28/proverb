@@ -1,6 +1,6 @@
 //! Native execution harness for comparison with the Lean interpreter.
 mod native;
-pub use native::run_cranelift;
+pub use native::{run_cranelift, run_llvm};
 use proverb_backend_c::{Binding, Options, c_function, c_type};
 use proverb_erase::{Checked, Program, Type, erase};
 use std::fs;

@@ -1,7 +1,7 @@
 # Runtime comparison support
 
 This crate is test tooling, not linked into generated programs or the
-compiler driver. It checks core, erases it, emits C or a Cranelift native object with explicit test
+compiler driver. It checks core, erases it, emits C or a Cranelift/LLVM native object with explicit test
 bindings for `mint` and `redeem`, adds a harness, compiles, and observes the
 result. The harness observes scalar and unit returns, which cover the
 current litmus and random entry functions; it never equates host pointer
@@ -22,13 +22,17 @@ callers, check shared-library exports with `nm`, and require linking to an
 internal function to fail. Standalone types, aliases, nested layouts and
 void results are covered.
 
-`run_cranelift` checks the original test entry before creating a private test
+`run_cranelift` and `run_llvm` check the original test entry before creating a private test
 copy with a unit-returning export that calls the original entry and passes its
 result to a separately bound C observer. This observes every represented integer
 width without widening public foreign-entry eligibility. Test mint/redeem
 bindings take and return no payload for zero-sized tickets. Native
 objects are not sanitizer-instrumented. The C path stays sanitized independently.
-`cargo xtask diff-run --fuzz 200` compares optimized sanitized C and both native
-profiles with Lean; `--backend c` or `--backend cranelift` narrows that selection.
+`cargo xtask diff-run --fuzz 200` compares optimized sanitized C and both Cranelift profiles plus LLVM O0/O3 with Lean; `--backend c` `--backend cranelift` or `--backend llvm` narrows that selection.
 The native tests cover aggregate register/stack boundaries, large memory results,
 trusted C aggregate returns, shared-library visibility and deterministic output.
+
+LLVM tests require the LLVM 19 shared library (see the backend README).
+Generic execution tests compare LLVM at O0 and O3 for both dictionary and
+specialized inputs, alongside C and Cranelift. Native ABI and visibility tests
+use separate C translation units with each native backend.

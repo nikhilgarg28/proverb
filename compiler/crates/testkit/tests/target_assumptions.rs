@@ -127,6 +127,12 @@ fn native_backend_rejects_a_different_target() {
         &Default::default(),
     );
     assert!(result.err().unwrap().contains("target assumptions"));
+    let result = proverb_backend_llvm::emit(
+        &ir,
+        &proverb_backend_c::Options::model_memory(),
+        &Default::default(),
+    );
+    assert!(result.err().unwrap().contains("target assumptions"));
 }
 
 #[test]

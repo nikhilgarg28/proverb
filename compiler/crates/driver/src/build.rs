@@ -244,6 +244,35 @@ fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Op
                         object
                     }
                 }
+                Backend::Llvm => {
+                    let native = proverb_backend_llvm::NativeOptions {
+                        optimize: options.release,
+                        retain_ir: options.emit == Emit::LlvmIr,
+                    };
+                    let started = std::time::Instant::now();
+                    let result = match entry {
+                        Some(entry) => proverb_backend_llvm::emit_executable_prepared(
+                            &prepared, &native, entry,
+                        ),
+                        None => proverb_backend_llvm::emit_prepared(&prepared, &native),
+                    }
+                    .map_err(|error| {
+                        timings.add("codegen-llvm", started.elapsed().as_secs_f64() * 1000.0);
+                        backend_error(error)
+                    })?;
+                    timings.add("codegen-llvm", result.lower_ms);
+                    timings.add("llvm-verify", result.verify_ms);
+                    timings.add("llvm-optimize", result.optimize_ms);
+                    timings.add("llvm-object", result.object_ms);
+                    timings.add("c-compile", 0.0);
+                    timings.measure("write-artifact", || {
+                        if options.emit == Emit::LlvmIr {
+                            scratch.write("program.ll", result.ir.unwrap().into_bytes())
+                        } else {
+                            scratch.write("program.o", result.object)
+                        }
+                    })?
+                }
                 Backend::Cranelift => {
                     let native = proverb_backend_cranelift::NativeOptions {
                         optimize: options.release,

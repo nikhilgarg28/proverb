@@ -21,3 +21,4 @@ proverb-core = { path = "../core" }
 proverb-erase = { path = "../erase" }
 proverb-backend-c = { path = "../backend_c" }
 serde_json = "1"
+proverb-backend-llvm = { path = "../backend_llvm" }

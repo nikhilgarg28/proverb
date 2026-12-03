@@ -83,11 +83,25 @@ impl Build {
         );
         ir
     }
-    fn native_library(&self, p: &Program) -> proverb_erase::ir::Program {
+    fn native_library(&self, p: &Program, llvm: bool) -> proverb_erase::ir::Program {
         let ir = erase(&Checked::new(p).unwrap(), 1).unwrap();
-        let native =
-            proverb_backend_cranelift::emit(&ir, &test_options(), &Default::default()).unwrap();
-        fs::write(self.0.join("library.o"), native.object).unwrap();
+        let object = if llvm {
+            proverb_backend_llvm::emit(
+                &ir,
+                &test_options(),
+                &proverb_backend_llvm::NativeOptions {
+                    optimize: true,
+                    retain_ir: false,
+                },
+            )
+            .unwrap()
+            .object
+        } else {
+            proverb_backend_cranelift::emit(&ir, &test_options(), &Default::default())
+                .unwrap()
+                .object
+        };
+        fs::write(self.0.join("library.o"), object).unwrap();
         self.write("library.h", &proverb_backend_c::header(&ir).unwrap());
         ir
     }
@@ -122,10 +136,11 @@ impl Drop for Build {
 
 #[test]
 fn separate_c_caller_and_shared_library_see_only_named_exports() {
-    check_named_exports(false);
-    check_named_exports(true);
+    check_named_exports("c");
+    check_named_exports("cranelift");
+    check_named_exports("llvm");
 }
-fn check_named_exports(native: bool) {
+fn check_named_exports(backend: &str) {
     let mut p = fixture("an extern scalar struct by value");
     let exported = p
         .fns
@@ -138,8 +153,8 @@ fn check_named_exports(native: bool) {
     callback.linkage = Linkage::C;
     p.fns.push(callback);
     let build = Build::new();
-    let ir = if native {
-        build.native_library(&p)
+    let ir = if backend != "c" {
+        build.native_library(&p, backend == "llvm")
     } else {
         build.library(&p)
     };
@@ -291,10 +306,10 @@ fn source_qualifications_survive_elaboration_to_the_separate_c_interface() {
         serde_json::to_string(p).unwrap(),
         serde_json::to_string(&proverb_elab::elaborate(&resolved, &checked, 8).program).unwrap()
     );
-    for native in [false, true] {
+    for backend in ["c", "cranelift", "llvm"] {
         let build = Build::new();
-        if native {
-            build.native_library(p);
+        if backend != "c" {
+            build.native_library(p, backend == "llvm");
         } else {
             build.library(p);
         }
@@ -355,6 +370,10 @@ fn publication_is_validated_by_the_backend_not_the_core_checker() {
 fn assert_backend_rejects_publication(p: &Program) {
     assert!(proverb_core::check_program(p).is_ok());
     let ir = erase(&Checked::new(p).unwrap(), 1).unwrap();
+    assert!(
+        proverb_backend_llvm::emit(&ir, &test_options(), &Default::default()).is_err(),
+        "publication reached LLVM generation"
+    );
     assert!(
         proverb_backend_c::emit(&ir, &test_options()).is_err(),
         "publication reached C generation"
