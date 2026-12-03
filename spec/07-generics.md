@@ -1,5 +1,10 @@
 # 7. Generics and traits
 
+The Deriving section contains two proposed revisions from
+[RFC 0006](../design/rfcs/0006-macros.md), which retires `derive impl`.
+Their accepted predecessors remain on the base branch until owner
+acceptance.
+
 ## Traits
 
 r[gen.trait]
@@ -266,11 +271,6 @@ A runtime map or set keyed by `K` has a logical map as its model whose keys
 are compared by the equivalence of `ModelOf<K>`.
 
 ## Deriving
-
-`gen.derive` and `gen.derive.impl` are revised as proposed by
-[RFC 0006](../design/rfcs/0006-macros.md), which retires `derive impl`.
-Their accepted predecessors remain on the base branch until owner
-acceptance.
 
 r[gen.derive]
 `#[derive(A, B)]` on a struct or enum asks for implementations of the
