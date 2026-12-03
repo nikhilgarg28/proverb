@@ -2,8 +2,8 @@
 
 - **Status:** accepted
 
-How a program turns values into text with no macros, no variadic functions
-and no format strings interpreted at run time. The rules are in chapter 15 of the specification (`text.fmt`,
+How a program turns values into text with no variadic functions and no
+format strings interpreted at run time. The rules are in chapter 15 of the specification (`text.fmt`,
 `text.debug`); there the sink takes `&str`.
 
 ## What other languages use
@@ -11,8 +11,8 @@ and no format strings interpreted at run time. The rules are in chapter 15 of th
 | Language | Mechanism | Available to Proverb |
 |---|---|---|
 | C | A variadic function and a format string read at run time | No. Unchecked, and there are no variadic functions |
-| Rust | A macro that checks the format string and borrows the arguments | No macros |
-| Zig | A format string examined by compile-time code | No compile-time code |
+| Rust | A macro that checks the format string and borrows the arguments | Needs macros |
+| Zig | A format string examined by compile-time code | Needs compile-time code |
 | Go | A variadic function over trait values, with run-time reflection | No trait values |
 | C++ streams, Java builders | A chain of calls on a sink | Yes |
 

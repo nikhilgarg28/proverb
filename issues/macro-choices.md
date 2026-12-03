@@ -1,0 +1,252 @@
+# Choices for macros
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** the rules and examples of RFC 0006, and any build of macros
+- **Rules:** `gen.derive`, `gen.derive.shape`, `gen.derive.checked`, `logic.forms`, `overview.non-goals`
+
+## Question
+
+[RFC 0006](../design/rfcs/0006-macros.md) proposes macros as functions the
+compiler runs, with templates checked once. These are the choices it
+leaves to the owner. Each has a recommendation; none is decided.
+
+### M1. Does the structural shape remain?
+
+`gen.derive` says a derive is not a macro, and derivation through the
+shape is accepted ([design/derivation.md](../design/derivation.md)).
+
+- **A. Both remain (recommended).** `#[derive(X)]` uses a macro where one
+  is registered for `X`, and otherwise a `derive impl`. `gen.derive` is
+  reworded. Traits with laws can stay on the shape, where their proofs are
+  written once.
+- **B. Macros replace the shape.** One mechanism. Every derived proof
+  then depends on M2.
+- **C. Macros never serve `#[derive]`.** They are attributes and calls
+  only.
+
+Blocks: the wording of `gen.derive`, and whether the shape's unfinished
+parts ([shape-field-constants](shape-field-constants.md)) are still
+needed.
+
+### M2. Proofs owed by a generated implementation
+
+A derived `PartialEq` must meet its contract against the type's model
+(`gen.derive.checked`); `Ord` has laws.
+
+- **A. In the template, checked at each use (recommended for now).** The
+  code is checked once; the proofs are checked per type. Simple, and its
+  cost grows with uses.
+- **B. Written once over all fields.** Needs proofs that range over a
+  computed list of fields. Not designed; the largest unknown in the RFC.
+- **C. Macros may not generate implementations of traits with laws.**
+
+Blocks: any lawful derive written as a macro.
+
+### M3. The compile-time evaluator
+
+Macro code is ordinary functions over strings, lists, closures and local
+mutation. [constant-functions](constant-functions.md) is open and lists
+three designs.
+
+- **A. A marked subset of ordinary functions, evaluated from checked core
+  (recommended).** The second design in
+  [compile-time.md](../design/compile-time.md), with its stated cost: an
+  evaluator for runtime code.
+- **B. Logic functions only.** No evaluator for runtime code; macro
+  authors write in the logic.
+- **C. A separate small language for macros.**
+
+Blocks: everything. May need its own RFC.
+
+### M4. Core-checking generated instances
+
+If the core checker never sees a generated instance, the template checker
+is trusted.
+
+- **A. Checked in release and continuous-integration builds, skipped in
+  development builds (recommended).**
+- **B. Always checked.** Nothing new is trusted; every use pays.
+- **C. Never checked.** The template checker enters
+  [TRUST.md](../design/TRUST.md).
+
+Blocks: the trust entry, and the cost model.
+
+### M5. Sharing one body in development builds
+
+Dictionary passing could run one generic body per macro over a description
+of each type. Recommended: later; specialize from the checked template
+first, and measure.
+
+### M6. Results of type bare `Expr`
+
+A macro whose result type is not declared runs while the caller's body is
+checked, and its arguments are checked without an expected type.
+Recommended: allowed from the start. Without it there is no embedded
+query language with a computed row type.
+
+### M7. Expressions that escape a binding
+
+Recommended: reject at the macro's definition where it can be seen, and
+check again when the macro runs.
+
+### M8. Errors
+
+Recommended: a macro returns `Result<T, Error>` for errors it finds;
+`require` is discharged by the compiler and cannot be observed; there is
+no primitive that reports an error as a side effect. Warnings have no
+place in this and are deferred.
+
+### M9. Options
+
+Recommended: one struct parameter filled from `key = value`, since
+functions have no default parameter values.
+
+### M10. How `#[derive(X)]` finds its macro
+
+- **A.** The trait names it: an attribute on the trait's declaration.
+- **B.** By type: the one macro in the trait's package returning
+  `TraitImpl<S, X>`.
+- **C.** `#[derive(..)]` names the macro, not the trait.
+
+No recommendation. Blocks: `gen.derive`.
+
+### M11. The starting operations
+
+`v.bind()`, `f.sig`, `f.args()`, `f.fn_type()`, `require`,
+`require_fields`, `add_impl`, `typed`. Recommended as the first set; each
+came from writing a worked case.
+
+### M12. The two template rules
+
+A `for` directly inside `$( .. )` collects its body's values. A template
+for part of a construct stays inside the `$( .. )` that gives it a
+category. Recommended as written.
+
+### M13. Spellings
+
+`macro fn`; backticks around templates; `$( .. )`; `name!(..)`;
+`#[attr(..)]`; the names `Decl`, `Code`, `Unknown`.
+
+### M14. Collected items
+
+Recommended: outside this RFC's rules, as a separate design. The sketch is
+in the RFC's exploratory section.
+
+### M15. How the definition check is done
+
+The check cannot run `require` on real arguments, so it must treat it as
+an assumption about abstract ones.
+
+- **A. In place (recommended).** Each template is checked where it is
+  written, with holes at their abstract types. A `require` that is always
+  executed when the template is reached is an assumption; a helper passes
+  one on through its contract. Works for macros written in full Proverb.
+  Not yet tested.
+- **B. On a representative.** Run the macro on an invented use with one
+  field of each kind and check the result. Simple, tested in the spike,
+  and unsound for a macro that branches on names, counts or string
+  contents.
+- **C. A, with B as a cross-check in the compiler's tests.**
+
+Blocks: the rules for what is checked at a definition.
+
+### M16. Classes as macros
+
+The owner asked whether `Copy`, `Logical` and `!Discard`, which the
+compiler derives today (RFC 0004), could be macros that only add an
+attribute. A sketch:
+
+```proverb
+macro fn derive_copy<S>(s: &mut Struct<S>) {
+    s.require_fields(Copy);
+    s.attrs.add(lang::Copy);
+}
+```
+
+The derive list would then hold only macros and shape-derived traits, and
+the compiler would know an attribute, not a name in the list. It needs: a
+`&mut` subject that may add attributes, which the RFC does not allow yet;
+`require` on a class as well as a trait; and a decision on `!Discard`,
+which is written with `!` and is the absence of a class. No
+recommendation yet. Blocks nothing in RFC 0006; it would change
+`types.class.derive`.
+
+## Where
+
+[design/rfcs/0006-macros.md](../design/rfcs/0006-macros.md)
+
+## Log
+
+### 2026-12-02, design conversation with the owner
+
+The owner stated what he objects to in macros: their cost to compile
+time, from checking at each use and from macro packages forming a serial
+prefix of a build. He does not object to their power or to a second
+language. He asked for a design with close to the power of Rust's macros
+at the lowest compile-time cost.
+
+Positions the owner took while the RFC was drafted, recorded here as his
+direction and not as acceptance of the RFC:
+
+- Names are strings with ordinary string operations, not a separate
+  identifier type.
+- A macro has a function-like signature with typed results; code values
+  carry a type where it is known, through generic parameters with a
+  default.
+- Templates are delimited by a single backtick.
+- `$( .. )` is the one splice form, and what is inside it is ordinary
+  Proverb.
+- Field attributes are always `#[attr(..)]`, a word the compiler
+  understands, and their values are typed.
+- A trailing variadic parameter is acceptable, as is a dependency on
+  defaults for generic parameters.
+- No general "items" result; a macro returns declarations.
+- A `&mut` subject marks a macro that changes the item it is on.
+- No `new` marker for a generated type. An implementation is written in
+  full (`impl T { .. }`), and the macro is checked to attach it to the
+  right declaration.
+- Implementations are two declarations: one for a type alone and one for a
+  trait, the second indexed by the trait as a value parameter.
+- `&` is a mode and never part of a type. `needs` entries can be borrowed,
+  so an entry has a mode.
+- The pipeline is accepted tentatively, to be settled by building it.
+- For collected items he prefers attributes on statics and one expression
+  over a declared registry, as early thinking that needs more design.
+
+Not yet answered by the owner: M1 to M14 as listed.
+
+### 2026-12-03, owner's answers and directions
+
+- **M1:** agrees with A. The structural shape remains beside macros.
+- **M2:** to be verified in the spike. His expectation is that templates
+  are ordinary Proverb, so proofs can be derived generically, and if not,
+  certainly after instantiation. He asked for a `PartialEq` macro with its
+  laws to be tried.
+- **M3:** agrees with A. Assume the evaluator will be shared with
+  functions callable in a constant; that specification is not ready, so
+  build an evaluator for macros now and generalize it later, with an
+  issue to keep the two together
+  ([macro-evaluator](macro-evaluator.md)).
+- The pull request is to remove the earlier statements and rules that say
+  the language will have no macros: that was an older idea, and if this
+  design works the constraint is not needed.
+- He asked how macros integrate with the native classes such as `Copy`
+  and `!Discard`, suggesting they might only add an attribute. Recorded as
+  M16.
+- He asked how the check of a template can know that a trait holds when
+  `require` asserts it: the compiler must interpret that and use the
+  fact. Recorded as M15.
+- He asked for the spike, in Rust.
+
+### 2026-12-03, spike
+
+[spikes/macros](../spikes/macros/README.md). On M2: in a toy logic the
+contract of a derived comparison is established once and holds at every
+use tried; a version that skips fields is caught per instance. The real
+compiler cannot check the instantiated code yet (P0300 on trait methods,
+on `==` over models and on a contract stating equality field by field), so the owner's
+"certainly after instantiation" is untested. On M15: the spike uses
+option B and found a condition B needs that A does not, for nested loops.
+
+Still open: M2, and M4 to M16.

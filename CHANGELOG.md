@@ -3,6 +3,25 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-03
+
+### Macros are no longer ruled out ([RFC 0006](design/rfcs/0006-macros.md), a draft)
+
+The owner asked for the statements that the language has no macros to be
+removed while a design for them is tested. No rule for macros is added.
+
+- `gen.derive` said a derive "is not a macro and runs no code when the
+  program is compiled". The sentence is removed.
+- `logic.forms` ended "Proverb has no macros." The sentence is removed.
+- Chapter 12 gave macros as "Not planned". It now names the draft and
+  what it waits for. `overview.non-goals` still lists macros: changing a
+  rule's text needs an example, and none fits.
+- `DECISIONS.md` had the row "No macros: compile time, and everything
+  stays typed". It is removed.
+- The design records for derivation, printing, the compiler, the standard
+  library and compile time no longer state the absence of macros as a
+  premise. Their designs are unchanged.
+
 ## 2026-12-02
 
 ### Rust's spellings ([RFC 0004](design/rfcs/0004-rust-spellings.md))

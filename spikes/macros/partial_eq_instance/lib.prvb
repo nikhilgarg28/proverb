@@ -1,0 +1,24 @@
+#[derive(Copy, Model)]
+#[model(derive(PartialEquiv, Equiv))]
+pub struct Point { x: u32, y: u32, tag: bool }
+
+// The body a derive macro for PartialEq would generate for Point,
+// as a free function because trait methods do not elaborate yet.
+pub fn point_eq(a: Point, b: Point) -> (r: bool)
+    gives(@(r <==> (a.x === b.x && a.y === b.y && a.tag === b.tag)))
+{
+    if !(a.x == b.x) { return false; }
+    if !(a.y == b.y) { return false; }
+    if !(a.tag == b.tag) { return false; }
+    true
+}
+
+// A deliberately wrong version: skips a field. Must be rejected.
+pub fn point_eq_wrong(a: Point, b: Point) -> (r: bool)
+    gives(@(r <==> (a.x === b.x && a.y === b.y && a.tag === b.tag)))
+{
+    if !(a.x == b.x) { return false; }
+    if !(a.tag == b.tag) { return false; }
+    true
+}
+

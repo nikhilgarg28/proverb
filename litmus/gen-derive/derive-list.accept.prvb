@@ -1,0 +1,7 @@
+//~ question: Does `#[derive(..)]` on a struct ask for implementations of the traits it names?
+//~ spec: gen.derive
+//~ rfc: 0006
+
+#[derive(Model, PartialEq, Eq, Clone)]
+#[model(derive(PartialEquiv, Equiv))]
+struct Point { x: u32, y: u32 }

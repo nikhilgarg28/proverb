@@ -269,8 +269,7 @@ are compared by the equivalence of `ModelOf<K>`.
 
 r[gen.derive]
 `#[derive(A, B)]` on a struct or enum asks for implementations of the
-traits named. It is not a macro and runs no code when the program is
-compiled. A derivable trait is one whose library declares how an
+traits named. A derivable trait is one whose library declares how an
 implementation follows from a type's shape.
 
 r[gen.derive.shape]

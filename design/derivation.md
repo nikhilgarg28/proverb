@@ -9,7 +9,7 @@ hand is tedious. In Proverb it is worse than tedious: each of these
 traits has laws, so a hand-written implementation includes proofs (for
 `Ord`, that the lexicographic order on the fields is a total order).
 
-Proverb has no macros. So where do structural implementations come from?
+Where do structural implementations come from?
 
 ## What other languages do
 
@@ -138,7 +138,7 @@ shape:
 struct Point { x: i32, y: i32 }
 ```
 
-The attribute is not a macro: the names in it are traits with a
+The names in it are traits with a
 `derive impl`, or `Model`. The language already has attributes
 (`#[decreases(e)]`).
 
