@@ -118,7 +118,7 @@ fn usage() -> bool {
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
          \x20 diff-unfolding         logical body access against Lean\n\
-         \x20 diff-run [--fuzz <n>] [--backend all|c|cranelift]  execution against Lean\n\
+         \x20 diff-run [--fuzz <n>] [--backend all|c|cranelift|llvm]  execution against Lean\n\
          \x20 check-core <file>         the core checker on one serialized program\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
          \x20                           a stage against its Lean reference (resolve, types)\n\

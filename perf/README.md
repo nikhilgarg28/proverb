@@ -79,7 +79,8 @@ Each backend/profile sample records these nonoverlapping wall-clock stages:
 | `erase_ms` | Function erasure |
 | `backend_prepare_ms` | Runtime IR verification, publication and runtime bindings |
 | `codegen_ms` | C text emission, or native layout, ABI preparation, lowering and parallel machine-code generation |
-| `object_ms` | Native relocation/object assembly and serialization; zero for C |
+| `object_ms` | Cranelift relocation/object assembly, or LLVM machine-code generation and object emission; zero for C |
+| `llvm_verify_ms`, `llvm_optimize_ms` | LLVM loading/setup/verification and the O0/O3 optimization pipeline; zero for other backends |
 | `c_compile_ms` | External C compilation, including process startup; zero for native codegen |
 | `write_ms` | Writing generated C or native object bytes |
 | `link_ms` | System linker driver, including process startup |
@@ -89,7 +90,7 @@ The log includes compiler versions, host target, machine, thread count,
 profile, every run (not just the best), and source/object/artifact sizes.
 Core input generation is outside each sample; this is a backend measurement,
 not a source parsing benchmark. C compilation uses `-O0`/`-O2`; Cranelift uses
-`none`/`speed`. These names do not imply equal optimization quality or runtime
+`none`/`speed`; LLVM uses `default<O0>`/`default<O3>` and corresponding machine optimization. These names do not imply equal optimization quality or runtime
 performance. Overflow checks remain present in every configuration.
 
 The generated corpus uses the test-only `mint`/`redeem` bindings. Their tiny

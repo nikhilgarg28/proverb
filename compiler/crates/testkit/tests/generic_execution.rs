@@ -1,5 +1,5 @@
 use proverb_core::generics::specialize::Specialized;
-use proverb_testkit::{fixtures, run_cranelift, run_program};
+use proverb_testkit::{fixtures, run_program};
 
 #[test]
 fn generic_core_matches_lean_in_both_profiles_and_backends() {
@@ -44,7 +44,7 @@ fn generic_core_matches_lean_in_both_profiles_and_backends() {
             fixture.name
         );
         assert_eq!(
-            run_cranelift(compiled.program(), true).unwrap(),
+            run_native(compiled.program(), true).unwrap(),
             fixture.lean.outcome,
             "{}: Cranelift",
             fixture.name
@@ -56,7 +56,7 @@ fn generic_core_matches_lean_in_both_profiles_and_backends() {
             fixture.name
         );
         assert_eq!(
-            run_cranelift(&fixture.program, false).unwrap(),
+            run_native(&fixture.program, false).unwrap(),
             fixture.lean.outcome,
             "{}: dictionary Cranelift",
             fixture.name
@@ -147,16 +147,13 @@ fn generic_source_reaches_execution_in_both_profiles_and_backends() {
         run_program(compiled.program(), true, true).unwrap(),
         "returns 42"
     );
-    assert_eq!(
-        run_cranelift(compiled.program(), true).unwrap(),
-        "returns 42"
-    );
+    assert_eq!(run_native(compiled.program(), true).unwrap(), "returns 42");
     assert_eq!(
         run_program(&elaborated.program, false, true).unwrap(),
         "returns 42"
     );
     assert_eq!(
-        run_cranelift(&elaborated.program, false).unwrap(),
+        run_native(&elaborated.program, false).unwrap(),
         "returns 42"
     );
 }
@@ -252,7 +249,7 @@ fn dictionary_bodies_are_shared_across_layouts_and_preserve_borrow_aliases() {
         "returns 42"
     );
     assert_eq!(
-        run_cranelift(&elaborated.program, false).unwrap(),
+        run_native(&elaborated.program, false).unwrap(),
         "returns 42"
     );
     let compiled = Specialized::new(&elaborated.program).unwrap();
@@ -260,10 +257,7 @@ fn dictionary_bodies_are_shared_across_layouts_and_preserve_borrow_aliases() {
         run_program(compiled.program(), true, true).unwrap(),
         "returns 42"
     );
-    assert_eq!(
-        run_cranelift(compiled.program(), true).unwrap(),
-        "returns 42"
-    );
+    assert_eq!(run_native(compiled.program(), true).unwrap(), "returns 42");
 }
 
 #[test]
@@ -303,7 +297,7 @@ fn associated_output_dispatch_executes_in_both_profiles_and_backends() {
             .as_ref()
             .map_or(&elaborated.program, |s| s.program());
         let c = run_program(program, release, true).unwrap();
-        let native = run_cranelift(program, release).unwrap();
+        let native = run_native(program, release).unwrap();
         assert_eq!(c, "returns 42");
         assert_eq!(c, native);
     }
@@ -354,7 +348,7 @@ fn conditional_associated_outputs_normalize_from_source_to_execution() {
             "{profile} C"
         );
         assert_eq!(
-            run_cranelift(program, release).unwrap(),
+            run_native(program, release).unwrap(),
             "returns 42",
             "{profile} Cranelift"
         );
@@ -424,7 +418,7 @@ fn pointer_sized_and_fixed_width_instances_dispatch_independently() {
                 "{fixed} {profile} C"
             );
             assert_eq!(
-                run_cranelift(program, release).unwrap(),
+                run_native(program, release).unwrap(),
                 "returns 42",
                 "{fixed} {profile} Cranelift"
             );
@@ -461,7 +455,7 @@ fn normalized_declared_bounds_retain_evidence_through_execution() {
     let compiled = Specialized::new(&elaborated.program).unwrap();
     for (program, release) in [(compiled.program(), true), (&elaborated.program, false)] {
         assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_cranelift(program, release).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -499,7 +493,7 @@ fn self_member_calls_keep_the_implementation_receiver() {
     let specialized = Specialized::new(&elaborated.program).unwrap();
     for (program, release) in [(specialized.program(), true), (&elaborated.program, false)] {
         assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_cranelift(program, release).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -523,7 +517,7 @@ fn checked_logical_files_erase_in_both_profiles_and_backends() {
             "returns 42"
         );
         assert_eq!(
-            run_cranelift(&elaborated.program, release).unwrap(),
+            run_native(&elaborated.program, release).unwrap(),
             "returns 42"
         );
     }
@@ -548,7 +542,7 @@ fn abstract_model_certificates_execute_in_both_profiles_and_backends() {
             "returns 42"
         );
         assert_eq!(
-            run_cranelift(&elaborated.program, release).unwrap(),
+            run_native(&elaborated.program, release).unwrap(),
             "returns 42"
         );
     }
@@ -593,7 +587,7 @@ fn model_dependent_trait_evidence_erases_in_both_profiles_and_backends() {
                 "returns 42"
             );
             assert_eq!(
-                run_cranelift(&elaborated.program, release).unwrap(),
+                run_native(&elaborated.program, release).unwrap(),
                 "returns 42"
             );
         }
@@ -660,8 +654,19 @@ fn concrete_short_associated_source_executes_in_both_profiles_and_backends() {
             "returns 42"
         );
         assert_eq!(
-            run_cranelift(&elaborated.program, release).unwrap(),
+            run_native(&elaborated.program, release).unwrap(),
             "returns 42"
         );
     }
+}
+
+// Every generic test compares both LLVM optimization pipelines, independently
+// of whether the input used specialization or shared dictionary bodies.
+fn run_native(p: &proverb_core::Program, optimized: bool) -> proverb_testkit::Result<String> {
+    let cranelift = proverb_testkit::run_cranelift(p, optimized)?;
+    for optimize in [false, true] {
+        let llvm = proverb_testkit::run_llvm(p, optimize)?;
+        assert_eq!(llvm, cranelift, "LLVM optimize={optimize}");
+    }
+    Ok(cranelift)
 }

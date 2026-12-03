@@ -163,8 +163,9 @@ fn aggregate_c_abi_matches_c_across_register_and_stack_boundaries() {
         proverb_backend_c::emit(&ir, &options).unwrap()
     );
     assert_eq!(run_c(&source, true, true).unwrap(), "ABI OK");
-    for optimize in [false, true] {
-        let native = proverb_backend_cranelift::emit(
+    for (llvm, optimize) in [(false, false), (false, true), (true, false), (true, true)] {
+        let object = emit_object(
+            llvm,
             &ir,
             &options,
             &proverb_backend_cranelift::NativeOptions {
@@ -174,13 +175,7 @@ fn aggregate_c_abi_matches_c_across_register_and_stack_boundaries() {
         )
         .unwrap();
         assert_eq!(
-            run_c_with_objects(
-                &format!("{header}\n{caller}"),
-                &[&native.object],
-                true,
-                false
-            )
-            .unwrap(),
+            run_c_with_objects(&format!("{header}\n{caller}"), &[&object], true, false).unwrap(),
             "ABI OK"
         );
     }
@@ -197,7 +192,7 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
             None,
         );
         imported.linkage = Linkage::Internal;
-        let p = Program {
+        let mut p = Program {
             logical_definitions: vec![],
             generics: Default::default(),
             target: None,
@@ -239,18 +234,37 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
                 ),
             ],
         };
+        // Multiple declarations may bind the same C implementation.
+        let mut alias = p.fns[0].clone();
+        alias.name = "foreign_echo_alias".into();
+        let mut forward = p.fns[1].clone();
+        forward.name = "echo_alias".into();
+        forward.linkage = Linkage::Export("echo_alias".into());
+        let Some(Stmt::Block(statements)) = &mut forward.body else {
+            unreachable!()
+        };
+        let Stmt::Assign(_, RVal::Call(name, ..)) = &mut statements[1] else {
+            unreachable!()
+        };
+        *name = alias.name.clone();
+        p.fns.extend([alias, forward]);
         let ir = erase(&Checked::new(&p).unwrap(), 1).unwrap();
         let mut options = test_options();
         options.bindings.insert(
             "foreign_echo".into(),
             proverb_backend_c::Binding::External("foreign_echo".into()),
         );
+        options.bindings.insert(
+            "foreign_echo_alias".into(),
+            proverb_backend_c::Binding::External("foreign_echo".into()),
+        );
         let source = format!(
-            "{}\n#include <stdio.h>\nRecord foreign_echo(Record x) {{ x.field0 += 123; return x; }}\nint main(void) {{ Record r = {{0}}; r.field0 = 7; Record out = echo(r); if (out.field0 != 130) return 1; puts(\"ABI OK\"); return 0; }}\n",
+            "{}\n#include <stdio.h>\nRecord foreign_echo(Record x) {{ x.field0 += 123; return x; }}\nint main(void) {{ Record r = {{0}}; r.field0 = 7; Record out = echo(r); if (out.field0 != 130 || echo_alias(r).field0 != 130) return 1; puts(\"ABI OK\"); return 0; }}\n",
             proverb_backend_c::header(&ir).unwrap()
         );
-        for optimize in [false, true] {
-            let output = proverb_backend_cranelift::emit(
+        for (llvm, optimize) in [(false, false), (false, true), (true, false), (true, true)] {
+            let object = emit_object(
+                llvm,
                 &ir,
                 &options,
                 &proverb_backend_cranelift::NativeOptions {
@@ -260,9 +274,30 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
             )
             .unwrap();
             assert_eq!(
-                run_c_with_objects(&source, &[&output.object], true, false).unwrap(),
+                run_c_with_objects(&source, &[&object], true, false).unwrap(),
                 "ABI OK"
             );
         }
+    }
+}
+
+fn emit_object(
+    llvm: bool,
+    ir: &proverb_erase::Program,
+    options: &proverb_backend_c::Options,
+    native: &proverb_backend_cranelift::NativeOptions,
+) -> Result<Vec<u8>, String> {
+    if llvm {
+        proverb_backend_llvm::emit(
+            ir,
+            options,
+            &proverb_backend_llvm::NativeOptions {
+                optimize: native.optimize,
+                retain_ir: native.retain_ir,
+            },
+        )
+        .map(|out| out.object)
+    } else {
+        proverb_backend_cranelift::emit(ir, options, native).map(|out| out.object)
     }
 }

@@ -1,10 +1,16 @@
 use super::*;
-use proverb_backend_cranelift::{NativeOptions, emit};
+
 use proverb_erase::Linkage;
 
 /// Native objects are not sanitizer-instrumented. The C differential path
 /// remains separately sanitized; both must agree with the Lean outcome.
 pub fn run_cranelift(p: &proverb_core::Program, optimized: bool) -> Result<String> {
+    run_native(p, optimized, false)
+}
+pub fn run_llvm(p: &proverb_core::Program, optimized: bool) -> Result<String> {
+    run_native(p, optimized, true)
+}
+fn run_native(p: &proverb_core::Program, optimized: bool, llvm: bool) -> Result<String> {
     proverb_core::foreign::check_test_entry(p)?;
     // Keep the public ABI conservative: a test-only ordinary wrapper calls
     // main and forwards its scalar result to an explicitly bound C observer.
@@ -62,14 +68,27 @@ pub fn run_cranelift(p: &proverb_core::Program, optimized: bool) -> Result<Strin
         "@test.observe".into(),
         proverb_backend_c::Binding::External("test_observe".into()),
     );
-    let output = emit(
-        &ir,
-        &options,
-        &NativeOptions {
-            optimize: optimized,
-            retain_ir: false,
-        },
-    )?;
+    let object = if llvm {
+        proverb_backend_llvm::emit(
+            &ir,
+            &options,
+            &proverb_backend_llvm::NativeOptions {
+                optimize: optimized,
+                retain_ir: false,
+            },
+        )?
+        .object
+    } else {
+        proverb_backend_cranelift::emit(
+            &ir,
+            &options,
+            &proverb_backend_cranelift::NativeOptions {
+                optimize: optimized,
+                retain_ir: false,
+            },
+        )?
+        .object
+    };
     let mut harness = proverb_backend_c::header(&ir)?;
     harness.push_str("\n#include <stdio.h>\n#include <inttypes.h>\n");
     for f in &ir.functions {
@@ -109,5 +128,5 @@ pub fn run_cranelift(p: &proverb_core::Program, optimized: bool) -> Result<Strin
         _ => unreachable!(),
     }
     harness.push_str("int main(void) { test_entry(); return 0; }\n");
-    run_c_with_objects(&harness, &[&output.object], optimized, false)
+    run_c_with_objects(&harness, &[&object], optimized, false)
 }

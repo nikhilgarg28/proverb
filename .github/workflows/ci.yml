@@ -29,6 +29,8 @@ jobs:
       - name: Lint
         working-directory: compiler
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Install LLVM runtime
+        run: sudo apt-get update && sudo apt-get install -y libllvm19
       - name: Test
         working-directory: ${{ steps.validation.outputs.root }}/compiler
         run: cargo test --workspace
@@ -88,7 +90,9 @@ jobs:
           cd compiler
           cargo xtask lean-compare resolve
           cargo xtask lean-compare types
-      - name: C (sanitized) and Cranelift execution against the model
+      - name: Install LLVM runtime
+        run: sudo apt-get update && sudo apt-get install -y libllvm19
+      - name: C (sanitized), Cranelift and LLVM execution against the model
         working-directory: ${{ steps.validation.outputs.root }}/compiler
         run: cargo xtask diff-run --fuzz 200
 

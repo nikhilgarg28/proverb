@@ -1,0 +1,197 @@
+//! Direct lowering of verified runtime IR to LLVM 19, with checked arithmetic.
+mod abi;
+mod llvm;
+mod lower;
+use proverb_codegen::{Options, Prepared, Result, native_layout::layouts};
+use proverb_erase::*;
+use std::{
+    collections::{BTreeMap, HashMap},
+    time::Instant,
+};
+
+#[derive(Clone, Debug, Default)]
+pub struct NativeOptions {
+    pub optimize: bool,
+    pub retain_ir: bool,
+}
+pub struct Output {
+    pub object: Vec<u8>,
+    /// Verified, optimized LLVM IR (O0 in the development profile).
+    pub ir: Option<String>,
+    pub target: String,
+    pub lower_ms: f64,
+    pub verify_ms: f64,
+    pub optimize_ms: f64,
+    pub object_ms: f64,
+}
+pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Output> {
+    emit_prepared(&Prepared::new(p, options)?, native)
+}
+pub fn emit_prepared(prepared: &Prepared<'_>, native: &NativeOptions) -> Result<Output> {
+    emit_impl(prepared, native, None)
+}
+pub fn emit_executable_prepared(
+    prepared: &Prepared<'_>,
+    native: &NativeOptions,
+    entry: proverb_codegen::Entry<'_>,
+) -> Result<Output> {
+    entry.check_program(prepared.program())?;
+    emit_impl(prepared, native, Some(entry.function()))
+}
+fn emit_impl(
+    prepared: &Prepared<'_>,
+    native: &NativeOptions,
+    entry: Option<usize>,
+) -> Result<Output> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err("the LLVM backend currently supports Linux x86-64 hosts only; use the C backend on this host".into());
+    }
+    let start = Instant::now();
+    let p = prepared.program();
+    if p.target
+        .is_some_and(|t| t != proverb_target::Target::host())
+    {
+        return Err("core target assumptions do not match the LLVM backend; use C emission with a matching target toolchain".into());
+    }
+    let layouts = layouts(p)?;
+    let mut ir = String::from(
+        "target triple = \"x86_64-unknown-linux-gnu\"\n\
+@stderr = external global ptr\n\
+declare i32 @fputs(ptr, ptr)\n\
+declare void @abort() noreturn\n\
+declare ptr @malloc(i64)\n\
+declare void @free(ptr)\n\
+declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)\n\
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n\
+declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)\n\
+declare { i32, i1 } @llvm.usub.with.overflow.i32(i32, i32)\n\
+declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
+    );
+    // Intern foreign declarations by symbol: several checked bindings may name
+    // the same C implementation, including a definition exported by this module.
+    let mut declarations = BTreeMap::from([
+        ("fputs".to_string(), "i32 (ptr, ptr)".to_string()),
+        ("abort".to_string(), "void ()".to_string()),
+        ("malloc".to_string(), "ptr (i64)".to_string()),
+        ("free".to_string(), "void (ptr)".to_string()),
+    ]);
+    for (id, f) in p.functions.iter().enumerate() {
+        if f.body.is_some()
+            && let Linkage::Export(symbol) = &f.linkage
+        {
+            let abi = abi::Abi::function(p, &layouts, id, true);
+            declarations.insert(
+                symbol.clone(),
+                format!("{} ({})", abi.ret(), abi.params().join(", ")),
+            );
+        }
+    }
+    for &id in prepared.called() {
+        let f = &p.functions[id];
+        if f.body.is_none()
+            && let Some(proverb_codegen::Binding::External(symbol)) =
+                prepared.options().bindings.get(&f.name)
+        {
+            let abi = abi::Abi::function(p, &layouts, id, true);
+            let signature = format!("{} ({})", abi.ret(), abi.params().join(", "));
+            if let Some(previous) = declarations.get(symbol) {
+                if previous != &signature {
+                    return Err(format!(
+                        "{}: external symbol {symbol} has conflicting ABI signatures",
+                        f.name
+                    ));
+                }
+            } else {
+                declarations.insert(symbol.clone(), signature);
+                ir.push_str(&format!(
+                    "declare {} @{symbol}({})\n",
+                    abi.ret(),
+                    abi.params().join(", ")
+                ));
+            }
+        }
+    }
+    for (id, s) in p.statics.iter().enumerate() {
+        let l = &layouts[s.ty.0];
+        let mut bytes = vec![0u8; l.size as usize];
+        let element = match p.types[s.ty.0] {
+            Type::Array(t, _) => t,
+            _ => s.ty,
+        };
+        let stride = layouts[element.0].size as usize;
+        for (i, v) in s.init.iter().enumerate() {
+            let bits = match v {
+                Operand::U32(n) => u64::from(*n),
+                Operand::Integer { value, .. } => *value as u64,
+                Operand::Bool(b) => u64::from(*b),
+                Operand::Unit => 0,
+                _ => return Err("unsupported LLVM static initializer".into()),
+            };
+            bytes[i * stride..(i + 1) * stride].copy_from_slice(&bits.to_le_bytes()[..stride]);
+        }
+        let bytes = bytes
+            .iter()
+            .map(|b| format!("\\{b:02X}"))
+            .collect::<String>();
+        ir.push_str(&format!(
+            "@pv_s{id} = internal constant [{} x i8] c\"{bytes}\", align {}\n",
+            l.size, l.align
+        ));
+    }
+    for (id, message) in MESSAGES.iter().enumerate() {
+        ir.push_str(&format!(
+            "@pv_message{id} = private constant [{} x i8] c\"{}\"\n",
+            message.len() + 1,
+            message
+                .bytes()
+                .chain([0])
+                .map(|b| format!("\\{b:02X}"))
+                .collect::<String>()
+        ));
+    }
+    let type_ids = p
+        .types
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t, TypeId(i)))
+        .collect::<HashMap<_, _>>();
+    let results = map_items(p.functions.len(), prepared.options().threads, |id| {
+        lower::function(prepared, &layouts, &type_ids, id)
+    });
+    for result in results {
+        ir.push_str(&result?);
+    }
+    if let Some(id) = entry {
+        let ret = abi::scalar(p, p.functions[id].result);
+        if let Some(ret) = ret {
+            ir.push_str(&format!("define i32 @main() {{\n %r = call {ret} @pv_f{id}()\n %status = and i32 %r, 255\n ret i32 %status\n}}\n"));
+        } else {
+            ir.push_str(&format!(
+                "define i32 @main() {{\n call void @pv_f{id}()\n ret i32 0\n}}\n"
+            ));
+        }
+    }
+    let lower_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let out = llvm::compile(&ir, native.optimize, native.retain_ir)?;
+    Ok(Output {
+        object: out.object,
+        ir: out.ir,
+        target: "x86_64-unknown-linux-gnu".into(),
+        lower_ms,
+        verify_ms: out.verify_ms,
+        optimize_ms: out.optimize_ms,
+        object_ms: out.object_ms,
+    })
+}
+
+const MESSAGES: &[&str] = &[
+    "proverb: integer addition overflow\n",
+    "proverb: integer subtraction overflow\n",
+    "proverb: integer multiplication overflow\n",
+    "proverb: assertion failed\n",
+    "proverb: explicit abort\n",
+    "proverb: allocation failed\n",
+    "proverb: invalid enum tag\n",
+    "proverb: core function reached its end\n",
+    "proverb: integer division by zero\n",
+];
