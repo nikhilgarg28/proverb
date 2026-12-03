@@ -328,6 +328,8 @@ struct, as assigning or borrowing that field does
 r[const.item]
 `const NAME: T = e;` declares a constant in a module. `T` is plain data: an
 integer, `bool`, a float, or an array, tuple, struct or enum of plain data.
+Proposed RFC 0007 permits the initializer to be deferred only in an interface
+or concrete interface-instance declaration (`iface.constant`, `iface.associated`).
 
 r[const.expr]
 The initializer is built from literals, other constants, the arithmetic,
@@ -346,7 +348,12 @@ r[const.use]
 A constant is used in three ways. In runtime code it is a value; a use
 copies it, and the data is read-only in the compiled program. As a const
 argument or an array length it is that integer. In logical code it is its
-model, and its value is known: evaluation sees through it.
+model, and its value is known: evaluation sees through it. Proposed RFC 0007
+excepts an interface-deferred constant: outside its privileged implementation
+context its value is symbolic under `iface.constant.abstract`, even when the
+compiler knows the initializer for artifact generation. This exception is
+transitive through ordinary constant expressions, including size_of/align_of
+of interface-opaque types; unfolding those expressions preserves symbolic leaves.
 
 ```
 const BLOCK: usize = 4096;
@@ -364,7 +371,9 @@ fn round_up(n: usize) -> (r: usize)
 r[static.item]
 `static NAME: T = e;` declares a place that exists once, at one address,
 for the whole run of the program. `e` is a constant expression
-([const.expr](#constants)). A static may be `pub`.
+([const.expr](#constants)). A static may be `pub`. Proposed RFC 0007 permits
+a declaration without the initializer only in an interface, with a checked
+completion under `iface.storage`.
 
 r[static.read]
 A static is read anywhere, with no permission. It is never written. It may

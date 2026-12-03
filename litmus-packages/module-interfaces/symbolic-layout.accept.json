@@ -1,0 +1,16 @@
+{
+  "question": "Can client code use a symbolically sized type without assuming its hidden concrete size? (allowed)",
+  "spec": [
+    "iface.layout",
+    "mod.signature"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub const N: usize; }\nimpl mod m { const N: usize = 2usize; }\nfn identity(x: [u8; m::N]) -> [u8; m::N] { x }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  }
+}

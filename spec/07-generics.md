@@ -5,7 +5,8 @@
 r[gen.trait]
 A trait is declared with the keyword `trait`: `trait Ord: Eq { .. }`. It
 declares members: runtime functions, logic functions, and associated
-types. A type parameter may be bounded by traits:
+types. Proposed RFC 0007 also adds plain-data associated constants under
+`iface.associated`. A type parameter may be bounded by traits:
 `fn max<T: Ord>(..)`.
 
 r[gen.param.scope]
@@ -19,7 +20,7 @@ r[gen.trait.members]
 A trait implementation supplies only members declared by that
 trait. Helpers belong in ordinary implementations or declarations
 outside the trait member list. Required, default and logical members
-and associated types inherit the trait's visibility under
+and associated types (and proposed RFC 0007 associated constants) inherit the trait's visibility under
 `mod.vis.trait`.
 
 r[gen.trait.super]
@@ -121,8 +122,9 @@ exception is a *derived trait*: a trait declared with exactly one
 blanket implementation, which no other implementation may add to.
 
 r[gen.impl.coherence]
-An implementation lives in the module of the trait or the module of the
-type. At most one implementation of a trait exists for a type.
+Proposed by RFC 0006: an implementation lives in the crate of the trait or
+the underlying type. At most one applicable implementation exists across
+the resolved crate graph, indexed before bodies are checked (`mod.coherence`).
 
 r[gen.impl.no-specialization]
 There is no specialization: no implementation overrides another.

@@ -1,0 +1,19 @@
+{
+  "question": "Can another module in the owning crate add an undeclared inherent method? (rejected)",
+  "spec": [
+    "iface.instance"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub struct S {} }\nimpl m::S { pub fn f(&self) -> u32 { 1u32 } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "inherent member f is not declared in the interface of m::S"
+  }
+}

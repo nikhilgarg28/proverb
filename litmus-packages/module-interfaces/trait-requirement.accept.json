@@ -1,0 +1,16 @@
+{
+  "question": "Does a trait requirement become a module obligation only for a concrete declared instance? (allowed)",
+  "spec": [
+    "iface.complete",
+    "iface.associated"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub trait T { type Item; const N: usize; } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  }
+}

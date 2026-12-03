@@ -1,0 +1,19 @@
+{
+  "question": "Can an ordinary function be invoked as a user-defined bang form?",
+  "spec": [
+    "builtin.syntax"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn custom() {}\nfn check() { custom!(); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "unknown built-in form custom!"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; this is a paper semantic case."
+  }
+}

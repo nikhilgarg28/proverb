@@ -1,0 +1,16 @@
+{
+  "question": "Can an inactive out-of-line module be absent?",
+  "spec": [
+    "cfg.selection",
+    "cfg.placement"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[cfg(any())]\nmod absent;\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

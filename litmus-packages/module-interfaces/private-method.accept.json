@@ -1,0 +1,16 @@
+{
+  "question": "May an interface type have implementation-private inherent helpers? (allowed)",
+  "spec": [
+    "iface.private",
+    "iface.instance"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub struct S {} pub fn use_it(x: &S) -> u32; }\nimpl mod m { impl S { fn helper(&self) -> u32 { 1u32 } } fn use_it(x: &S) -> u32 { x.helper() } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  }
+}

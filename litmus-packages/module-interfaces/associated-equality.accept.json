@@ -1,0 +1,16 @@
+{
+  "question": "Must a concrete associated-type equality be public before a caller can use it? (allowed)",
+  "spec": [
+    "iface.associated",
+    "iface.type.abstract"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub trait Source { type Item; fn get(&self) -> Self::Item; } pub struct S {} impl Source for S { type Item = u32; fn get(&self) -> Self::Item; } }\nimpl mod m { impl Source for S { fn get(&self) -> Self::Item { 1u32 } } }\nfn client(x: &m::S) -> u32 { x.get() }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  }
+}

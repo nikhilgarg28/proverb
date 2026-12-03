@@ -1,0 +1,16 @@
+{
+  "question": "Can main use the normal library under its dependency name?",
+  "spec": [
+    "mod.package",
+    "mod.package.name",
+    "org.targets",
+    "mod.cycles"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/src/main.prvb": "fn main() -> u32 { app::value() }\n"
+  }
+}

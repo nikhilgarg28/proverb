@@ -1,0 +1,16 @@
+{
+  "question": "Do trait members inherit visibility without modifiers (boundary)?",
+  "spec": [
+    "mod.vis.trait"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub trait T { pub fn f(&self); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "trait member inherits visibility"
+  }
+}

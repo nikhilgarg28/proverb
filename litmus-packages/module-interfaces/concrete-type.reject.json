@@ -1,0 +1,19 @@
+{
+  "question": "Is a concrete interface type already completely defined? (rejected)",
+  "spec": [
+    "iface.type.concrete"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub struct S { n: u32 } }\nimpl mod m { struct S { n: u32, extra: u32 } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "S is already defined by the interface"
+  }
+}

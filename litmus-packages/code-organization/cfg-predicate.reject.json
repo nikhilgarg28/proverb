@@ -1,0 +1,17 @@
+{
+  "question": "Are user cfg names checked against the manifest (boundary)?",
+  "spec": [
+    "cfg.predicate",
+    "cfg.inputs"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n[cfg]\nflags=[\"trace\"]\n[cfg.values]\nbackend=[\"scalar\",\"vector\"]\n",
+    "app/src/lib.prvb": "#[cfg(trcae)]\nfn f() {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "unknown cfg name"
+  }
+}

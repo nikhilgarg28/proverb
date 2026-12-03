@@ -1,0 +1,16 @@
+{
+  "question": "Must public signatures expose their dependencies (boundary)?",
+  "spec": [
+    "mod.vis.signature"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct S {}\npub fn f() -> S { S {} }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "public signature exposes private type"
+  }
+}

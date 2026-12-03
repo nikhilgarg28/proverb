@@ -1,0 +1,17 @@
+{
+  "question": "Does an explicit mod load its one source file?",
+  "spec": [
+    "mod.no-declaration"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod a;\npub fn f() -> u32 { a::value() }\n",
+    "app/src/a.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/src/unselected.prvb": "fn hidden() {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

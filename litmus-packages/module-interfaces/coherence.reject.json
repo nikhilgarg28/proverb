@@ -1,0 +1,19 @@
+{
+  "question": "Does a declared instance reserve its ordinary coherence entry? (rejected)",
+  "spec": [
+    "iface.coherence"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub trait T {} impl T for u32 {} }\npub interface mod n { impl crate::m::T for u32 {} }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "duplicate implementation of m::T for u32"
+  }
+}

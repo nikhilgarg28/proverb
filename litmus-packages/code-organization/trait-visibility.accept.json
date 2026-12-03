@@ -1,0 +1,12 @@
+{
+  "question": "Do trait members inherit visibility without modifiers (allowed)?",
+  "spec": [
+    "mod.vis.trait"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub trait T { fn f(&self); }\n"
+  }
+}

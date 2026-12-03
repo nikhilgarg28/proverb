@@ -1,0 +1,19 @@
+{
+  "question": "Can an implementation replace an interface-provided body? (rejected)",
+  "spec": [
+    "iface.fixed"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub fn f() -> u32 { 1u32 } }\nimpl mod m { fn f() -> u32 { 1u32 } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "f is already defined by the interface"
+  }
+}

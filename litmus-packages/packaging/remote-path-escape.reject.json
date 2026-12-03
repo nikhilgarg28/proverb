@@ -1,0 +1,18 @@
+{
+  "question": "Does a fetched path reject access outside its source tree?",
+  "spec": [
+    "pkg.path"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ncodec = { package = \"github.com/acme/toolkit/codec\", tag = \"codec/v1.4.0\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/remote.json": "{\n  \"repo\": \"https://github.com/acme/toolkit.git\",\n  \"commit\": \"C1\",\n  \"files\": {\n    \"codec/Proverb.toml\": \"manifest-version = 1\\n[package]\\nname=\\\"codec\\\"\\nidentity=\\\"github.com/acme/toolkit/codec\\\"\\nversion=\\\"1.4.0\\\"\\n[dependencies]\\nescape={path=\\\"../../outside\\\"}\\n\",\n    \"codec/src/lib.prvb\": \"pub fn value() {}\\n\"\n  },\n  \"tags\": {\n    \"codec/v1.4.0\": \"C1\"\n  },\n  \"materialize_snapshot_at\": \"sandbox/cache/checkout\",\n  \"host_files\": {\n    \"sandbox/cache/outside/Proverb.toml\": \"manifest-version = 1\\n[package]\\nname=\\\"outside\\\"\\nidentity=\\\"github.com/acme/outside\\\"\\nversion=\\\"1.0.0\\\"\\n\",\n    \"sandbox/cache/outside/src/lib.prvb\": \"pub fn value() {}\\n\"\n  },\n  \"outside_provenance\": {\n    \"identity\": \"github.com/acme/outside\",\n    \"authorized_git\": \"https://github.com/acme/outside.git\",\n    \"commit\": \"C3\",\n    \"contents\": \"exactly the host_files package; independently authenticated and otherwise valid\"\n  }\n}",
+    "app/scenario.txt": "Resolve codec/v1.4.0 explicitly to C1, materialized at sandbox/cache/checkout. Its codec/../../outside path reaches the valid host package at sandbox/cache/outside, outside this fetched snapshot. That package has valid authenticated provenance and checked source, so a mutation allowing fetched packages to escape their snapshot would accept it; the path boundary alone must reject. Never satisfy this using the real test host filesystem.\n"
+  },
+  "error": {
+    "path": "app/remote.json",
+    "contains": "path dependency escapes fetched repository"
+  }
+}

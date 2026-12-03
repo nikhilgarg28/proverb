@@ -1,0 +1,20 @@
+{
+  "question": "Does disabled debug still leave linear cleanup obligations?",
+  "spec": [
+    "text.debug"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(!Discard)]\nstruct Ticket { id: u32 }\nfn check(t: Ticket) { debug!(f\"ticket {t.id}\"); }\n",
+    "app/scenario.txt": "Reject with debug enabled and disabled; eliding debug must not change ownership checking.\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "linear value t is not consumed"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; this is a paper semantic case."
+  }
+}

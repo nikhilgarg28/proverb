@@ -1,0 +1,18 @@
+{
+  "question": "Can implementations live in a child module of their owning crate (allowed)?",
+  "spec": [
+    "mod.impl.package",
+    "mod.coherence",
+    "gen.impl.coherence",
+    "mod.method.own"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub struct S {}\npub trait T { fn n(&self) -> u32; }\nmod impls { impl crate::S { pub fn own(&self) -> u32 { 1u32 } } impl crate::T for crate::S { fn n(&self) -> u32 { 2u32 } } }\nfn f(s: &S) -> u32 { s.n() }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Must a deferred constant be initialized? (allowed)",
+  "spec": [
+    "iface.constant",
+    "const.item"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub const WIDTH: usize; }\nimpl mod m { const WIDTH: usize = 64usize; }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  }
+}

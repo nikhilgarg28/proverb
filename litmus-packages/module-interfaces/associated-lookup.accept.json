@@ -1,0 +1,15 @@
+{
+  "question": "Can a fully qualified associated constant select an instance when the short name is ambiguous? (allowed)",
+  "spec": [
+    "iface.associated.lookup"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub trait A { const N: usize; } pub trait B { const N: usize; } pub struct S {} impl A for S { const N: usize = 1usize; } impl B for S { const N: usize = 2usize; } }\nconst VALUE: usize = <m::S as m::A>::N;\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  }
+}

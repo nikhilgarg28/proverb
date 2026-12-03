@@ -1,0 +1,20 @@
+{
+  "question": "Must a concrete associated-constant value be published for outside proofs? (rejected)",
+  "spec": [
+    "iface.associated",
+    "iface.constant.abstract"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub trait Width { const WIDTH: usize; } pub struct S {} impl Width for S { const WIDTH: usize; } }\nimpl mod m { impl Width for S { const WIDTH: usize = 4usize; } }\nlogic fn exact() -> @(m::S::WIDTH === 4) { _ }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove m::S::WIDTH === 4; the initializer is not exported"
+  }
+}

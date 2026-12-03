@@ -1,0 +1,19 @@
+{
+  "question": "Can a public item escape a private implementation module (boundary)?",
+  "spec": [
+    "mod.vis.local"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod detail { pub(crate) struct S {} }\npub use crate::detail::S;\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot re-export crate-restricted item publicly"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0006 module, cfg or test syntax awaits implementation; paper source."
+  }
+}

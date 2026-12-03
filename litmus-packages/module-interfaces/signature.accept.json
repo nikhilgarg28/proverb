@@ -1,0 +1,15 @@
+{
+  "question": "Must the full repeated signature match, including gives? (allowed)",
+  "spec": [
+    "iface.signature"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub fn f(x: u32) -> (r: u32) gives(@(r === x)); }\nimpl mod m { fn f(y: u32) -> (s: u32) gives(@(s === y)) { y } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  }
+}

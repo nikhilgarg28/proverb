@@ -1,0 +1,18 @@
+{
+  "question": "Does a published C layout expose a dependency even through a private source field?",
+  "spec": [
+    "mod.dependency.representation"
+  ],
+  "rfc": "0006",
+  "entry": "http",
+  "files": {
+    "http/Proverb.toml": "manifest-version = 1\n[package]\nname = \"http\"\n\n[dependencies]\nstorage = { path = \"../storage\", public = false }\n",
+    "http/src/lib.prvb": "#[derive(Copy)]\npub extern struct Cache { entries: storage::Table }\n",
+    "storage/Proverb.toml": "manifest-version = 1\n[package]\nname = \"storage\"\n",
+    "storage/src/lib.prvb": "#[derive(Copy)]\npub extern struct Table { value: u32 }\n"
+  },
+  "error": {
+    "path": "http/src/lib.prvb",
+    "contains": "published C layout mentions private dependency storage"
+  }
+}

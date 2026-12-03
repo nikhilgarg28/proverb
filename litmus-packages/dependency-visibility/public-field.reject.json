@@ -1,0 +1,18 @@
+{
+  "question": "Does publishing a representation field require exposing its type dependency?",
+  "spec": [
+    "mod.dependency.representation"
+  ],
+  "rfc": "0006",
+  "entry": "http",
+  "files": {
+    "http/Proverb.toml": "manifest-version = 1\n[package]\nname = \"http\"\n\n[dependencies]\nstorage = { path = \"../storage\", public = false }\n",
+    "http/src/lib.prvb": "pub struct Cache { pub entries: storage::Table }\n",
+    "storage/Proverb.toml": "manifest-version = 1\n[package]\nname = \"storage\"\n",
+    "storage/src/lib.prvb": "pub struct Table { value: u32 }\n"
+  },
+  "error": {
+    "path": "http/src/lib.prvb",
+    "contains": "public field mentions private dependency storage"
+  }
+}

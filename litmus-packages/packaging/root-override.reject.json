@@ -1,0 +1,19 @@
+{
+  "question": "Do root patches preserve the requested identity? (boundary)",
+  "spec": [
+    "pkg.override"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ndep = { package = \"acme.dev/dep\", version = \"^1.0.0\" }\n[overrides.\"acme.dev/dep\"]\npath = \"../fork\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "fork/Proverb.toml": "manifest-version = 1\n[package]\nname = \"fork\"\nversion = \"1.0.0\"\nidentity = \"other.dev/dep\"\n",
+    "fork/src/lib.prvb": "pub fn value() {}\n",
+    "app/scenario.txt": "Override selection must be graph-wide and visible in provenance; root replacement source supersedes remote source selectors, but version/cfg constraints remain.\n"
+  },
+  "error": {
+    "path": "fork/Proverb.toml",
+    "contains": "cross-identity override is not supported"
+  }
+}

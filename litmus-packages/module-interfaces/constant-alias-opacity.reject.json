@@ -1,0 +1,20 @@
+{
+  "question": "Does an ordinary constant alias preserve the opacity of its initializer? (rejected)",
+  "spec": [
+    "iface.constant.abstract",
+    "const.use"
+  ],
+  "rfc": "0007",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub interface mod m { pub const N: usize; }\nimpl mod m { const N: usize = 64usize; }\nconst AGAIN: usize = m::N;\nlogic fn exact() -> @(AGAIN === 64) { _ }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0007 interface mod / impl mod syntax awaits implementation; paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove AGAIN === 64 from its symbolic initializer m::N"
+  }
+}
