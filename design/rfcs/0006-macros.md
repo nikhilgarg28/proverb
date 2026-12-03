@@ -812,6 +812,39 @@ metadata.
 type in the names stage is rejected; a body stage that adds a name is
 rejected; `#[derive(X)]` reports each of the three association errors.
 
+**Retiring `derive impl`, as part of step 2.** Once `derive X using m;`
+works, remove the old form everywhere. This is in scope for the build,
+not a follow-up.
+
+- *Parser.* `compiler/crates/syntax/src/items.rs` accepts `derive impl`
+  in two places (the item-start test and the item dispatch), by skipping
+  the word `derive` and parsing an ordinary implementation. Nothing later
+  in the compiler knows the form, so today it is silently treated as a
+  plain `impl`. Remove both, and report
+  "`derive impl` is not part of the language; write a derive macro and
+  `derive X using` it" at the word `derive`.
+- *The case.* `litmus-packages/macros/derive-impl-retired.reject.json`
+  then fails in the parser: add `"stage": "syntax"` to its error and make
+  its expected text the parser's first message.
+- *Specification.* Chapter 7's two revised rules become the accepted
+  text; delete the note at the head of the chapter.
+- *Design records.* [design/derivation.md](../derivation.md) describes
+  `derive impl` in its sections on where implementations come from, on
+  what is new, and on the attribute. Rewrite those to the derive macro
+  through the shape, and remove the pointer this pull request added.
+- *Issues.* `issues/derive-for-classes.md` and
+  `issues/rust-spellings-choices.md` mention the form in their text. Add
+  a log entry to each saying it is retired; do not rewrite their history.
+  RFC 0004 is accepted and immutable and is left as it is.
+- *Standard library and examples.* None uses `derive impl` today. Any
+  trait meant to be derivable (`Clone`, `PartialEq`, `Eq`, `PartialOrd`,
+  `Ord`, `Hash`) gets its derive macro and `derive .. using ..;` in the
+  package that declares it, with its shape implementations.
+- *Check.* `grep -rn "derive impl"` over the repository finds only the
+  retired case, RFC 0004, this RFC, the changelog and issue logs.
+*Done when* that grep holds, the retired case is rejected by the parser,
+and `derive-through-shape` is accepted.
+
 **Step 3. Readiness, collisions, errors.** Rules `macro.ready`,
 `macro.collision`, `macro.error*`, `macro.use.subject-mut`. On-demand checking of a
 macro's ordinary code; the fixed point; collisions over the whole package

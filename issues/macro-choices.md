@@ -749,3 +749,11 @@ carry over). Not decided; nothing in RFC 0006 depends on it.
 - **Templates:** the owner prefers explicit annotations. A template must
   have an expected type; a `let` that binds one states its type. The
   default by leading keyword is removed.
+
+### 2026-12-03, owner: retiring `derive impl` is build work for this RFC
+
+The owner said the build for RFC 0006 should clean up `derive impl` in
+code and in examples and documents. The implementation guide now has
+that as part of step 2, with the places to change: the parser accepts
+the form in two places and treats it as a plain `impl`, nothing later in
+the compiler knows it, and no standard-library source uses it.
