@@ -14,3 +14,7 @@ Manifest spelling is proposed by the RFC. Examples omitting selection
 options use the normal build, empty user flags and no user key values;
 annotated-test scenarios explicitly request unit/integration mode. False
 cfg predicates do not exempt their source from syntax validation.
+
+The packaging consolidation uses Proverb.toml with manifest-version = 1.
+Existing cases in this proposed RFC were migrated; historical fixtures owned
+by other RFCs retain their own proposed manifest notation.

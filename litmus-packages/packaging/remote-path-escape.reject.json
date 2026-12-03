@@ -1,0 +1,17 @@
+{
+  "question": "Does a fetched path reject access outside its source tree?",
+  "spec": [
+    "pkg.path"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ncodec = { package = \"github.com/acme/toolkit/codec\", tag = \"codec/v1.4.0\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/remote.json": "{\n  \"repo\": \"https://github.com/acme/toolkit.git\",\n  \"commit\": \"C1\",\n  \"files\": {\n    \"codec/Proverb.toml\": \"manifest-version = 1\\n[package]\\nname=\\\"codec\\\"\\nidentity=\\\"github.com/acme/toolkit/codec\\\"\\nversion=\\\"1.4.0\\\"\\n[dependencies]\\nescape={path=\\\"../../outside\\\"}\\n\",\n    \"codec/src/lib.prvb\": \"pub fn value() {}\\n\"\n  }\n}"
+  },
+  "error": {
+    "path": "app/remote.json",
+    "contains": "path dependency escapes fetched repository"
+  }
+}

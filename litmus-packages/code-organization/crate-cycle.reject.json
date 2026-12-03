@@ -6,13 +6,13 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname=\"app\"\nversion=\"0.1.0\"\n[dependencies]\ndep={path=\"../dep\"}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n[dependencies]\ndep={path=\"../dep\"}\n",
     "app/src/lib.prvb": "pub fn f() {}\n",
-    "dep/proverb.toml": "[package]\nname=\"dep\"\nversion=\"0.1.0\"\n[dependencies]\napp={path=\"../app\"}\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname=\"dep\"\nversion=\"0.1.0\"\n[dependencies]\napp={path=\"../app\"}\n",
     "dep/src/lib.prvb": "pub fn g() {}\n"
   },
   "error": {
-    "path": "app/proverb.toml",
+    "path": "app/Proverb.toml",
     "contains": "crate dependency cycle"
   }
 }

@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "#[cfg(test)]\npub fn helper() -> u32 { 1u32 }\n",
     "app/tests/api.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn api() -> TestResult { expect_eq(&app::helper(), &1u32, \"helper\") }\n",
     "app/scenario.txt": "Select integration target api with test=true, depending on the normal app library with test=false. Resolve/check both targets; do not compile the library in unit-test mode.\n"

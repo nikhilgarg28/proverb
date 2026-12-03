@@ -1,0 +1,16 @@
+{
+  "question": "Can an all-public transitive path authorize exposure despite a private direct edge?",
+  "spec": [
+    "mod.dependency.exposure"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "http/Proverb.toml": "manifest-version = 1\n[package]\nname = \"http\"\n\n[dependencies]\nurl = { path = \"../url\", public = true }\n",
+    "http/src/lib.prvb": "pub fn echo(value: url::Url) -> url::Url { value }\n",
+    "url/Proverb.toml": "manifest-version = 1\n[package]\nname = \"url\"\n",
+    "url/src/lib.prvb": "pub struct Url { value: u32 }\npub fn make() -> Url { Url { value: 0u32 } }\npub fn count() -> u32 { 0u32 }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n\n[dependencies]\nhttp = { path = \"../http\", public = true }\nurl = { path = \"../url\", public = false }\n",
+    "app/src/lib.prvb": "pub fn echo(value: url::Url) -> url::Url { value }\n"
+  }
+}

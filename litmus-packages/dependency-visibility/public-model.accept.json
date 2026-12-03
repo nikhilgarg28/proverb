@@ -1,0 +1,14 @@
+{
+  "question": "May a public Model implementation name a model type from a public dependency?",
+  "spec": [
+    "mod.dependency.logical"
+  ],
+  "rfc": "0006",
+  "entry": "http",
+  "files": {
+    "http/Proverb.toml": "manifest-version = 1\n[package]\nname = \"http\"\n\n[dependencies]\nfacts = { path = \"../facts\", public = true }\n",
+    "http/src/lib.prvb": "pub struct Item { value: u32 }\nimpl Model for Item { type M = facts::Key; logic fn model(s: Snap<Self>) -> facts::Key { facts::zero() } }\n",
+    "facts/Proverb.toml": "manifest-version = 1\n[package]\nname = \"facts\"\n",
+    "facts/src/lib.prvb": "pub logic fn ok(n: Nat) -> Prop { n > 0 }\npub logic fn same(n: Nat) -> @(n === n) { _ }\n#[derive(Logical)]\npub struct Key {}\npub logic fn zero() -> Key { Key {} }\n"
+  }
+}

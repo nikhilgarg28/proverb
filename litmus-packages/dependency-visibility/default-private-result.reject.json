@@ -1,0 +1,18 @@
+{
+  "question": "Does an omitted public attribute forbid exposing the dependency in a result?",
+  "spec": [
+    "mod.dependency.visibility"
+  ],
+  "rfc": "0006",
+  "entry": "http",
+  "files": {
+    "http/Proverb.toml": "manifest-version = 1\n[package]\nname = \"http\"\n\n[dependencies]\nurl = { path = \"../url\" }\n",
+    "http/src/lib.prvb": "pub fn echo(value: url::Url) -> url::Url { value }\n",
+    "url/Proverb.toml": "manifest-version = 1\n[package]\nname = \"url\"\n",
+    "url/src/lib.prvb": "pub struct Url { value: u32 }\npub fn make() -> Url { Url { value: 0u32 } }\npub fn count() -> u32 { 0u32 }\n"
+  },
+  "error": {
+    "path": "http/src/lib.prvb",
+    "contains": "public result mentions private dependency url"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "question": "Can this package use its development edge in unit tests?",
+  "spec": [
+    "pkg.dev-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dev-dependencies]\nhelper = { path = \"../helper\" }\n",
+    "app/src/lib.prvb": "#[test]\nfn test_helper() { helper::value(); }\n",
+    "helper/Proverb.toml": "manifest-version = 1\n[package]\nname = \"helper\"\nversion = \"1.0.0\"\n",
+    "helper/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "Select app library unit-test mode. helper is available. Building app as a downstream normal dependency must neither enable its tests nor inherit helper.\n"
+  }
+}

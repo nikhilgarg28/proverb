@@ -7,7 +7,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn one() -> TestResult { Ok(()) }\n#[test]\n#[ignore(\"slow fixture\")]\nfn two() -> TestResult { Ok(()) }\n",
     "app/scenario.txt": "Select the library unit-test target with test=true. Check every active test body before execution.\nList yields both identities and ignored metadata without execution. Exact one runs one fresh child. An exact nonexistent name is an error. --ignored runs only two. After a body-only edit to one, reuse checking/code for two; relink as needed. Both active bodies still check even if one is filtered out. These observations await a runner.\n"
   }

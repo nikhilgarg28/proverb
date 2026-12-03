@@ -1,0 +1,17 @@
+{
+  "question": "Is the initial caret grammar explicitly bounded? (boundary)",
+  "spec": [
+    "pkg.version"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ncodec = { package = \"github.com/acme/codec\", version = \"^0.4.0\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/scenario.txt": "For the allowed graph offer codec v1.4.0, v1.5.0 and v2.0.0 with matching identity/version manifests. Select v1.5.0 without a lock, retain v1.4.0 with a satisfying lock, never select v2.0.0.\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "zero-major version ranges are not supported"
+  }
+}

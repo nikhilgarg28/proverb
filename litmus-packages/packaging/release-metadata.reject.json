@@ -1,0 +1,17 @@
+{
+  "question": "Must a candidate tag agree with the selected package version?",
+  "spec": [
+    "pkg.git.releases"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\ncodec = { package = \"github.com/acme/toolkit/codec\", version = \"^1.4.0\" }\ntransport = { package = \"github.com/acme/toolkit/transport\", version = \"^2.0.0\" }\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/remote.json": "{\n  \"repository\": \"https://github.com/acme/toolkit.git\",\n  \"tags\": {\n    \"codec/v1.4.2\": \"C1\",\n    \"transport/v2.0.3\": \"C2\"\n  },\n  \"snapshots\": {\n    \"C1\": {\n      \"codec/Proverb.toml\": \"manifest-version = 1\\n[package]\\nname = \\\"codec\\\"\\nversion = \\\"1.4.1\\\"\\nidentity = \\\"github.com/acme/toolkit/codec\\\"\\n\",\n      \"codec/src/lib.prvb\": \"pub fn value() {}\",\n      \"unrelated/Proverb.toml\": \"invalid TOML [\"\n    },\n    \"C2\": {\n      \"transport/Proverb.toml\": \"manifest-version = 1\\n[package]\\nname = \\\"transport\\\"\\nversion = \\\"2.0.3\\\"\\nidentity = \\\"github.com/acme/toolkit/transport\\\"\\n\",\n      \"transport/src/lib.prvb\": \"pub fn value() {}\"\n    }\n  }\n}"
+  },
+  "error": {
+    "path": "app/remote.json",
+    "contains": "release tag and manifest version disagree"
+  }
+}

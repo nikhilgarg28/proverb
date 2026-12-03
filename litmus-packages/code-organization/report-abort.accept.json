@@ -8,7 +8,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "use std::test::{Termination, Report};\nstruct Verdict {}\nimpl Termination for Verdict { fn report(self) -> Report { abort!(); } }\n#[test]\nfn sample() -> Verdict { Verdict {} }\n#[test]\nfn next() {}\n",
     "app/scenario.txt": "Select the library unit-test target with test=true. Check all active bodies before execution. Run in both development and release, with debug disabled. sample must fail for abnormal termination and next must pass in a fresh child. Inject early success framing followed by abnormal exit: the parent must reject success. Inject a transport failure during report serialization: it must not pass. These protocol fault injections need the future runner.\n"
   },
