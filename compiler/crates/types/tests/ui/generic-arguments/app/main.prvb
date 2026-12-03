@@ -1,0 +1,20 @@
+fn identity<T: ?Discard>(value: T) -> T { value }
+
+fn accepted() -> u8 { identity<u8>(255) }
+fn outside_range() -> u8 { identity<u8>(256) }
+fn wrong_result() -> u32 { identity<u8>(1) }
+fn wrong_count() -> u8 { identity<u8, u32>(1) }
+fn wrong_kind() -> u32 { identity<1>(1) }
+
+struct Holder<T: ?Discard> { value: T }
+impl<T: ?Discard> Holder<T> {
+    fn choose<U: ?Discard>(&self, value: U) -> U { value }
+}
+fn method() -> u8 {
+    let holder = Holder { value: true };
+    holder.choose<u8>(255)
+}
+fn method_argument_type() -> u8 {
+    let holder = Holder { value: true };
+    holder.choose<u8>(false)
+}

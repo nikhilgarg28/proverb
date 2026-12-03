@@ -13,8 +13,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "outside the defining module subtree"
-  },
-  "unparsed": {
-    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
   }
 }

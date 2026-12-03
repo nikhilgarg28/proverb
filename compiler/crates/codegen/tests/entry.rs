@@ -4,6 +4,8 @@ use proverb_erase::Checked;
 
 fn program() -> Program {
     Program {
+        logical_definitions: Vec::new(),
+        generics: Default::default(),
         target: None,
         scopes: vec![],
         statics: vec![],
@@ -14,6 +16,7 @@ fn program() -> Program {
         fns: vec![FnDecl {
             lresults: vec![],
             ret_mode: Mode::Val,
+            typed_postcondition: None,
             name: "main".into(),
             linkage: Linkage::Internal,
             params: vec![],

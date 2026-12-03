@@ -1,0 +1,16 @@
+use std::logical::ModelOf;
+trait Identity {
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    fn identity(x: Self) -> (r: Self) gives(@(Self::same(x,r)));
+}
+impl Identity for u32 {
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a === b }
+    fn identity(x: u32) -> (r: u32) gives(@(Self::same(x,r))) {
+        rewrite Self::same(x,x) => (x === x) using unfold!(Self::same(x,x));
+        x
+    }
+}
+fn forward<T: Identity>(x: T) -> (r: T) gives(@(T::same(x,r))) {
+    <T as Identity>::identity(x)
+}
+fn main() -> u32 { forward<u32>(42) }

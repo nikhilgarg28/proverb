@@ -291,6 +291,7 @@ fn generate(spec: &Spec) -> Program {
         prog.fns.push(FnDecl {
             lresults: Vec::new(),
             ret_mode: proverb_core::Mode::Val,
+            typed_postcondition: None,
             linkage: proverb_core::Linkage::Internal,
             name: format!("f{f}"),
             params: vec![Param {

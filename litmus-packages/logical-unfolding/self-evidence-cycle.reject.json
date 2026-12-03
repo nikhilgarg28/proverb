@@ -12,8 +12,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "cyclic proof dependency"
-  },
-  "unparsed": {
-    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
   }
 }

@@ -14,8 +14,5 @@
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
     "app/main.prvb": "struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\ntrait Law { logic fn law(n: Nat) -> @(S::p(n)); }\nimpl Law for S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ } }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
   }
 }

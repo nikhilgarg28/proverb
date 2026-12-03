@@ -1,0 +1,163 @@
+import Proverb.GenericEnvironment
+
+/-! Logical trait interfaces are checked dependent types or type families.
+Their model telescope retains receiver/trait argument identity. Implementations
+supply ordinary checked values, never axioms or runtime calls. -/
+namespace Proverb.LogicalWitness
+private def model (ty : Ty) : Except String ProofKernel.Term :=
+  match ty with
+  | .int _ | .targetInt _ false => .ok (.constant "Nat" [])
+  | .bool => .ok (.constant "Bool" [])
+  | _ => .error "this logical witness model is not represented yet"
+
+def instantiatedUsing (model : Ty → Except String ProofKernel.Term) (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) : Except String ProofKernel.Term := do
+  unless t.parameters.length == a.types.length do throw "wrong logical interface type argument count"
+  let arguments := ("Self",a.receiver) :: (t.parameters.map (·.name)).zip a.types
+  let models ← t.logicalModels.mapM fun name => do
+    let some ty := arguments.lookup name | throw "unknown logical interface model parameter"
+    model ty
+  pure (models.foldl ProofKernel.Term.app interface)
+
+def instantiated (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) : Except String ProofKernel.Term :=
+  instantiatedUsing model t a interface
+
+
+abbrev Models := List (String × ProofKernel.Term)
+abbrev Evidence := List (TraitApplication × ProofKernel.Term)
+
+def modelUsing (models : Models) (ty : Ty) : Except String ProofKernel.Term :=
+  match ty with
+  | .param n => match models.lookup n with
+    | some t => .ok t
+    | none => .error "unbound logical witness model parameter"
+  | _ => model ty
+
+private def shift (t : ProofKernel.Term) : ProofKernel.Term :=
+  let rec go (depth : Nat) : ProofKernel.Term → ProofKernel.Term
+    | .bound i => .bound (if i < depth then i else i+1)
+    | .app f a => .app (go depth f) (go depth a)
+    | .pi d b => .pi (go depth d) (go (depth+1) b)
+    | .lam d b => .lam (go depth d) (go (depth+1) b)
+    | .letE d v b => .letE (go depth d) (go depth v) (go (depth+1) b)
+    | t => t
+  go 0 t
+
+structure Scope where
+  models : Models
+  evidence : Evidence
+  domains : List ProofKernel.Term
+
+/-- The witness ABI quantifies models, then the distinct declared logical bounds.
+Deduplication precedes instantiation: two declaration bounds may become equal. -/
+def scope (p : Program) (parameters : List TypeParameter) (bounds : List TraitApplication) : Except String Scope := do
+  unless (parameters.map (·.name)).eraseDups.length == parameters.length do
+    throw "duplicate logical witness model parameter"
+  let mut models := parameters.zipIdx.map fun (t,i) => (t.name,ProofKernel.Term.bound (parameters.length-1-i))
+  let mut evidence : Evidence := []
+  let mut domains : List ProofKernel.Term := parameters.map fun _ => .sort 1
+  for a in bounds do
+    if evidence.any (·.1 == a) then continue
+    let some tr := p.traits.find? (·.name == a.name) | continue
+    let some interface := tr.logicalInterface | continue
+    let domain ← instantiatedUsing (modelUsing models) tr a interface
+    domains := domains ++ [domain]
+    models := models.map fun (n,t) => (n,shift t)
+    evidence := evidence.map (fun (a,t) => (a,shift t)) ++ [(a,.bound 0)]
+  return {models,evidence,domains}
+
+/-- Preflight before any recursive evidence query, including calls from the
+source proof producer before ordinary core admission. No depth-limit semantics. -/
+def validateQueries (p : Program) : Except String Unit := do
+  Generics.coherent p.impls
+  Generics.checkResolutionTermination p
+
+private inductive WitnessRef where
+  | outer (term : ProofKernel.Term)
+  | node (index : Nat)
+  deriving Inhabited
+private structure WitnessNode where
+  type : ProofKernel.Term
+  value : ProofKernel.Term
+private structure WitnessState where
+  nodes : List WitnessNode := []
+  memo : List (TraitApplication × WitnessRef) := []
+
+private def shifted (n : Nat) (t : ProofKernel.Term) : ProofKernel.Term :=
+  (List.range n).foldl (fun t _ => shift t) t
+private def useWitness (depth : Nat) : WitnessRef → ProofKernel.Term
+  | .outer term => shifted depth term
+  | .node index => .bound (depth-1-index)
+
+/-- Build a checked let DAG. Repeated applications refer to an earlier binding;
+cloning a memoized tree would still expand a diamond exponentially. -/
+private partial def selectWitness (p : Program) (context : Generics.Scope)
+    (models : Models) (evidence : Evidence) (active : List TraitApplication)
+    (application : TraitApplication) (state : WitnessState) : Except String (WitnessRef × WitnessState) := do
+  if let some (_,term) := evidence.find? (·.1 == application) then return (.outer term,state)
+  if let some (_,term) := state.memo.find? (·.1 == application) then return (term,state)
+  if active.contains application then throw "cyclic logical witness selection"
+  let .implementation selected ← Generics.evidence p context application
+    | throw "this logical bound has no represented evidence path"
+  let d := selected.implementation
+  let m := selected.substitution
+  unless d.indices.isEmpty && d.equalities.isEmpty do
+    throw "indexed or associated logical implementation witnesses are not represented yet"
+  let some witness := d.logicalWitness | throw "implementation has no logical witness"
+  let mut state := state
+  let mut arguments : List WitnessRef := []
+  let mut seen : List TraitApplication := []
+  for bound in d.bounds do
+    if seen.contains bound then continue
+    seen := bound :: seen
+    let some tr := p.traits.find? (·.name == bound.name) | continue
+    if tr.logicalInterface.isNone then continue
+    let applied := Generics.substApplication m.types m.indices bound
+    let (value,next) ← selectWitness p context models evidence (application::active) applied state
+    state := next
+    arguments := arguments ++ [value]
+  let mut term := witness
+  for parameter in d.parameters do
+    let some ty := m.types.lookup parameter.name | throw "undetermined logical witness model parameter"
+    term := .app term (shifted state.nodes.length (← modelUsing models ty))
+  term := (arguments.map (useWitness state.nodes.length)).foldl ProofKernel.Term.app term
+  if d.parameters.isEmpty && arguments.isEmpty then return (.outer witness,state)
+  let some tr := p.traits.find? (·.name == application.name) | throw "unknown logical witness trait"
+  let some interface := tr.logicalInterface | throw "logical witness has no interface"
+  let type ← instantiatedUsing (fun ty => return shifted state.nodes.length (← modelUsing models ty)) tr application interface
+  let result := WitnessRef.node state.nodes.length
+  return (result,{nodes := state.nodes ++ [{type,value := term}],memo := (application,result)::state.memo})
+
+def selected (p : Program) (context : Generics.Scope) (models : Models)
+    (evidence : Evidence) (application : TraitApplication) : Except String ProofKernel.Term := do
+  validateQueries p
+  let (result,state) ← selectWitness p context models evidence [] application {}
+  return state.nodes.foldr (fun n body => .letE n.type n.value body) (useWitness state.nodes.length result)
+
+def check (env : Lean.Environment) (p : Program) : Except String Unit := do
+  for t in p.traits do
+    if !t.logicalModels.isEmpty && t.logicalInterface.isNone then
+      throw "logical model binders require a declared interface"
+    if let some interface := t.logicalInterface then
+      unless t.indices.isEmpty && t.bounds.isEmpty && t.associated.isEmpty do
+        throw "indexed or associated logical interface families are not represented yet"
+      unless t.logicalModels.eraseDups.length == t.logicalModels.length &&
+          t.logicalModels.all (fun n => n == "Self" || t.parameters.any (·.name == n)) do
+        throw "logical interface model binders must name distinct declared parameters"
+      let type := t.logicalModels.foldr (fun _ body => .pi (.sort 1) body) (ProofKernel.Term.sort 1)
+      ProofKernel.check env {definitions := p.logicalDefinitions, term := interface, type}
+  for d in p.impls do
+    let some t := p.traits.find? (·.name == d.application.name)
+      | throw "unknown trait for logical implementation witness"
+    match t.logicalInterface,d.logicalWitness with
+    | none,none => pure ()
+    | some _,none => throw "implementation is missing the trait's logical witness"
+    | none,some _ => throw "implementation has no declared logical interface"
+    | some interface,some witness =>
+      unless d.indices.isEmpty && d.equalities.isEmpty do
+        throw "indexed or associated logical implementation witnesses are not represented yet"
+      let binders ← scope p d.parameters d.bounds
+      let result ← instantiatedUsing (modelUsing binders.models) t d.application interface
+      let type := binders.domains.foldr ProofKernel.Term.pi result
+      ProofKernel.check env {definitions := p.logicalDefinitions,term := witness,type}
+
+end Proverb.LogicalWitness

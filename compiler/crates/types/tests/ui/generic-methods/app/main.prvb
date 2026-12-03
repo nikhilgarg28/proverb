@@ -1,0 +1,6 @@
+trait Value { fn get(&self) -> u32; }
+fn read_value<T: Value>(x: &T) -> u32 { x.get() }
+fn wrong_result<T: Value>(x: &T) -> bool { x.get() }
+fn missing_bound<T>(x: &T) -> u32 { x.get() }
+
+fn repeated_evidence<T: Value + Value>(x: &T) -> u32 { x.get() }

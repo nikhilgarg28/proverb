@@ -361,8 +361,13 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     fn ty(&self, t: TyId) -> String {
         match self.st.ty_node(t) {
+            TyNode::Param(n) => self.n(n),
+            TyNode::Generic(n) => format!("{:?}", self.st.generic_type(n)),
             TyNode::Int(w) => format!("u{w}"),
             TyNode::SInt(w) => format!("i{w}"),
+            TyNode::TargetInt(w, signed) => {
+                format!("{}size ({} bits)", if signed { "i" } else { "u" }, w)
+            }
             TyNode::Bool => "bool".to_string(),
             TyNode::Unit => "()".to_string(),
             TyNode::Ptr(u) => format!("Ptr<{}>", self.ty(u)),
@@ -939,6 +944,9 @@ impl<'a, 'p> Cx<'a, 'p> {
     /// type.
     fn eval_op(&mut self, s: &mut Sym, o: IOperand) -> Chk<(TermId, TyId)> {
         match o {
+            IOperand::UnpreparedGeneric => {
+                Err("generic function entry has no checked instance".into())
+            }
             IOperand::Nat(n) => {
                 if n > u64::from(u32::MAX) {
                     return Err("runtime integer literal is outside u32".to_string());
@@ -1420,6 +1428,7 @@ impl<'a, 'p> Cx<'a, 'p> {
     fn eval_r(&mut self, s: &mut Sym, r: &IRVal) -> Chk<(TermId, TyId)> {
         let lists = self.lists;
         match r {
+            IRVal::UnpreparedGeneric => Err("generic operation has no checked instance".into()),
             IRVal::Use(o) => self.eval_op(s, *o),
             IRVal::Prim(op, x, y) => {
                 let (tx, tyx) = self.eval_op(s, *x)?;
@@ -1936,6 +1945,12 @@ impl<'a, 'p> Cx<'a, 'p> {
                 Ok(true)
             }
             IStmt::Var(x, t) => {
+                if !self.st.target_widths_valid(*t) {
+                    return Err("unsupported resolved pointer width".into());
+                }
+                if !self.d.type_prepared(self.st, *t) {
+                    return Err("a local has an unbound or unprepared generic type".into());
+                }
                 if self.st.is_unsized(*t) {
                     return Err(format!(
                         "{}: a local of an unsized type is not declared (core.ctx.unsized)",
@@ -2422,6 +2437,21 @@ impl<'a, 'p> Cx<'a, 'p> {
                     _ => Err(format!("{} is not a whole exclusive reference", self.n(*r))),
                 }
             }
+            IStmt::Drop(p) => {
+                let ty = self.place_ty(s, *p)?;
+                if !self.d.is_discard(self.st, ty) {
+                    return Err("drop requires Discard evidence".into());
+                }
+                if self.root_mode(s, *p) == Some(Mode::Shr) {
+                    return Err("drop through a shared borrow".into());
+                }
+                self.hold_check(s, *p, false)?;
+                if !matches!(self.own_fc(s, *p)?, FC::Whole(_)) {
+                    return Err("drop requires a whole value".into());
+                }
+                self.set_fc(s, *p, FC::Moved)?;
+                Ok(true)
+            }
             IStmt::End(x) => {
                 let x = *x;
                 let local = self.local(s, x)?;
@@ -2739,6 +2769,14 @@ impl<'a, 'p> Cx<'a, 'p> {
 impl<'p> Worker<'p> {
     /// A function definition.
     pub fn check_fn(&mut self, d: &Decls<'p>, f: &'p FnDecl, sig: &Sig) -> Chk<()> {
+        if std::iter::once(sig.ret)
+            .chain(sig.params.iter().map(|p| p.ty))
+            .chain(sig.needs.iter().map(|p| p.ty))
+            .chain(sig.gives.iter().map(|(_, t)| *t))
+            .any(|t| !d.type_prepared(&d.store, t.0))
+        {
+            return Err("function signature has an unbound or unprepared generic type".into());
+        }
         for (p, pd) in sig.params.iter().zip(&f.params) {
             if p.mode == Mode::Val && d.store.is_unsized(p.ty.0) {
                 return Err(format!(
@@ -2864,7 +2902,117 @@ fn weight(f: &FnDecl) -> usize {
 /// machine has. The answer does not depend on the number: if functions are
 /// rejected, the error is that of the first in the program's order.
 pub fn check_program_on(prog: &Program, threads: usize) -> Chk<()> {
-    let d = Decls::new(prog);
+    let mut logic = (!prog.logical_definitions.is_empty()
+        || prog.fns.iter().any(|f| f.typed_postcondition.is_some())
+        || prog
+            .generics
+            .functions
+            .iter()
+            .any(|f| f.definition.typed_postcondition.is_some())
+        || prog.generics.traits.iter().any(|t| {
+            t.logical_interface.is_some()
+                || !t.logical_models.is_empty()
+                || t.members
+                    .iter()
+                    .any(|m| m.definition.typed_postcondition.is_some())
+        })
+        || prog.generics.impls.iter().any(|d| {
+            d.logical_witness.is_some()
+                || d.members
+                    .iter()
+                    .any(|m| m.definition.typed_postcondition.is_some())
+        }))
+    .then(|| crate::proof_kernel::CheckedLogicEnv::new(prog.logical_definitions.clone()))
+    .transpose()?;
+    if let Some(environment) = &mut logic {
+        crate::logical_witness::check(environment, prog)?;
+        for f in &prog.fns {
+            crate::typed_postcondition::check(environment, prog, f, &[], &[])
+                .map_err(|e| format!("{}: {e}", f.name))?;
+        }
+    }
+    if let Some(environment) = &mut logic {
+        for f in &prog.generics.functions {
+            crate::typed_postcondition::check(
+                environment,
+                prog,
+                &f.definition,
+                &f.parameters,
+                &f.bounds,
+            )
+            .map_err(|e| format!("{}: {e}", f.definition.name))?;
+        }
+    }
+    if let Some(environment) = &mut logic {
+        use crate::generics::{
+            calls::member_scope,
+            declarations::{impl_scope, trait_scope},
+        };
+        for declaration in &prog.generics.traits {
+            for member in &declaration.members {
+                if member.definition.typed_postcondition.is_none() {
+                    continue;
+                }
+                let scope = member_scope(&trait_scope(declaration), member);
+                if member.definition.body.is_none() {
+                    crate::typed_postcondition::check_declaration(
+                        environment,
+                        prog,
+                        &member.definition,
+                        &scope.parameters,
+                        &scope.bounds,
+                    )?;
+                } else {
+                    crate::typed_postcondition::check(
+                        environment,
+                        prog,
+                        &member.definition,
+                        &scope.parameters,
+                        &scope.bounds,
+                    )?;
+                }
+            }
+        }
+        for implementation in &prog.generics.impls {
+            for member in &implementation.members {
+                if member.definition.typed_postcondition.is_none() {
+                    continue;
+                }
+                let scope = member_scope(&impl_scope(implementation), member);
+                crate::typed_postcondition::check(
+                    environment,
+                    prog,
+                    &member.definition,
+                    &scope.parameters,
+                    &scope.bounds,
+                )?;
+            }
+        }
+    }
+
+    if prog.generics.is_empty() {
+        check_prepared(prog, threads, &[], &[])
+    } else {
+        for prepared in crate::generics::prepare::prepare(prog)? {
+            check_prepared(
+                &prepared.program,
+                threads,
+                &prepared.abstract_types,
+                &prepared.discard_types,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn check_prepared(
+    prog: &Program,
+    threads: usize,
+    abstract_types: &[crate::syntax::TypeParameter],
+    discard_types: &[(String, bool)],
+) -> Chk<()> {
+    crate::generics::declarations::target_widths(prog)?;
+    let d = Decls::with_generic_evidence(prog, abstract_types, discard_types);
     // static.class: a static holds no permission and no linear value
     for (s, sd) in d.statics.iter().zip(&prog.statics) {
         if !d.is_plain(&d.store, s.ty.0) {

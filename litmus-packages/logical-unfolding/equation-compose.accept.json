@@ -8,8 +8,5 @@
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
     "app/main.prvb": "use std::logical::trans;\nlogic fn next(n: Nat) -> Nat { n + 1 }\nlogic fn wrapper(n: Nat) -> Nat { next(n) }\nlogic fn law(n: Nat) -> @(wrapper(n) === n + 1) { trans(unfold!(wrapper(n)), unfold!(next(n))) }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
   }
 }

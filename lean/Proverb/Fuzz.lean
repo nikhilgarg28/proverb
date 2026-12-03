@@ -287,6 +287,15 @@ def genPrimitive (seed : Nat) : Program :=
   prog t [letv "value" t (.prim name a b), .ret (cp "value") []]
 
 def genProgram (seed : Nat) : Program :=
+  if seed % 23 == 0 then
+    let w := [32,64,16].getD ((seed / 23) % 3) 32
+    let signed := (seed / 69) % 2 == 0
+    let delta := Int.ofNat ((seed / 138) % 5) - 2
+    let n := (if signed then -(Int.ofNat (2^(w-1))) else Int.ofNat (2^w-1)) + delta
+    let correct := (seed / 690) % 2 == 0
+    let ret := if correct then Ty.targetInt w signed else if signed then .sint w else .int w
+    prog ret [.ret (.targetInteger w signed n) []]
+  else
   if seed % 17 == 0 then
     let w := [8,16,32,64].getD ((seed / 17) % 4) 8
     let signed := (seed / 68) % 2 == 0

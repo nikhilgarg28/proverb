@@ -1,0 +1,4 @@
+trait Tag {}
+struct Wrap<T> { value: T }
+impl<T> Tag for Wrap<T> {}
+impl Tag for Wrap<u32> {}

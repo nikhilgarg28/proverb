@@ -1,0 +1,10 @@
+trait Keeper {
+    fn keep<U: ?Discard>(&self, value: U) -> U { value }
+}
+struct Number { }
+impl Keeper for Number { }
+impl Keeper for u32 { }
+impl Keeper for bool { }
+impl Keeper for () { }
+fn keep_with<T: Keeper, U: ?Discard>(owner: &T, value: U) -> U { owner.keep<U>(value) }
+fn main() -> u32 { let n = Number { }; let unit = (); let yes = true; let scalar = 42u32; unit.keep<u32>(yes.keep<u32>(scalar.keep<u32>(n.keep<u32>(keep_with(&n, 42))))) }

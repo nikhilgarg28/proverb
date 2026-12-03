@@ -144,6 +144,9 @@ pub enum Kind {
     /// a struct, enum or union of the program, with its arguments
     Adt(ItemId, List),
     Std(Std, List),
+    /// An abstract associated type: trait declaration, member token and
+    /// [receiver, ordinary trait arguments]. Logical indices stay separate.
+    Associated(ItemId, u32, List),
     /// the generic parameter with this position among the parameters in
     /// scope (an `impl`'s, then its function's)
     Param(u32),
@@ -282,6 +285,7 @@ impl Interner {
             Kind::Slice(e) => Kind::Slice(self.import(from, e, memo)),
             Kind::Adt(id, l) => Kind::Adt(id, list(self, l, memo)),
             Kind::Std(s, l) => Kind::Std(s, list(self, l, memo)),
+            Kind::Associated(id, m, l) => Kind::Associated(id, m, list(self, l, memo)),
             k => k,
         };
         let moved = self.mk(kind);
@@ -417,6 +421,10 @@ pub trait Store {
             Kind::Std(s, l) => {
                 let l = each(self, l);
                 self.mk(Kind::Std(s, l))
+            }
+            Kind::Associated(id, m, l) => {
+                let l = each(self, l);
+                self.mk(Kind::Associated(id, m, l))
             }
             _ => ty,
         }

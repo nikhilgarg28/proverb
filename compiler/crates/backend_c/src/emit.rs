@@ -191,6 +191,7 @@ impl Emit<'_> {
                 }
             }
             Value::Load(id) => format!("*({})", self.local(*id)),
+            Value::PointerCast(o, t) => format!("(({})({}))", c_type(*t), self.operand(*o)),
         }
     }
     fn operand_ty(&self, o: Operand) -> TypeId {

@@ -51,7 +51,7 @@ struct Answer {
 #[derive(Default, PartialEq, Debug)]
 struct FileAnswer {
     uses: BTreeMap<u32, String>,
-    errors: BTreeSet<(String, u32)>,
+    errors: BTreeMap<(String, u32), usize>,
     /// parts of the file the reference did not check, and why: from and to
     /// in the tree, and the first and last line
     skipped: Vec<Skipped>,
@@ -90,7 +90,7 @@ impl FileAnswer {
                 .iter()
                 .any(|s| (s.from < *at || (s.include_root && s.from == *at)) && *at < s.to)
         });
-        self.errors.retain(|(_, line)| {
+        self.errors.retain(|(_, line), _| {
             !skipped
                 .iter()
                 .any(|s| s.lines.0 <= *line && *line <= s.lines.1)
@@ -363,7 +363,9 @@ fn answer_of(r: &Resolved, alone: bool) -> Answer {
         }
         for d in &names.diags {
             let (line, _) = source.line_col(d.primary.span.start);
-            fa.errors.insert((d.code.to_string(), line as u32));
+            *fa.errors
+                .entry((d.code.to_string(), line as u32))
+                .or_default() += 1;
         }
         out.files.insert(file_key(w, f), fa);
     }
@@ -404,6 +406,12 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Slice(e) => format!("[{}]", ty_text(v, w, e)),
         Kind::Adt(id, l) => format!("{}{}", item_key(w, id), args(l)),
         Kind::Std(s, l) => format!("{}{}", s.name(), args(l)),
+        Kind::Associated(id, member, l) => {
+            let tr = w.item(id);
+            let file = w.file(tr.file);
+            let member = file.parsed.tree.node(member).text(&file.text);
+            format!("assoc {}::{member}{}", item_key(w, id), args(l))
+        }
         Kind::Param(p) => format!("param {p}"),
         Kind::Never => "!".to_string(),
         Kind::Var(_) => "_".to_string(),
@@ -493,7 +501,9 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
         let fa = out.files.entry(file_key(w, f)).or_default();
         for d in &ft.diags {
             let (line, _) = source.line_col(d.primary.span.start);
-            fa.errors.insert((d.code.to_string(), line as u32));
+            *fa.errors
+                .entry((d.code.to_string(), line as u32))
+                .or_default() += 1;
         }
     }
     out
@@ -553,7 +563,9 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
             }
             for e in f["errors"].as_array().into_iter().flatten() {
                 if let (Some(code), Some(line)) = (e[0].as_str(), e[1].as_u64()) {
-                    fa.errors.insert((code.to_string(), line as u32));
+                    *fa.errors
+                        .entry((code.to_string(), line as u32))
+                        .or_default() += 1;
                 }
             }
             for k in f["skipped"].as_array().into_iter().flatten() {
@@ -678,7 +690,7 @@ fn compare_target(
             Stage::Types => types_of(r, alone, case.pointer_bits),
         };
         for f in ours.files.values_mut() {
-            f.errors.retain(|(code, _)| codes.contains(code));
+            f.errors.retain(|(code, _), _| codes.contains(code));
         }
         let Some(t) = theirs.get(&case.name) else {
             bad_cases += 1;
@@ -709,7 +721,7 @@ fn compare_target(
             let a = ours.files.get(key).unwrap_or(&empty);
             let b = t.files.get(key).unwrap_or(&empty);
             uses += a.uses.len();
-            errors += a.errors.len();
+            errors += a.errors.values().sum::<usize>();
             let ats: BTreeSet<&u32> = a.uses.keys().chain(b.uses.keys()).collect();
             for at in ats {
                 let (x, y) = (a.uses.get(at), b.uses.get(at));
@@ -724,16 +736,16 @@ fn compare_target(
                     ));
                 }
             }
-            for e in a.errors.symmetric_difference(&b.errors) {
-                let who = if a.errors.contains(e) {
-                    "compiler"
-                } else {
-                    "reference"
-                };
-                lines.push(format!(
-                    "  {}/{} line {}: only the {who} reports {}",
-                    key.0, key.1, e.1, e.0
-                ));
+            let diagnostic_keys: BTreeSet<_> = a.errors.keys().chain(b.errors.keys()).collect();
+            for e in diagnostic_keys {
+                let ours = a.errors.get(e).copied().unwrap_or(0);
+                let theirs = b.errors.get(e).copied().unwrap_or(0);
+                if ours != theirs {
+                    lines.push(format!(
+                        "  {}/{} line {}: {} reported {ours} time(s) by the compiler, {theirs} by the reference",
+                        key.0, key.1, e.1, e.0
+                    ));
+                }
             }
         }
         if !lines.is_empty() {

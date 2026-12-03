@@ -1,0 +1,316 @@
+{
+  "machine": "b038eec645a2",
+  "base": "6eebfaedef846cce211e29d83a69ad3b9627b9a4",
+  "head": "6eebfae plus closed logical trait witnesses",
+  "method": "same host, release, one thread; bench-one best of up to five runs, with its one-second early stop; preceding stages excluded; peak RSS covers the whole process",
+  "binaries": {
+    "base": "8c55f33aebc30109676186810c6e58b75cd06ee8833bbdaf4505ef9fe49f4642",
+    "head": "b53eb74df932a500b5814aeb1f9543d82d0cc2292890de3486f7cd5b36c258cb",
+    "sealed": "1a59c750420ad6d38980f620228c6c77b80719564ac23fdcc1942d8d5c27f16d"
+  },
+  "workloads": {
+    "scalar-certificates-80": {
+      "source": "logic fn model(n: Nat) -> Nat { n }\nfn identity_0(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_1(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_2(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_3(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_4(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_5(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_6(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_7(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_8(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_9(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_10(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_11(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_12(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_13(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_14(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_15(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_16(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_17(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_18(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_19(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_20(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_21(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_22(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_23(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_24(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_25(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_26(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_27(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_28(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_29(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_30(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_31(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_32(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_33(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_34(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_35(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_36(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_37(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_38(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_39(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_40(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_41(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_42(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_43(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_44(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_45(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_46(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_47(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_48(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_49(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_50(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_51(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_52(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_53(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_54(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_55(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_56(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_57(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_58(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_59(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_60(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_61(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_62(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_63(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_64(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_65(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_66(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_67(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_68(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_69(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_70(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_71(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_72(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_73(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_74(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_75(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_76(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_77(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_78(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\nfn identity_79(n: u32) -> (r: u32) gives(@(r === model(n))) { n }\n",
+      "sha256": "e111536f4c7e24d03fc47ddea6f37497f0cd770561decae810c6e7a47dd08be9"
+    },
+    "closed-witnesses-10": {
+      "source": "trait Truth { logic fn law(n: Nat) -> @(n === n); logic fn again(n: Nat) -> @(n === n) { Self::law(n) } }\nlogic fn generic_law<T: Truth>(n: Nat) -> @(n === n) { T::again(n) }\nstruct S0 {}\nimpl Truth for S0 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_0(n: Nat) -> @(n === n) { generic_law<S0>(n) }\nstruct S1 {}\nimpl Truth for S1 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_1(n: Nat) -> @(n === n) { generic_law<S1>(n) }\nstruct S2 {}\nimpl Truth for S2 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_2(n: Nat) -> @(n === n) { generic_law<S2>(n) }\nstruct S3 {}\nimpl Truth for S3 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_3(n: Nat) -> @(n === n) { generic_law<S3>(n) }\nstruct S4 {}\nimpl Truth for S4 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_4(n: Nat) -> @(n === n) { generic_law<S4>(n) }\nstruct S5 {}\nimpl Truth for S5 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_5(n: Nat) -> @(n === n) { generic_law<S5>(n) }\nstruct S6 {}\nimpl Truth for S6 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_6(n: Nat) -> @(n === n) { generic_law<S6>(n) }\nstruct S7 {}\nimpl Truth for S7 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_7(n: Nat) -> @(n === n) { generic_law<S7>(n) }\nstruct S8 {}\nimpl Truth for S8 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_8(n: Nat) -> @(n === n) { generic_law<S8>(n) }\nstruct S9 {}\nimpl Truth for S9 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_9(n: Nat) -> @(n === n) { generic_law<S9>(n) }\n",
+      "sha256": "46854632a802291d6dbf8b9b14d66468d5d24df85959b4b4a2fd1569f8035f05"
+    },
+    "closed-witnesses-40": {
+      "source": "trait Truth { logic fn law(n: Nat) -> @(n === n); logic fn again(n: Nat) -> @(n === n) { Self::law(n) } }\nlogic fn generic_law<T: Truth>(n: Nat) -> @(n === n) { T::again(n) }\nstruct S0 {}\nimpl Truth for S0 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_0(n: Nat) -> @(n === n) { generic_law<S0>(n) }\nstruct S1 {}\nimpl Truth for S1 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_1(n: Nat) -> @(n === n) { generic_law<S1>(n) }\nstruct S2 {}\nimpl Truth for S2 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_2(n: Nat) -> @(n === n) { generic_law<S2>(n) }\nstruct S3 {}\nimpl Truth for S3 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_3(n: Nat) -> @(n === n) { generic_law<S3>(n) }\nstruct S4 {}\nimpl Truth for S4 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_4(n: Nat) -> @(n === n) { generic_law<S4>(n) }\nstruct S5 {}\nimpl Truth for S5 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_5(n: Nat) -> @(n === n) { generic_law<S5>(n) }\nstruct S6 {}\nimpl Truth for S6 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_6(n: Nat) -> @(n === n) { generic_law<S6>(n) }\nstruct S7 {}\nimpl Truth for S7 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_7(n: Nat) -> @(n === n) { generic_law<S7>(n) }\nstruct S8 {}\nimpl Truth for S8 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_8(n: Nat) -> @(n === n) { generic_law<S8>(n) }\nstruct S9 {}\nimpl Truth for S9 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_9(n: Nat) -> @(n === n) { generic_law<S9>(n) }\nstruct S10 {}\nimpl Truth for S10 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_10(n: Nat) -> @(n === n) { generic_law<S10>(n) }\nstruct S11 {}\nimpl Truth for S11 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_11(n: Nat) -> @(n === n) { generic_law<S11>(n) }\nstruct S12 {}\nimpl Truth for S12 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_12(n: Nat) -> @(n === n) { generic_law<S12>(n) }\nstruct S13 {}\nimpl Truth for S13 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_13(n: Nat) -> @(n === n) { generic_law<S13>(n) }\nstruct S14 {}\nimpl Truth for S14 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_14(n: Nat) -> @(n === n) { generic_law<S14>(n) }\nstruct S15 {}\nimpl Truth for S15 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_15(n: Nat) -> @(n === n) { generic_law<S15>(n) }\nstruct S16 {}\nimpl Truth for S16 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_16(n: Nat) -> @(n === n) { generic_law<S16>(n) }\nstruct S17 {}\nimpl Truth for S17 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_17(n: Nat) -> @(n === n) { generic_law<S17>(n) }\nstruct S18 {}\nimpl Truth for S18 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_18(n: Nat) -> @(n === n) { generic_law<S18>(n) }\nstruct S19 {}\nimpl Truth for S19 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_19(n: Nat) -> @(n === n) { generic_law<S19>(n) }\nstruct S20 {}\nimpl Truth for S20 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_20(n: Nat) -> @(n === n) { generic_law<S20>(n) }\nstruct S21 {}\nimpl Truth for S21 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_21(n: Nat) -> @(n === n) { generic_law<S21>(n) }\nstruct S22 {}\nimpl Truth for S22 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_22(n: Nat) -> @(n === n) { generic_law<S22>(n) }\nstruct S23 {}\nimpl Truth for S23 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_23(n: Nat) -> @(n === n) { generic_law<S23>(n) }\nstruct S24 {}\nimpl Truth for S24 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_24(n: Nat) -> @(n === n) { generic_law<S24>(n) }\nstruct S25 {}\nimpl Truth for S25 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_25(n: Nat) -> @(n === n) { generic_law<S25>(n) }\nstruct S26 {}\nimpl Truth for S26 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_26(n: Nat) -> @(n === n) { generic_law<S26>(n) }\nstruct S27 {}\nimpl Truth for S27 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_27(n: Nat) -> @(n === n) { generic_law<S27>(n) }\nstruct S28 {}\nimpl Truth for S28 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_28(n: Nat) -> @(n === n) { generic_law<S28>(n) }\nstruct S29 {}\nimpl Truth for S29 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_29(n: Nat) -> @(n === n) { generic_law<S29>(n) }\nstruct S30 {}\nimpl Truth for S30 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_30(n: Nat) -> @(n === n) { generic_law<S30>(n) }\nstruct S31 {}\nimpl Truth for S31 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_31(n: Nat) -> @(n === n) { generic_law<S31>(n) }\nstruct S32 {}\nimpl Truth for S32 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_32(n: Nat) -> @(n === n) { generic_law<S32>(n) }\nstruct S33 {}\nimpl Truth for S33 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_33(n: Nat) -> @(n === n) { generic_law<S33>(n) }\nstruct S34 {}\nimpl Truth for S34 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_34(n: Nat) -> @(n === n) { generic_law<S34>(n) }\nstruct S35 {}\nimpl Truth for S35 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_35(n: Nat) -> @(n === n) { generic_law<S35>(n) }\nstruct S36 {}\nimpl Truth for S36 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_36(n: Nat) -> @(n === n) { generic_law<S36>(n) }\nstruct S37 {}\nimpl Truth for S37 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_37(n: Nat) -> @(n === n) { generic_law<S37>(n) }\nstruct S38 {}\nimpl Truth for S38 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_38(n: Nat) -> @(n === n) { generic_law<S38>(n) }\nstruct S39 {}\nimpl Truth for S39 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_39(n: Nat) -> @(n === n) { generic_law<S39>(n) }\n",
+      "sha256": "55717f78a4e81673b36fefabfe870650b09f4c9a1c6d237f60499d75a3486152"
+    },
+    "closed-witnesses-80": {
+      "source": "trait Truth { logic fn law(n: Nat) -> @(n === n); logic fn again(n: Nat) -> @(n === n) { Self::law(n) } }\nlogic fn generic_law<T: Truth>(n: Nat) -> @(n === n) { T::again(n) }\nstruct S0 {}\nimpl Truth for S0 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_0(n: Nat) -> @(n === n) { generic_law<S0>(n) }\nstruct S1 {}\nimpl Truth for S1 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_1(n: Nat) -> @(n === n) { generic_law<S1>(n) }\nstruct S2 {}\nimpl Truth for S2 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_2(n: Nat) -> @(n === n) { generic_law<S2>(n) }\nstruct S3 {}\nimpl Truth for S3 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_3(n: Nat) -> @(n === n) { generic_law<S3>(n) }\nstruct S4 {}\nimpl Truth for S4 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_4(n: Nat) -> @(n === n) { generic_law<S4>(n) }\nstruct S5 {}\nimpl Truth for S5 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_5(n: Nat) -> @(n === n) { generic_law<S5>(n) }\nstruct S6 {}\nimpl Truth for S6 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_6(n: Nat) -> @(n === n) { generic_law<S6>(n) }\nstruct S7 {}\nimpl Truth for S7 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_7(n: Nat) -> @(n === n) { generic_law<S7>(n) }\nstruct S8 {}\nimpl Truth for S8 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_8(n: Nat) -> @(n === n) { generic_law<S8>(n) }\nstruct S9 {}\nimpl Truth for S9 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_9(n: Nat) -> @(n === n) { generic_law<S9>(n) }\nstruct S10 {}\nimpl Truth for S10 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_10(n: Nat) -> @(n === n) { generic_law<S10>(n) }\nstruct S11 {}\nimpl Truth for S11 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_11(n: Nat) -> @(n === n) { generic_law<S11>(n) }\nstruct S12 {}\nimpl Truth for S12 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_12(n: Nat) -> @(n === n) { generic_law<S12>(n) }\nstruct S13 {}\nimpl Truth for S13 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_13(n: Nat) -> @(n === n) { generic_law<S13>(n) }\nstruct S14 {}\nimpl Truth for S14 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_14(n: Nat) -> @(n === n) { generic_law<S14>(n) }\nstruct S15 {}\nimpl Truth for S15 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_15(n: Nat) -> @(n === n) { generic_law<S15>(n) }\nstruct S16 {}\nimpl Truth for S16 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_16(n: Nat) -> @(n === n) { generic_law<S16>(n) }\nstruct S17 {}\nimpl Truth for S17 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_17(n: Nat) -> @(n === n) { generic_law<S17>(n) }\nstruct S18 {}\nimpl Truth for S18 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_18(n: Nat) -> @(n === n) { generic_law<S18>(n) }\nstruct S19 {}\nimpl Truth for S19 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_19(n: Nat) -> @(n === n) { generic_law<S19>(n) }\nstruct S20 {}\nimpl Truth for S20 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_20(n: Nat) -> @(n === n) { generic_law<S20>(n) }\nstruct S21 {}\nimpl Truth for S21 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_21(n: Nat) -> @(n === n) { generic_law<S21>(n) }\nstruct S22 {}\nimpl Truth for S22 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_22(n: Nat) -> @(n === n) { generic_law<S22>(n) }\nstruct S23 {}\nimpl Truth for S23 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_23(n: Nat) -> @(n === n) { generic_law<S23>(n) }\nstruct S24 {}\nimpl Truth for S24 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_24(n: Nat) -> @(n === n) { generic_law<S24>(n) }\nstruct S25 {}\nimpl Truth for S25 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_25(n: Nat) -> @(n === n) { generic_law<S25>(n) }\nstruct S26 {}\nimpl Truth for S26 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_26(n: Nat) -> @(n === n) { generic_law<S26>(n) }\nstruct S27 {}\nimpl Truth for S27 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_27(n: Nat) -> @(n === n) { generic_law<S27>(n) }\nstruct S28 {}\nimpl Truth for S28 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_28(n: Nat) -> @(n === n) { generic_law<S28>(n) }\nstruct S29 {}\nimpl Truth for S29 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_29(n: Nat) -> @(n === n) { generic_law<S29>(n) }\nstruct S30 {}\nimpl Truth for S30 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_30(n: Nat) -> @(n === n) { generic_law<S30>(n) }\nstruct S31 {}\nimpl Truth for S31 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_31(n: Nat) -> @(n === n) { generic_law<S31>(n) }\nstruct S32 {}\nimpl Truth for S32 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_32(n: Nat) -> @(n === n) { generic_law<S32>(n) }\nstruct S33 {}\nimpl Truth for S33 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_33(n: Nat) -> @(n === n) { generic_law<S33>(n) }\nstruct S34 {}\nimpl Truth for S34 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_34(n: Nat) -> @(n === n) { generic_law<S34>(n) }\nstruct S35 {}\nimpl Truth for S35 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_35(n: Nat) -> @(n === n) { generic_law<S35>(n) }\nstruct S36 {}\nimpl Truth for S36 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_36(n: Nat) -> @(n === n) { generic_law<S36>(n) }\nstruct S37 {}\nimpl Truth for S37 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_37(n: Nat) -> @(n === n) { generic_law<S37>(n) }\nstruct S38 {}\nimpl Truth for S38 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_38(n: Nat) -> @(n === n) { generic_law<S38>(n) }\nstruct S39 {}\nimpl Truth for S39 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_39(n: Nat) -> @(n === n) { generic_law<S39>(n) }\nstruct S40 {}\nimpl Truth for S40 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_40(n: Nat) -> @(n === n) { generic_law<S40>(n) }\nstruct S41 {}\nimpl Truth for S41 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_41(n: Nat) -> @(n === n) { generic_law<S41>(n) }\nstruct S42 {}\nimpl Truth for S42 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_42(n: Nat) -> @(n === n) { generic_law<S42>(n) }\nstruct S43 {}\nimpl Truth for S43 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_43(n: Nat) -> @(n === n) { generic_law<S43>(n) }\nstruct S44 {}\nimpl Truth for S44 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_44(n: Nat) -> @(n === n) { generic_law<S44>(n) }\nstruct S45 {}\nimpl Truth for S45 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_45(n: Nat) -> @(n === n) { generic_law<S45>(n) }\nstruct S46 {}\nimpl Truth for S46 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_46(n: Nat) -> @(n === n) { generic_law<S46>(n) }\nstruct S47 {}\nimpl Truth for S47 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_47(n: Nat) -> @(n === n) { generic_law<S47>(n) }\nstruct S48 {}\nimpl Truth for S48 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_48(n: Nat) -> @(n === n) { generic_law<S48>(n) }\nstruct S49 {}\nimpl Truth for S49 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_49(n: Nat) -> @(n === n) { generic_law<S49>(n) }\nstruct S50 {}\nimpl Truth for S50 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_50(n: Nat) -> @(n === n) { generic_law<S50>(n) }\nstruct S51 {}\nimpl Truth for S51 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_51(n: Nat) -> @(n === n) { generic_law<S51>(n) }\nstruct S52 {}\nimpl Truth for S52 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_52(n: Nat) -> @(n === n) { generic_law<S52>(n) }\nstruct S53 {}\nimpl Truth for S53 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_53(n: Nat) -> @(n === n) { generic_law<S53>(n) }\nstruct S54 {}\nimpl Truth for S54 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_54(n: Nat) -> @(n === n) { generic_law<S54>(n) }\nstruct S55 {}\nimpl Truth for S55 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_55(n: Nat) -> @(n === n) { generic_law<S55>(n) }\nstruct S56 {}\nimpl Truth for S56 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_56(n: Nat) -> @(n === n) { generic_law<S56>(n) }\nstruct S57 {}\nimpl Truth for S57 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_57(n: Nat) -> @(n === n) { generic_law<S57>(n) }\nstruct S58 {}\nimpl Truth for S58 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_58(n: Nat) -> @(n === n) { generic_law<S58>(n) }\nstruct S59 {}\nimpl Truth for S59 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_59(n: Nat) -> @(n === n) { generic_law<S59>(n) }\nstruct S60 {}\nimpl Truth for S60 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_60(n: Nat) -> @(n === n) { generic_law<S60>(n) }\nstruct S61 {}\nimpl Truth for S61 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_61(n: Nat) -> @(n === n) { generic_law<S61>(n) }\nstruct S62 {}\nimpl Truth for S62 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_62(n: Nat) -> @(n === n) { generic_law<S62>(n) }\nstruct S63 {}\nimpl Truth for S63 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_63(n: Nat) -> @(n === n) { generic_law<S63>(n) }\nstruct S64 {}\nimpl Truth for S64 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_64(n: Nat) -> @(n === n) { generic_law<S64>(n) }\nstruct S65 {}\nimpl Truth for S65 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_65(n: Nat) -> @(n === n) { generic_law<S65>(n) }\nstruct S66 {}\nimpl Truth for S66 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_66(n: Nat) -> @(n === n) { generic_law<S66>(n) }\nstruct S67 {}\nimpl Truth for S67 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_67(n: Nat) -> @(n === n) { generic_law<S67>(n) }\nstruct S68 {}\nimpl Truth for S68 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_68(n: Nat) -> @(n === n) { generic_law<S68>(n) }\nstruct S69 {}\nimpl Truth for S69 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_69(n: Nat) -> @(n === n) { generic_law<S69>(n) }\nstruct S70 {}\nimpl Truth for S70 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_70(n: Nat) -> @(n === n) { generic_law<S70>(n) }\nstruct S71 {}\nimpl Truth for S71 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_71(n: Nat) -> @(n === n) { generic_law<S71>(n) }\nstruct S72 {}\nimpl Truth for S72 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_72(n: Nat) -> @(n === n) { generic_law<S72>(n) }\nstruct S73 {}\nimpl Truth for S73 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_73(n: Nat) -> @(n === n) { generic_law<S73>(n) }\nstruct S74 {}\nimpl Truth for S74 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_74(n: Nat) -> @(n === n) { generic_law<S74>(n) }\nstruct S75 {}\nimpl Truth for S75 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_75(n: Nat) -> @(n === n) { generic_law<S75>(n) }\nstruct S76 {}\nimpl Truth for S76 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_76(n: Nat) -> @(n === n) { generic_law<S76>(n) }\nstruct S77 {}\nimpl Truth for S77 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_77(n: Nat) -> @(n === n) { generic_law<S77>(n) }\nstruct S78 {}\nimpl Truth for S78 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_78(n: Nat) -> @(n === n) { generic_law<S78>(n) }\nstruct S79 {}\nimpl Truth for S79 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_79(n: Nat) -> @(n === n) { generic_law<S79>(n) }\n",
+      "sha256": "01f540159168a7d3412f683bd0e51cc083ec1b591aee61fc5371074e560c0065"
+    },
+    "frozen-main-corpus": {
+      "path": "/workspace/proverb-generic-e2e-perf-base/compiler/target/bench/package",
+      "files": 66800
+    }
+  },
+  "samples": [
+    {
+      "workload": "scalar-certificates-80",
+      "version": "base",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 28.108366999999998,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 51464
+    },
+    {
+      "workload": "scalar-certificates-80",
+      "version": "head",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 26.187361,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 51520
+    },
+    {
+      "workload": "scalar-certificates-80",
+      "version": "base",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 23.972329000000002,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 51468
+    },
+    {
+      "workload": "scalar-certificates-80",
+      "version": "head",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 26.685238,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 51452
+    },
+    {
+      "workload": "closed-witnesses-10",
+      "version": "base",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 0.055803,
+      "errors": 13,
+      "parse_ms": 0.0,
+      "rss_kb": 9024
+    },
+    {
+      "workload": "closed-witnesses-10",
+      "version": "head",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 19.217664,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 22064
+    },
+    {
+      "workload": "closed-witnesses-10",
+      "version": "base",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 0.057445,
+      "errors": 13,
+      "parse_ms": 0.0,
+      "rss_kb": 8832
+    },
+    {
+      "workload": "closed-witnesses-10",
+      "version": "head",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 13.563487,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 21828
+    },
+    {
+      "workload": "closed-witnesses-40",
+      "version": "base",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 0.260126,
+      "errors": 43,
+      "parse_ms": 0.0,
+      "rss_kb": 9144
+    },
+    {
+      "workload": "closed-witnesses-40",
+      "version": "head",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 173.688804,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 192572
+    },
+    {
+      "workload": "closed-witnesses-40",
+      "version": "base",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 0.262659,
+      "errors": 43,
+      "parse_ms": 0.0,
+      "rss_kb": 9324
+    },
+    {
+      "workload": "closed-witnesses-40",
+      "version": "head",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 199.97806400000002,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 192488
+    },
+    {
+      "workload": "closed-witnesses-80",
+      "version": "base",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 0.803611,
+      "errors": 83,
+      "parse_ms": 0.0,
+      "rss_kb": 9308
+    },
+    {
+      "workload": "closed-witnesses-80",
+      "version": "head",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 2126.007499,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 727760
+    },
+    {
+      "workload": "closed-witnesses-80",
+      "version": "base",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 0.8096800000000001,
+      "errors": 83,
+      "parse_ms": 0.0,
+      "rss_kb": 9432
+    },
+    {
+      "workload": "closed-witnesses-80",
+      "version": "head",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 1500.4944970000001,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 727896
+    },
+    {
+      "workload": "frozen-main-corpus",
+      "version": "base",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 1141.1477320000001,
+      "errors": 72200,
+      "parse_ms": 0.0,
+      "rss_kb": 761368
+    },
+    {
+      "workload": "frozen-main-corpus",
+      "version": "head",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 1183.3464629999999,
+      "errors": 72200,
+      "parse_ms": 0.0,
+      "rss_kb": 758780
+    },
+    {
+      "workload": "frozen-main-corpus",
+      "version": "base",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 438.639457,
+      "errors": 72200,
+      "parse_ms": 0.0,
+      "rss_kb": 761300
+    },
+    {
+      "workload": "frozen-main-corpus",
+      "version": "head",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 1119.0770080000002,
+      "errors": 72200,
+      "parse_ms": 0.0,
+      "rss_kb": 758716
+    },
+    {
+      "workload": "scalar-certificates-80",
+      "version": "sealed",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 27.444817,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 51588
+    },
+    {
+      "workload": "closed-witnesses-10",
+      "version": "sealed",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 3.479887,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 13736
+    },
+    {
+      "workload": "closed-witnesses-40",
+      "version": "sealed",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 56.177613,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71416
+    },
+    {
+      "workload": "closed-witnesses-80",
+      "version": "sealed",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 472.968834,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 248488
+    },
+    {
+      "workload": "scalar-certificates-80",
+      "version": "sealed",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 26.929433,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 51444
+    },
+    {
+      "workload": "closed-witnesses-10",
+      "version": "sealed",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 7.489928,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 13720
+    },
+    {
+      "workload": "closed-witnesses-40",
+      "version": "sealed",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 56.635364,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71288
+    },
+    {
+      "workload": "closed-witnesses-80",
+      "version": "sealed",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 215.045155,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 248132
+    }
+  ],
+  "optimization": "Only group body dependencies when their body is transparent or their type mentions local declarations; all type dependencies remain grouped. Order components; merge pending cycles. This retains conversion and opacity, rechecked by both kernels."
+}

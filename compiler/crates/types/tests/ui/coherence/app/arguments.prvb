@@ -1,0 +1,7 @@
+trait Family<T> {}
+struct S {}
+impl Family<u32> for S {}
+impl Family<bool> for S {}
+struct W<T>{x:T}
+impl<A> Family<A> for W<A> {}
+impl Family<u32> for W<u32> {}

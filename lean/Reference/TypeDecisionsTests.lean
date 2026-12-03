@@ -59,7 +59,7 @@ def sourceFile (items : List Tree) : TFile := Id.run do
   let mut declarations : Std.HashMap String String := {}
   let mut bindings : Std.HashMap String Nat := {}
   for n in f.nodes 0 do
-    if f.kind n == "StructItem" then
+    if f.kind n == "StructItem" || f.kind n == "TraitItem" then
       if let some ident := f.child n "Ident" then
         declarations := declarations.insert (f.text ident) s!"app/main.prvb#{n}"
   for n in [:f.elems.size] do
@@ -250,9 +250,14 @@ def run : IO Unit := do
     let placeCall := checkAll #[sourceFile [fnTree none [stmt (method name []) true]]] false
     assertThat s!"universal {name} omission is explicit" (placeCall.1.any (fun f => !f.skipped.isEmpty))
   let ifaceMethods := match integerMethods with
-    | .node k children => node k (ty "Halve" :: children)
+    | .node k children => node k (ty "Halve" :: tok "For" "for" :: children)
     | other => other
-  check "concrete primitive trait method" [ifaceMethods,
+  -- Coherence needs the actual declaration identity, not an unresolved
+  -- same-spelled trait head. Keep the method signatures used by this fixture.
+  let ifaceDeclaration := match integerMethods with
+    | .node _ [_, methods] => node "TraitItem" [tok "Ident" "Halve",methods]
+    | _ => node "TraitItem" [tok "Ident" "Halve"]
+  check "concrete primitive trait method" [ifaceDeclaration,ifaceMethods,
     fnTree (some (ty "u32")) [stmt (method "count_ones" [])]] []
   let associated := node "PathExpr" [node "PathSeg" [tok "Ident" "u8"], node "PathSeg" [tok "Ident" "from_le_bytes"]]
   for (bytes, errors) in [([lit "1u8"], []), ([lit "1u8", lit "2u8"], ["P0200"])] do

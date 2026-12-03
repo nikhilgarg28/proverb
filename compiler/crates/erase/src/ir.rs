@@ -127,6 +127,9 @@ pub enum Value {
     Enum(usize, usize, Vec<Operand>),
     Address(Place),
     Load(LocalId),
+    /// Internal layout adapter: object pointers only, never function pointers.
+    /// Erasure introduces this after the original generic body was checked.
+    PointerCast(Operand, TypeId),
     Array(Vec<Operand>),
     Range(LocalId, Index, Index),
     Len(LocalId),

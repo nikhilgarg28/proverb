@@ -1,0 +1,443 @@
+import Proverb.Litmus
+
+namespace Proverb.GenericLitmus
+open Litmus
+
+def identity : GenericFnDecl := {
+  parameters := [{name := "T",discard := false}]
+  definition := {
+    name := "identity"
+    params := [{name := "x",mode := .val,ty := .param "T"}]
+    ret := .param "T"
+    givesP := [eq (tv "result") (tv "x")]
+    body := some (.ret (mv "x") [])} }
+
+private def mainReturning (t : Ty) (r : RVal) : FnDecl := {
+  name := "main",ret := t
+  body := some (.seq (letv "answer" t r) (.ret (mv "answer") [])) }
+
+def identityProgram : Program := {
+  genericFns := [identity]
+  fns := [mainReturning u32 (.instance (.function "identity" [u32] []) [.val (.nat 37)] [] [])] }
+
+private def abstractCopy (copy : Bool) : Program := {
+  genericFns := [{
+    parameters := [{name := "T",copy}]
+    definition := {
+      name := "copy"
+      params := [{name := "x",mode := .shr,ty := .param "T"}]
+      ret := .param "T"
+      body := some (.ret (cp "x") [])}}]
+  fns := [{name := "main",body := some retU}] }
+
+private def discardParam (discard : Bool) : Program := {
+  genericFns := [{
+    parameters := [{name := "T",discard}]
+    definition := {
+      name := "discard"
+      params := [{name := "x",mode := .val,ty := .param "T"}]
+      body := some (.seq (.drop (.loc "x")) retU)}}]
+  fns := [{name := "main",body := some retU}] }
+
+def wrapper : GenericStructDecl := {
+  parameters := [{name := "T",discard := false}]
+  definition := {name := "Wrap",fields := [("value",.param "T")]} }
+
+def unwrap : GenericFnDecl := {
+  parameters := [{name := "T",discard := false}]
+  definition := {
+    name := "unwrap"
+    params := [{name := "x",mode := .val,ty := .apply "Wrap" [.param "T"] []}]
+    ret := .param "T"
+    body := some (.seq (.unpack "x") (.ret (.move (.field "x" "value")) []))} }
+
+private def unwrapProgram : Program := {
+  genericStructs := [wrapper]
+  genericFns := [unwrap]
+  fns := [{name := "main",ret := u32,body := some (
+    .seq (letv "wrapped" (.apply "Wrap" [u32] [])
+      (.construct (.apply "Wrap" [u32] []) [("value",.nat 42)]))
+    (.seq (letv "answer" u32
+      (.instance (.function "unwrap" [u32] []) [.val (mv "wrapped")] [] []))
+      (.ret (mv "answer") [])))}] }
+
+private def getTrait : TraitDecl := {
+  name := "Get"
+  members := [{definition := {
+    name := "get",params := [{name := "self",mode := .shr,ty := .param "Self"}]
+    ret := u32}}] }
+
+private def getImpl : ImplDecl := {
+  name := "get-u32",application := {name := "Get",receiver := u32}
+  members := [{definition := {
+    name := "get",params := [{name := "value",mode := .shr,ty := u32}],ret := u32
+    body := some (.ret (cp "value") [])}}] }
+
+private def getGeneric : GenericFnDecl := {
+  parameters := [{name := "T",discard := false}]
+  bounds := [{name := "Get",receiver := .param "T"}]
+  definition := {
+    name := "get_generic",params := [{name := "x",mode := .shr,ty := .param "T"}],ret := u32
+    body := some (.seq (letv "result" u32 (.instance
+      (.member {name := "Get",receiver := .param "T"} "get" [] []) [.shr (.loc "x")] [] []))
+      (.ret (mv "result") []))} }
+
+private def dispatchProgram : Program := {
+  traits := [getTrait],impls := [getImpl],genericFns := [getGeneric]
+  fns := [{name := "main",ret := u32,body := some (
+    .seq (letv "x" u32 (.use (.nat 65)))
+      (.seq (letv "answer" u32 (.instance (.function "get_generic" [u32] [])
+        [.shr (.loc "x")] [] [])) (.ret (mv "answer") [])))}] }
+
+private def defaultContract : Program := Id.run do
+  let guarantee := [eq (tv "result") (.nat 42)]
+  let defaultMember := { getTrait.members.head! with definition := {
+    getTrait.members.head!.definition with givesP := guarantee, body := some (.ret (.nat 42) []) } }
+  return { dispatchProgram with
+    traits := [{getTrait with members := [defaultMember]}]
+    impls := [{getImpl with members := []}]
+    genericFns := [{getGeneric with definition := {getGeneric.definition with givesP := guarantee}}] }
+
+private def declarationNamespaces : Program := {
+  traits := [getTrait],impls := [getImpl]
+  genericFns := [{parameters := [{name := "T",discard := false}],definition := {
+    name := "get-u32::get",ret := u32,body := some (.ret (.nat 1) [])}}]
+  fns := [{name := "main",ret := u32,body := some (
+    .seq (letv "ordinary" u32 (.instance (.function "get-u32::get" [u32] []) [] [] []))
+    (.seq (letv "value" u32 (.use (.nat 42)))
+    (.seq (letv "member" u32 (.instance (.member {name := "Get",receiver := u32} "get" [] [])
+      [.shr (.loc "value")] [] []))
+    (.seq (letv "answer" u32 (.prim "add" (cp "ordinary") (cp "member")))
+      (.ret (mv "answer") [])))))}] }
+
+private def genericAddress : Program := {
+  genericFns := [{identity with definition := {identity.definition with givesP := []}}]
+  fns := [{name := "main",ret := u32,body := some (
+    .seq (letv "f" (.fnPtr [(.val,u32)] u32)
+      (.use (.fnInstance (.function "identity" [u32] []))))
+    (.seq (letv "answer" u32 (.callPtr (cp "f") [.val (.nat 42)]))
+      (.ret (mv "answer") [])))}] }
+
+private def enumChoice : Program := {
+  genericEnums := [{parameters := [{name := "T"}],definition := {
+    name := "Choice",variants := [("Empty",[]),("Value",[.param "T"])],plain := true}}]
+  genericFns := [{parameters := [{name := "T"}],definition := {
+    name := "choose",params := [
+      {name := "value",mode := .val,ty := .apply "Choice" [.param "T"] []},
+      {name := "fallback",mode := .val,ty := .param "T"}],ret := .param "T",
+    body := some (.caseE (mv "value") (
+      .cons "Empty" [] (.ret (mv "fallback") [])
+      (.cons "Value" ["payload"]
+        (.seq (.drop (.loc "fallback")) (.ret (mv "payload") [])) .nil)))}}]
+  fns := [{name := "main",ret := u32,body := some (
+    .seq (letv "present" (.apply "Choice" [u32] [])
+      (.variant (.apply "Choice" [u32] []) "Value" [.nat 42]))
+    (.seq (letv "answer" u32 (.instance (.function "choose" [u32] [])
+      [.val (mv "present"),.val (.nat 7)] [] []))
+    (.seq (letv "absent" (.apply "Choice" [.bool] [])
+      (.variant (.apply "Choice" [.bool] []) "Empty" []))
+    (.seq (letv "enabled" .bool (.instance (.function "choose" [.bool] [])
+      [.val (mv "absent"),.val (.bool true)] [] []))
+      (ite (cp "enabled") (.ret (mv "answer") []) (.ret (.nat 0) []))))))}] }
+
+private def binderCapture : Program := {
+  structs := [{name := "S",fields := [],plain := true}]
+  traits := [{
+    name := "Family",parameters := [{name := "A"}]
+    members := [{parameters := [{name := "B"}],definition := {
+      name := "convert",params := [{name := "b",mode := .val,ty := .param "B"}],
+      ret := .param "A"}}]}]
+  impls := [{
+    name := "family",parameters := [{name := "B"}]
+    application := {name := "Family",receiver := .named "S",types := [.param "B"]}
+    members := [{parameters := [{name := "A"}],definition := {
+      name := "convert",params := [{name := "b",mode := .val,ty := .param "A"}],
+      ret := .param "A",body := some (.ret (mv "b") [])}}]}]
+  fns := [mainReturning u32 (.instance
+    (.member {name := "Family",receiver := .named "S",types := [u32]} "convert" [.bool] [])
+    [.val (.bool true)] [] [])] }
+
+private def memberRenamed : Program := {
+  binderCapture with
+  impls := [{
+    name := "family",parameters := [{name := "B"}]
+    application := {name := "Family",receiver := .named "S",types := [.param "B"]}
+    members := [{parameters := [{name := "A"}],definition := {
+      name := "convert",params := [{name := "b",mode := .val,ty := .param "A"}],
+      ret := .param "B",body := some .abort}}]}]
+  fns := [{name := "main",body := some retU}] }
+
+private def logicalBinder (hasProof : Bool) : Program := {
+  structs := [{name := "S",fields := [],plain := true}]
+  traits := [{
+    name := "F",indices := ["k"]
+    members := [{definition := {
+      name := "demand",params := [{name := "x",mode := .val,ty := u32}],
+      needsP := [eq (tv "k") (tv "x")]}}]}]
+  genericFns := [{
+    bounds := [{name := "F",receiver := .named "S",indices := [tv "$generic 0"]}]
+    definition := {
+      name := "caller",lparams := ["$generic 0"]
+      needsP := if hasProof then [eq (tv "$generic 0") (.nat 7)] else []
+      body := some (.seq (letv "done" .unit (.instance
+        (.member {name := "F",receiver := .named "S",indices := [tv "$generic 0"]}
+          "demand" [] []) [.val (.nat 7)] [] [])) retU)}}]
+  fns := [{name := "main",body := some retU}] }
+
+private def recursiveCall (growing : Bool) (address : Bool := false) : Program := {
+  genericStructs := [wrapper]
+  genericFns := [{parameters := [{name := "T",discard := false}],definition := {
+    name := "recursive",body := some (
+      let arg := if growing then Ty.apply "Wrap" [.param "T"] [] else .param "T"
+      let target := CallTarget.function "recursive" [arg] []
+      .seq (if address then
+        letv "pointer" (.fnPtr [] .unit) (.use (.fnInstance target))
+      else letv "value" .unit (.instance target [] [] [])) retU)}}]
+  fns := [{name := "main",body := some retU}] }
+
+private def memberGrowth (inTrait : Bool) : Program := Id.run do
+  let parameter : TypeParameter := {name := "T",discard := false}
+  let app : TraitApplication := {name := "Chain", receiver := u32, types := if inTrait then [.param "T"] else []}
+  let next : TraitApplication := {app with types := if inTrait then [.apply "Wrap" [.param "T"] []] else []}
+  let member : GenericFnDecl := {parameters := (if inTrait then [] else [parameter]), definition := {name := "walk"}}
+  return {
+    genericStructs := [wrapper]
+    traits := [{name := "Chain",parameters := (if inTrait then [parameter] else []),members := [member]}]
+    impls := [{
+      name := "chain-u32"
+      parameters := if inTrait then [parameter] else []
+      application := app
+      members := [{member with definition := {member.definition with body := some (
+        .seq (letv "value" .unit (.instance (.member next "walk"
+          (if inTrait then [] else [.apply "Wrap" [.param "T"] []]) []) [] [] [])) retU)}}]}]
+    fns := [{name := "main",body := some retU}] }
+
+private def recursiveLayout : Program := {
+  genericStructs := [wrapper,{
+    parameters := [{name := "T",discard := false}]
+    definition := {name := "Nest",fields := [("next",.ptr (.apply "Nest" [.apply "Wrap" [.param "T"] []] []))]}}]
+  fns := [{name := "main",body := some retU}] }
+
+private def shapeEvidence (copy : Bool) : Program := Id.run do
+  let app : TraitApplication := {name := "ShapeFamily",receiver := .named "S"}
+  let box := Ty.apply "EvidenceBox" [] []
+  return {
+    structs := [{name := "S",fields := [],plain := true}]
+    traits := [{name := "ShapeFamily",associated := [{name := "Out",copy}]}]
+    impls := [{name := "family-s",application := app,associated := [{name := "Out",value := u32}]}]
+    genericStructs := [{bounds := [app],definition := {
+      name := "EvidenceBox",copy := true,
+      fields := [("value",.assoc "ShapeFamily" (.named "S") [] [] "Out" [])]}}]
+    fns := [{name := "seed_concrete_shape",params := [{name := "x",mode := .shr,ty := box}],body := some retU},
+      {name := "main",body := some retU}]
+    genericFns := [{parameters := [{name := "Unused",discard := false}],bounds := [app],definition := {
+      name := "copy_abstract",params := [{name := "x",mode := .shr,ty := box}],ret := box,
+      body := some (.ret (cp "x") [])}}] }
+
+private def scopeIdentity (marked address exit : Bool) : Program := Id.run do
+  let name := if exit then "scope_exit" else "scope_enter"
+  let target := CallTarget.function name [u32] []
+  return {
+    scopes := if marked then [("scope_enter","scope_exit")] else []
+    genericFns := [{parameters := [{name := "T",discard := false}],definition := {name,body := some retU}}]
+    fns := [{name := "main",body := some (
+      .seq (if address then letv "pointer" (.fnPtr [] .unit) (.use (.fnInstance target))
+        else letv "result" .unit (.instance target [] [] [])) retU)}] }
+
+private def associatedDispatch (promised : Bool := true) (implemented : Bool := true) : Program := Id.run do
+  let out := fun t => Ty.assoc "Factory" t [] [] "Out" []
+  let reader := fun t => TraitApplication.mk "Read" t [] []
+  return {
+    traits := [{name := "Read",members := [{definition := {
+      name := "read",params := [{name := "self",mode := .val,ty := .param "Self"}],ret := u32}}]},
+      {name := "Factory",associated := [{name := "Out",bounds := if promised then [reader (out (.param "Self"))] else []}],
+        members := [{definition := {name := "make",ret := out (.param "Self")}}]}]
+    impls := [{
+      name := "factory-bool",application := {name := "Factory",receiver := .bool}
+      associated := [{name := "Out",value := u32}]
+      members := [{definition := {name := "make",ret := u32,body := some (.ret (.nat 42) [])}}]}] ++
+      (if implemented then [{name := "read-u32",application := reader u32,members := [{definition := {
+        name := "read",params := [{name := "value",mode := .val,ty := u32}],ret := u32,
+        body := some (.ret (mv "value") [])}}]}] else [])
+    genericFns := [{
+      parameters := [{name := "T"}],bounds := [{name := "Factory",receiver := .param "T"}]
+      definition := {name := "create",ret := u32,body := some (
+        .seq (letv "value" (out (.param "T"))
+          (.instance (.member {name := "Factory",receiver := .param "T"} "make" [] []) [] [] []))
+        (.seq (letv "answer" u32
+          (.instance (.member (reader (out (.param "T"))) "read" [] []) [.val (mv "value")] [] []))
+          (.ret (mv "answer") [])))}}]
+    fns := [mainReturning u32 (.instance (.function "create" [.bool] []) [] [] [])] }
+
+private def normalizedDeclaredBound (same : Bool := true) : Program := Id.run do
+  let read := fun (receiver argument : Ty) => TraitApplication.mk "Get" receiver [argument] []
+  let output := Ty.assoc "Family" .bool [] [] "Out" []
+  let get := {getGeneric with bounds := [read (.param "T") u32],definition := {
+    getGeneric.definition with body := some (.seq (letv "result" u32 (.instance
+      (.member (read (.param "T") u32) "get" [] []) [.shr (.loc "x")] [] []))
+      (.ret (mv "result") []))}}
+  return {
+    traits := [{getTrait with parameters := [{name := "A"}]},
+      {name := "Family",associated := [{name := "Out"}]}]
+    impls := [{getImpl with application := read u32 u32},{
+      name := "family-bool"
+      application := {name := "Family",receiver := .bool}
+      associated := [{name := "Out",value := if same then u32 else .bool}]}]
+    genericFns := [get,{
+      parameters := [{name := "T",discard := false}]
+      bounds := [read (.param "T") output]
+      definition := {
+        name := "forward",params := [{name := "x",mode := .shr,ty := .param "T"}],ret := u32
+        body := some (.seq (letv "result" u32 (.instance (.function "get_generic" [.param "T"] [])
+          [.shr (.loc "x")] [] [])) (.ret (mv "result") []))}}]
+    fns := [{name := "main",ret := u32,body := some (
+      .seq (letv "x" u32 (.use (.nat 42)))
+      (.seq (letv "answer" u32 (.instance (.function "forward" [u32] []) [.shr (.loc "x")] [] []))
+      (.ret (mv "answer") [])))}] }
+
+private def targetIdentity (width : Nat) (fixed : Bool) (both : Bool := false) : Program := Id.run do
+  let t := Ty.targetInt width false
+  let targetImpl : ImplDecl := {
+    name := "get-usize"
+    application := { name := "Get", receiver := t }
+    members := [{definition := {
+      name := "get", params := [{name := "x",mode := .shr,ty := t}]
+      ret := u32, body := some (.ret (.nat 42) [])}}] }
+  let fixedImpl : ImplDecl := {
+    name := "get-fixed"
+    application := { name := "Get", receiver := .int width }
+    members := [{definition := {
+      name := "get", params := [{name := "x",mode := .shr,ty := .int width}]
+      ret := u32, body := some (.ret (.nat 7) [])}}] }
+  let valueTy := if fixed then Ty.int width else t
+  let value := if fixed then Operand.integer width false 1 else .targetInteger width false 1
+  return {
+    traits := [getTrait]
+    impls := [targetImpl] ++ (if both then [fixedImpl] else [])
+    genericFns := [getGeneric]
+    fns := [{
+      name := "main", ret := u32
+      body := some (.seq (letv "x" valueTy (.use value))
+        (.seq (letv "answer" u32 (.instance (.function "get_generic" [valueTy] []) [.shr (.loc "x")] [] []))
+          (.ret (mv "answer") [])))}] }
+
+def tests : List Test := ([32,64].flatMap fun width => [
+  {name := s!"resolved usize {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
+    prog := targetIdentity width false true,run := some (.returned "42")},
+  {name := s!"fixed integer {width} dispatch retains source identity",rule := "elab.generic.identity",accept := true,
+    prog := targetIdentity width true true,run := some (.returned "7")},
+  {name := s!"usize evidence does not prove a fixed integer {width} bound",rule := "elab.generic.identity",accept := false,
+    prog := targetIdentity width true false},
+  {name := s!"fixed integer literal cannot inhabit usize {width}",rule := "elab.generic.identity",accept := false,
+    prog := {fns := [{name := "main",ret := .targetInt width false,body := some (.ret (.integer width false 1) [])}]}}
+]) ++ [
+  {name := "an unused ordinary signature rejects invalid resolved pointer width",rule := "elab.generic.identity",accept := false,
+    prog := {fns := [{
+      name := "identity",params := [{name := "x",mode := .val,ty := .targetInt 8 false}]
+      ret := .targetInt 8 false,body := some (.ret (mv "x") [])}]}},
+  {name := "an unused local rejects invalid resolved pointer width",rule := "elab.generic.identity",accept := false,
+    prog := {fns := [{name := "main",body := some (.seq (.var "bad" (.targetInt 8 false)) retU)}]}},
+  {name := "an unused field rejects invalid resolved pointer width",rule := "elab.generic.identity",accept := false,
+    prog := {structs := [{name := "Bad",fields := [("x",.array (.targetInt 8 false) 2)]}],fns := [{name := "main",body := some retU}]}},
+  {name := "an unused associated bound must name a declared trait",rule := "gen.assoc",
+    accept := false,prog := {
+      traits := [{name := "Family",associated := [{name := "Out",bounds := [
+      {name := "Missing",receiver := .assoc "Family" (.param "Self") [] [] "Out" []}]}]}],
+      fns := [{name := "main",body := some retU}]}},
+  {name := "an unused associated bound cannot mention an unbound ordinary type",rule := "gen.assoc",
+    accept := false,prog := {
+      traits := [{name := "Read"},{name := "Family",associated := [{name := "Out",bounds := [
+      {name := "Read",receiver := .param "Missing"}]}]}],
+      fns := [{name := "main",body := some retU}]}},
+  {name := "normalized declared bounds retain their dictionary evidence",rule := "gen.assoc",
+    accept := true,prog := normalizedDeclaredBound,run := some (.returned "42")},
+  {name := "normalized declared bounds cannot change an argument",rule := "gen.assoc",
+    accept := false,prog := normalizedDeclaredBound false},
+  {name := "associated output bounds dispatch from abstract to concrete evidence",rule := "gen.assoc",
+    accept := true,prog := associatedDispatch,run := some (.returned "42")},
+  {name := "associated output calls need a declared bound",rule := "gen.assoc",
+    accept := false,prog := associatedDispatch false},
+  {name := "associated output bounds must have a concrete implementation",rule := "gen.assoc",
+    accept := false,prog := associatedDispatch true false},
+  {name := "an unused associated definition must satisfy Copy",rule := "gen.assoc.copy",
+    accept := false,prog := {
+      structs := [{name := "Linear",fields := [],plain := false}]
+      traits := [{name := "Family",associated := [{name := "Out",copy := true}]}]
+      impls := [{
+        name := "family-u32"
+        application := {name := "Family",receiver := u32}
+        associated := [{name := "Out",value := .named "Linear"}]}]
+      fns := [{name := "main",body := some retU}]}},
+  {name := "an ordinary implementation cannot blanket all types",rule := "gen.impl.no-blanket",
+    accept := false,prog := {
+      traits := [{name := "Marker"}]
+      impls := [{
+        name := "all",parameters := [{name := "T"}]
+        application := {name := "Marker",receiver := .param "T"}}]
+      fns := [{name := "main",body := some retU}]}},
+  {name := "a checked default supplies its promised generic result",rule := "core.check.trait",
+    accept := true,prog := defaultContract,run := some (.returned "42")},
+  {name := "generic enum branches retain their payload and fallback",rule := "core.check.case",
+    accept := true,prog := enumChoice,run := some (.returned "42")},
+  {name := "a concrete generic function address uses one callable entry",rule := "core.check.fn-address",
+    accept := true,prog := genericAddress,run := some (.returned "42")},
+  {name := "function and implementation member retain distinct declaration identities",rule := "core.check.instance",
+    accept := true,prog := declarationNamespaces,run := some (.returned "43")},
+  {name := "generic entry identity retains the Scope enter restriction",rule := "core.check.enter",
+    accept := false,prog := scopeIdentity true false false},
+  {name := "generic entry identity retains the Scope exit restriction",rule := "core.check.enter.token",
+    accept := false,prog := scopeIdentity true false true},
+  {name := "generic Scope entries cannot become unrestricted pointers",rule := "core.check.fn-address",
+    accept := false,prog := scopeIdentity true true false},
+  {name := "a generic function named scope enter remains ordinary",rule := "mod.std.trusted",
+    accept := true,prog := scopeIdentity false false false},
+  {name := "concrete cached shapes do not grant abstract Copy evidence",rule := "types.param.copy",
+    accept := false,prog := shapeEvidence false},
+  {name := "associated Copy evidence permits the abstract aggregate copy",rule := "types.param.copy",
+    accept := true,prog := shapeEvidence true},
+  {name := "unchanged ordinary type recursion is allowed",rule := "gen.recursion",
+    accept := true,prog := recursiveCall false},
+  {name := "recursive calls cannot grow ordinary types",rule := "gen.recursion",
+    accept := false,prog := recursiveCall true},
+  {name := "generic function addresses count as instantiations",rule := "gen.recursion",
+    accept := false,prog := recursiveCall true true},
+  {name := "trait arguments cannot hide recursive type growth",rule := "gen.recursion",
+    accept := false,prog := memberGrowth true},
+  {name := "member arguments cannot hide recursive type growth",rule := "gen.recursion",
+    accept := false,prog := memberGrowth false},
+  {name := "declaration types cannot grow recursive instances",rule := "gen.recursion",
+    accept := false,prog := recursiveLayout},
+  {name := "freshening does not capture a caller logical name",rule := "core.check.instance",
+    accept := false,prog := logicalBinder false},
+  {name := "explicit evidence discharges an indexed member contract",rule := "core.check.instance",
+    accept := true,prog := logicalBinder true},
+  {name := "outer and member type binders do not capture each other",rule := "gen.trait.contract",
+    accept := false,prog := binderCapture},
+  {name := "distinct outer and member names may be independently renamed",rule := "gen.trait.contract",
+    accept := true,prog := memberRenamed},
+  {name := "a logical generic cannot be called as a runtime function",rule := "core.check.generic-logic",
+    accept := false,prog := {identityProgram with genericFns := [{identity with logical := true}]}},
+  {name := "generic identity preserves its checked contract",rule := "core.check.generic",accept := true,
+    prog := identityProgram,run := some (.returned "37")},
+  {name := "abstract Copy evidence permits copying",rule := "types.param.copy",accept := true,
+    prog := abstractCopy true},
+  {name := "unused generic body cannot assume Copy",rule := "types.param.copy",accept := false,
+    prog := abstractCopy false},
+  {name := "abstract Discard evidence permits explicit drop",rule := "core.check.generic",accept := true,
+    prog := discardParam true},
+  {name := "potentially linear parameter cannot be dropped",rule := "core.check.generic",accept := false,
+    prog := discardParam false},
+  {name := "generic struct fields substitute their ordinary parameter",rule := "core.check.instance",accept := true,
+    prog := unwrapProgram,run := some (.returned "42")},
+  {name := "generic trait call dispatches through declared evidence",rule := "core.check.trait",accept := true,
+    prog := dispatchProgram,run := some (.returned "65")},
+  {name := "unused implementation has the exact trait contract",rule := "gen.trait.contract",accept := false,
+    prog := {dispatchProgram with impls := [{getImpl with members := [{definition := {
+      name := "get",params := [{name := "value",mode := .shr,ty := u32}],ret := u32,
+      givesP := [eq (tv "result") (tv "value")],body := some (.ret (cp "value") [])}}]}]}},
+  {name := "an unused implementation body is checked",rule := "core.check.impl",accept := false,
+    prog := {dispatchProgram with impls := [{getImpl with members := [{definition := {
+      name := "get",params := [{name := "value",mode := .shr,ty := u32}],ret := u32,
+      body := some (.ret .unit [])}}]}]}} ]
+
+end Proverb.GenericLitmus

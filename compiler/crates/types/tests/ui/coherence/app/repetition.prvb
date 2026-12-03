@@ -1,0 +1,5 @@
+trait Tag {}
+struct Pair<A,B>{a:A,b:B}
+impl<T> Tag for Pair<T,T> {}
+impl Tag for Pair<u32,bool> {}
+impl Tag for Pair<u32,u32> {}

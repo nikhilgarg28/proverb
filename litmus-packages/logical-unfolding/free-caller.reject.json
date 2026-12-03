@@ -15,8 +15,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "not in an implementation context"
-  },
-  "unparsed": {
-    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
   }
 }

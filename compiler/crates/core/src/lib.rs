@@ -9,12 +9,16 @@
 pub mod check;
 pub mod decls;
 pub mod foreign;
+pub mod generics;
 pub mod intern;
 pub mod ir;
 pub mod linear;
+pub mod logical_witness;
+pub mod proof_kernel;
 pub mod search;
 pub mod store;
 pub mod syntax;
+pub mod typed_postcondition;
 
 pub use check::{check_program, check_program_on};
 pub use syntax::*;

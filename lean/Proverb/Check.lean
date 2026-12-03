@@ -7,6 +7,9 @@ permission variables of the logical context `L`, the facts known, and the
 holds in force.
 -/
 import Proverb.Foreign
+import Proverb.GenericInstantiation
+import Proverb.TypedPostcondition
+import Proverb.LogicalWitness
 
 namespace Proverb
 
@@ -102,6 +105,7 @@ structure Env where
   borrowed : List String
   /-- the terms that name the parameters on entry -/
   paramTerms : List (String × Term)
+  genericScope : Generics.Scope := {}
 
 abbrev Chk := Except String
 
@@ -121,8 +125,8 @@ def Env.modeOf (env : Env) (s : Sym) (x : String) : Option Mode :=
   | some m => some m
   | none => (holdOf s x).map (·.mode)
 
-def isCopy (prog : Program) : Ty → Bool
-  | .int _ | .sint _ | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
+partial def isCopy (prog : Program) : Ty → Bool
+  | .int _ | .sint _ | .targetInt .. | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
   | .named n | .indexed n _ =>
       match prog.struct? n, prog.enum? n with
       | some d, _ => d.copy
@@ -130,10 +134,12 @@ def isCopy (prog : Program) : Ty → Bool
       | _, _ => false
   | .array t _ => isCopy prog t
   | .perm _ _ | .slice _ => false
+  | .param _ | .assoc .. => false
+  | t@(.apply ..) => ((Generics.classes prog {} [] t).toOption.map (·.copy)).getD false
 
 /-- core.ctx.own.cell: a type whose values may be discarded with no action. -/
-def isPlain (prog : Program) : Ty → Bool
-  | .int _ | .sint _ | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
+partial def isPlain (prog : Program) : Ty → Bool
+  | .int _ | .sint _ | .targetInt .. | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
   | .named n | .indexed n _ =>
       match prog.struct? n, prog.enum? n with
       | some d, _ => d.plain
@@ -141,6 +147,8 @@ def isPlain (prog : Program) : Ty → Bool
       | _, _ => false
   | .array t _ => isPlain prog t
   | .perm _ _ | .slice _ => false
+  | .param _ | .assoc .. => false
+  | t@(.apply ..) => ((Generics.classes prog {} [] t).toOption.map (·.plain)).getD false
 
 def permLinear (prog : Program) : Ty → Bool
   | .perm k _ => (prog.perms.lookup k).getD true
@@ -154,13 +162,11 @@ def getLocal (s : Sym) (x : String) : Chk (Ty × Content) :=
 def setLocal (s : Sym) (x : String) (c : Content) : Sym :=
   { s with G := s.G.map fun (y, t, c') => if y == x then (y, t, c) else (y, t, c') }
 
-def fieldsOf (prog : Program) (ty : Ty) : Chk (List (String × Ty)) :=
-  match ty.declName? with
-  | some n =>
-      match prog.struct? n with
-      | some d => pure d.fields
-      | none => err s!"{n} is not a struct"
-  | none => err "not a struct type"
+def fieldsOf (prog : Program) (ty : Ty) (scope : Option Generics.Scope := none) : Chk (List (String × Ty)) := do
+  let fs ← Generics.fields prog ty
+  match scope with
+  | none => pure fs
+  | some scope => fs.mapM fun (n,t) => do return (n,← Generics.normalize prog scope t)
 
 def staticOf (prog : Program) (x : String) : Chk StaticDecl :=
   match prog.static? x with
@@ -302,7 +308,7 @@ def updatePart (prog : Program) (s : Sym) (p : Place) (v : Term) : Chk Sym :=
       match c with
       | .flat (.whole t) => do
           let decl ← fieldsOf prog ty
-          let inv := ((ty.declName?.bind prog.struct?).map (·.invariants)).getD []
+          let inv := ((Generics.structInfo prog ty).map (·.invariants)).getD []
           if decl.any (fun (_, ft) => ft.mentions f) || inv.any (·.mentions f) then
             err s!"{x}.{f} is mentioned by another field's type: unpack {x} first" else
           pure (setLocal s x (.flat (.whole (Term.mk2 ("set." ++ f) t v))))
@@ -364,6 +370,13 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
       if !widthOK || value < low || value >= high then err "integer literal is outside its resolved type" else
       let t := if value < 0 then Term.app (.const "neg") (.nat value.natAbs) else .nat value.toNat
       pure (t, if signed then .sint bits else .int bits, s)
+  | .targetInteger bits signed value =>
+      let low : Int := if signed then -(2 ^ (bits - 1) : Int) else 0
+      let high : Int := if signed then 2 ^ (bits - 1) else 2 ^ bits
+      if ![32,64].contains bits || value < low || value >= high then
+        err "integer literal is outside its resolved target integer type" else
+      let t := if value < 0 then Term.app (.const "neg") (.nat value.natAbs) else .nat value.toNat
+      pure (t, .targetInt bits signed, s)
   | .nat n => if n < 4294967296 then pure (.nat n, .int 32, s)
       else err "runtime integer literal is outside u32"
   | .bool b => pure (.bool b, .bool, s)
@@ -372,22 +385,35 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
       -- core.check.fn-address
       let some d := env.prog.fn? f | err s!"unknown function {f}"
       if !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
-          && d.lparams.isEmpty && d.lresults.isEmpty && d.retMode == .val) then
+          && d.lparams.isEmpty && d.lresults.isEmpty && d.retMode == .val && d.typedPostcondition.isNone) then
         err s!"the address of {f}: a function pointer is taken only of a function with no contract and no logical parameter" else
       if env.prog.isEnter f || env.prog.isExit f then err s!"the address of {f}, a function of Scope" else
       let ty := if d.linkage == .internal
         then Ty.fnPtr (d.params.map fun p => (p.mode, p.ty)) d.ret
         else Ty.externFn (d.params.map (·.ty)) d.ret
       pure (.const ("fn." ++ f), ty, s)
+  | .fnInstance target => do
+      let call ← Generics.resolveCall env.prog env.genericScope target
+      let d := call.signature
+      if call.logical || !(d.needs.isEmpty && d.needsP.isEmpty && d.gives.isEmpty && d.givesP.isEmpty
+          && d.lresults.isEmpty && d.retMode == .val && d.typedPostcondition.isNone) then
+        err "a generic function pointer requires an ordinary function with no contract"
+      if env.prog.isEnter call.implementation || env.prog.isExit call.implementation then
+        err "the address of a function of Scope"
+      let ty := Ty.fnPtr (d.params.map fun p => (p.mode,p.ty)) d.ret
+      -- Different ordinary arguments can select different dictionary entries
+      -- even when layouts coincide. A declaration name alone is not an entry.
+      pure (.app (.const "fn.instance") (.const (reprStr target)),ty,s)
   | .copy p => do
-      let ty ← placeTy env.prog s p
-      if !isCopy env.prog ty then err s!"copy of a place whose type is not Copy" else
+      let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
+      if !(← Generics.classes env.prog env.genericScope [] ty).copy then
+        err s!"copy of a place whose type is not Copy" else
       holdCheck s p true
       match ← readFC env.prog s p with
       | .whole t => pure (t, ty, s)
       | _ => err s!"copy of a place that is not whole: {repr p}"
   | .move p => do
-      let ty ← placeTy env.prog s p
+      let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
       if ty.isPerm then err "a permission place is not moved; use take" else
       if ty.isUnsized then err "a place of an unsized type is not moved" else
       if env.modeOf s p.root == some .shr then err s!"move out of a place held by &: {repr p}" else
@@ -470,7 +496,7 @@ def passArgs (env : Env) (lps : List String) : List Param → List Arg → Sym �
           | some m' => passArgs env lps ps as s' a ((pm.name, t) :: m') muts all
       | .shr p =>
           if pm.mode != .shr then err s!"argument for {pm.name} is not taken by &" else
-          let ty ← placeTy env.prog s p
+          let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
           let some m' := pm.ty.matchT lps ty m | err s!"argument for {pm.name} has the wrong type"
           holdCheck s p true
           match ← readFC env.prog s p with
@@ -479,7 +505,7 @@ def passArgs (env : Env) (lps : List String) : List Param → List Arg → Sym �
       | .mut p =>
           if pm.mode != .mut then err s!"argument for {pm.name} is not taken by &mut" else
           if env.modeOf s p.root == some .shr then err s!"&mut of a place held by &" else
-          let ty ← placeTy env.prog s p
+          let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
           let some m' := pm.ty.matchT lps ty m | err s!"argument for {pm.name} has the wrong type"
           holdCheck s p false
           match ← readFC env.prog s p with
@@ -508,9 +534,10 @@ inductive CallKind where
 /-- core.check.call. Returns the result's term and type, and for an
 accessor its `final` facts. -/
 def checkCall (env : Env) (s : Sym) (a : Aux) (f : String) (args : List Arg)
-    (largs : List LArg) (binds : List String) (kind : CallKind := .plain) :
+    (largs : List LArg) (binds : List String) (kind : CallKind := .plain)
+    (instantiated : Option FnDecl := none) :
     Chk (Term × Ty × Sym × Aux × List Term) := do
-  let some d := env.prog.fn? f | err s!"unknown function {f}"
+  let some d := instantiated.orElse (fun _ => env.prog.fn? f) | err s!"unknown function {f}"
   if env.prog.isEnter f && kind != .enter then err s!"{f} implements Scope::enter and is called only by enter" else
   if kind == .accessor && d.retMode == .val then err s!"{f} is not an accessor; a hold is of a place or an accessor call" else
   if kind != .accessor && d.retMode != .val then err s!"{f} is an accessor and is called only as the head of a hold" else
@@ -583,6 +610,35 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
   | .call f args largs binds => do
       let (r, ty, s1, a1, _) ← checkCall env s a f args largs binds
       pure (r, ty, s1, a1)
+  | .instance target args largs binds => do
+      let call ← Generics.resolveCall env.prog env.genericScope target
+      if call.logical then err "a logical member is called in the logical context, not as a runtime value"
+      let signature := {call.signature with lparams := []}
+      let (r,ty,s1,a1,_) ← checkCall env s a call.implementation args largs binds .plain (some signature)
+      pure (r,ty,s1,a1)
+  | .construct ty fs => do
+      Generics.wellFormed env.prog env.genericScope ty
+      let ty ← Generics.normalize env.prog env.genericScope ty
+      let some d := Generics.structInfo env.prog ty | err "construction requires a struct type"
+      let expected ← fieldsOf env.prog ty (some env.genericScope)
+      if expected.any (fun (_,t) => t.isPerm) || !d.invariants.isEmpty then
+        err "permissions and invariants require field initialization followed by pack"
+      if expected.map (·.1) != fs.map (·.1) then err "generic struct fields do not match"
+      let s' ← checkOperands env (expected.map (·.2)) (fs.map (·.2)) s
+      let (v,a') := freshT a
+      pure (v,ty,s',a')
+  | .variant ty name args => do
+      Generics.wellFormed env.prog env.genericScope ty
+      let ty ← Generics.normalize env.prog env.genericScope ty
+      let .apply n ts ls := ty | err "a generic variant needs an enum application"
+      let some d := env.prog.genericEnums.find? (·.definition.name == n) | err s!"unknown generic enum {n}"
+      let some fields := d.definition.variants.lookup name | err s!"unknown variant {name}"
+      let types := (d.parameters.map (·.name)).zip ts
+      let indices := d.indices.zip ls
+      let fields ← (fields.map (Generics.subst types indices)).mapM (Generics.normalize env.prog env.genericScope)
+      let s' ← checkOperands env fields args s
+      let (v,a') := freshT a
+      pure (v,ty,s',a')
   | .struct n fields => do
       let some d := env.prog.struct? n | err s!"unknown struct {n}"
       if d.fields.any (fun (_, t) => t.isPerm) || !d.invariants.isEmpty then
@@ -606,7 +662,7 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
           pure (ts.foldl Term.app (.const "arr"), .array t ts.length, s1, a)
   | .len p => do
       -- core.check.len
-      let ty ← placeTy env.prog s p
+      let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
       holdCheck s p true
       match ← readFC env.prog s p with
       | .whole t => do let n ← lenTerm ty t; pure (n, .int 32, s, a)
@@ -717,22 +773,17 @@ def freshenLocals (xs : List String) : List (String × Ty × Content) → Aux �
 /-- A local that may go out of scope: moved-out, of plain type, or open with
 every field moved-out or of plain type. -/
 def discardable (prog : Program) (ty : Ty) (c : Content) (consumed : Bool := false) : Bool :=
-  let enclosing := match ty.declName? with
-    | some n => ((prog.struct? n).map (·.linear)).getD false
-    | none => false
+  let enclosing := ((Generics.structInfo prog ty).map (·.linear)).getD false
   if enclosing && !consumed && (match c with | .opened _ => true | _ => false) then false else
   isPlain prog ty ||
   match c.norm with
   | .flat .moved => true
   | .opened fs =>
-      match ty.declName? with
-      | some n =>
-          match prog.struct? n with
-          | some d => fs.all fun (f, fc) =>
-              fc == .moved || (match fc, d.fields.lookup f with
-                | .whole _, some ft => isPlain prog ft
-                | _, _ => false)
-          | none => false
+      match Generics.structInfo prog ty with
+      | some d => fs.all fun (f, fc) =>
+          fc == .moved || (match fc, d.fields.lookup f with
+            | .whole _, some ft => isPlain prog ft
+            | _, _ => false)
       | none => false
   | _ => false
 
@@ -810,12 +861,17 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       | (some s1, a1) => checkStmt env heads y s1 a1
       | (none, a1) => pure (none, a1)
   | .var x t, s, a => do
+      Generics.checkTargetWidth t
+      if !env.prog.genericFns.isEmpty || !env.prog.genericStructs.isEmpty ||
+          !env.prog.genericEnums.isEmpty || !env.prog.traits.isEmpty then
+        Generics.wellFormed env.prog env.genericScope t
+      let t ← Generics.normalize env.prog env.genericScope t
       if t.isUnsized then err s!"{x}: a local of an unsized type is not declared (core.ctx.unsized)" else
       let s1 ← declareLocal s x t (.flat .moved)
-      let linear := (t.declName?.bind env.prog.struct?).map (·.linear) |>.getD false
+      let linear := (Generics.structInfo env.prog t).map (·.linear) |>.getD false
       pure (some { s1 with consumed := if linear then s1.consumed ++ [x] else s1.consumed }, a)
   | .assign p r, s, a => do
-      let ty ← placeTy env.prog s p
+      let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
       if ty.isPerm then err "a permission place is not assigned; use put" else
       if env.modeOf s p.root == some .shr then err s!"assignment to a place held by &" else
       holdCheck s p false
@@ -851,7 +907,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
           pure (some (setPermTerm s2 k (stateTerm s (placeKey p))), a)
       | _ => err s!"take from {repr p}: the place does not hold a permission"
   | .put p k, s, a => do
-      let ty ← placeTy env.prog s p
+      let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
       if !ty.isPerm then err s!"put into {repr p}: not a permission place" else
       permissionAccess s k .val
       let kty ← lookupPerm s k
@@ -874,14 +930,14 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let (ty, c) ← getLocal s x
       match c with
       | .flat .moved => do
-          let decl ← fieldsOf env.prog ty
+          let decl ← fieldsOf env.prog ty (some env.genericScope)
           pure (some (setLocal s x (.opened (decl.map fun (f, _) => (f, .moved)))), a)
       | .flat (.whole t) => do
-          let decl ← fieldsOf env.prog ty
+          let decl ← fieldsOf env.prog ty (some env.genericScope)
           let sibs := decl.map fun (f, _) => (f, t.proj f)
           let fs := decl.map fun (f, ft) =>
             if ft.isPerm then (f, FC.held (ft.substIdx sibs)) else (f, FC.whole (t.proj f))
-          let inv := ((ty.declName?.bind env.prog.struct?).map (·.invariants)).getD []
+          let inv := ((Generics.structInfo env.prog ty).map (·.invariants)).getD []
           let s := { s with facts := s.facts ++ inv.map (·.substMany sibs) }
           let s1 := decl.foldl (fun st (f,ft) => if ft.isPerm then setStateTerm st (placeKey (.field x f)) (t.proj f) else st) s
           pure (some (setLocal s1 x (.opened fs)), a)
@@ -893,11 +949,11 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let (ty, c) ← getLocal s x
       match c with
       | .flat (.whole t) => do
-          let decl ← fieldsOf env.prog ty
+          let decl ← fieldsOf env.prog ty (some env.genericScope)
           let sibs := decl.map fun (f, _) => (f, t.proj f)
           let fs := decl.map fun (f, ft) =>
             if ft.isPerm then (f, FC.held (ft.substIdx sibs)) else (f, FC.whole (t.proj f))
-          let inv := ((ty.declName?.bind env.prog.struct?).map (·.invariants)).getD []
+          let inv := ((Generics.structInfo env.prog ty).map (·.invariants)).getD []
           let s := { s with facts := s.facts ++ inv.map (·.substMany sibs) }
           let s1 := decl.foldl (fun st (f,ft) => if ft.isPerm then setStateTerm st (placeKey (.field x f)) (t.proj f) else st) s
           pure (some { setLocal s1 x (.opened fs) with consumed := s.consumed ++ [x] }, a)
@@ -906,7 +962,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       let (ty, c) ← getLocal s x
       match c with
       | .opened fs => do
-          let decl ← fieldsOf env.prog ty
+          let decl ← fieldsOf env.prog ty (some env.genericScope)
           let sibs := fs.filterMap fun (f, fc) => match fc with
             | .whole t => some (f, t)
             | _ => none
@@ -917,7 +973,7 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
                 if hty != ft.substIdx sibs then
                   err s!"pack {x}: field {f} holds {repr hty}, but {repr (ft.substIdx sibs)} is needed"
             | _ => err s!"pack {x}: field {f} is moved-out"
-          let inv := ((ty.declName?.bind env.prog.struct?).map (·.invariants)).getD []
+          let inv := ((Generics.structInfo env.prog ty).map (·.invariants)).getD []
           let states := fs.filterMap fun (f,fc) => match fc with | .held _ => some (f,stateTerm s (placeKey (.field x f))) | _ => none
           for q in inv do
             if !Term.provable s.facts (q.substMany (sibs ++ states)) then err s!"pack {x}: a proof field is not restored"
@@ -937,9 +993,8 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
           let (outs, a1) ← checkBoolArms env heads c arms s0 a
           joinAll env "case" outs a1
       | _ =>
-          match ty.declName? with
-          | some n =>
-              let some d := env.prog.enum? n | err s!"{n} is not an enum"
+          match Generics.enumInfo env.prog ty with
+          | some d =>
               let (outs, a1) ← checkArms env heads d d.variants.length arms s0 a
               joinAll env "case" outs a1
           | none => err "case on a value that is not an enum or a bool"
@@ -988,10 +1043,21 @@ def checkStmt (env : Env) (heads : List (String × Sym)) :
       if discardable env.prog ty c (s.consumed.contains x) then
         pure (some { s with G := s.G.filter (·.1 != x), consumed := s.consumed.filter (· != x) }, a)
       else err s!"end {x}: it still holds a value that cannot be discarded"
+  | .drop p, s, a => do
+      let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
+      if !(← Generics.classes env.prog env.genericScope [] ty).discard then
+        err "drop requires Discard evidence"
+      if env.modeOf s p.root == some .shr then err "drop through a shared borrow"
+      holdCheck s p false
+      match ← ownFC env.prog s p with
+      | .whole _ => do
+        let s' ← setFC env.prog s p .moved
+        pure (some s',a)
+      | _ => err "drop requires a whole value"
   | .hold x m p, s, a => do
       -- core.check.hold
       if m == .val then err s!"hold {x}: a hold is by & or &mut" else
-      let ty ← placeTy env.prog s p
+      let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
       if m == .mut && env.modeOf s p.root == some .shr then err s!"hold {x}: &mut of a place held by &" else
       if m == .mut && p.isStatic then err s!"hold {x}: a static is never held by &mut" else
       holdCheck s p (m == .shr)
@@ -1073,7 +1139,8 @@ def checkBoolArms (env : Env) (heads : List (String × Sym)) (c : Term) :
 end
 
 /-- A function definition (core.syntax.functions). -/
-def checkFn (prog : Program) (f : FnDecl) : Chk Unit := do
+def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) : Chk Unit := do
+  let f ← Generics.normalizeSignature prog genericScope f
   checkForeign prog f
   for p in f.params do
     if p.ty.isUnsized && p.mode == .val then err s!"parameter {p.name}: a value of an unsized type is not passed by value"
@@ -1089,7 +1156,7 @@ def checkFn (prog : Program) (f : FnDecl) : Chk Unit := do
       let env : Env := {
         prog := prog, fn := f,
         borrowed := (f.needs.filter (·.mode != .val)).map (·.name),
-        paramTerms := pt }
+        paramTerms := pt, genericScope }
       match ← checkStmt env [] body { G := g, L := l, P := f.needs.map (fun p => ("token:" ++ p.name, Term.var ("#" ++ p.name))), facts := f.needsP.map (·.substMany pt) } {} with
       | (some _, _) => err "control reaches the end of the function without a return"
       | (none, _) => pure ()
@@ -1099,11 +1166,67 @@ def checkStatics (prog : Program) : Chk Unit := do
     -- static.class: a static holds no permission and no linear value
     if !isPlain prog d.ty then err s!"static {d.name}: its type is not plain"
 
-def checkProgram (prog : Program) : Chk Unit := do
+def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment := none) : Chk Unit := do
+  if !prog.logicalDefinitions.isEmpty then
+    let some initial := kernelEnvironment | err "logical definitions require the proof kernel environment"
+    ProofKernel.check initial {
+      definitions := prog.logicalDefinitions
+      term := .constant "True.intro" []
+      type := .constant "True" [] }
+
+  for f in prog.fns do
+    if f.typedPostcondition.isSome then
+      let some env := kernelEnvironment | err "typed postconditions require the proof kernel environment"
+      TypedPostcondition.check env prog.logicalDefinitions prog.fns f [] prog.genericFns prog []
+  for f in prog.genericFns do
+    if f.definition.typedPostcondition.isSome then
+      let some env := kernelEnvironment | err "typed postconditions require the proof kernel environment"
+      TypedPostcondition.check env prog.logicalDefinitions prog.fns f.definition f.parameters prog.genericFns prog f.bounds
+  for t in prog.traits do
+    for member in t.members do
+      if member.definition.typedPostcondition.isSome then
+        let some env := kernelEnvironment | err "typed postconditions require the proof kernel environment"
+        let scope := Generics.memberScope (Generics.traitScope t) member
+        if member.definition.body.isSome then
+          TypedPostcondition.check env prog.logicalDefinitions prog.fns member.definition scope.parameters prog.genericFns prog scope.bounds
+        else
+          TypedPostcondition.checkDeclaration env prog member.definition scope.parameters scope.bounds
+  for d in prog.impls do
+    for member in d.members do
+      if member.definition.typedPostcondition.isSome then
+        let some env := kernelEnvironment | err "typed postconditions require the proof kernel environment"
+        let scope := Generics.memberScope (Generics.implScope d) member
+        TypedPostcondition.check env prog.logicalDefinitions prog.fns member.definition scope.parameters prog.genericFns prog scope.bounds
+
+  if prog.traits.any (fun t => t.logicalInterface.isSome || !t.logicalModels.isEmpty) || prog.impls.any (·.logicalWitness.isSome) then
+    let some env := kernelEnvironment | err "logical trait witnesses require the proof kernel environment"
+    LogicalWitness.check env prog
+
+  Generics.coherent prog.impls
+  Generics.checkResolutionTermination prog
+  Generics.Instantiation.check prog
+  Generics.checkDeclarations prog
   checkStatics prog
   for f in prog.fns do
     match checkFn prog f with
     | .ok _ => pure ()
     | .error e => err s!"{f.name}: {e}"
+  for f in prog.genericFns do
+    let scope : Generics.Scope := {parameters := f.parameters,bounds := f.bounds,equalities := f.equalities}
+    match checkFn prog f.definition scope with
+    | .ok _ => pure ()
+    | .error e => err s!"{f.definition.name}: {e}"
+  for t in prog.traits do
+    for m in t.members do
+      match checkFn prog {m.definition with name := t.name ++ "::" ++ m.definition.name}
+          (Generics.memberScope (Generics.traitScope t) m) with
+      | .ok _ => pure ()
+      | .error e => err s!"{t.name}::{m.definition.name}: {e}"
+  for d in prog.impls do
+    for m in d.members do
+      match checkFn prog {m.definition with name := d.name ++ "::" ++ m.definition.name}
+          (Generics.memberScope (Generics.implScope d) m) with
+      | .ok _ => pure ()
+      | .error e => err s!"{d.name}::{m.definition.name}: {e}"
 
 end Proverb

@@ -16,8 +16,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "expected bool"
-  },
-  "unparsed": {
-    "app/main.prvb": "qualified trait paths await parser support"
   }
 }

@@ -1,0 +1,445 @@
+{
+  "machine": "b038eec645a2",
+  "base": "b26c594b322909a081b9e0423213da0cbc8846d4",
+  "head": "b26c594 plus logical model families",
+  "method": "same machine release binaries, one thread; bench-one best of up to five runs with one-second early cutoff; prior stages excluded, whole-process peak RSS; errors must be inspected independently of accepted measurement flag",
+  "binaries": {
+    "base": "319cb144630e7d04fe0d8aab7e3f438afe4a09e10e5ab98db4e4a5ae7014117d",
+    "head": "5f9fd6f594c6512b5b4e68adae7fec0ab5faff4cb40f3d2d1c3ebbef22afefe9",
+    "optimized": "39b73f213f9f183a0220709a31b87bdfe4ef2d2222d3b42a5ab1c3dee0bbaed8"
+  },
+  "sources": {
+    "dependent-traits-20": "use std::logical::ModelOf;\ntrait Relation0 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation0 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation0>::rel(a,a))) -> @(<Self as Relation0>::rel(a,a)) { proof }\n}\nlogic fn helper0<T: Relation0>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client0(a: Nat,proof: @(<u32 as Relation0>::rel(a,a))) -> @(<u32 as Relation0>::rel(a,a)) { helper0<u32>(a,proof) }\ntrait Relation1 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation1 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation1>::rel(a,a))) -> @(<Self as Relation1>::rel(a,a)) { proof }\n}\nlogic fn helper1<T: Relation1>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client1(a: Nat,proof: @(<u32 as Relation1>::rel(a,a))) -> @(<u32 as Relation1>::rel(a,a)) { helper1<u32>(a,proof) }\ntrait Relation2 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation2 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation2>::rel(a,a))) -> @(<Self as Relation2>::rel(a,a)) { proof }\n}\nlogic fn helper2<T: Relation2>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client2(a: Nat,proof: @(<u32 as Relation2>::rel(a,a))) -> @(<u32 as Relation2>::rel(a,a)) { helper2<u32>(a,proof) }\ntrait Relation3 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation3 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation3>::rel(a,a))) -> @(<Self as Relation3>::rel(a,a)) { proof }\n}\nlogic fn helper3<T: Relation3>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client3(a: Nat,proof: @(<u32 as Relation3>::rel(a,a))) -> @(<u32 as Relation3>::rel(a,a)) { helper3<u32>(a,proof) }\ntrait Relation4 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation4 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation4>::rel(a,a))) -> @(<Self as Relation4>::rel(a,a)) { proof }\n}\nlogic fn helper4<T: Relation4>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client4(a: Nat,proof: @(<u32 as Relation4>::rel(a,a))) -> @(<u32 as Relation4>::rel(a,a)) { helper4<u32>(a,proof) }\ntrait Relation5 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation5 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation5>::rel(a,a))) -> @(<Self as Relation5>::rel(a,a)) { proof }\n}\nlogic fn helper5<T: Relation5>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client5(a: Nat,proof: @(<u32 as Relation5>::rel(a,a))) -> @(<u32 as Relation5>::rel(a,a)) { helper5<u32>(a,proof) }\ntrait Relation6 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation6 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation6>::rel(a,a))) -> @(<Self as Relation6>::rel(a,a)) { proof }\n}\nlogic fn helper6<T: Relation6>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client6(a: Nat,proof: @(<u32 as Relation6>::rel(a,a))) -> @(<u32 as Relation6>::rel(a,a)) { helper6<u32>(a,proof) }\ntrait Relation7 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation7 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation7>::rel(a,a))) -> @(<Self as Relation7>::rel(a,a)) { proof }\n}\nlogic fn helper7<T: Relation7>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client7(a: Nat,proof: @(<u32 as Relation7>::rel(a,a))) -> @(<u32 as Relation7>::rel(a,a)) { helper7<u32>(a,proof) }\ntrait Relation8 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation8 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation8>::rel(a,a))) -> @(<Self as Relation8>::rel(a,a)) { proof }\n}\nlogic fn helper8<T: Relation8>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client8(a: Nat,proof: @(<u32 as Relation8>::rel(a,a))) -> @(<u32 as Relation8>::rel(a,a)) { helper8<u32>(a,proof) }\ntrait Relation9 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation9 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation9>::rel(a,a))) -> @(<Self as Relation9>::rel(a,a)) { proof }\n}\nlogic fn helper9<T: Relation9>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client9(a: Nat,proof: @(<u32 as Relation9>::rel(a,a))) -> @(<u32 as Relation9>::rel(a,a)) { helper9<u32>(a,proof) }\ntrait Relation10 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation10 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation10>::rel(a,a))) -> @(<Self as Relation10>::rel(a,a)) { proof }\n}\nlogic fn helper10<T: Relation10>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client10(a: Nat,proof: @(<u32 as Relation10>::rel(a,a))) -> @(<u32 as Relation10>::rel(a,a)) { helper10<u32>(a,proof) }\ntrait Relation11 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation11 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation11>::rel(a,a))) -> @(<Self as Relation11>::rel(a,a)) { proof }\n}\nlogic fn helper11<T: Relation11>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client11(a: Nat,proof: @(<u32 as Relation11>::rel(a,a))) -> @(<u32 as Relation11>::rel(a,a)) { helper11<u32>(a,proof) }\ntrait Relation12 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation12 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation12>::rel(a,a))) -> @(<Self as Relation12>::rel(a,a)) { proof }\n}\nlogic fn helper12<T: Relation12>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client12(a: Nat,proof: @(<u32 as Relation12>::rel(a,a))) -> @(<u32 as Relation12>::rel(a,a)) { helper12<u32>(a,proof) }\ntrait Relation13 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation13 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation13>::rel(a,a))) -> @(<Self as Relation13>::rel(a,a)) { proof }\n}\nlogic fn helper13<T: Relation13>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client13(a: Nat,proof: @(<u32 as Relation13>::rel(a,a))) -> @(<u32 as Relation13>::rel(a,a)) { helper13<u32>(a,proof) }\ntrait Relation14 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation14 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation14>::rel(a,a))) -> @(<Self as Relation14>::rel(a,a)) { proof }\n}\nlogic fn helper14<T: Relation14>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client14(a: Nat,proof: @(<u32 as Relation14>::rel(a,a))) -> @(<u32 as Relation14>::rel(a,a)) { helper14<u32>(a,proof) }\ntrait Relation15 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation15 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation15>::rel(a,a))) -> @(<Self as Relation15>::rel(a,a)) { proof }\n}\nlogic fn helper15<T: Relation15>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client15(a: Nat,proof: @(<u32 as Relation15>::rel(a,a))) -> @(<u32 as Relation15>::rel(a,a)) { helper15<u32>(a,proof) }\ntrait Relation16 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation16 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation16>::rel(a,a))) -> @(<Self as Relation16>::rel(a,a)) { proof }\n}\nlogic fn helper16<T: Relation16>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client16(a: Nat,proof: @(<u32 as Relation16>::rel(a,a))) -> @(<u32 as Relation16>::rel(a,a)) { helper16<u32>(a,proof) }\ntrait Relation17 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation17 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation17>::rel(a,a))) -> @(<Self as Relation17>::rel(a,a)) { proof }\n}\nlogic fn helper17<T: Relation17>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client17(a: Nat,proof: @(<u32 as Relation17>::rel(a,a))) -> @(<u32 as Relation17>::rel(a,a)) { helper17<u32>(a,proof) }\ntrait Relation18 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation18 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation18>::rel(a,a))) -> @(<Self as Relation18>::rel(a,a)) { proof }\n}\nlogic fn helper18<T: Relation18>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client18(a: Nat,proof: @(<u32 as Relation18>::rel(a,a))) -> @(<u32 as Relation18>::rel(a,a)) { helper18<u32>(a,proof) }\ntrait Relation19 {\n logic fn keep(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a));\n logic fn rel(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;\n logic fn again(a: ModelOf<Self>, proof: @(Self::rel(a,a))) -> @(Self::rel(a,a)) { Self::keep(a,proof) }\n}\nimpl Relation19 for u32 {\n logic fn rel(a: Nat,b: Nat) -> Prop { a === b }\n logic fn keep(a: Nat,proof: @(<Self as Relation19>::rel(a,a))) -> @(<Self as Relation19>::rel(a,a)) { proof }\n}\nlogic fn helper19<T: Relation19>(a: ModelOf<T>,proof: @(T::rel(a,a))) -> @(T::rel(a,a)) { T::again(a,proof) }\nlogic fn client19(a: Nat,proof: @(<u32 as Relation19>::rel(a,a))) -> @(<u32 as Relation19>::rel(a,a)) { helper19<u32>(a,proof) }\n",
+    "generic-forwarders-80": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r, x))) { x }\nfn forward_0(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_1(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_2(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_3(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_4(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_5(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_6(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_7(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_8(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_9(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_10(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_11(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_12(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_13(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_14(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_15(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_16(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_17(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_18(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_19(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_20(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_21(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_22(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_23(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_24(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_25(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_26(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_27(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_28(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_29(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_30(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_31(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_32(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_33(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_34(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_35(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_36(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_37(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_38(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_39(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_40(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_41(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_42(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_43(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_44(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_45(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_46(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_47(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_48(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_49(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_50(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_51(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_52(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_53(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_54(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_55(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_56(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_57(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_58(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_59(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_60(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_61(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_62(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_63(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_64(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_65(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_66(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_67(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_68(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_69(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_70(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_71(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_72(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_73(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_74(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_75(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_76(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_77(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_78(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_79(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\n",
+    "closed-witnesses-40": "trait Truth { logic fn law(n: Nat) -> @(n === n); logic fn again(n: Nat) -> @(n === n) { Self::law(n) } }\nlogic fn generic_law<T: Truth>(n: Nat) -> @(n === n) { T::again(n) }\nstruct S0 {}\nimpl Truth for S0 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_0(n: Nat) -> @(n === n) { generic_law<S0>(n) }\nstruct S1 {}\nimpl Truth for S1 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_1(n: Nat) -> @(n === n) { generic_law<S1>(n) }\nstruct S2 {}\nimpl Truth for S2 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_2(n: Nat) -> @(n === n) { generic_law<S2>(n) }\nstruct S3 {}\nimpl Truth for S3 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_3(n: Nat) -> @(n === n) { generic_law<S3>(n) }\nstruct S4 {}\nimpl Truth for S4 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_4(n: Nat) -> @(n === n) { generic_law<S4>(n) }\nstruct S5 {}\nimpl Truth for S5 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_5(n: Nat) -> @(n === n) { generic_law<S5>(n) }\nstruct S6 {}\nimpl Truth for S6 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_6(n: Nat) -> @(n === n) { generic_law<S6>(n) }\nstruct S7 {}\nimpl Truth for S7 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_7(n: Nat) -> @(n === n) { generic_law<S7>(n) }\nstruct S8 {}\nimpl Truth for S8 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_8(n: Nat) -> @(n === n) { generic_law<S8>(n) }\nstruct S9 {}\nimpl Truth for S9 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_9(n: Nat) -> @(n === n) { generic_law<S9>(n) }\nstruct S10 {}\nimpl Truth for S10 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_10(n: Nat) -> @(n === n) { generic_law<S10>(n) }\nstruct S11 {}\nimpl Truth for S11 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_11(n: Nat) -> @(n === n) { generic_law<S11>(n) }\nstruct S12 {}\nimpl Truth for S12 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_12(n: Nat) -> @(n === n) { generic_law<S12>(n) }\nstruct S13 {}\nimpl Truth for S13 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_13(n: Nat) -> @(n === n) { generic_law<S13>(n) }\nstruct S14 {}\nimpl Truth for S14 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_14(n: Nat) -> @(n === n) { generic_law<S14>(n) }\nstruct S15 {}\nimpl Truth for S15 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_15(n: Nat) -> @(n === n) { generic_law<S15>(n) }\nstruct S16 {}\nimpl Truth for S16 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_16(n: Nat) -> @(n === n) { generic_law<S16>(n) }\nstruct S17 {}\nimpl Truth for S17 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_17(n: Nat) -> @(n === n) { generic_law<S17>(n) }\nstruct S18 {}\nimpl Truth for S18 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_18(n: Nat) -> @(n === n) { generic_law<S18>(n) }\nstruct S19 {}\nimpl Truth for S19 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_19(n: Nat) -> @(n === n) { generic_law<S19>(n) }\nstruct S20 {}\nimpl Truth for S20 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_20(n: Nat) -> @(n === n) { generic_law<S20>(n) }\nstruct S21 {}\nimpl Truth for S21 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_21(n: Nat) -> @(n === n) { generic_law<S21>(n) }\nstruct S22 {}\nimpl Truth for S22 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_22(n: Nat) -> @(n === n) { generic_law<S22>(n) }\nstruct S23 {}\nimpl Truth for S23 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_23(n: Nat) -> @(n === n) { generic_law<S23>(n) }\nstruct S24 {}\nimpl Truth for S24 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_24(n: Nat) -> @(n === n) { generic_law<S24>(n) }\nstruct S25 {}\nimpl Truth for S25 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_25(n: Nat) -> @(n === n) { generic_law<S25>(n) }\nstruct S26 {}\nimpl Truth for S26 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_26(n: Nat) -> @(n === n) { generic_law<S26>(n) }\nstruct S27 {}\nimpl Truth for S27 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_27(n: Nat) -> @(n === n) { generic_law<S27>(n) }\nstruct S28 {}\nimpl Truth for S28 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_28(n: Nat) -> @(n === n) { generic_law<S28>(n) }\nstruct S29 {}\nimpl Truth for S29 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_29(n: Nat) -> @(n === n) { generic_law<S29>(n) }\nstruct S30 {}\nimpl Truth for S30 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_30(n: Nat) -> @(n === n) { generic_law<S30>(n) }\nstruct S31 {}\nimpl Truth for S31 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_31(n: Nat) -> @(n === n) { generic_law<S31>(n) }\nstruct S32 {}\nimpl Truth for S32 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_32(n: Nat) -> @(n === n) { generic_law<S32>(n) }\nstruct S33 {}\nimpl Truth for S33 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_33(n: Nat) -> @(n === n) { generic_law<S33>(n) }\nstruct S34 {}\nimpl Truth for S34 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_34(n: Nat) -> @(n === n) { generic_law<S34>(n) }\nstruct S35 {}\nimpl Truth for S35 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_35(n: Nat) -> @(n === n) { generic_law<S35>(n) }\nstruct S36 {}\nimpl Truth for S36 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_36(n: Nat) -> @(n === n) { generic_law<S36>(n) }\nstruct S37 {}\nimpl Truth for S37 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_37(n: Nat) -> @(n === n) { generic_law<S37>(n) }\nstruct S38 {}\nimpl Truth for S38 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_38(n: Nat) -> @(n === n) { generic_law<S38>(n) }\nstruct S39 {}\nimpl Truth for S39 { logic fn law(n: Nat) -> @(n === n) { _ } }\nlogic fn use_39(n: Nat) -> @(n === n) { generic_law<S39>(n) }\n"
+  },
+  "samples": [
+    {
+      "accepted": true,
+      "check_ms": 2.01781,
+      "errors": 80,
+      "parse_ms": 0.0,
+      "rss_kb": 10748,
+      "workload": "dependent-traits-20",
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 34.30736,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 33300,
+      "workload": "dependent-traits-20",
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 1.2916640000000001,
+      "errors": 80,
+      "parse_ms": 0.0,
+      "rss_kb": 10736,
+      "workload": "dependent-traits-20",
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 35.165572,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 33248,
+      "workload": "dependent-traits-20",
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 1.424591,
+      "errors": 80,
+      "parse_ms": 0.0,
+      "rss_kb": 10628,
+      "workload": "dependent-traits-20",
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 33.579562,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 33432,
+      "workload": "dependent-traits-20",
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 53.7093,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88128,
+      "workload": "generic-forwarders-80",
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 52.111904,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88432,
+      "workload": "generic-forwarders-80",
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 52.475132,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88452,
+      "workload": "generic-forwarders-80",
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 54.825002,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88368,
+      "workload": "generic-forwarders-80",
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 51.4461,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88132,
+      "workload": "generic-forwarders-80",
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 52.135985000000005,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88360,
+      "workload": "generic-forwarders-80",
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 34.723803999999994,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71236,
+      "workload": "closed-witnesses-40",
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 55.252283,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71668,
+      "workload": "closed-witnesses-40",
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 34.993894,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 70992,
+      "workload": "closed-witnesses-40",
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 54.066766,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71756,
+      "workload": "closed-witnesses-40",
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 43.064874,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71448,
+      "workload": "closed-witnesses-40",
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 57.858017,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71816,
+      "workload": "closed-witnesses-40",
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 34.096101,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 33444,
+      "workload": "dependent-traits-20",
+      "version": "before-closed-optimization",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 35.254527,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 33392,
+      "workload": "dependent-traits-20",
+      "version": "optimized",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 52.83723,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88468,
+      "workload": "generic-forwarders-80",
+      "version": "before-closed-optimization",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 57.834354,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88536,
+      "workload": "generic-forwarders-80",
+      "version": "optimized",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 56.167375,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71688,
+      "workload": "closed-witnesses-40",
+      "version": "before-closed-optimization",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 58.258565999999995,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71436,
+      "workload": "closed-witnesses-40",
+      "version": "optimized",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 39.156731,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 33432,
+      "workload": "dependent-traits-20",
+      "version": "before-closed-optimization",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 33.766844999999996,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 33516,
+      "workload": "dependent-traits-20",
+      "version": "optimized",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 54.663708,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88432,
+      "workload": "generic-forwarders-80",
+      "version": "before-closed-optimization",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 55.350456,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88616,
+      "workload": "generic-forwarders-80",
+      "version": "optimized",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 61.766053,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71680,
+      "workload": "closed-witnesses-40",
+      "version": "before-closed-optimization",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 59.817926,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71624,
+      "workload": "closed-witnesses-40",
+      "version": "optimized",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 41.942319,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 33432,
+      "workload": "dependent-traits-20",
+      "version": "before-closed-optimization",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 37.463142,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 33416,
+      "workload": "dependent-traits-20",
+      "version": "optimized",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 54.745249,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88536,
+      "workload": "generic-forwarders-80",
+      "version": "before-closed-optimization",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 58.043746,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88564,
+      "workload": "generic-forwarders-80",
+      "version": "optimized",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 56.42514,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71944,
+      "workload": "closed-witnesses-40",
+      "version": "before-closed-optimization",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 60.215272999999996,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71332,
+      "workload": "closed-witnesses-40",
+      "version": "optimized",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 278.745439,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71448,
+      "workload": "closed-witnesses-40-once",
+      "version": "optimized",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 327.272734,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71348,
+      "workload": "closed-witnesses-40-once",
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 81.385174,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71536,
+      "workload": "closed-witnesses-40-once",
+      "version": "optimized",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 155.971586,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71208,
+      "workload": "closed-witnesses-40-once",
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 63.97493,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71464,
+      "workload": "closed-witnesses-40-once",
+      "version": "optimized",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 62.335616,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71260,
+      "workload": "closed-witnesses-40-once",
+      "version": "base",
+      "repeat": 2
+    }
+  ],
+  "optimization": "Use the original compact constructor term when every field type is closed; dependent fields retain the checked let telescope.",
+  "instructions": {
+    "base": 446363611,
+    "before_closed_optimization": 453423001,
+    "optimized": 448313727
+  },
+  "instruction_method": "valgrind callgrind, toggle-collect=*bench*measured*, one elaboration of closed-witnesses-40; parsing and type checking excluded"
+}

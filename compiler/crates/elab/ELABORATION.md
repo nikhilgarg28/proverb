@@ -2,16 +2,16 @@
 
 This is a description of `proverb-elab`. It translates a program that the
 front end accepted into the core of chapter 13, as `elab.table` says, and
-hands the result to the core checker. It covers the first slice of the
-compiler plan, plain programs; everything else is reported as P0300 and
-left out of the core program.
+hands the result to the core checker. It covers ordinary runtime programs,
+generic declarations and the typed logical-contract fragment described below.
+Unsupported source forms report a diagnostic; they do not become unchecked core.
 
 ## Input and output
 
 The input is what name resolution made and what type checking kept with
 `check_with_locals`: the signatures, and the type of every expression and
-local of every body. The output is a core `Program`: its structs, enums and
-functions, with no permissions and no logical parameters. `proverb elab
+local of every body. The output is a core `Program` with runtime and generic
+declarations and checked logical definitions/certificates where supported. `proverb elab
 --core <dir>` prints it as JSON.
 
 The standard library is read with every program and is not translated: its
@@ -114,18 +114,40 @@ Whether a value is used after it is moved, and whether a linear value is
 used, are not checked by the front end yet: the core checker finds them,
 and they are reported as P0301 with its message and the function it names.
 
+## Generic declarations
+
+Ordinary generic functions, structs/enums and trait implementations retain
+source declaration identities, bounds, contracts and explicit or inferred type
+arguments. Qualified trait calls and ordinary associated types reach core
+validation. Defaults are checked under their declared evidence. Development
+compilation uses shared bodies with dictionaries and layout callbacks; release
+specializes checked instances and rechecks them. Integration tests execute
+source composition and conditional associated outputs in both backends/profiles.
+Concrete short associated paths and import aliases are also covered by source
+execution in both profiles/backends. Transparent type aliases normalize during
+runtime type checking, but ordinary `type Alias = ...` declarations still
+require elaboration support; this coverage does not claim otherwise.
+Logical members/laws, indexed types and generic accessor/memory paths are not
+complete; a runtime identity example is not the full generic milestone.
+
+`usize` and `isize` have a selected concrete width before core validation, but
+retain their ordinary source identity with `TargetInt`. They cannot borrow the
+implementation of a same-width `u32`/`u64` or `i32`/`i64`, or vice versa. Erasure
+emits fixed-width values without runtime identity storage. Source checks and C
+emission cover both target widths; native execution uses the host target.
+
 ## Not covered yet
 
 Reported as P0300, the function or declaration left out:
 
-- pointer-width integers without a chosen target, floats, `char`, `str`, nonempty tuples, arrays, slices, `Ptr`, `Option` and `Result`, generic types; arithmetic beyond `u32`;
+- pointer-width integers without a chosen target, floats, `char`, `str`, nonempty tuples, arrays, slices, `Ptr`, `Option` and `Result`; arithmetic beyond `u32`;
 - proof and permission fields in source structs (reported instead of silently erased);
-- generic functions; accessors, functions that return by `&` or `&mut`;
+- accessors, functions that return by `&` or `&mut`;
 - a call of a function of the standard library other than `assert`;
 - in a contract or a `prove`, a permission, a proof written out, and any
   proposition beyond those above (`||`, `==>`, quantifiers, `match`,
-  calls of logic fns, `final`); logic fns and the rest of logical code;
-  constants, statics, traits and their implementations;
+  calls of logic fns, `final`); logical forms outside the typed slice below;
+  constants, statics, and logical trait forms outside the closed-interface slice below;
 - an alias of an element, of a dereference or of a place an accessor
   yields; an alias with a tuple pattern (`values.alias.tuple`); a place
   taken apart through an alias; patterns in `let` other than a name and a
@@ -148,3 +170,178 @@ ordinary `pub` items remain internal to the foreign artifact, and restricted
 extern visibility produces private C linkage. A source-to-C integration test
 checks headers and separately compiled callers, including an explicit guard
 that establishes an internal callee's precondition.
+
+## Typed pure logical definitions
+
+Standalone pure `logic fn` definitions with represented logical
+parameters/results are lowered to typed terms: `Nat`, `Prop`, proof types,
+function calls and logical arrow types, decimal natural literals, natural `+`, `-`, `*`, `<`, `>`, `<=`, `>=`, typed
+sameness and propositional conjunction/disjunction. Known primitive logical
+`==` uses sameness; other equivalences need declared trait selection and are
+reported as unsupported. Bodies support explicit openings, immutable logical
+lets, annotated nested value/proof blocks and a final expression. Its
+semicolon discards the value and cannot silently become a return.
+
+The current generic logical slice accepts explicit `Logical + Copy` type
+parameters and explicit type arguments, such as `Nat` and `Prop`. Type and
+value arguments remain separate; a body is checked with its type parameters
+abstract. Higher-order parameters retain their domain and result identities.
+The `Copy` evidence keeps possibly linear resource permissions out of this
+pure fragment. This is an implementation limit, not an additional language
+restriction. Logical carriers combined with trait evidence, generic parameter defaults,
+logical indices and inferred type arguments remain explicit gaps. Source universe-polymorphic declarations also
+remain pending: this slice uses `Sort 1`, so a proof type such as `@p` as an
+ordinary type argument reports P0300 rather than conflating Prop and Type.
+
+The elaborator checks signatures and bodies with the independent kernel. Holes
+are permitted only for proofs. The current proof producer handles known proof
+parameters, reflexivity, represented computation and conjunction; full `linear`
+is still pending. Failed proof holes report P0312, and nonproof holes report
+P0200. Logical requirements and unsupported forms are diagnosed rather than
+dropped. Recursive definitions and cyclic dependencies between logical files
+remain unsupported by this source slice; the accepted totality rules are not
+replaced by that limitation.
+
+Named source logical definitions are opaque from their first admission.
+Each definition and its checked pointwise equation form an opaque dependent
+bundle with projection exports. `unfold!(f(args))` returns its exact instantiated
+`===` proof, with no ambient comparison effect. Nested helper calls remain opaque.
+Equation values may be bound, returned or passed to ordinary helpers. Source
+`rewrite ... using` accepts an equation expression directly and uses checked
+Eq.rec transport, in source order and within lexical scope. The standard names
+sym, trans, congr and subst construct checked Eq.rec terms from ordinary equality
+proofs; no bodyless theorem is admitted. Annotated logical closures supply
+predicates/functions, and proof-valued blocks and prove expressions are supported.
+Logical lets retain their checked values.
+Calls through an import alias preserve the resolved source
+identity. The core independently admits every emitted logical definition,
+including unused ones; the definitions then erase in both profiles/backends.
+Free helpers may open in their defining module or descendants. Members also
+require the same canonical receiver constructor in the caller's implementation;
+inherited defaults, abstract dispatch and indirect function-value calls cannot
+open a body. P0319 reports this boundary. `diff-unfolding` compares the access
+policy against an independent Lean model; it is not full source elaboration.
+The ordinary frontend's separate type-only command does not yet check these
+logical bodies, and the Lean frontend comparison does not yet elaborate them.
+
+A runtime guarantee that contains a resolved pure logical call selects typed
+contract elaboration for that whole guarantee. Ordinary scalar functions with
+one named result can receive a certificate derived from their actual lowered
+body. Entry snapshots retain their identity across reassignment. Boolean
+branches contribute their test facts; direct calls use the exact typed guarantee
+of the checked callee at its actual arguments. The proof producer introduces
+the corresponding result/proof binders, including across opaque file boundaries.
+Each emitted certificate is checked again against a core-derived obligation.
+
+Exact source-member contract matching identifies a projection from a checked
+implementation dictionary with that same supplied logical declaration. It
+substitutes generated binders and these explicit selections only: logical
+bodies stay opaque, arithmetic is not evaluated, and an equivalent guarantee
+using another declaration still rejects. Written operators and separate
+guarantee entries retain their source structure. Concrete calls expose the
+trait's declared predicate, with the implementation proof rechecked against it.
+
+Runtime predicates are checked before runtime body certificates. Calls, including
+recursive and mutually recursive calls across files or through a trait default,
+use the callee's declared condition; every present runtime body must independently
+establish its own condition. A predicate declaration is a function returning a
+proposition, never evidence for that proposition. Required trait methods have no
+body certificate; implementations and defaults with bodies do. Pure logical
+bodies, laws and witnesses still require checked dependencies and cannot justify
+themselves through a cycle. Type-growing runtime recursion remains subject to
+the separate finite-instantiation check. These certificates establish partial
+correctness at returns, not termination. Failed elaboration restores prior
+annotations rather than exposing temporary declarations or unfinished proofs.
+
+Runtime equation bindings and rewrites currently support a contiguous
+function-entry proof prefix, checked against entry captures. Proof operations
+after calls, assignments or inside runtime
+branches remain unsupported; they are not silently erased. Closed static member
+predicates and their supplied/default certificates are supported. Generic runtime
+implementations retain the public trait condition while separately applying the
+implementation's private certificate models and bounds. Value and shared receivers bind their
+entry model before the ordinary parameters, including calls through a trait bound.
+Unsupported conditional entries, mutable/resource contracts,
+requirements, loops and other bodies report P0300. An unproved represented
+postcondition reports P0312 at its guarantee. Failed typed checking never falls
+back to legacy search. The remaining runtime contracts and proof statements
+still use the legacy path. Parameterized/associated logical interfaces,
+full runtime models and logical totality remain integration work.
+
+Logical implication lowers to a checked function type. Proof search can eliminate
+conjunction facts, apply an implication to an established premise, and derive a
+contradiction from incompatible Boolean equalities using Eq.rec and Bool.rec.
+Candidate filters reject only incompatible rigid type heads; non-rigid terms
+still use kernel conversion, including proof irrelevance. More involved proof
+chains can be supplied explicitly. This adds no kernel primitive or assumption.
+
+The generic max fixtures prove both inputs are below the result using only the
+declared comparison guarantee and reflexivity law. Static and shared-receiver
+comparison calls both execute in both profiles/backends. Concrete Bool instances cover all four input pairs; a u32 instance covers equal,
+increasing, decreasing and maximum-width inputs. Both prove the same abstract
+guarantee. Primitive u32/Bool eq, ne and lt instructions introduce exact facts
+about their captured operands and returned Boolean. These facts describe the old
+values after an operand changes; a later comparison uses the replacement values.
+Other integer widths and signed primitive comparison certificates remain pending.
+
+Proof search can weaken natural strict order to non-strict order with a checked
+Nat.le.rec term. Explicit rewrites apply to both the source and weakened fact.
+Fixed type-constructor heads prune impossible candidates without comparing their
+arguments or universe levels; proof irrelevance still uses kernel conversion.
+No primitive theorem, runtime check or proof tracking is added.
+
+
+Closed logical traits have typed interfaces and checked implementation witnesses.
+Their members can take ordinary pure logical values and return values or proofs;
+source implementation signatures retain the declaration's structure after
+parameter renaming. `T: Trait` may pass erased evidence without a logical carrier
+for T. The default Discard requirement still applies; explicit ?Discard permits
+a linear instantiation when no carrier value is taken or duplicated.
+
+Default bodies check once under the logical member evidence they use. An
+implementation applies the checked template, preserving private-helper proofs
+across module opacity. Trait defaults remain opaque; explicitly supplied
+implementation bodies require an authorized explicit opening even locally.
+Cycles through helpers and defaults cannot prove their own implementation.
+Lookup checks visibility and keeps competing runtime and ordinary methods;
+qualified closed-trait calls preserve the selected declaration identity.
+The broader outside-module trait-import rule remains a frontend integration
+gap, as do source type aliases, Self-dependent interfaces, trait/member generic
+parameters, associated logical types and more general member applications.
+The default dependency scan conservatively requests all fields when an abstract
+Self witness is passed to a generic helper; interprocedural demand is unfinished.
+
+Ordinary generic runtime functions can carry typed certificates over abstract
+models. The represented `std::logical::ModelOf<T>` path retains the source type
+parameter's declaration identity; imported aliases preserve that identity.
+Concrete unsigned/Boolean model arguments and generic forwarding are supported.
+This is a restricted bridge for the planned standard declaration, not general
+source alias/Model-associated-type elaboration. Multiple parameters, call results,
+branches and cleanup retain their binder positions. The source fixture
+`tests/generic-proofs.prvb` executes through both profiles and backends, including
+calls between generic functions. The separate generic max fixtures additionally use comparison contracts and
+reflexivity laws; identity forwarding alone does not validate that path.
+
+Generic implementations can supply logical operations and laws under their
+ordinary type parameters and declared logical bounds. Their witness is a checked
+function over abstract models followed by distinct declared evidence slots. A
+wrapper may prove its own supplied operation from a parameter's law, and inherited
+logical defaults instantiate checked templates. Qualified receiver applications
+and aliases preserve the constructor and all represented type arguments.
+Unused implementation bodies still check. Current source witnesses support
+closed trait interfaces and scalar/abstract parameter models; associated/indexed
+families and aggregate model arguments remain explicit gaps.
+
+Repeated concrete witness dependencies use checked logical lets to share their
+construction. Runtime dictionary fields and generated instructions do not contain
+this evidence. The generic implementation law/default sources combine a certified
+caller with generic runtime dispatch and execute in both profiles/backends.
+Generic static runtime contracts use separate checked private proof arguments,
+including renamed member type parameters and inherited runtime defaults. Exact
+comparison resolves only generated projections to the selected opaque member;
+another logical declaration or another parameter still fails conformance.
+Unused model binders are removed only after checking their complete remaining
+predicate, or both certificate and derived obligation. Aggregate model values,
+mutable/resource receivers and indexed evidence still require further work.
+Later-call equality transport through new captures remains outside the current
+entry-prefix proof-statement bridge.

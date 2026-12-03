@@ -53,6 +53,7 @@ pub enum IPlace {
 
 #[derive(Clone, Copy, Debug)]
 pub enum IOperand {
+    UnpreparedGeneric,
     Copy(IPlace),
     Move(IPlace),
     Nat(u64),
@@ -180,6 +181,7 @@ impl Lists {
 
 #[derive(Clone, Copy, Debug)]
 pub enum IRVal {
+    UnpreparedGeneric,
     Use(IOperand),
     Prim(Name, IOperand, IOperand),
     Call {
@@ -224,6 +226,7 @@ pub enum IStmt {
     Ret(IOperand, Run),
     Abort,
     End(Name),
+    Drop(IPlace),
     /// `prove p`, and `let h := p`: the name is not used
     Prove(TermId),
     Assert(IOperand),
@@ -342,10 +345,22 @@ impl<'p> Lower<'_, 'p> {
 
     fn operand(&mut self, o: &'p Operand) -> IOperand {
         match o {
+            Operand::FnInstance(_) => IOperand::UnpreparedGeneric,
             Operand::Copy(p) => IOperand::Copy(self.place(p)),
             Operand::Move(p) => IOperand::Move(self.place(p)),
             Operand::Nat(n) => IOperand::Nat(*n),
             Operand::Integer(w, signed, value) => self.integer(*w, *signed, value),
+            Operand::TargetInteger(w, signed, value) => {
+                if !matches!(w, 32 | 64) {
+                    return IOperand::BadInt(true);
+                }
+                match self.integer(*w, *signed, value) {
+                    IOperand::Int(t, _) => {
+                        IOperand::Int(t, self.store.ty(TyNode::TargetInt(*w, *signed)))
+                    }
+                    invalid => invalid,
+                }
+            }
             Operand::FnAddr(f) => IOperand::FnAddr(self.name(f)),
             Operand::Bool(b) => IOperand::Bool(*b),
             Operand::Unit => IOperand::Unit,
@@ -411,6 +426,9 @@ impl<'p> Lower<'_, 'p> {
 
     fn rval(&mut self, r: &'p RVal) -> IRVal {
         match r {
+            RVal::Instance(..) | RVal::Construct(..) | RVal::Variant(..) => {
+                IRVal::UnpreparedGeneric
+            }
             RVal::Use(o) => IRVal::Use(self.operand(o)),
             RVal::Prim(op, x, y) => IRVal::Prim(self.name(op), self.operand(x), self.operand(y)),
             RVal::Call(f, args, largs, binds) => IRVal::Call {
@@ -523,6 +541,7 @@ impl<'p> Lower<'_, 'p> {
             }
             Stmt::Abort => IStmt::Abort,
             Stmt::End(x) => IStmt::End(self.name(x)),
+            Stmt::Drop(p) => IStmt::Drop(self.place(p)),
             Stmt::Prove(p) | Stmt::Let(_, p) => {
                 let (names, scope) = (self.names, &mut *self.scope);
                 IStmt::Prove(self.store.lower_term(p, &mut |s| scope.resolve(names, s)))

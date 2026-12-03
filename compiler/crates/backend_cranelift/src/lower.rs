@@ -579,6 +579,10 @@ impl Lower<'_, '_> {
                 };
                 self.load(ptr.value, t)
             }
+            proverb_erase::Value::PointerCast(o, ty) => Value {
+                ty: *ty,
+                value: self.operand(*o).value,
+            },
         })
     }
     /// Return whether control can reach the following statement.

@@ -142,6 +142,7 @@ kinds! {
         Pub "pub",
         Return "return",
         Rewrite "rewrite",
+        Unfold "unfold",
         SelfLower "self",
         SelfUpper "Self",
         Static "static",
@@ -237,6 +238,7 @@ kinds! {
         // expressions
         Lit,
         PathExpr,
+        QualifiedExpr,
         PathSeg,
         Hole,
         ParenExpr,
@@ -260,6 +262,7 @@ kinds! {
         ClosureParam,
         QuantExpr,
         ProveExpr,
+        UnfoldExpr,
         TakeExpr,
         PrefixExpr,
         RefExpr,

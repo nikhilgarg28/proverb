@@ -43,8 +43,13 @@ pub struct ListId(pub(crate) u32);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum TyNode {
+    /// An abstract declaration-bound type, with evidence held by Decls.
+    Param(Name),
+    /// An unprepared application/projection, retained without losing identity.
+    Generic(u32),
     Int(u32),
     SInt(u32),
+    TargetInt(u32, bool),
     Bool,
     Unit,
     Ptr(TyId),
@@ -120,8 +125,11 @@ impl TyNode {
     #[inline]
     fn key(self) -> u128 {
         let (tag, a, b, c): (u128, u32, u32, u32) = match self {
+            TyNode::Param(n) => (13, n.0, 0, 0),
+            TyNode::Generic(n) => (14, n, 0, 0),
             TyNode::Int(w) => (0, w, 0, 0),
             TyNode::SInt(w) => (1, w, 0, 0),
+            TyNode::TargetInt(w, signed) => (15, w, u32::from(signed), 0),
             TyNode::Bool => (2, 0, 0, 0),
             TyNode::Unit => (3, 0, 0, 0),
             TyNode::Ptr(u) => (4, u.0, 0, 0),
@@ -139,6 +147,7 @@ impl TyNode {
 }
 
 pub struct Store {
+    generic_types: Vec<Ty>,
     nodes: Vec<Node>,
     big_nats: Vec<BigUint>,
     big_nat_ids: FxMap<BigUint, u32>,
@@ -154,6 +163,7 @@ pub struct Store {
 impl Default for Store {
     fn default() -> Store {
         let mut st = Store {
+            generic_types: Vec::new(),
             nodes: Vec::new(),
             big_nats: Vec::new(),
             big_nat_ids: FxMap::default(),
@@ -170,8 +180,44 @@ impl Default for Store {
 }
 
 impl Store {
+    fn generic_ty(&mut self, ty: Ty) -> TyId {
+        let at = self
+            .generic_types
+            .iter()
+            .position(|t| *t == ty)
+            .unwrap_or_else(|| {
+                let at = self.generic_types.len();
+                self.generic_types.push(ty);
+                at
+            });
+        self.ty(TyNode::Generic(at as u32))
+    }
+    pub fn generic_type(&self, at: u32) -> &Ty {
+        &self.generic_types[at as usize]
+    }
+    pub fn is_prepared(&self, t: TyId, abstract_known: &impl Fn(Name) -> bool) -> bool {
+        match self.ty_node(t) {
+            TyNode::Param(n) => abstract_known(n),
+            TyNode::Generic(_) => false,
+            TyNode::Ptr(u) | TyNode::Array(u, _) | TyNode::Slice(u) | TyNode::Ref(_, _, u) => {
+                self.is_prepared(u, abstract_known)
+            }
+            TyNode::FnPtr(ps, r) => {
+                self.is_prepared(r, abstract_known)
+                    && self
+                        .modes_tys(ps)
+                        .all(|(_, t)| self.is_prepared(t, abstract_known))
+            }
+            TyNode::ExternFn(ps, r) => {
+                self.is_prepared(r, abstract_known)
+                    && self.tys(ps).all(|t| self.is_prepared(t, abstract_known))
+            }
+            _ => true,
+        }
+    }
     /// Forget everything, keeping the memory.
     pub fn clear(&mut self) {
+        self.generic_types.clear();
         self.nodes.clear();
         self.big_nats.clear();
         self.big_nat_ids.clear();
@@ -283,6 +329,23 @@ impl Store {
     #[inline]
     pub fn ty_node(&self, t: TyId) -> TyNode {
         self.tys[t.0 as usize]
+    }
+
+    pub fn target_widths_valid(&self, t: TyId) -> bool {
+        match self.ty_node(t) {
+            TyNode::TargetInt(w, _) => matches!(w, 32 | 64),
+            TyNode::Ptr(t) | TyNode::Ref(_, _, t) | TyNode::Array(t, _) | TyNode::Slice(t) => {
+                self.target_widths_valid(t)
+            }
+            TyNode::FnPtr(ps, r) => {
+                self.target_widths_valid(r)
+                    && self.modes_tys(ps).all(|(_, t)| self.target_widths_valid(t))
+            }
+            TyNode::ExternFn(ps, r) => {
+                self.target_widths_valid(r) && self.tys(ps).all(|t| self.target_widths_valid(t))
+            }
+            _ => true,
+        }
     }
 
     pub fn is_perm(&self, t: TyId) -> bool {
@@ -412,8 +475,11 @@ impl Store {
 
     pub fn lower_ty<'p>(&mut self, t: &'p Ty, name: &mut impl FnMut(&'p str) -> Name) -> TyId {
         let node = match t {
+            Ty::Param(n) => TyNode::Param(name(n)),
+            Ty::Apply(..) | Ty::Assoc(..) => return self.generic_ty(t.clone()),
             Ty::Int(w) => TyNode::Int(*w),
             Ty::SInt(w) => TyNode::SInt(*w),
+            Ty::TargetInt(w, signed) => TyNode::TargetInt(*w, *signed),
             Ty::Bool => TyNode::Bool,
             Ty::Unit => TyNode::Unit,
             Ty::Ptr(u) => TyNode::Ptr(self.lower_ty(u, name)),
@@ -508,6 +574,7 @@ impl Store {
     ) -> TyId {
         let none = &mut |_| None;
         let node = match from.ty_node(t.0) {
+            TyNode::Generic(at) => return self.generic_ty(from.generic_type(at).clone()),
             TyNode::Ptr(u) => TyNode::Ptr(self.import_ty(from, G(u))),
             TyNode::Perm(k, i) => TyNode::Perm(k, self.import(from, G(i), f)),
             TyNode::Indexed(n, is) => {

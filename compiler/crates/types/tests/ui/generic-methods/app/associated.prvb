@@ -1,0 +1,5 @@
+trait Family<A> { type Out; }
+fn identity<T: Family<u32>>(value: <T as Family<u32>>::Out) -> <T as Family<u32>>::Out { value }
+fn forwarded<T: Family<u32>>(value: <T as Family<u32>>::Out) -> <T as Family<u32>>::Out { identity<T>(value) }
+fn different_arguments<T: Family<u32> + Family<bool>>(value: <T as Family<u32>>::Out) -> <T as Family<bool>>::Out { value }
+fn different_receivers<T: Family<u32>, U: Family<u32>>(value: <T as Family<u32>>::Out) -> <U as Family<u32>>::Out { value }

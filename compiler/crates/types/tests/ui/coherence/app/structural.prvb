@@ -1,0 +1,16 @@
+trait Tag {}
+impl Tag for (u32,bool) {}
+impl Tag for (u32,bool) {}
+impl Tag for [u32;2] {}
+impl Tag for [u32;2] {}
+impl Tag for [u32] {}
+impl Tag for [u32] {}
+trait Get<T> {fn get(&self)->T;}
+struct W<T>{x:T}
+impl Get<u32> for W<u32> {fn get(&self)->u32{self.x}}
+impl Get<bool> for W<bool> {fn get(&self)->bool{self.x}}
+fn f(w:&W<bool>)->bool{w.get()}
+
+trait OnlyInteger {fn read(&self)->u32;}
+impl OnlyInteger for W<u32> {fn read(&self)->u32 {7}}
+fn no_candidate(w:&W<bool>)->u32 {w.read()}

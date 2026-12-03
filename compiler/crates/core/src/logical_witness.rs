@@ -1,0 +1,408 @@
+//! Logical trait evidence is checked even when the implementation is unused.
+//! Explicit model telescopes preserve receiver and ordinary argument identity.
+//! Generic witnesses quantify models and declared logical bounds before the interface.
+//! Associated/indexed families remain explicit representation gaps.
+use crate::TypeParameter;
+use crate::generics::environment::{
+    Environment, Evidence as SelectedEvidence, Scope as GenericScope,
+};
+use crate::{
+    Program, TraitApplication, TraitDecl, Ty,
+    proof_kernel::{CheckedLogicEnv, Term},
+};
+use std::collections::{HashMap, HashSet};
+fn model(ty: &Ty) -> Result<Term> {
+    let name = match ty {
+        Ty::Int(_) | Ty::TargetInt(_, false) => "Nat",
+        Ty::Bool => "Bool",
+        _ => return Err("this logical witness model is not represented yet".into()),
+    };
+    Ok(Term::Constant {
+        name: name.into(),
+        levels: vec![],
+    })
+}
+/// Apply exactly the models named by the declaration's telescope. The result
+/// is an unchecked candidate type; callers still admit it through the kernel.
+pub fn instantiated(t: &TraitDecl, a: &TraitApplication, interface: &Term) -> Result<Term> {
+    instantiated_with(t, a, interface, model)
+}
+pub(crate) fn instantiated_with(
+    t: &TraitDecl,
+    a: &TraitApplication,
+    interface: &Term,
+    mut model: impl FnMut(&Ty) -> Result<Term>,
+) -> Result<Term> {
+    if t.parameters.len() != a.types.len() {
+        return Err("wrong logical interface type argument count".into());
+    }
+    t.logical_models
+        .iter()
+        .try_fold(interface.clone(), |family, name| {
+            let ty = if name == "Self" {
+                &a.receiver
+            } else {
+                let at = t
+                    .parameters
+                    .iter()
+                    .position(|p| &p.name == name)
+                    .ok_or("unknown logical interface model parameter")?;
+                &a.types[at]
+            };
+            Ok(Term::App {
+                r#fn: Box::new(family),
+                arg: Box::new(model(ty)?),
+            })
+        })
+}
+
+type Result<T> = std::result::Result<T, String>;
+pub(crate) type Models = HashMap<String, Term>;
+pub(crate) type Evidence = Vec<(TraitApplication, Term)>;
+fn app(f: Term, arg: Term) -> Term {
+    Term::App {
+        r#fn: Box::new(f),
+        arg: Box::new(arg),
+    }
+}
+fn pi(domain: Term, body: Term) -> Term {
+    Term::Pi {
+        domain: Box::new(domain),
+        body: Box::new(body),
+    }
+}
+pub(crate) fn model_using(models: &Models, ty: &Ty) -> Result<Term> {
+    if let Ty::Param(name) = ty {
+        models
+            .get(name)
+            .cloned()
+            .ok_or_else(|| "unbound logical witness model parameter".into())
+    } else {
+        model(ty)
+    }
+}
+fn shift(term: &Term, depth: u32) -> Result<Term> {
+    Ok(match term {
+        Term::Bound { index } if *index >= depth => Term::Bound {
+            index: index
+                .checked_add(1)
+                .ok_or("logical witness binder overflow")?,
+        },
+        Term::App { r#fn, arg } => app(shift(r#fn, depth)?, shift(arg, depth)?),
+        Term::Pi { domain, body } => pi(shift(domain, depth)?, shift(body, depth + 1)?),
+        Term::Lam { domain, body } => Term::Lam {
+            domain: Box::new(shift(domain, depth)?),
+            body: Box::new(shift(body, depth + 1)?),
+        },
+        Term::LetE {
+            r#type,
+            value,
+            body,
+        } => Term::LetE {
+            r#type: Box::new(shift(r#type, depth)?),
+            value: Box::new(shift(value, depth)?),
+            body: Box::new(shift(body, depth + 1)?),
+        },
+        _ => term.clone(),
+    })
+}
+/// Shared ABI for witness validation, source construction and runtime contracts.
+/// Bounds are deduplicated in the declaration, never after substitution.
+pub struct Scope {
+    pub models: Models,
+    pub evidence: Evidence,
+    pub domains: Vec<Term>,
+}
+impl Scope {
+    pub fn new(
+        traits: &[TraitDecl],
+        parameters: &[TypeParameter],
+        bounds: &[TraitApplication],
+    ) -> Result<Self> {
+        let mut models = Models::new();
+        for (i, p) in parameters.iter().enumerate() {
+            let index = u32::try_from(parameters.len() - 1 - i)
+                .map_err(|_| "too many logical model parameters")?;
+            if models
+                .insert(p.name.clone(), Term::Bound { index })
+                .is_some()
+            {
+                return Err("duplicate logical witness model parameter".into());
+            }
+        }
+        let mut scope = Self {
+            models,
+            evidence: vec![],
+            domains: vec![Term::Sort { level: 1 }; parameters.len()],
+        };
+        for bound in bounds {
+            if scope.evidence.iter().any(|(a, _)| a == bound) {
+                continue;
+            }
+            let Some(declaration) = traits.iter().find(|t| t.name == bound.name) else {
+                continue;
+            };
+            let Some(interface) = &declaration.logical_interface else {
+                continue;
+            };
+            let domain = instantiated_with(declaration, bound, interface, |ty| {
+                model_using(&scope.models, ty)
+            })?;
+            scope.domains.push(domain);
+            for term in scope.models.values_mut() {
+                *term = shift(term, 0)?;
+            }
+            for (_, term) in &mut scope.evidence {
+                *term = shift(term, 0)?;
+            }
+            scope
+                .evidence
+                .push((bound.clone(), Term::Bound { index: 0 }));
+        }
+        Ok(scope)
+    }
+    pub fn close(&self, term: Term, lambda: bool) -> Term {
+        self.domains.iter().rev().fold(term, |body, domain| {
+            if lambda {
+                Term::Lam {
+                    domain: Box::new(domain.clone()),
+                    body: Box::new(body),
+                }
+            } else {
+                pi(domain.clone(), body)
+            }
+        })
+    }
+}
+
+/// Recursive queries may run during source proof production, before ordinary
+/// core admission. Validate static coherence/termination before entering them.
+fn validate_queries(p: &Program) -> Result<()> {
+    crate::generics::matching::check_coherence(&p.generics.impls)?;
+    crate::generics::termination::check(p)
+}
+#[derive(Clone)]
+enum WitnessRef {
+    Outer(Term),
+    Node(usize),
+}
+struct WitnessNode {
+    ty: Term,
+    value: Term,
+}
+fn shifted_by(term: &Term, count: usize) -> Result<Term> {
+    (0..count).try_fold(term.clone(), |t, _| shift(&t, 0))
+}
+impl WitnessRef {
+    fn at(&self, depth: usize) -> Result<Term> {
+        match self {
+            Self::Outer(t) => shifted_by(t, depth),
+            Self::Node(i) => Ok(Term::Bound {
+                index: u32::try_from(
+                    depth
+                        .checked_sub(1 + i)
+                        .ok_or("forward logical witness reference")?,
+                )
+                .map_err(|_| "logical witness binder overflow")?,
+            }),
+        }
+    }
+}
+pub(crate) fn selected(
+    p: &Program,
+    context: &GenericScope,
+    models: &Models,
+    evidence: &Evidence,
+    application: &TraitApplication,
+) -> Result<Term> {
+    validate_queries(p)?;
+    struct Builder<'a, 'p> {
+        environment: Environment<'p>,
+        context: &'a GenericScope,
+        models: &'a Models,
+        evidence: &'a Evidence,
+        nodes: Vec<WitnessNode>,
+        memo: Vec<(TraitApplication, WitnessRef)>,
+        active: Vec<TraitApplication>,
+    }
+    impl Builder<'_, '_> {
+        fn resolve(&mut self, application: &TraitApplication) -> Result<WitnessRef> {
+            if let Some((_, value)) = self.evidence.iter().find(|(a, _)| a == application) {
+                return Ok(WitnessRef::Outer(value.clone()));
+            }
+            if let Some((_, value)) = self.memo.iter().find(|(a, _)| a == application) {
+                return Ok(value.clone());
+            }
+            if self.active.contains(application) {
+                return Err("cyclic logical witness selection".into());
+            }
+            let SelectedEvidence::Implementation(d, m) =
+                self.environment.evidence(self.context, application)?
+            else {
+                return Err("this logical bound has no represented evidence path".into());
+            };
+            if !d.indices.is_empty() || !d.equalities.is_empty() {
+                return Err("indexed or associated logical implementation witnesses are not represented yet".into());
+            }
+            let witness = d
+                .logical_witness
+                .clone()
+                .ok_or("implementation has no logical witness")?;
+            self.active.push(application.clone());
+            let mut seen = vec![];
+            let mut arguments = vec![];
+            for bound in &d.bounds {
+                if seen.contains(&bound) {
+                    continue;
+                }
+                seen.push(bound);
+                if !self
+                    .environment
+                    .program
+                    .generics
+                    .traits
+                    .iter()
+                    .any(|t| t.name == bound.name && t.logical_interface.is_some())
+                {
+                    continue;
+                }
+                arguments.push(self.resolve(&m.substitution.application(bound))?);
+            }
+            let mut term = witness.clone();
+            for parameter in &d.parameters {
+                let ty = m
+                    .substitution
+                    .types
+                    .get(&parameter.name)
+                    .ok_or("undetermined logical witness model parameter")?;
+                term = app(
+                    term,
+                    shifted_by(&model_using(self.models, ty)?, self.nodes.len())?,
+                );
+            }
+            for argument in &arguments {
+                term = app(term, argument.at(self.nodes.len())?);
+            }
+            self.active.pop();
+            if d.parameters.is_empty() && arguments.is_empty() {
+                return Ok(WitnessRef::Outer(witness));
+            }
+            let tr = self
+                .environment
+                .program
+                .generics
+                .traits
+                .iter()
+                .find(|t| t.name == application.name)
+                .ok_or("unknown logical witness trait")?;
+            let interface = tr
+                .logical_interface
+                .as_ref()
+                .ok_or("logical witness has no interface")?;
+            let ty = instantiated_with(tr, application, interface, |ty| {
+                shifted_by(&model_using(self.models, ty)?, self.nodes.len())
+            })?;
+            let value = WitnessRef::Node(self.nodes.len());
+            self.nodes.push(WitnessNode { ty, value: term });
+            self.memo.push((application.clone(), value.clone()));
+            Ok(value)
+        }
+    }
+    let mut builder = Builder {
+        environment: Environment::new(p),
+        context,
+        models,
+        evidence,
+        nodes: vec![],
+        memo: vec![],
+        active: vec![],
+    };
+    let result = builder.resolve(application)?.at(builder.nodes.len())?;
+    Ok(builder
+        .nodes
+        .into_iter()
+        .rev()
+        .fold(result, |body, node| Term::LetE {
+            r#type: Box::new(node.ty),
+            value: Box::new(node.value),
+            body: Box::new(body),
+        }))
+}
+
+/// The complete unchecked candidate type of an implementation's witness.
+/// Used by independent admission and by actual-kernel comparison requests.
+pub fn implementation_type(p: &Program, d: &crate::ImplDecl) -> Result<Term> {
+    if !d.indices.is_empty() || !d.equalities.is_empty() {
+        return Err(
+            "indexed or associated logical implementation witnesses are not represented yet".into(),
+        );
+    }
+    let declaration = p
+        .generics
+        .traits
+        .iter()
+        .find(|t| t.name == d.application.name)
+        .ok_or("unknown logical implementation trait")?;
+    let interface = declaration
+        .logical_interface
+        .as_ref()
+        .ok_or("no logical implementation interface")?;
+    let scope = Scope::new(&p.generics.traits, &d.parameters, &d.bounds)?;
+    let result = instantiated_with(declaration, &d.application, interface, |ty| {
+        model_using(&scope.models, ty)
+    })?;
+    Ok(scope.close(result, false))
+}
+
+pub(crate) fn check(env: &mut CheckedLogicEnv, p: &Program) -> Result<()> {
+    for t in &p.generics.traits {
+        if !t.logical_models.is_empty() && t.logical_interface.is_none() {
+            return Err("logical model binders require a declared interface".into());
+        }
+        if let Some(interface) = &t.logical_interface {
+            if !t.indices.is_empty() || !t.bounds.is_empty() || !t.associated.is_empty() {
+                return Err(
+                    "indexed or associated logical interface families are not represented yet"
+                        .into(),
+                );
+            }
+            let mut seen = HashSet::new();
+            if t.logical_models.iter().any(|n| {
+                !seen.insert(n) || (n != "Self" && !t.parameters.iter().any(|p| &p.name == n))
+            }) {
+                return Err(
+                    "logical interface model binders must name distinct declared parameters".into(),
+                );
+            }
+            let ty = t
+                .logical_models
+                .iter()
+                .fold(Term::Sort { level: 1 }, |body, _| Term::Pi {
+                    domain: Box::new(Term::Sort { level: 1 }),
+                    body: Box::new(body),
+                });
+            env.check(interface.clone(), ty)?;
+        }
+    }
+    for d in &p.generics.impls {
+        let t = p
+            .generics
+            .traits
+            .iter()
+            .find(|t| t.name == d.application.name)
+            .ok_or("unknown trait for logical implementation witness")?;
+        match (&t.logical_interface, &d.logical_witness) {
+            (None, None) => {}
+            (Some(_), None) => {
+                return Err("implementation is missing the trait's logical witness".into());
+            }
+            (None, Some(_)) => {
+                return Err("implementation has no declared logical interface".into());
+            }
+            (Some(_), Some(witness)) => {
+                env.check(witness.clone(), implementation_type(p, d)?)?;
+            }
+        }
+    }
+    Ok(())
+}

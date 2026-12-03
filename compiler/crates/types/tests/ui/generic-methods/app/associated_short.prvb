@@ -1,0 +1,11 @@
+trait ShortFamily<A> {
+    type Out;
+    fn bare(value: Out) -> Out { value }
+    fn own(value: Self::Out) -> <Self as ShortFamily<A>>::Out { value }
+}
+fn same<T: ShortFamily<u32>>(value: T::Out) -> <T as ShortFamily<u32>>::Out { value }
+fn wrong<T: ShortFamily<u32>, U: ShortFamily<u32>>(value: T::Out) -> U::Out { value }
+fn nested<T: ShortFamily<U::Out>, U: ShortFamily<u32>>(x: T::Out) -> <T as ShortFamily<<U as ShortFamily<u32>>::Out>>::Out { x }
+fn ambiguous<T: ShortFamily<u32> + ShortFamily<bool>>(value: T::Out) { }
+fn duplicate<T: ShortFamily<u32> + ShortFamily<u32>>(value: T::Out) -> <T as ShortFamily<u32>>::Out { value }
+fn missing<T>(value: T::Out) { }

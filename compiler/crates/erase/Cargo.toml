@@ -8,6 +8,6 @@ publish.workspace = true
 proverb-target = { path = "../target_config" }
 proverb-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [dev-dependencies]
-serde_json = "1"

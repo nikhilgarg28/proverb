@@ -13,6 +13,8 @@ pub const OVERLAPS_ALIAS: Code = Code(307);
 pub const MOVED_FROM_SHARED: Code = Code(308);
 pub const ALIAS_NOT_WHOLE: Code = Code(309);
 pub const USED_MOVED: Code = Code(310);
+pub const PROOF_NOT_FOUND: Code = Code(312);
+pub const UNFOLD_ACCESS: Code = Code(319);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -27,6 +29,8 @@ pub const ALL: &[Code] = &[
     MOVED_FROM_SHARED,
     ALIAS_NOT_WHOLE,
     USED_MOVED,
+    PROOF_NOT_FOUND,
+    UNFOLD_ACCESS,
 ];
 
 /// A construct elaboration does not cover yet. `what` names it in the
@@ -264,4 +268,40 @@ pub(crate) fn used_moved(x: &str, at: Span, moved: Span) -> Diagnostic {
     .help(format!(
         "give `{x}` a value before this use, or copy the value if its type is `Copy`"
     ))
+}
+
+/// A logical proof hole for which no checked candidate was found.
+pub(crate) fn logical_proof(at: Span, goal: &str, declared: Span) -> Diagnostic {
+    Diagnostic::new(PROOF_NOT_FOUND, format!("cannot prove `{goal}`"), at, "this hole needs a proof")
+        .also(declared, "the result requires this proof")
+        .note("the current search tries the proof parameters, computation, reflexivity and conjunction; none proves this result")
+        .help("pass a proof of the required fact or write a proof that establishes the stated result")
+}
+
+pub(crate) fn nonzero_proof(at: Span, divisor: &str) -> Diagnostic {
+    Diagnostic::new(PROOF_NOT_FOUND, format!("cannot prove `{divisor} != 0`"), at, "this divisor must be nonzero")
+        .note("the facts available at this division do not establish that the divisor is nonzero")
+        .help(format!("require `{divisor} != 0` with `needs`, or establish it in a branch or with a proof before dividing"))
+}
+
+pub(crate) fn runtime_proof(at: Span, goal: &str) -> Diagnostic {
+    Diagnostic::new(PROOF_NOT_FOUND, format!("cannot prove `{goal}`"), at, "this fact is required here")
+        .note("the available facts do not establish this goal; a called function supplies only the guarantees in its public signature")
+        .help("supply the missing fact in a contract or establish it before this proof statement")
+}
+
+/// A runtime body's typed certificate cannot establish its declared guarantee.
+pub(crate) fn postcondition_proof(at: Span, goal: &str, body: Span) -> Diagnostic {
+    Diagnostic::new(PROOF_NOT_FOUND, format!("cannot establish `{goal}`"), at,
+        "this guarantee must hold on every return path")
+        .also(body, "checked against the values returned by this body")
+        .note("the current search uses declared logical laws, checked callee guarantees, branch conditions, computation, reflexivity and conjunction; these do not establish this guarantee")
+        .help("check the returned value and the declared guarantee")
+}
+
+/// A logical body cannot establish its own evidence through dispatch.
+pub(crate) fn logical_cycle(at: Span) -> Diagnostic {
+    Diagnostic::new(PROOF_NOT_FOUND,"logical definition depends on itself",at,"this logical dependency forms a cycle")
+        .note("a trait's logical implementation must be established before a helper can use its witness")
+        .help("prove the required law independently, without calling a helper or default that requires this same implementation")
 }

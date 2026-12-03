@@ -29,6 +29,11 @@ pub const FOREIGN_ENTRY: Code = Code(221);
 pub const FOREIGN_TYPE: Code = Code(222);
 pub const CLASS_IMPLEMENTED: Code = Code(223);
 
+pub const IMPL_OVERLAP: Code = Code(235);
+pub const UNFOUNDED_QUERY: Code = Code(236);
+pub const BLANKET_IMPL: Code = Code(238);
+pub const GENERIC_REQUIREMENT: Code = Code(225);
+
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
     MISMATCH,
@@ -54,4 +59,8 @@ pub const ALL: &[Code] = &[
     FOREIGN_ENTRY,
     FOREIGN_TYPE,
     CLASS_IMPLEMENTED,
+    IMPL_OVERLAP,
+    UNFOUNDED_QUERY,
+    BLANKET_IMPL,
+    GENERIC_REQUIREMENT,
 ];
