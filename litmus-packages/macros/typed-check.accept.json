@@ -1,7 +1,7 @@
 {
   "question": "Does typed<T>() recover an index, with None when the type differs?",
   "spec": [
-    "macro.value.unknown",
+    "macro.value.any",
     "macro.error"
   ],
   "rfc": "0006",

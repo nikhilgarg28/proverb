@@ -1,7 +1,7 @@
 {
   "question": "Does Expr convert to Expr<i64> without a check?",
   "spec": [
-    "macro.value.unknown"
+    "macro.value.any"
   ],
   "rfc": "0006",
   "entry": "app",

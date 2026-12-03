@@ -691,3 +691,44 @@ rule with an accepted and a rejected case.
   derive macro, and on spellings generally, to discuss. The rules use
   `derive macro fn` as a working spelling. Proposals are in the pull
   request discussion; nothing is decided.
+
+### 2026-12-03, owner on `Ok`, the derive link, name patterns and names
+
+- **How a template is tied to `Ok`.** A template is an ordinary
+  expression whose value is a declaration or code value, so `Ok` wraps
+  it like any value. Its category comes from the type expected of it,
+  which reaches it through `Ok` from the declared result. `macro.template`
+  now also says what happens with no expected type: an item keyword makes
+  a declaration, anything else an expression.
+- **M10 and M13.** The owner prefers an attribute on the trait, or a
+  statement such as `derive <Trait> using <macro>` in the module where
+  the trait is defined, over a modifier on the macro. The rules now use
+  the statement, `derive X using m;`, as the working spelling. He also
+  said `derive impl` feels wrong; see M24 below.
+- **M23 is dropped.** The owner asked why macros would declare their
+  names statically and called it a step backwards in expressiveness. It
+  was only ever an optimization for lookups, and the name index gives the
+  saving that matters without restricting anything.
+- **`Unknown` is renamed `Any`.** `require` keeps its name.
+
+### M24. Should `derive impl` become a derive macro?
+
+`derive impl` is the accepted form (`gen.derive.impl`) by which a library
+says how a trait's implementation for a type follows from the one for its
+shape. With macros it is expressible as an ordinary derive macro whose
+template is one line:
+
+```proverb
+macro fn clone_by_shape<S>(s: Struct<S>) -> TraitImpl<S, Clone> {
+    `impl Clone for S { fn clone(&self) -> S { S::from_shape(self.shape().clone()) } }`
+}
+derive Clone using clone_by_shape;
+```
+
+The shape types, their implementations and their proofs stay as they
+are; only the `derive impl` form would go, leaving one way to make a
+trait derivable. Against: it changes an accepted rule, and a generated
+implementation is checked per type where a `derive impl` is checked once
+(the body is one call, so the difference is small, but the proof that
+the type's contract follows from the shape's would have to be shown to
+carry over). Not decided; nothing in RFC 0006 depends on it.

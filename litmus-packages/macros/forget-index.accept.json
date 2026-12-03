@@ -1,7 +1,7 @@
 {
   "question": "Does Expr<i64> convert to Expr where the index is not named?",
   "spec": [
-    "macro.value.unknown"
+    "macro.value.any"
   ],
   "rfc": "0006",
   "entry": "app",

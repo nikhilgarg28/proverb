@@ -1,0 +1,18 @@
+{
+  "question": "Is a template with no expected type an expression, not a type?",
+  "spec": [
+    "macro.template"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn int_type() -> Type {\n    let t = `u32`;\n    t\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected Type, found Expr"
+  }
+}

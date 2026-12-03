@@ -7,7 +7,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\ntrait Same { fn same(&self, other: &Self) -> bool; }\nimpl Same for u32 { fn same(&self, other: &Self) -> bool { *self == *other } }\n\nderive macro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {\n    s.require_fields(Same);\n    `impl Same for S {\n        fn same(&self, other: &Self) -> bool {\n            $(for f in s.fields { `if !self.$f.same(&other.$f) { return false; }` })\n            true\n        }\n    }`\n}\n\n#[derive(Same)]\nstruct P { x: u32, y: u32 }\n\nfn f(a: &P, b: &P) -> bool { a.same(b) }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\ntrait Same { fn same(&self, other: &Self) -> bool; }\nimpl Same for u32 { fn same(&self, other: &Self) -> bool { *self == *other } }\n\nmacro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {\n    s.require_fields(Same);\n    `impl Same for S {\n        fn same(&self, other: &Self) -> bool {\n            $(for f in s.fields { `if !self.$f.same(&other.$f) { return false; }` })\n            true\n        }\n    }`\n}\n\nderive Same using same;\n\n#[derive(Same)]\nstruct P { x: u32, y: u32 }\n\nfn f(a: &P, b: &P) -> bool { a.same(b) }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

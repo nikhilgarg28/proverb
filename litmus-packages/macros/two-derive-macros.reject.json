@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\ntrait Describe { fn describe(&self) -> str; }\n\nderive macro fn one<S>(s: Struct<S>) -> TraitImpl<S, Describe> { `impl Describe for S { fn describe(&self) -> str { \"one\" } }` }\nderive macro fn two<S>(s: Struct<S>) -> TraitImpl<S, Describe> { `impl Describe for S { fn describe(&self) -> str { \"two\" } }` }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\ntrait Describe { fn describe(&self) -> str; }\n\nmacro fn one<S>(s: Struct<S>) -> TraitImpl<S, Describe> { `impl Describe for S { fn describe(&self) -> str { \"one\" } }` }\nmacro fn two<S>(s: Struct<S>) -> TraitImpl<S, Describe> { `impl Describe for S { fn describe(&self) -> str { \"two\" } }` }\n\nderive Describe using one;\nderive Describe using two;\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
