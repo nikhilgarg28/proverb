@@ -1,0 +1,13 @@
+pub extern fn bench(n: u32) -> u32 {
+    assert(n <= 46);
+    let mut a = 0u32;
+    let mut b = 1u32;
+    let mut i = 0u32;
+    while i < n {
+        let next = a + b;
+        a = b;
+        b = next;
+        i = i + 1;
+    }
+    a
+}
