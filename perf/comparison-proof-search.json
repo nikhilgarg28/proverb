@@ -1,0 +1,204 @@
+{
+  "initial": {
+    "binary_sha256": "cf785e77e11273e9b215016109e546f367d646a08de94102f33825b62bddad0a",
+    "samples": [
+      {
+        "accepted": true,
+        "check_ms": 1718.9604410000002,
+        "errors": 1,
+        "parse_ms": 0.0,
+        "rss_kb": 10788,
+        "workload": "result_overwrite_stale",
+        "source": "use std::logical::{False, ModelOf};\nlogic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }\nlogic fn less(a: Nat,b: Nat) -> Prop { a < b }\nlogic fn before(a: bool,b: bool) -> Prop { a === false && b === true }\nfn equal(a: u32,b: u32) -> (r: bool)\n    gives(@((r === true ==> same<Nat>(a,b)) && (r === false ==> (same<Nat>(a,b) ==> False)))) {\n    rewrite same<Nat>(a,b) => (a === b) using unfold!(same<Nat>(a,b));\n    let mut test = a == b; test = a != b; test\n}\n"
+      },
+      {
+        "accepted": true,
+        "check_ms": 118.558992,
+        "errors": 1,
+        "parse_ms": 0.0,
+        "rss_kb": 11412,
+        "workload": "weakening_growth_16",
+        "source": "logic fn missing(q: Prop, a0: Nat,b0: Nat, a1: Nat,b1: Nat, a2: Nat,b2: Nat, a3: Nat,b3: Nat, a4: Nat,b4: Nat, a5: Nat,b5: Nat, a6: Nat,b6: Nat, a7: Nat,b7: Nat, a8: Nat,b8: Nat, a9: Nat,b9: Nat, a10: Nat,b10: Nat, a11: Nat,b11: Nat, a12: Nat,b12: Nat, a13: Nat,b13: Nat, a14: Nat,b14: Nat, a15: Nat,b15: Nat, h0: @(a0 < b0), h1: @(a1 < b1), h2: @(a2 < b2), h3: @(a3 < b3), h4: @(a4 < b4), h5: @(a5 < b5), h6: @(a6 < b6), h7: @(a7 < b7), h8: @(a8 < b8), h9: @(a9 < b9), h10: @(a10 < b10), h11: @(a11 < b11), h12: @(a12 < b12), h13: @(a13 < b13), h14: @(a14 < b14), h15: @(a15 < b15)) -> @q { _ }"
+      },
+      {
+        "accepted": true,
+        "check_ms": 732.4089740000001,
+        "errors": 1,
+        "parse_ms": 0.0,
+        "rss_kb": 13368,
+        "workload": "weakening_growth_32",
+        "source": "logic fn missing(q: Prop, a0: Nat,b0: Nat, a1: Nat,b1: Nat, a2: Nat,b2: Nat, a3: Nat,b3: Nat, a4: Nat,b4: Nat, a5: Nat,b5: Nat, a6: Nat,b6: Nat, a7: Nat,b7: Nat, a8: Nat,b8: Nat, a9: Nat,b9: Nat, a10: Nat,b10: Nat, a11: Nat,b11: Nat, a12: Nat,b12: Nat, a13: Nat,b13: Nat, a14: Nat,b14: Nat, a15: Nat,b15: Nat, a16: Nat,b16: Nat, a17: Nat,b17: Nat, a18: Nat,b18: Nat, a19: Nat,b19: Nat, a20: Nat,b20: Nat, a21: Nat,b21: Nat, a22: Nat,b22: Nat, a23: Nat,b23: Nat, a24: Nat,b24: Nat, a25: Nat,b25: Nat, a26: Nat,b26: Nat, a27: Nat,b27: Nat, a28: Nat,b28: Nat, a29: Nat,b29: Nat, a30: Nat,b30: Nat, a31: Nat,b31: Nat, h0: @(a0 < b0), h1: @(a1 < b1), h2: @(a2 < b2), h3: @(a3 < b3), h4: @(a4 < b4), h5: @(a5 < b5), h6: @(a6 < b6), h7: @(a7 < b7), h8: @(a8 < b8), h9: @(a9 < b9), h10: @(a10 < b10), h11: @(a11 < b11), h12: @(a12 < b12), h13: @(a13 < b13), h14: @(a14 < b14), h15: @(a15 < b15), h16: @(a16 < b16), h17: @(a17 < b17), h18: @(a18 < b18), h19: @(a19 < b19), h20: @(a20 < b20), h21: @(a21 < b21), h22: @(a22 < b22), h23: @(a23 < b23), h24: @(a24 < b24), h25: @(a25 < b25), h26: @(a26 < b26), h27: @(a27 < b27), h28: @(a28 < b28), h29: @(a29 < b29), h30: @(a30 < b30), h31: @(a31 < b31)) -> @q { _ }"
+      }
+    ]
+  },
+  "before_rewrite_fix": {
+    "binary_sha256": "b8572c8848af55b66ef891ba1730c5ef60f4e8b78fd32e815dcbddc835229024",
+    "samples": [
+      {
+        "accepted": true,
+        "check_ms": 264.627728,
+        "errors": 1,
+        "parse_ms": 0.0,
+        "rss_kb": 10608,
+        "workload": "result_overwrite_stale",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 263.136828,
+        "errors": 1,
+        "parse_ms": 0.0,
+        "rss_kb": 10540,
+        "workload": "result_overwrite_stale",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 275.644913,
+        "errors": 1,
+        "parse_ms": 0.0,
+        "rss_kb": 10744,
+        "workload": "result_overwrite_stale",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 4.5860959999999995,
+        "errors": 1,
+        "parse_ms": 0.0,
+        "rss_kb": 9364,
+        "workload": "weakening_growth_16",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.722797,
+        "errors": 1,
+        "parse_ms": 0.0,
+        "rss_kb": 9432,
+        "workload": "weakening_growth_16",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 8.156056999999999,
+        "errors": 1,
+        "parse_ms": 0.0,
+        "rss_kb": 9304,
+        "workload": "weakening_growth_16",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 13.601777,
+        "errors": 1,
+        "parse_ms": 0.0,
+        "rss_kb": 10024,
+        "workload": "weakening_growth_32",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 14.126693,
+        "errors": 1,
+        "parse_ms": 0.0,
+        "rss_kb": 10088,
+        "workload": "weakening_growth_32",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 12.89621,
+        "errors": 1,
+        "parse_ms": 0.0,
+        "rss_kb": 10212,
+        "workload": "weakening_growth_32",
+        "repeat": 2
+      }
+    ]
+  },
+  "final_binary_sha256": "1facc6d845f364d987925102e3b44a49271aa28810175fd8253dd618979d46fd",
+  "samples": [
+    {
+      "accepted": true,
+      "check_ms": 272.215608,
+      "errors": 1,
+      "parse_ms": 0.0,
+      "rss_kb": 10716,
+      "workload": "result_overwrite_stale",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 260.196026,
+      "errors": 1,
+      "parse_ms": 0.0,
+      "rss_kb": 10660,
+      "workload": "result_overwrite_stale",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 305.051933,
+      "errors": 1,
+      "parse_ms": 0.0,
+      "rss_kb": 10776,
+      "workload": "result_overwrite_stale",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.5565,
+      "errors": 1,
+      "parse_ms": 0.0,
+      "rss_kb": 9504,
+      "workload": "weakening_growth_16",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.434059,
+      "errors": 1,
+      "parse_ms": 0.0,
+      "rss_kb": 9500,
+      "workload": "weakening_growth_16",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.518604,
+      "errors": 1,
+      "parse_ms": 0.0,
+      "rss_kb": 9372,
+      "workload": "weakening_growth_16",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 12.683076999999999,
+      "errors": 1,
+      "parse_ms": 0.0,
+      "rss_kb": 10092,
+      "workload": "weakening_growth_32",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 13.328392,
+      "errors": 1,
+      "parse_ms": 0.0,
+      "rss_kb": 10028,
+      "workload": "weakening_growth_32",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 12.56441,
+      "errors": 1,
+      "parse_ms": 0.0,
+      "rss_kb": 10156,
+      "workload": "weakening_growth_32",
+      "repeat": 2
+    }
+  ]
+}

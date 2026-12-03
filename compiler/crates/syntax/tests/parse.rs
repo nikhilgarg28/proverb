@@ -294,3 +294,28 @@ fn a_message_as_json_says_what_the_text_says() {
         )
     );
 }
+
+#[test]
+fn unfold_is_a_delimited_proof_expression_in_every_value_position() {
+    for body in [
+        "unfold!(next(n))",
+        "let h = unfold!(next(n)); h",
+        "helper(unfold!(next(n)))",
+        "rewrite next(n) => n + 1 using unfold!(next(n)); _",
+    ] {
+        let text = format!("logic fn law(n: Nat) -> @(next(n) === n + 1) {{ {body} }}");
+        let parsed = parse(&text);
+        assert!(parsed.diags.is_empty(), "{text}: {:?}", parsed.diags);
+        check(&text, &parsed);
+        assert!(parsed.tree.all().any(|n| n.kind() == Kind::UnfoldExpr));
+    }
+    for body in ["unfold next(n); _", "unfold(next(n))", "unfold! next(n)"] {
+        let text = format!("logic fn law(n: Nat) -> @(next(n) === n + 1) {{ {body} }}");
+        let parsed = parse(&text);
+        assert!(
+            !parsed.diags.is_empty(),
+            "old or incomplete syntax accepted: {text}"
+        );
+        check(&text, &parsed);
+    }
+}

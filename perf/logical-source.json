@@ -1,0 +1,95 @@
+{
+  "measurement": "logical source elaboration before and after checked-prefix reuse and independent file bundles",
+  "machine": "b038eec645a2",
+  "stage": "elab",
+  "threads": 1,
+  "profile": "release",
+  "method": "best of five in-process elaborations; parsing, resolution and type checking excluded; one independent Nat identity per function; same machine and source; peak RSS is the whole process",
+  "base": "unpublished typed-logical-source checkpoint before this optimization; main does not support these definitions",
+  "before": [
+    {
+      "functions": 10,
+      "accepted": true,
+      "check_ms": 0.390378,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8876
+    },
+    {
+      "functions": 20,
+      "accepted": true,
+      "check_ms": 2.291744,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 11352
+    },
+    {
+      "functions": 40,
+      "accepted": true,
+      "check_ms": 12.792715,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 28372
+    },
+    {
+      "functions": 80,
+      "accepted": true,
+      "check_ms": 112.87728399999999,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 156236
+    }
+  ],
+  "after": [
+    {
+      "functions": 10,
+      "accepted": true,
+      "check_ms": 0.16747800000000002,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8664
+    },
+    {
+      "functions": 20,
+      "accepted": true,
+      "check_ms": 0.27875300000000003,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 9456
+    },
+    {
+      "functions": 40,
+      "accepted": true,
+      "check_ms": 0.382697,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 9044
+    },
+    {
+      "functions": 80,
+      "accepted": true,
+      "check_ms": 0.88415,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 9392
+    }
+  ],
+  "sources": {
+    "10": {
+      "source": "logic fn value_0(n: Nat) -> Nat { n }\nlogic fn value_1(n: Nat) -> Nat { n }\nlogic fn value_2(n: Nat) -> Nat { n }\nlogic fn value_3(n: Nat) -> Nat { n }\nlogic fn value_4(n: Nat) -> Nat { n }\nlogic fn value_5(n: Nat) -> Nat { n }\nlogic fn value_6(n: Nat) -> Nat { n }\nlogic fn value_7(n: Nat) -> Nat { n }\nlogic fn value_8(n: Nat) -> Nat { n }\nlogic fn value_9(n: Nat) -> Nat { n }\nfn main() -> u32 { 42 }\n",
+      "sha256": "daee18e57274e49e19476f732e53cccbf056c3fde8f96f914c5dc4b413d142be"
+    },
+    "20": {
+      "source": "logic fn value_0(n: Nat) -> Nat { n }\nlogic fn value_1(n: Nat) -> Nat { n }\nlogic fn value_2(n: Nat) -> Nat { n }\nlogic fn value_3(n: Nat) -> Nat { n }\nlogic fn value_4(n: Nat) -> Nat { n }\nlogic fn value_5(n: Nat) -> Nat { n }\nlogic fn value_6(n: Nat) -> Nat { n }\nlogic fn value_7(n: Nat) -> Nat { n }\nlogic fn value_8(n: Nat) -> Nat { n }\nlogic fn value_9(n: Nat) -> Nat { n }\nlogic fn value_10(n: Nat) -> Nat { n }\nlogic fn value_11(n: Nat) -> Nat { n }\nlogic fn value_12(n: Nat) -> Nat { n }\nlogic fn value_13(n: Nat) -> Nat { n }\nlogic fn value_14(n: Nat) -> Nat { n }\nlogic fn value_15(n: Nat) -> Nat { n }\nlogic fn value_16(n: Nat) -> Nat { n }\nlogic fn value_17(n: Nat) -> Nat { n }\nlogic fn value_18(n: Nat) -> Nat { n }\nlogic fn value_19(n: Nat) -> Nat { n }\nfn main() -> u32 { 42 }\n",
+      "sha256": "59dee303616f6a1450d4472c07c77476cf35ace2e4afeb38b90df54f849fa6e1"
+    },
+    "40": {
+      "source": "logic fn value_0(n: Nat) -> Nat { n }\nlogic fn value_1(n: Nat) -> Nat { n }\nlogic fn value_2(n: Nat) -> Nat { n }\nlogic fn value_3(n: Nat) -> Nat { n }\nlogic fn value_4(n: Nat) -> Nat { n }\nlogic fn value_5(n: Nat) -> Nat { n }\nlogic fn value_6(n: Nat) -> Nat { n }\nlogic fn value_7(n: Nat) -> Nat { n }\nlogic fn value_8(n: Nat) -> Nat { n }\nlogic fn value_9(n: Nat) -> Nat { n }\nlogic fn value_10(n: Nat) -> Nat { n }\nlogic fn value_11(n: Nat) -> Nat { n }\nlogic fn value_12(n: Nat) -> Nat { n }\nlogic fn value_13(n: Nat) -> Nat { n }\nlogic fn value_14(n: Nat) -> Nat { n }\nlogic fn value_15(n: Nat) -> Nat { n }\nlogic fn value_16(n: Nat) -> Nat { n }\nlogic fn value_17(n: Nat) -> Nat { n }\nlogic fn value_18(n: Nat) -> Nat { n }\nlogic fn value_19(n: Nat) -> Nat { n }\nlogic fn value_20(n: Nat) -> Nat { n }\nlogic fn value_21(n: Nat) -> Nat { n }\nlogic fn value_22(n: Nat) -> Nat { n }\nlogic fn value_23(n: Nat) -> Nat { n }\nlogic fn value_24(n: Nat) -> Nat { n }\nlogic fn value_25(n: Nat) -> Nat { n }\nlogic fn value_26(n: Nat) -> Nat { n }\nlogic fn value_27(n: Nat) -> Nat { n }\nlogic fn value_28(n: Nat) -> Nat { n }\nlogic fn value_29(n: Nat) -> Nat { n }\nlogic fn value_30(n: Nat) -> Nat { n }\nlogic fn value_31(n: Nat) -> Nat { n }\nlogic fn value_32(n: Nat) -> Nat { n }\nlogic fn value_33(n: Nat) -> Nat { n }\nlogic fn value_34(n: Nat) -> Nat { n }\nlogic fn value_35(n: Nat) -> Nat { n }\nlogic fn value_36(n: Nat) -> Nat { n }\nlogic fn value_37(n: Nat) -> Nat { n }\nlogic fn value_38(n: Nat) -> Nat { n }\nlogic fn value_39(n: Nat) -> Nat { n }\nfn main() -> u32 { 42 }\n",
+      "sha256": "73f055034a14b01f09df409a28fef3a3b20443bdf024740301f4c84090437ef8"
+    },
+    "80": {
+      "source": "logic fn value_0(n: Nat) -> Nat { n }\nlogic fn value_1(n: Nat) -> Nat { n }\nlogic fn value_2(n: Nat) -> Nat { n }\nlogic fn value_3(n: Nat) -> Nat { n }\nlogic fn value_4(n: Nat) -> Nat { n }\nlogic fn value_5(n: Nat) -> Nat { n }\nlogic fn value_6(n: Nat) -> Nat { n }\nlogic fn value_7(n: Nat) -> Nat { n }\nlogic fn value_8(n: Nat) -> Nat { n }\nlogic fn value_9(n: Nat) -> Nat { n }\nlogic fn value_10(n: Nat) -> Nat { n }\nlogic fn value_11(n: Nat) -> Nat { n }\nlogic fn value_12(n: Nat) -> Nat { n }\nlogic fn value_13(n: Nat) -> Nat { n }\nlogic fn value_14(n: Nat) -> Nat { n }\nlogic fn value_15(n: Nat) -> Nat { n }\nlogic fn value_16(n: Nat) -> Nat { n }\nlogic fn value_17(n: Nat) -> Nat { n }\nlogic fn value_18(n: Nat) -> Nat { n }\nlogic fn value_19(n: Nat) -> Nat { n }\nlogic fn value_20(n: Nat) -> Nat { n }\nlogic fn value_21(n: Nat) -> Nat { n }\nlogic fn value_22(n: Nat) -> Nat { n }\nlogic fn value_23(n: Nat) -> Nat { n }\nlogic fn value_24(n: Nat) -> Nat { n }\nlogic fn value_25(n: Nat) -> Nat { n }\nlogic fn value_26(n: Nat) -> Nat { n }\nlogic fn value_27(n: Nat) -> Nat { n }\nlogic fn value_28(n: Nat) -> Nat { n }\nlogic fn value_29(n: Nat) -> Nat { n }\nlogic fn value_30(n: Nat) -> Nat { n }\nlogic fn value_31(n: Nat) -> Nat { n }\nlogic fn value_32(n: Nat) -> Nat { n }\nlogic fn value_33(n: Nat) -> Nat { n }\nlogic fn value_34(n: Nat) -> Nat { n }\nlogic fn value_35(n: Nat) -> Nat { n }\nlogic fn value_36(n: Nat) -> Nat { n }\nlogic fn value_37(n: Nat) -> Nat { n }\nlogic fn value_38(n: Nat) -> Nat { n }\nlogic fn value_39(n: Nat) -> Nat { n }\nlogic fn value_40(n: Nat) -> Nat { n }\nlogic fn value_41(n: Nat) -> Nat { n }\nlogic fn value_42(n: Nat) -> Nat { n }\nlogic fn value_43(n: Nat) -> Nat { n }\nlogic fn value_44(n: Nat) -> Nat { n }\nlogic fn value_45(n: Nat) -> Nat { n }\nlogic fn value_46(n: Nat) -> Nat { n }\nlogic fn value_47(n: Nat) -> Nat { n }\nlogic fn value_48(n: Nat) -> Nat { n }\nlogic fn value_49(n: Nat) -> Nat { n }\nlogic fn value_50(n: Nat) -> Nat { n }\nlogic fn value_51(n: Nat) -> Nat { n }\nlogic fn value_52(n: Nat) -> Nat { n }\nlogic fn value_53(n: Nat) -> Nat { n }\nlogic fn value_54(n: Nat) -> Nat { n }\nlogic fn value_55(n: Nat) -> Nat { n }\nlogic fn value_56(n: Nat) -> Nat { n }\nlogic fn value_57(n: Nat) -> Nat { n }\nlogic fn value_58(n: Nat) -> Nat { n }\nlogic fn value_59(n: Nat) -> Nat { n }\nlogic fn value_60(n: Nat) -> Nat { n }\nlogic fn value_61(n: Nat) -> Nat { n }\nlogic fn value_62(n: Nat) -> Nat { n }\nlogic fn value_63(n: Nat) -> Nat { n }\nlogic fn value_64(n: Nat) -> Nat { n }\nlogic fn value_65(n: Nat) -> Nat { n }\nlogic fn value_66(n: Nat) -> Nat { n }\nlogic fn value_67(n: Nat) -> Nat { n }\nlogic fn value_68(n: Nat) -> Nat { n }\nlogic fn value_69(n: Nat) -> Nat { n }\nlogic fn value_70(n: Nat) -> Nat { n }\nlogic fn value_71(n: Nat) -> Nat { n }\nlogic fn value_72(n: Nat) -> Nat { n }\nlogic fn value_73(n: Nat) -> Nat { n }\nlogic fn value_74(n: Nat) -> Nat { n }\nlogic fn value_75(n: Nat) -> Nat { n }\nlogic fn value_76(n: Nat) -> Nat { n }\nlogic fn value_77(n: Nat) -> Nat { n }\nlogic fn value_78(n: Nat) -> Nat { n }\nlogic fn value_79(n: Nat) -> Nat { n }\nfn main() -> u32 { 42 }\n",
+      "sha256": "8f32fe5c6eeeef73db317c11184acf73c629625d9c2577c9a208e97c97692ed9"
+    }
+  }
+}

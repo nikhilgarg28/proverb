@@ -75,6 +75,12 @@ jobs:
       - name: The compiler's core checker against the model
         working-directory: ${{ steps.validation.outputs.root }}/compiler
         run: cargo xtask diff-core --fuzz 20000
+      - name: Explicit proof terms against Lean's kernel
+        working-directory: ${{ steps.validation.outputs.root }}
+        run: |
+          (cd lean && lake build proof-kernel)
+          cd compiler
+          cargo xtask diff-proof --fuzz 2000
       - name: The compiler's name resolution and type checking against their Lean references
         working-directory: ${{ steps.validation.outputs.root }}
         run: |

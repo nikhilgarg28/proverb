@@ -97,3 +97,69 @@ C implementation is compiled **once**, shared across all samples, and recorded
 as `fixture_bindings_compile_ms`. It is excluded from sample totals. Production
 native memory primitives do not require this fixture C compilation. Set `CC`
 to the C compiler/linker-driver executable to measure another toolchain.
+
+`generic-query-source.json` records PR59's paired frozen-corpus and implementation
+index measurements. Compare entries within one named corpus. The current corpus
+contains additional generic fixtures; its time is not directly comparable to the
+older main corpus. `perf/log.jsonl` also retains the standard baseline and head
+benchmark records, including core instruction counts.
+
+`logical-source.json` measures the new logical-source path before and after
+reusing its admitted prefix and separating unrelated opaque bundles. It keeps
+the exact synthetic sources, hashes, timing and whole-process peak RSS. This
+is a comparison within PR59: main does not implement these logical bodies.
+Elaboration is measured separately from parsing, name/type checking and core
+admission; it is not a whole-build benchmark.
+
+`logical-witnesses.json` retains the closed logical-trait workload before and
+after conservative opaque-component splitting, plus the preceding published
+binary. That binary reports unsupported-source errors on the witness workloads;
+its shorter time does not mean it checks the same feature. The benchmark's
+`accepted` flag means the measurement completed; inspect `errors` separately.
+
+`generic-certificates.json` measures abstract runtime certificates and generic
+forwarding. It preserves the preceding binary's unsupported verdicts, current
+scalar/closed-trait comparison workloads, and a long-callee workload before and
+after signature-only substitution. All raw repeats are retained; same-host wall
+time remains noisy. These are elaboration measurements, not whole builds.
+
+`logical-families.json` retains the preceding published binary and dependent
+logical-trait workload, equivalent closed-trait/generic-forwarding workloads,
+and compact-witness term measurements. Wall time is noisy; the file also records
+callgrind counts for a single closed-trait elaboration. The preceding binary's
+unsupported verdict on the new dependent workload is not equivalent work.
+
+`logical-evidence.json` records declared trait evidence in runtime certificates.
+The new 80-function workload is rejected by the preceding binary; its time is
+not equivalent checking work. Existing closed-witness/forwarding samples are
+paired on the same host, with exact sources, binary hashes and all repeats.
+Callgrind measures existing forwarding and the standard small-core workload.
+
+`typed-comparisons.json` pairs the preceding recursive-contract compiler with
+primitive comparison certificates and filtered proof search on identical existing
+inputs. New integer max/comparison sources are measured separately because the
+base rejects them. `comparison-proof-search.json` retains expensive failed proof
+searches, intermediate optimization samples and the final rewrite-aware filter.
+Its `accepted` flag means the measurement ran; `errors: 1` records rejection.
+
+`generic-implementation-witnesses.json` measures the generic witness increment
+against the preceding comparison compiler on identical inputs. New wrapper law
+and default sources are reported separately. `generic-witness-sharing.json`
+retains the initial exponential diamond, the intermediate shared-let version,
+and final context-keyed inference measurements. Inputs, binary hashes and raw
+samples are retained; none of these is a complete compiler performance gate.
+
+`private-implementation-certificates.json` compares separate private body-proof
+arguments against the generic-witness checkpoint on identical source inputs.
+It records optimized binary hashes, paired wall samples and instruction counts.
+The generic runtime contract/default sources have head-only costs because the
+baseline rejects them. Standard small-core samples are in `log.jsonl`.
+
+`short-associated-types.json` pairs the private-certificate checkpoint with
+concrete short associated lookup and closed-cycle diagnostics. Identical
+accepted inputs measure ordinary functions, qualified associated outputs and
+conditional outputs at the type stage, with three paired wall samples and
+measured-region callgrind counts. Sources and optimized binary hashes are kept.
+`associated-component-preflight.json` retains the initial source-order-sensitive
+preflight and the shared-fragment implementation on chains of 8–128 traits.
+These are type-stage measurements, not full builds or preservation evidence.

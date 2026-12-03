@@ -18,3 +18,7 @@ name = "Reference"
 [[lean_exe]]
 name = "reference"
 root = "ReferenceMain"
+
+[[lean_exe]]
+name = "proof-kernel"
+root = "ProofKernelMain"

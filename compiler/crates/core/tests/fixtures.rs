@@ -87,6 +87,7 @@ fn many(n: usize) -> proverb_core::Program {
         prog.fns.push(FnDecl {
             lresults: Vec::new(),
             ret_mode: proverb_core::Mode::Val,
+            typed_postcondition: None,
             name: format!("f{i}"),
             ..main.clone()
         });

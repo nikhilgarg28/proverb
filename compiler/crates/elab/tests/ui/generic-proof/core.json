@@ -1,0 +1,106 @@
+{
+  "generics": {
+    "functions": [
+      {
+        "parameters": [
+          {
+            "name": "T",
+            "copy": false,
+            "discard": true
+          }
+        ],
+        "bounds": [],
+        "equalities": [],
+        "definition": {
+          "name": "wrong",
+          "params": [
+            {
+              "name": "a",
+              "mode": "Val",
+              "ty": {
+                "Param": "T"
+              }
+            },
+            {
+              "name": "b",
+              "mode": "Val",
+              "ty": {
+                "Param": "T"
+              }
+            }
+          ],
+          "lparams": [],
+          "needs": [],
+          "needs_p": [],
+          "ret": {
+            "Param": "T"
+          },
+          "gives": [],
+          "gives_p": [],
+          "body": {
+            "Block": [
+              {
+                "Block": [
+                  {
+                    "Var": [
+                      "$return 0",
+                      {
+                        "Param": "T"
+                      }
+                    ]
+                  },
+                  {
+                    "Assign": [
+                      {
+                        "Loc": "$return 0"
+                      },
+                      {
+                        "Use": {
+                          "Move": {
+                            "Loc": "b"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "Drop": {
+                      "Loc": "a"
+                    }
+                  },
+                  {
+                    "Ret": [
+                      {
+                        "Move": {
+                          "Loc": "$return 0"
+                        }
+                      },
+                      []
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "lresults": [],
+          "ret_mode": "Val"
+        },
+        "logical": false
+      }
+    ],
+    "structs": [],
+    "enums": [],
+    "traits": [],
+    "impls": []
+  },
+  "target": {
+    "pointer_width": "W64",
+    "endian": "Little"
+  },
+  "structs": [],
+  "enums": [],
+  "perms": [],
+  "fns": [],
+  "scopes": [],
+  "statics": []
+}

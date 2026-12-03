@@ -1,0 +1,7 @@
+use std::logical::False;
+logic fn use_fact(p: Prop,q: Prop,h: @(p ==> q),hp: @p) -> @q { _ }
+logic fn use_pair(p: Prop,q: Prop,h: @(p && q)) -> @q { _ }
+logic fn contradiction(b: bool,t: @(b === true),f: @(b === false)) -> @False { _ }
+logic fn constructor_contradiction(h: @(false === true)) -> @False { _ }
+logic fn irrelevant_domain(p: Prop,q: Prop,a: @p,b: @p,h: @((a === a) ==> q),hp: @(a === b)) -> @q { _ }
+logic fn irrelevant_result(p: Prop,q: Prop,a: @p,b: @p,f: @p -> Prop,h: @(q ==> f(a)),hq: @q) -> @(f(b)) { _ }

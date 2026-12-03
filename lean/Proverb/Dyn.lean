@@ -8,7 +8,7 @@ are ignored.
 
 A local holds a structured value, not a block of flat cells. See LOG.md.
 -/
-import Proverb.Syntax
+import Proverb.GenericCalls
 
 namespace Proverb
 
@@ -22,6 +22,8 @@ inductive Val where
   | arr (vs : List Val)
   /-- the address of a function -/
   | fn (f : String)
+  /-- An interpreter handle for a fixed generic entry, not a closure ABI. -/
+  | instance (target : CallTarget)
   /-- the address of a place of a frame, or of a static (frame unused) -/
   | ref (frame : Nat) (p : Place)
   /-- a cell that holds nothing -/
@@ -37,6 +39,7 @@ partial def Val.show : Val → String
   | .enum v ps => v ++ "(" ++ ", ".intercalate (ps.map Val.show) ++ ")"
   | .arr vs => "[" ++ ", ".intercalate (vs.map Val.show) ++ "]"
   | .fn f => s!"fn {f}"
+  | .instance target => s!"fn {repr target}"
   | .ref f p => s!"&{p.root}@{f}"
   | .empty => "<empty>"
 
@@ -229,10 +232,11 @@ def lenOfPlace (st : MState) (p : Place) : Run Nat := do
 def evalOperand (st : MState) : Operand → Run Val
   | .copy p | .move p => readPlace st p
   | .nat n => pure (.int n)
-  | .integer _ _ n => pure (.int n)
+  | .integer _ _ n | .targetInteger _ _ n => pure (.int n)
   | .bool b => pure (.bool b)
   | .unit => pure .unit
   | .fnAddr f => pure (.fn f)
+  | .fnInstance target => pure (.instance target)
 
 def evalOperands (st : MState) : List Operand → Run (List Val)
   | [] => pure []
@@ -382,6 +386,9 @@ def exec (prog : Program) : Nat → Stmt → MState → Run (Sig × MState)
             if (fr.lookup x).isNone then stuck s!"end of {x}, which is not in scope"
             else pure (.next, st.unbind x)
         | none => stuck "no frame"
+    | .drop p => do
+        let st ← writePlace st p .empty
+        pure (.next,st)
     | .hold x _ p => do
         let (fi, q) ← argPlace st p
         pure (.next, st.bind x (.ref fi q))
@@ -409,10 +416,10 @@ def evalRV (prog : Program) : Nat → RVal → MState → Run (Val × MState)
         let y ← evalOperand st b
         let v ← evalPrim op x y
         pure (v, st)
-    | .struct _ fields => do
+    | .struct _ fields | .construct _ fields => do
         let vs ← evalOperands st (fields.map (·.2))
         pure (.struct ((fields.map (·.1)).zip vs), st)
-    | .enum _ v args => do
+    | .enum _ v args | .variant _ v args => do
         let vs ← evalOperands st args
         pure (.enum v vs, st)
     | .array os => do
@@ -424,8 +431,23 @@ def evalRV (prog : Program) : Nat → RVal → MState → Run (Val × MState)
     | .callPtr o args => do
         match ← evalOperand st o with
         | .fn f => callFn prog n f args st
+        | .instance target => callInstance prog n target args st
         | _ => stuck "a call through a value that is not a function pointer"
     | .call f args _ _ => callFn prog n f args st
+    | .instance target args _ _ => callInstance prog n target args st
+
+def callInstance (prog : Program) : Nat → CallTarget → List Arg → MState → Run (Val × MState)
+  | 0, _, _, _ => .error .fuel
+  | n + 1, target, args, st => do
+    let d ← match Generics.runtimeDefinition prog target with
+      | .ok d => pure d
+      | .error why => stuck why
+    let some body := d.body | stuck "a generic runtime entry has no body or validated intrinsic binding"
+    let fr ← bindArgs st d.params args
+    let st1 := {st with stack := st.stack.push fr}
+    match ← exec prog n body st1 with
+    | (.ret v,st2) => pure (v,{st2 with stack := st2.stack.pop})
+    | _ => stuck s!"{d.name} ended without returning"
 
 def callFn (prog : Program) : Nat → String → List Arg → MState → Run (Val × MState)
   | 0, _, _, _ => .error .fuel

@@ -1,0 +1,15 @@
+trait Value { fn get(&self) -> u32 { 42 } }
+trait Other { fn get(&self) -> bool { true } }
+struct Number { }
+impl Value for Number { }
+fn accepted(x: &Number) -> u32 { x.get() }
+fn wrong_result(x: &Number) -> bool { x.get() }
+struct Ambiguous { }
+impl Value for Ambiguous { }
+impl Other for Ambiguous { }
+fn ambiguous(x: &Ambiguous) { x.get(); }
+trait Factory<A> { fn keep(&self, value: A) -> A { value } }
+struct Wrap<T> { value: T }
+impl<T> Factory<T> for Wrap<T> { }
+fn inferred(x: &Wrap<u32>) -> u32 { x.keep(42) }
+fn wrong_argument(x: &Wrap<u32>) -> u32 { x.keep(true) }

@@ -1,0 +1,32 @@
+trait Make<A> {
+    fn make(value: A) -> A { value }
+    fn id<B>(value: B) -> B { value }
+    fn again(value: A) -> A { Self::make(value) }
+}
+trait Read { fn read(&self) -> u32; }
+fn short<T: Make<u32>>(value: u32) -> u32 { T::make(value) }
+fn member_parameter<T: Make<u32>>(value: bool) -> bool { T::id<bool>(value) }
+fn receiver<T: Read>(value: &T) -> u32 { T::read(&value) }
+fn duplicate<T: Make<u32> + Make<u32>>(value: u32) -> u32 { T::make(value) }
+fn wrong_result<T: Make<u32>>(value: u32) -> bool { T::make(value) }
+fn missing<T>(value: u32) -> u32 { T::make(value) }
+fn ambiguous<T: Make<u32> + Make<bool>>(value: u32) -> u32 { T::make(value) }
+fn wrong_argument<T: Make<u32>>(value: bool) -> u32 { T::make(value) }
+fn wrong_count<T: Make<u32>>() -> u32 { T::make() }
+fn wrong_member_types<T: Make<u32>>(value: bool) -> bool { T::id<u32, bool>(value) }
+fn out_of_range<T: Make<u32>>() -> u8 { T::id<u8>(256) }
+fn applied_receiver<T: Make<u32>>(value: u32) -> u32 { T<bool>::make(value) }
+trait WrongSelf { fn make() -> u32; fn wrong() -> u32 { Self<bool>::make() } }
+
+trait ConcreteMake { fn make() -> u32; fn from_self() -> u32 { Self::make() } }
+struct Number { }
+impl ConcreteMake for Number { fn make() -> u32 { 42 } }
+impl Number { fn again() -> u32 { Self::make() } }
+impl ConcreteMake for u32 { fn make() -> u32 { 42 } fn from_self() -> u32 { Self::make() } }
+struct Wrapped<T> { value: T }
+impl<T> Make<T> for Wrapped<T> { }
+impl<T> Wrapped<T> {
+    fn repeat(value: T) -> T { Self::make(value) }
+    fn own(value: T) -> T { value }
+    fn own_again(value: T) -> T { Self::own(value) }
+}

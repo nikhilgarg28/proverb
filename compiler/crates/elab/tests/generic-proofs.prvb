@@ -1,0 +1,21 @@
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }
+fn identity<T: ?Discard>(x: T) -> (r: T)
+    gives(@(same<ModelOf<T>>(r, x))) { rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x)); x }
+fn forward<T: ?Discard>(x: T) -> (r: T)
+    gives(@(same<ModelOf<T>>(r, x))) { identity<T>(x) }
+fn bool_identity(value: bool) -> (r: bool)
+    gives(@(same<ModelOf<bool>>(r, value))) { rewrite same<ModelOf<bool>>(value,value) => (value === value) using unfold!(same<ModelOf<bool>>(value,value)); value }
+fn choose_same<T: ?Discard>(x: T, choose: bool) -> (r: T)
+    gives(@(same<ModelOf<T>>(r, x))) {
+    if bool_identity(choose) { forward<T>(x) } else { identity<T>(x) }
+}
+fn second<A, B: ?Discard>(unused: A, value: B) -> (r: B)
+    gives(@(same<ModelOf<B>>(r, value))) { rewrite same<ModelOf<B>>(value,value) => (value === value) using unfold!(same<ModelOf<B>>(value,value)); value }
+fn main() -> u32 {
+    let flag = identity<bool>(true);
+    let left = choose_same<u32>(42, flag);
+    let right = choose_same<u32>(42, false);
+    assert(left == right);
+    second<bool, u32>(flag, right)
+}

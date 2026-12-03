@@ -23,6 +23,8 @@ pub fn run_cranelift(p: &proverb_core::Program, optimized: bool) -> Result<Strin
     entry.linkage = Linkage::Export("test_entry".into());
     entry.ret = c::Ty::Unit;
     entry.gives_p.clear();
+    // The adapter has a new unit result; main retains and checks its own certificate.
+    entry.typed_postcondition = None;
     entry.body = Some(c::Stmt::Block(vec![
         c::Stmt::Var("result".into(), main.ret.clone()),
         c::Stmt::Assign(
@@ -100,8 +102,8 @@ pub fn run_cranelift(p: &proverb_core::Program, optimized: bool) -> Result<Strin
         }
     }
     match main.ret {
-        c::Ty::Int(bits) => harness.push_str(&format!("void test_observe(uint{bits}_t x) {{ printf(\"returns %\" PRIu64 \"\\n\", (uint64_t)x); }}\n")),
-        c::Ty::SInt(bits) => harness.push_str(&format!("void test_observe(int{bits}_t x) {{ printf(\"returns %\" PRId64 \"\\n\", (int64_t)x); }}\n")),
+        c::Ty::Int(bits) | c::Ty::TargetInt(bits, false) => harness.push_str(&format!("void test_observe(uint{bits}_t x) {{ printf(\"returns %\" PRIu64 \"\\n\", (uint64_t)x); }}\n")),
+        c::Ty::SInt(bits) | c::Ty::TargetInt(bits, true) => harness.push_str(&format!("void test_observe(int{bits}_t x) {{ printf(\"returns %\" PRId64 \"\\n\", (int64_t)x); }}\n")),
         c::Ty::Bool => harness.push_str("void test_observe(bool x) { printf(\"returns %s\\n\", x ? \"true\" : \"false\"); }\n"),
         c::Ty::Unit => harness.push_str("void test_observe(void) { puts(\"returns ()\"); }\n"),
         _ => unreachable!(),

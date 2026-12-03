@@ -491,3 +491,181 @@ A separate author derived the widened frontend reference from the accepted
 spec, without reading the Rust-stage implementation. Its target matrix and
 reported omissions are documented by the implementation task; generic bounds,
 logical type-index identity and full proof/permission checking remain gaps.
+
+
+## 2026-12-02: generic implementation-head foundation
+
+Added `Proverb.GenericHead` for G7a structural overlap, independently of
+Rust's binding-environment algorithm. The Lean reference substitutes through
+an equation list, renames parameters apart and rejects infinite type trees.
+`Reference.Coherence` independently extracts supported frontend heads and
+reports P0235, omitting logical positions and preserving ordinary nominal
+identity. Missing head representations are explicitly reported, not successes.
+This partial definition has executable boundary tests, not a termination or
+preservation theorem. It does not add generic declarations to the core model,
+validate instance applicability, or implement G8 resolution termination.
+
+## Generic source queries and resolved primitive identity
+
+`Reference.GenericQueries` independently translates source CST declarations
+into a private query model. Queries validate reachable metadata, coherence and
+size-change termination, preserve source primitives, and normalize conditional
+associated outputs. Unsupported requirements/indices stop the query component.
+Direct regressions include abstract versus concrete evidence, missing bounds,
+unused recursive definitions and omitted-metadata attempts.
+
+Core `targetInt`/`targetInteger` retain resolved usize/isize identity while
+fixing their integer width. Eight litmus cases distinguish dispatch, absent
+bounds and invalid literal substitution at both supported widths. Fuzzing also
+plants invalid widths, out-of-range values and same-layout type mismatches.
+Three further cases reject malformed widths in unused annotations.
+The model passes 273 litmus cases and 20,000 random cases (13,827 accepted,
+6,173 rejected, no accepted undefined executions). These checks are not a
+proof of source-to-core preservation or completion of logical generics.
+
+## Generic call requirements and normalized declared evidence
+
+The independent frontend retains generic call obligations through inference and
+numeric defaulting. It checks ordinary type arguments, Copy/Discard flags and
+instantiated trait requirements in a validated query component. P0225 and error
+multiplicity are compared; unsupported logical/where/Drop metadata is reported
+as an omission, not a missing requirement. Error suppression follows CST
+containment, so separate calls on one line retain separate diagnostics.
+
+The core evidence engine can normalize associated arguments of relevant
+scope/supertrait bounds. Raw declared evidence remains first; recursive
+normalization runs under an exact-query guard. A circular candidate cannot
+manufacture evidence, and a concrete-looking declared trait bound keeps its
+associated output abstract. Positive/negative model cases and source execution
+cover forwarding this evidence in both compilation profiles and backends.
+
+Short generic member calls now use independent declared-bound candidate lookup
+for `T::member` and abstract `Self::member`. Receiver arguments cannot disappear,
+and a result type cannot resolve an ambiguous application. The focused source
+comparison covers 105 types and 11 errors at each target width with zero differences.
+
+Concrete and generic implementation `Self` paths retain the complete receiver
+while selecting ordinary or trait/default members. They do not pass a receiver
+value implicitly. Direct reference tests cover ADT and primitive receivers;
+source execution also covers `Wrap<T>` and member-owned type arguments.
+
+## Explicit dependent proof-kernel boundary
+
+`Proverb.ProofKernel` translates explicit typed terms and checked definition
+sequences to Lean's actual kernel. It admits only the fixed logical prelude;
+unknown imported names, user axioms, omitted bodies and circular admissions
+cannot supply proofs. Opaque definitions still require checked bodies.
+`ProofKernelMain` provides the line-oriented comparison executable, and the model
+CI job compares every generated request with the independent Rust kernel.
+
+The boundary corpus covers dependent functions/lets, proof irrelevance at the
+same proposition, capture-avoiding substitution, Nat/Bool recursors at several
+universes, open constructor equations, opacity and invalid declaration cycles.
+This is not yet source logical-member or core certificate integration. The
+existing untyped search scaffold remains explicitly separate.
+
+The typed vocabulary now includes natural order, dependent pair projections/eta
+and explicit equality transport. K reduction uses the binder context for
+proof-irrelevant and eta-equal endpoints. `checkProgram` admits all logical
+definitions through the actual kernel before checking runtime code; a nonempty
+logical environment without a supplied kernel environment is rejected.
+
+The source comparison rechecks a sealed file interface and an exported law
+used by another file. Source opacity is tested separately from successful law
+use. This extends the core boundary, not the Lean frontend's source coverage;
+typed runtime obligations and logical trait witness integration remain pending.
+
+## Typed runtime postconditions
+
+`TypedPostcondition` derives obligations from scalar bodies, Boolean branches
+and direct typed calls independently of Rust. Entry captures survive writes;
+calls bind a fresh model result and the exact callee guarantee. Lean's actual
+kernel checks each predicate type and certificate; every callee also checks.
+This complements ownership and runtime typing and adds no trusted runtime-to-
+logic cast. Runtime certificates establish partial correctness, not termination.
+
+Fourteen new core fixtures exercise changed returns/branches/call arguments,
+stale captures, wrong model types, missing bodies, invalid certificates, mixed
+legacy premises and function addresses. The suite passes 289/289 fixtures.
+Omitting certificate checking makes six rejection tests fail; the mutation was
+restored. The existing random generator does not yet produce this metadata.
+Generic/member witnesses, resources and full model construction remain open.
+
+
+## Abstract runtime model certificates
+
+`TypedPostcondition` quantifies generic model carriers and applies explicit model
+arguments retained by `Generics.substFn`. Its independently derived obligations
+include ordinary generic calls, call/branch binder shifts and whole-local disposal.
+The planted generator varies model binder positions and promised versus returned
+inputs. Actual ownership/type checks remain separate prerequisites; certificates
+establish partial correctness at returns. Model-dependent trait interfaces,
+aggregate/associated models, member contracts and generic maximum remain work.
+
+## Model-dependent logical trait evidence
+
+Logical interfaces may be families over explicitly named receiver and ordinary
+trait-argument models. Lean independently validates binder identity/order and
+checks each concrete witness at the applied family type. The planted generator
+now combines large-Nat dependent pairs with operation/law families on Nat/Bool;
+false dependent laws, wrong models and missing/invalid metadata reject. A second
+model telescope case distinguishes Bool/Nat from Nat/Bool. Omitting family-witness
+admission makes three rejection fixtures fail and the generated expectations
+false; the restored model passes 311 fixtures and both planted generators.
+Source family elaboration is checked by rechecking its exact emitted definitions
+and witnesses in the actual Lean kernel; this adds no frontend preservation proof.
+
+## Trait evidence in runtime certificates
+
+Typed obligations quantify logical witnesses from declared generic bounds, then
+apply the requested models and full trait applications. Concrete selection uses
+checked implementation witnesses; an exact declared bound stays abstract even
+when its receiver is concrete. Call and branch binders retain this evidence.
+The model now has 324 fixtures, including invented/unknown/missing evidence,
+two witnesses sharing a Nat model, stale proofs, concrete selection and generic
+forwarding. A separate 1,000-case generator varies model positions and invalid
+evidence metadata. Allowing a certificate to invent its own bounds breaks two
+rejection fixtures and the generated expectations. The restored model passes
+all fixtures, three planted generators and the runtime/width checks. This is
+partial correctness of represented bodies, not source preservation or totality.
+
+## Typed guarantees on core trait members
+
+Required member predicates check as signatures, without using their absent
+body certificate. Defaults and supplied implementations check against their
+actual bodies. Exact conformance compares instantiated predicate metadata and
+ignores proof implementation identity; calls use the declared predicate. Ten
+cases cover required/default dispatch, changed or omitted predicates, changed
+returns, unused malformed declarations/defaults/implementations, an inert proof
+field on a requirement, and renamed method parameters alongside Self/trait
+parameters. All 334 fixtures pass. A 1,000-case planted generator varies model
+positions and call values; its result participates in the executable exit code.
+Disabling exact predicate conformance makes two rejected cases accept and the
+generated expectations false; the restored model passes. Source member-contract
+elaboration and comparison-law generic maximum remain implementation work.
+
+## Explicit logical definition equations and module access
+
+The actual Lean kernel checks an opaque dependent pair containing a logical
+function and its pointwise equation. Four focused cases accept the equation,
+reject a changed argument, reject implicit body conversion, and reject a forged
+pair body even when unused. No axiom or kernel rule was added.
+`Reference.Unfolding` independently models directional module ancestry and
+receiver-constructor identity. Fourteen boundary cases pass; `diff-unfolding`
+compares 22,500 Rust/Lean context pairs with no disagreement. The source adapter
+still requires independent name/call checks; this is not a preservation proof.
+The proof-kernel comparison additionally rechecks source opening certificates,
+required member predicates and supplied member certificates. Its 1,000 new
+planted opening requests include wrong arguments, implicit conversion and
+changed checked bodies. Runtime source openings beyond entry prefixes remain
+implementation work, as do the broader generic contracts and maximum example.
+
+## Proof-valued unfolding expressions
+
+Five additional actual-kernel cases check Prop-valued equations, reject treating
+an equation as proof of its proposition, reject implicit conversion, and accept
+ordinary symmetry and substitution. No propositional extensionality or other
+axiom is needed. The source comparison now includes returned, stored and
+composed equations, congruence, logical closures, explicit rewriting and helper
+arguments in unfold-equations.prvb. Source module authority remains separate
+from mathematical kernel validity; these checks are not a preservation proof.

@@ -1,0 +1,43 @@
+// file: logic/definitions.prvb
+pub logic fn logical_identity(n: Nat) -> Nat { n }
+pub logic fn identity_law(n: Nat) -> @(logical_identity(n) === n) { rewrite logical_identity(n) => (n) using unfold!(logical_identity(n)); _ }
+pub logic fn keep_proof(p: Prop, h: @p) -> @p { h }
+pub logic fn generic_identity<A: Logical + Copy>(value: A) -> A { value }
+pub logic fn generic_law<A: Logical + Copy>(value: A) -> @(generic_identity<A>(value) === value) { rewrite generic_identity<A>(value) => (value) using unfold!(generic_identity<A>(value)); _ }
+pub logic fn generic_apply<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: A) -> B { f(x) }
+pub logic fn apply_law<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: A) -> @(generic_apply<A, B>(f, x) === f(x)) { rewrite generic_apply<A,B>(f,x) => (f(x)) using unfold!(generic_apply<A,B>(f,x)); _ }
+
+pub fn snapshot_identity(n: u32) -> (r: u32)
+    gives(@(r === generic_identity<Nat>(n))) { rewrite generic_identity<Nat>(n) => (n) using unfold!(generic_identity<Nat>(n)); n }
+
+pub fn branch_identity(n: u32, choose: bool) -> (r: u32)
+    gives(@(r === generic_identity<Nat>(n))) {
+    rewrite generic_identity<Nat>(n) => (n) using unfold!(generic_identity<Nat>(n));
+    let answer = if choose { n } else { n };
+    answer
+}
+
+pub trait IdentityLaw {
+    logic fn reflexive(n: Nat) -> @(n === n);
+    logic fn default_law(n: Nat) -> @(n === n) { Self::reflexive(n) }
+}
+pub logic fn bounded_law<T: IdentityLaw>(n: Nat) -> @(n === n) { T::default_law(n) }
+
+// file: logic/client.prvb
+struct LawSource {}
+impl IdentityLaw for LawSource { logic fn reflexive(n: Nat) -> @(n === n) { _ } }
+logic fn instantiated_law(n: Nat) -> @(n === n) { bounded_law<LawSource>(n) }
+
+logic fn client_law(n: Nat) -> @(logical_identity(n) === n) { identity_law(n) }
+logic fn generic_client(n: Nat) -> @(generic_identity<Nat>(n) === n) { generic_law<Nat>(n) }
+logic fn generic_prop_client(p: Prop) -> @(generic_identity<Prop>(p) === p) { generic_law<Prop>(p) }
+logic fn apply_client(n: Nat) -> @(generic_apply<Nat, Nat>(logical_identity, n) === logical_identity(n)) { apply_law<Nat, Nat>(logical_identity, n) }
+fn forwarding(n: u32) -> (r: u32)
+    gives(@(r === generic_identity<Nat>(n))) { snapshot_identity(n) }
+fn identity<T: ?Discard>(value: T) -> T { value }
+fn main() -> u32 {
+    let first = branch_identity(forwarding(42), true);
+    let second = branch_identity(forwarding(42), false);
+    assert(first == second);
+    identity(second)
+}

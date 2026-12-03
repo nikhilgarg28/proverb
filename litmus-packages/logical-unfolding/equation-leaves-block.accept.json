@@ -8,8 +8,5 @@
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
     "app/main.prvb": "logic fn next(n: Nat) -> Nat { n + 1 }\nlogic fn law(n: Nat) -> @(next(n) === n + 1) { let h = { unfold!(next(n)) }; h }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
   }
 }

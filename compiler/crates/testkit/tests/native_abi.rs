@@ -6,6 +6,7 @@ fn function(name: &str, params: Vec<Param>, ret: Ty, body: Option<Stmt>) -> FnDe
     FnDecl {
         lresults: vec![],
         ret_mode: Mode::Val,
+        typed_postcondition: None,
         name: name.into(),
         linkage: Linkage::Export(name.into()),
         params,
@@ -30,6 +31,8 @@ fn param(name: &str, ty: Ty) -> Param {
 }
 fn abi_program() -> (Program, String) {
     let mut p = Program {
+        logical_definitions: vec![],
+        generics: Default::default(),
         target: None,
         scopes: vec![],
         statics: vec![],
@@ -195,6 +198,8 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
         );
         imported.linkage = Linkage::Internal;
         let p = Program {
+            logical_definitions: vec![],
+            generics: Default::default(),
             target: None,
             scopes: vec![],
             statics: vec![],

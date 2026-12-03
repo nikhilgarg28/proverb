@@ -1,0 +1,862 @@
+//! Independent checker for explicit dependent proof terms.
+//!
+//! The input format is shared with the Lean-kernel comparison adapter, not
+//! with the legacy untyped proof-search scaffold. Definitions are admitted in
+//! dependency order, only after their claimed type and body check. No user
+//! axiom, opaque body omission, metavariable, or unchecked recursive constant
+//! can enter this environment.
+
+pub mod corpus;
+mod prelude;
+pub mod seal;
+pub mod unfold;
+
+use num_bigint::BigUint;
+use num_traits::{One, Zero};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Term {
+    Sort {
+        level: u32,
+    },
+    Bound {
+        index: u32,
+    },
+    Constant {
+        name: String,
+        levels: Vec<u32>,
+    },
+    App {
+        r#fn: Box<Term>,
+        arg: Box<Term>,
+    },
+    Lam {
+        domain: Box<Term>,
+        body: Box<Term>,
+    },
+    Pi {
+        domain: Box<Term>,
+        body: Box<Term>,
+    },
+    LetE {
+        r#type: Box<Term>,
+        value: Box<Term>,
+        body: Box<Term>,
+    },
+    Nat {
+        value: String,
+    },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Definition {
+    pub name: String,
+    pub r#type: Term,
+    pub value: Term,
+    #[serde(default, rename = "opaqueBody")]
+    pub opaque_body: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Request {
+    #[serde(default)]
+    pub definitions: Vec<Definition>,
+    pub term: Term,
+    pub r#type: Term,
+}
+
+type Result<T> = std::result::Result<T, String>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Id(usize);
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Node {
+    Sort(u32),
+    Bound(u32),
+    Constant(String, Vec<u32>),
+    App(Id, Id),
+    Lam(Id, Id),
+    Pi(Id, Id),
+    Let(Id, Id, Id),
+    Nat(BigUint),
+}
+#[derive(Clone)]
+struct Admitted {
+    ty: Id,
+    value: Id,
+    opaque: bool,
+}
+
+/// Hash-consed terms and normalization caches live for one checked logical
+/// environment. A changed body does not mutate a previously admitted name.
+#[derive(Default)]
+struct Kernel {
+    nodes: Vec<Node>,
+    contextual: Vec<bool>,
+    interned: HashMap<Node, Id>,
+    definitions: HashMap<String, Admitted>,
+    primitive_types: HashMap<(String, Vec<u32>), Id>,
+    // Successful inference only, under the full binder telescope and reduction
+    // mode. Definition environments extend immutably; admitted names never change.
+    inferred: HashMap<(Vec<Id>, Id, bool), Id>,
+    normalized: HashMap<Id, Id>,
+    // Source comparison computes primitives/beta/let while preserving the
+    // compact names of sealed declarations. It must not reuse delta-reduction
+    // entries from ordinary kernel checking (or populate that cache).
+    comparison_normalized: HashMap<Id, Id>,
+    preserve_definitions: bool,
+    shifted: HashMap<(Id, u32, u32), Id>,
+    substituted: HashMap<(Id, Id, u32), Id>,
+}
+impl Kernel {
+    fn node(&self, id: Id) -> &Node {
+        &self.nodes[id.0]
+    }
+    fn intern(&mut self, n: Node) -> Id {
+        if let Some(&i) = self.interned.get(&n) {
+            return i;
+        }
+        let i = Id(self.nodes.len());
+        let contextual = match &n {
+            Node::Constant(name, _) => {
+                name == "Eq.rec"
+                    || self
+                        .definitions
+                        .get(name)
+                        .is_some_and(|d| !d.opaque && self.contextual[d.value.0])
+            }
+            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                self.contextual[a.0] || self.contextual[b.0]
+            }
+            Node::Let(a, b, c) => {
+                self.contextual[a.0] || self.contextual[b.0] || self.contextual[c.0]
+            }
+            _ => false,
+        };
+        self.contextual.push(contextual);
+        self.nodes.push(n.clone());
+        self.interned.insert(n, i);
+        i
+    }
+    fn input(&mut self, t: &Term) -> Result<Id> {
+        let node = match t {
+            Term::Sort { level } => Node::Sort(*level),
+            Term::Bound { index } => Node::Bound(*index),
+            Term::Constant { name, levels } => {
+                if let Some(arity) = prelude::arity(name) {
+                    if arity != levels.len() {
+                        return Err(format!("wrong universe arity for {name}"));
+                    }
+                } else if self.definitions.contains_key(name) {
+                    if !levels.is_empty() {
+                        return Err(format!(
+                            "ordinary definition {name} has no universe parameters"
+                        ));
+                    }
+                } else {
+                    return Err(format!("unknown logical constant {name}"));
+                }
+                Node::Constant(name.clone(), levels.clone())
+            }
+            Term::App { r#fn, arg } => Node::App(self.input(r#fn)?, self.input(arg)?),
+            Term::Lam { domain, body } => Node::Lam(self.input(domain)?, self.input(body)?),
+            Term::Pi { domain, body } => Node::Pi(self.input(domain)?, self.input(body)?),
+            Term::LetE {
+                r#type,
+                value,
+                body,
+            } => Node::Let(self.input(r#type)?, self.input(value)?, self.input(body)?),
+            Term::Nat { value } => {
+                if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err("invalid natural literal".into());
+                }
+                Node::Nat(value.parse().map_err(|_| "invalid natural literal")?)
+            }
+        };
+        Ok(self.intern(node))
+    }
+    fn output(&self, e: Id) -> Term {
+        match self.node(e) {
+            Node::Sort(level) => Term::Sort { level: *level },
+            Node::Bound(index) => Term::Bound { index: *index },
+            Node::Constant(name, levels) => Term::Constant {
+                name: name.clone(),
+                levels: levels.clone(),
+            },
+            Node::Nat(value) => Term::Nat {
+                value: value.to_string(),
+            },
+            Node::App(f, a) => Term::App {
+                r#fn: Box::new(self.output(*f)),
+                arg: Box::new(self.output(*a)),
+            },
+            Node::Lam(a, b) => Term::Lam {
+                domain: Box::new(self.output(*a)),
+                body: Box::new(self.output(*b)),
+            },
+            Node::Pi(a, b) => Term::Pi {
+                domain: Box::new(self.output(*a)),
+                body: Box::new(self.output(*b)),
+            },
+            Node::Let(t, v, b) => Term::LetE {
+                r#type: Box::new(self.output(*t)),
+                value: Box::new(self.output(*v)),
+                body: Box::new(self.output(*b)),
+            },
+        }
+    }
+    fn shift(&mut self, e: Id, amount: u32, cutoff: u32) -> Result<Id> {
+        if amount == 0 {
+            return Ok(e);
+        }
+        if let Some(&v) = self.shifted.get(&(e, amount, cutoff)) {
+            return Ok(v);
+        }
+        let node = match self.node(e).clone() {
+            Node::Bound(i) if i >= cutoff => {
+                Node::Bound(i.checked_add(amount).ok_or("binder index overflow")?)
+            }
+            Node::App(f, a) => Node::App(
+                self.shift(f, amount, cutoff)?,
+                self.shift(a, amount, cutoff)?,
+            ),
+            Node::Lam(a, b) => Node::Lam(
+                self.shift(a, amount, cutoff)?,
+                self.shift(b, amount, cutoff + 1)?,
+            ),
+            Node::Pi(a, b) => Node::Pi(
+                self.shift(a, amount, cutoff)?,
+                self.shift(b, amount, cutoff + 1)?,
+            ),
+            Node::Let(t, v, b) => Node::Let(
+                self.shift(t, amount, cutoff)?,
+                self.shift(v, amount, cutoff)?,
+                self.shift(b, amount, cutoff + 1)?,
+            ),
+            other => other,
+        };
+        let value = self.intern(node);
+        self.shifted.insert((e, amount, cutoff), value);
+        Ok(value)
+    }
+    /// Instantiate one binder, preserving binders introduced under it and
+    /// lowering indices of the outer context by one.
+    fn subst(&mut self, e: Id, value: Id, depth: u32) -> Result<Id> {
+        if let Some(&v) = self.substituted.get(&(e, value, depth)) {
+            return Ok(v);
+        }
+        let node = match self.node(e).clone() {
+            Node::Bound(i) if i == depth => return self.shift(value, depth, 0),
+            Node::Bound(i) if i > depth => Node::Bound(i - 1),
+            Node::App(f, a) => {
+                Node::App(self.subst(f, value, depth)?, self.subst(a, value, depth)?)
+            }
+            Node::Lam(a, b) => Node::Lam(
+                self.subst(a, value, depth)?,
+                self.subst(b, value, depth + 1)?,
+            ),
+            Node::Pi(a, b) => Node::Pi(
+                self.subst(a, value, depth)?,
+                self.subst(b, value, depth + 1)?,
+            ),
+            Node::Let(t, v, b) => Node::Let(
+                self.subst(t, value, depth)?,
+                self.subst(v, value, depth)?,
+                self.subst(b, value, depth + 1)?,
+            ),
+            other => other,
+        };
+        let out = self.intern(node);
+        self.substituted.insert((e, value, depth), out);
+        Ok(out)
+    }
+    fn constant(&mut self, name: &str) -> Id {
+        self.intern(Node::Constant(name.into(), vec![]))
+    }
+    fn app(&mut self, f: Id, a: Id) -> Id {
+        self.intern(Node::App(f, a))
+    }
+    fn apps(&mut self, mut f: Id, args: &[Id]) -> Id {
+        for &a in args {
+            f = self.app(f, a);
+        }
+        f
+    }
+    fn spine(&self, mut e: Id) -> (Id, Vec<Id>) {
+        let mut args = vec![];
+        while let Node::App(f, a) = self.node(e) {
+            args.push(*a);
+            e = *f;
+        }
+        args.reverse();
+        (e, args)
+    }
+    fn whnf(&mut self, context: &mut Vec<Id>, e: Id) -> Result<Id> {
+        let cacheable = !self.contextual[e.0] || context.is_empty();
+        let cache = if self.preserve_definitions {
+            &self.comparison_normalized
+        } else {
+            &self.normalized
+        };
+        if cacheable && let Some(&v) = cache.get(&e) {
+            return Ok(v);
+        }
+        let mut value = e;
+        loop {
+            let next = match self.node(value).clone() {
+                Node::Let(_, v, b) => Some(self.subst(b, v, 0)?),
+                Node::Constant(n, _) if n == "Nat.zero" => {
+                    Some(self.intern(Node::Nat(BigUint::zero())))
+                }
+                Node::Constant(n, _) => self
+                    .definitions
+                    .get(&n)
+                    .filter(|d| !d.opaque && !self.preserve_definitions)
+                    .map(|d| d.value),
+                Node::App(f, a) => {
+                    let f = self.whnf(context, f)?;
+                    if let Node::Lam(_, b) = self.node(f).clone() {
+                        Some(self.subst(b, a, 0)?)
+                    } else {
+                        let rebuilt = self.app(f, a);
+                        if let Some(reduced) = self.reduce_primitive(context, rebuilt)? {
+                            Some(reduced)
+                        } else if rebuilt != value {
+                            Some(rebuilt)
+                        } else {
+                            None
+                        }
+                    }
+                }
+                Node::Sort(_) | Node::Bound(_) | Node::Lam(..) | Node::Pi(..) | Node::Nat(_) => {
+                    None
+                }
+            };
+            match next {
+                Some(n) if n != value => value = n,
+                _ => break,
+            }
+        }
+        if cacheable {
+            let cache = if self.preserve_definitions {
+                &mut self.comparison_normalized
+            } else {
+                &mut self.normalized
+            };
+            cache.insert(e, value);
+        }
+        Ok(value)
+    }
+    /// Constructor view of a well-typed natural, including open successors.
+    fn natural_constructor(
+        &mut self,
+        context: &mut Vec<Id>,
+        value: Id,
+    ) -> Result<Option<Option<Id>>> {
+        let value = self.whnf(context, value)?;
+        match self.node(value).clone() {
+            Node::Nat(n) if n.is_zero() => Ok(Some(None)),
+            Node::Nat(n) => Ok(Some(Some(self.intern(Node::Nat(n - BigUint::one()))))),
+            Node::App(f, pred) if matches!(self.node(f),Node::Constant(n,_) if n == "Nat.succ") => {
+                Ok(Some(Some(pred)))
+            }
+            _ => Ok(None),
+        }
+    }
+    fn reduce_primitive(&mut self, context: &mut Vec<Id>, e: Id) -> Result<Option<Id>> {
+        let (head, args) = self.spine(e);
+        let Node::Constant(name, levels) = self.node(head).clone() else {
+            return Ok(None);
+        };
+        // Constructor numerals share one canonical representation.
+        if name == "Nat.succ" && args.len() == 1 {
+            let a = self.whnf(context, args[0])?;
+            if let Node::Nat(n) = self.node(a) {
+                return Ok(Some(self.intern(Node::Nat(n + BigUint::one()))));
+            }
+        }
+        if name == "Nat.pred"
+            && args.len() == 1
+            && let Some(constructor) = self.natural_constructor(context, args[0])?
+        {
+            return Ok(Some(match constructor {
+                Some(pred) => pred,
+                None => self.intern(Node::Nat(BigUint::zero())),
+            }));
+        }
+        if ["Nat.add", "Nat.mul", "Nat.sub"].contains(&name.as_str()) && args.len() == 2 {
+            let b = self.whnf(context, args[1])?;
+            if matches!(self.node(b),Node::Nat(n) if n.is_zero()) {
+                return Ok(Some(if name == "Nat.mul" {
+                    self.intern(Node::Nat(BigUint::zero()))
+                } else {
+                    args[0]
+                }));
+            }
+            let a = self.whnf(context, args[0])?;
+            if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
+                let v = match name.as_str() {
+                    "Nat.add" => a + b,
+                    "Nat.mul" => a * b,
+                    _ => {
+                        if a >= b {
+                            a - b
+                        } else {
+                            BigUint::zero()
+                        }
+                    }
+                };
+                return Ok(Some(self.intern(Node::Nat(v))));
+            }
+            if let Some(Some(pred)) = self.natural_constructor(context, b)? {
+                let recursive = self.apps(head, &[args[0], pred]);
+                let value = if name == "Nat.add" {
+                    let succ = self.constant("Nat.succ");
+                    self.app(succ, recursive)
+                } else if name == "Nat.mul" {
+                    let add = self.constant("Nat.add");
+                    self.apps(add, &[recursive, args[0]])
+                } else {
+                    let pred = self.constant("Nat.pred");
+                    self.app(pred, recursive)
+                };
+                return Ok(Some(value));
+            }
+        }
+        if matches!(name.as_str(), "PSigma.fst" | "PSigma.snd") && args.len() >= 3 {
+            let pair = self.whnf(context, args[2])?;
+            let (constructor, fields) = self.spine(pair);
+            if matches!(self.node(constructor),Node::Constant(n,_) if n == "PSigma.mk")
+                && fields.len() == 4
+            {
+                return Ok(Some(self.apps(
+                    fields[if name == "PSigma.fst" { 2 } else { 3 }],
+                    &args[3..],
+                )));
+            }
+        }
+        if name == "Eq.rec" && args.len() >= 6 {
+            let proof = self.whnf(context, args[5])?;
+            let (constructor, fields) = self.spine(proof);
+            let refl = matches!(self.node(constructor),Node::Constant(n,_) if n == "Eq.refl")
+                && fields.len() == 2;
+            // Lean's proof irrelevance also permits K reduction when both
+            // endpoints are definitionally equal, including eta and proof
+            // irrelevance, even if the equality proof is opaque. The
+            // context-sensitive result is never cached across telescopes.
+            if refl || self.equal(context, args[1], args[4])? {
+                return Ok(Some(self.apps(args[3], &args[6..])));
+            }
+        }
+        if name == "Nat.le.rec" && args.len() >= 6 {
+            let proof = self.whnf(context, args[5])?;
+            let (constructor, fields) = self.spine(proof);
+            if matches!(self.node(constructor),Node::Constant(n,_) if n == "Nat.le.refl")
+                && fields.len() == 1
+            {
+                return Ok(Some(self.apps(args[2], &args[6..])));
+            }
+            if matches!(self.node(constructor),Node::Constant(n,_) if n == "Nat.le.step")
+                && fields.len() == 3
+            {
+                let rec = self.apps(
+                    head,
+                    &[args[0], args[1], args[2], args[3], fields[1], fields[2]],
+                );
+                let value = self.apps(args[3], &[fields[1], fields[2], rec]);
+                return Ok(Some(self.apps(value, &args[6..])));
+            }
+        }
+        if name == "Bool.rec" && args.len() >= 4 {
+            let value = self.whnf(context, args[3])?;
+            let chosen = match self.node(value) {
+                Node::Constant(n, _) if n == "Bool.false" => Some(args[1]),
+                Node::Constant(n, _) if n == "Bool.true" => Some(args[2]),
+                _ => None,
+            };
+            if let Some(v) = chosen {
+                return Ok(Some(self.apps(v, &args[4..])));
+            }
+        }
+        if name == "Nat.rec"
+            && args.len() >= 4
+            && let Some(constructor) = self.natural_constructor(context, args[3])?
+        {
+            let reduced = if let Some(predecessor) = constructor {
+                let rec = self.intern(Node::Constant(name, levels));
+                let rec = self.apps(rec, &[args[0], args[1], args[2], predecessor]);
+                self.apps(args[2], &[predecessor, rec])
+            } else {
+                args[1]
+            };
+            return Ok(Some(self.apps(reduced, &args[4..])));
+        }
+        Ok(None)
+    }
+    fn primitive_type(&mut self, n: &str, levels: &[u32]) -> Result<Id> {
+        let key = (n.to_string(), levels.to_vec());
+        if let Some(&id) = self.primitive_types.get(&key) {
+            return Ok(id);
+        }
+        let t = prelude::signature(n, levels)?;
+        let ty = self.input(&t)?;
+        self.primitive_types.insert(key, ty);
+        Ok(ty)
+    }
+    fn infer(&mut self, context: &mut Vec<Id>, e: Id) -> Result<Id> {
+        let key = (context.clone(), e, self.preserve_definitions);
+        if let Some(&ty) = self.inferred.get(&key) {
+            return Ok(ty);
+        }
+        let ty = self.infer_uncached(context, e)?;
+        self.inferred.insert(key, ty);
+        Ok(ty)
+    }
+    fn infer_uncached(&mut self, context: &mut Vec<Id>, e: Id) -> Result<Id> {
+        let out = match self.node(e).clone() {
+            Node::Sort(u) => self.intern(Node::Sort(
+                u.checked_add(1).ok_or("universe level overflow")?,
+            )),
+            Node::Bound(i) => {
+                let ty = *context
+                    .iter()
+                    .rev()
+                    .nth(i as usize)
+                    .ok_or("unbound logical variable")?;
+                self.shift(ty, i.checked_add(1).ok_or("binder index overflow")?, 0)?
+            }
+            Node::Constant(n, us) => {
+                if let Some(d) = self.definitions.get(&n) {
+                    d.ty
+                } else {
+                    self.primitive_type(&n, &us)?
+                }
+            }
+            Node::Nat(_) => self.constant("Nat"),
+            Node::App(f, a) => {
+                let ft = self.infer(context, f)?;
+                let ft = self.whnf(context, ft)?;
+                let Node::Pi(domain, body) = self.node(ft).clone() else {
+                    return Err("application of a non-function".into());
+                };
+                let at = self.infer(context, a)?;
+                if !self.equal(context, at, domain)? {
+                    return Err("logical argument has the wrong type".into());
+                }
+                self.subst(body, a, 0)?
+            }
+            Node::Lam(domain, body) => {
+                self.sort_of(context, domain)?;
+                context.push(domain);
+                let bt = self.infer(context, body)?;
+                context.pop();
+                self.intern(Node::Pi(domain, bt))
+            }
+            Node::Pi(domain, body) => {
+                let u = self.sort_of(context, domain)?;
+                context.push(domain);
+                let v = self.sort_of(context, body)?;
+                context.pop();
+                self.intern(Node::Sort(if v == 0 { 0 } else { u.max(v) }))
+            }
+            Node::Let(ty, value, body) => {
+                self.sort_of(context, ty)?;
+                let vt = self.infer(context, value)?;
+                if !self.equal(context, vt, ty)? {
+                    return Err("let value does not have its annotated type".into());
+                }
+                // A let is a definition, not an arbitrary value with this
+                // type. Instantiate its checked value before checking uses
+                // in dependent annotations inside the body.
+                let instantiated = self.subst(body, value, 0)?;
+                self.infer(context, instantiated)?
+            }
+        };
+        Ok(out)
+    }
+    fn sort_of(&mut self, context: &mut Vec<Id>, e: Id) -> Result<u32> {
+        let ty = self.infer(context, e)?;
+        let ty = self.whnf(context, ty)?;
+        match self.node(ty) {
+            Node::Sort(u) => Ok(*u),
+            _ => Err("expected a logical type".into()),
+        }
+    }
+    fn equal(&mut self, context: &mut Vec<Id>, a: Id, b: Id) -> Result<bool> {
+        if a == b {
+            return Ok(true);
+        }
+        let a = self.whnf(context, a)?;
+        let b = self.whnf(context, b)?;
+        if a == b {
+            return Ok(true);
+        }
+        let na = self.node(a).clone();
+        let nb = self.node(b).clone();
+        match (&na, &nb) {
+            (Node::Sort(u), Node::Sort(v)) => return Ok(u == v),
+            (Node::Bound(i), Node::Bound(j)) if i == j => return Ok(true),
+            (Node::Nat(x), Node::Nat(y)) => return Ok(x == y),
+            (Node::Constant(n, us), Node::Constant(m, vs)) if n == m && us == vs => {
+                return Ok(true);
+            }
+            (Node::App(f, x), Node::App(g, y)) => {
+                if self.equal(context, *f, *g)? && self.equal(context, *x, *y)? {
+                    return Ok(true);
+                }
+            }
+            (Node::Pi(d, b), Node::Pi(e, c)) | (Node::Lam(d, b), Node::Lam(e, c)) => {
+                if !self.equal(context, *d, *e)? {
+                    return Ok(false);
+                }
+                context.push(*d);
+                let same = self.equal(context, *b, *c)?;
+                context.pop();
+                if same {
+                    return Ok(true);
+                }
+            }
+            _ => {}
+        }
+        // Proof irrelevance only after establishing that both values have the
+        // same proposition as their type. Prop itself is not a proposition.
+        let at = self.infer(context, a)?;
+        if self.sort_of(context, at)? == 0 {
+            let bt = self.infer(context, b)?;
+            if self.equal(context, at, bt)? {
+                return Ok(true);
+            }
+        }
+        // The eta rule for the fixed dependent-pair record. Check the
+        // complete record type before comparing its dependent projections.
+        let (a_head, a_fields) = self.spine(a);
+        let (b_head, b_fields) = self.spine(b);
+        let a_pair = matches!(self.node(a_head),Node::Constant(n,_) if n == "PSigma.mk")
+            && a_fields.len() == 4;
+        let b_pair = matches!(self.node(b_head),Node::Constant(n,_) if n == "PSigma.mk")
+            && b_fields.len() == 4;
+        if a_pair {
+            let bt = self.infer(context, b)?;
+            if !self.equal(context, at, bt)? {
+                return Ok(false);
+            }
+            let Node::Constant(_, levels) = self.node(a_head).clone() else {
+                unreachable!()
+            };
+            let fst = self.intern(Node::Constant("PSigma.fst".into(), levels.clone()));
+            let fst = self.apps(fst, &[a_fields[0], a_fields[1], b]);
+            let snd = self.intern(Node::Constant("PSigma.snd".into(), levels));
+            let snd = self.apps(snd, &[a_fields[0], a_fields[1], b]);
+            return Ok(
+                self.equal(context, a_fields[2], fst)? && self.equal(context, a_fields[3], snd)?
+            );
+        } else if b_pair {
+            return self.equal(context, b, a);
+        }
+        // Function eta, with a fresh binder and capture-avoiding lifting.
+        if let Node::Lam(domain, body) = na {
+            let bt = self.infer(context, b)?;
+            let bt = self.whnf(context, bt)?;
+            if let Node::Pi(other, _) = self.node(bt).clone() {
+                if !self.equal(context, domain, other)? {
+                    return Ok(false);
+                }
+                let shifted = self.shift(b, 1, 0)?;
+                let var = self.intern(Node::Bound(0));
+                let applied = self.app(shifted, var);
+                context.push(domain);
+                let same = self.equal(context, body, applied)?;
+                context.pop();
+                return Ok(same);
+            }
+        } else if matches!(nb, Node::Lam(..)) {
+            return self.equal(context, b, a);
+        }
+        Ok(false)
+    }
+    fn check(&mut self, term: Id, ty: Id) -> Result<()> {
+        let context = &mut vec![];
+        self.sort_of(context, ty)?;
+        let inferred = self.infer(context, term)?;
+        if !self.equal(context, inferred, ty)? {
+            return Err("inferred and claimed types differ".into());
+        }
+        Ok(())
+    }
+    fn admit(&mut self, d: &Definition) -> Result<()> {
+        if self.definitions.contains_key(&d.name) || prelude::arity(&d.name).is_some() {
+            return Err(format!("duplicate logical definition {}", d.name));
+        }
+        let ty = self.input(&d.r#type)?;
+        let value = self.input(&d.value)?;
+        self.check(value, ty)?;
+        self.definitions.insert(
+            d.name.clone(),
+            Admitted {
+                ty,
+                value,
+                opaque: d.opaque_body,
+            },
+        );
+        Ok(())
+    }
+}
+
+/// An immutable admitted logical environment. Normalization caches may grow,
+/// but the declarations and their bodies cannot be replaced after admission.
+pub struct CheckedLogicEnv {
+    definitions: Arc<Vec<Definition>>,
+    kernel: Kernel,
+}
+
+/// A certificate tied to the exact admitted environment and owned immutable
+/// term/type. Returning a successful boolean does not certify later mutations
+/// of the caller's original request.
+pub struct CheckedTerm {
+    definitions: Arc<Vec<Definition>>,
+    term: Term,
+    ty: Term,
+}
+impl CheckedTerm {
+    pub fn type_(&self) -> &Term {
+        &self.ty
+    }
+    pub fn belongs_to(&self, environment: &CheckedLogicEnv) -> bool {
+        Arc::ptr_eq(&self.definitions, &environment.definitions)
+    }
+    /// Export the same judgement to the reference. Changing this exported
+    /// request produces an unchecked request, never a new checked judgement.
+    pub fn request(&self) -> Request {
+        Request {
+            definitions: self.definitions.to_vec(),
+            term: self.term.clone(),
+            r#type: self.ty.clone(),
+        }
+    }
+}
+/// A checked judgement whose expected type itself has sort Prop. It still
+/// must be matched to the consumer's exact proposition and capture context.
+pub struct CheckedProof(CheckedTerm);
+impl CheckedProof {
+    pub fn belongs_to(&self, environment: &CheckedLogicEnv) -> bool {
+        self.0.belongs_to(environment)
+    }
+    pub fn request(&self) -> Request {
+        self.0.request()
+    }
+}
+impl CheckedLogicEnv {
+    pub fn new(definitions: Vec<Definition>) -> Result<Self> {
+        let mut kernel = Kernel::default();
+        for d in &definitions {
+            kernel.admit(d)?;
+        }
+        Ok(Self {
+            definitions: Arc::new(definitions),
+            kernel,
+        })
+    }
+    /// Consume this environment and admit one more definition without
+    /// rechecking the unchanged prefix. Existing certificates keep their
+    /// original immutable snapshot and do not belong to the extended one.
+    pub fn with_definition(mut self, definition: Definition) -> Result<Self> {
+        self.kernel.admit(&definition)?;
+        Arc::make_mut(&mut self.definitions).push(definition);
+        Ok(self)
+    }
+    /// Infer a closed term's type while checking every subterm. Elaborators
+    /// may use this to construct candidates; later core admission remains
+    /// independent of any judgement retained by the elaborator.
+    pub fn infer(&mut self, term: Term) -> Result<CheckedTerm> {
+        let input = self.kernel.input(&term)?;
+        let ty = self.kernel.infer(&mut vec![], input)?;
+        Ok(CheckedTerm {
+            definitions: self.definitions.clone(),
+            term,
+            ty: self.kernel.output(ty),
+        })
+    }
+    /// Compute a checked value for source comparison, preserving all named
+    /// declarations, including compact sealed projection aliases. Beta, let and
+    /// primitive reduction use the existing rules. This is a candidate-building
+    /// convenience, not a change to kernel conversion or a proof certificate.
+    pub fn normalize_opaque(&mut self, term: Term) -> Result<Term> {
+        fn go(k: &mut Kernel, context: &mut Vec<Id>, term: Id) -> Result<Id> {
+            let term = k.whnf(context, term)?;
+            let node = k.node(term).clone();
+            let result = match node {
+                Node::App(f, a) => {
+                    let f = go(k, context, f)?;
+                    let a = go(k, context, a)?;
+                    k.intern(Node::App(f, a))
+                }
+                Node::Lam(domain, body) | Node::Pi(domain, body) => {
+                    let lambda = matches!(node, Node::Lam(..));
+                    let domain = go(k, context, domain)?;
+                    context.push(domain);
+                    let body = go(k, context, body)?;
+                    context.pop();
+                    k.intern(if lambda {
+                        Node::Lam(domain, body)
+                    } else {
+                        Node::Pi(domain, body)
+                    })
+                }
+                _ => term,
+            };
+            Ok(result)
+        }
+        let term = self.kernel.input(&term)?;
+        self.kernel.infer(&mut vec![], term)?;
+        let old = std::mem::replace(&mut self.kernel.preserve_definitions, true);
+        let result = go(&mut self.kernel, &mut vec![], term);
+        self.kernel.preserve_definitions = old;
+        result.map(|result| self.kernel.output(result))
+    }
+    /// Expose the head of a checked type, including beneath its Pi telescope.
+    /// This is a proof-search convenience, not a certificate: consumers must
+    /// still check the candidate against the original obligation.
+    pub fn reduce_type(&mut self, ty: Term) -> Result<Term> {
+        fn go(k: &mut Kernel, context: &mut Vec<Id>, term: Id) -> Result<Id> {
+            let term = k.whnf(context, term)?;
+            if let Node::Pi(domain, body) = *k.node(term) {
+                context.push(domain);
+                let body = go(k, context, body)?;
+                context.pop();
+                Ok(k.intern(Node::Pi(domain, body)))
+            } else {
+                Ok(term)
+            }
+        }
+        let ty = self.kernel.input(&ty)?;
+        self.kernel.sort_of(&mut vec![], ty)?;
+        let reduced = go(&mut self.kernel, &mut vec![], ty)?;
+        Ok(self.kernel.output(reduced))
+    }
+    pub fn check_proof(&mut self, term: Term, proposition: Term) -> Result<CheckedProof> {
+        let ty = self.kernel.input(&proposition)?;
+        if self.kernel.sort_of(&mut vec![], ty)? != 0 {
+            return Err("the expected proposition does not have type Prop".into());
+        }
+        self.check(term, proposition).map(CheckedProof)
+    }
+    pub fn check(&mut self, term: Term, ty: Term) -> Result<CheckedTerm> {
+        let input_type = self.kernel.input(&ty)?;
+        let input_term = self.kernel.input(&term)?;
+        self.kernel.check(input_term, input_type)?;
+        Ok(CheckedTerm {
+            definitions: self.definitions.clone(),
+            term,
+            ty,
+        })
+    }
+}
+
+/// Check the entire environment and final judgement. Used for comparison;
+/// compiler integration retains the environment and checked judgement instead.
+pub fn check(request: &Request) -> Result<()> {
+    let mut env = CheckedLogicEnv::new(request.definitions.clone())?;
+    env.check(request.term.clone(), request.r#type.clone())
+        .map(|_| ())
+}

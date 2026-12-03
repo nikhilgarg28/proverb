@@ -1,0 +1,1334 @@
+//! Development compilation. A declaration has one shared control-flow body.
+//! Its instance adapter owns concrete typed stack slots and supplies pointers
+//! to them plus a dictionary of typed operations. No byte-buffer storage,
+//! hidden allocation, move flags, or specialization of the shared body.
+use super::*;
+use c::generics::{
+    environment::Environment, runtime, specialize::LayoutBuilder, substitute::Substitution,
+};
+use proverb_core as c;
+use std::collections::{BTreeMap, VecDeque};
+
+#[derive(Clone)]
+struct Operation {
+    roots: Vec<usize>,
+    modes: Vec<c::Mode>,
+    body: c::Stmt,
+}
+#[derive(Clone)]
+enum Control {
+    Block(Vec<Control>),
+    Operation(usize),
+    Primitive(c::Stmt),
+    If(c::Operand, Box<Control>, Box<Control>),
+    Select(String, Vec<Control>),
+    Loop(String, Box<Control>),
+    Break(String),
+    Continue(String),
+    Return,
+    Abort,
+    Assert(c::Operand),
+}
+struct Plan {
+    identity: runtime::Identity,
+    definition: c::FnDecl,
+    slots: Vec<(String, c::Ty)>,
+    operations: Vec<Operation>,
+    control: Control,
+    result: usize,
+}
+struct Instance {
+    plan: usize,
+    name: String,
+    substitution: Substitution,
+}
+struct CompiledInstance {
+    plan: usize,
+    function: usize,
+    helpers: Vec<usize>,
+    slots: Vec<c::Ty>,
+}
+struct Builder<'p> {
+    env: Environment<'p>,
+    layouts: LayoutBuilder<'p>,
+    functions: Vec<c::FnDecl>,
+    plans: Vec<Plan>,
+    instances: Vec<(c::CallTarget, String)>,
+    pending: VecDeque<Instance>,
+    compiled: Vec<CompiledInstance>,
+    helper_cache: FxMap<String, usize>,
+}
+
+fn err(s: impl Into<String>) -> Error {
+    Error::new(s)
+}
+fn roots_place(p: &c::Place, out: &mut Vec<String>) {
+    if !p.is_static() && !out.iter().any(|n| n == p.root()) {
+        out.push(p.root().into());
+    }
+    match p {
+        c::Place::Elem(_, c::Ix::Loc(n)) => {
+            if !out.contains(n) {
+                out.push(n.clone());
+            }
+        }
+        c::Place::Range(_, a, b) => {
+            for i in [a, b] {
+                if let c::Ix::Loc(n) = i
+                    && !out.contains(n)
+                {
+                    out.push(n.clone());
+                }
+            }
+        }
+        _ => {}
+    }
+}
+fn roots_operand(o: &c::Operand, out: &mut Vec<String>) {
+    if let c::Operand::Copy(p) | c::Operand::Move(p) = o {
+        roots_place(p, out);
+    }
+}
+fn roots_args(args: &[c::Arg], out: &mut Vec<String>) {
+    for a in args {
+        match a {
+            c::Arg::Val(o) => roots_operand(o, out),
+            c::Arg::Shr(p) | c::Arg::Mut(p) => roots_place(p, out),
+        }
+    }
+}
+fn roots_rval(r: &c::RVal, out: &mut Vec<String>) {
+    match r {
+        c::RVal::Use(o) => roots_operand(o, out),
+        c::RVal::Prim(_, a, b) => {
+            roots_operand(a, out);
+            roots_operand(b, out);
+        }
+        c::RVal::Call(_, args, _, _) | c::RVal::Instance(_, args, _, _) => roots_args(args, out),
+        c::RVal::CallPtr(o, args) => {
+            roots_operand(o, out);
+            roots_args(args, out);
+        }
+        c::RVal::Struct(_, fs) | c::RVal::Construct(_, fs) => {
+            for (_, o) in fs {
+                roots_operand(o, out);
+            }
+        }
+        c::RVal::Enum(_, _, os) | c::RVal::Variant(_, _, os) | c::RVal::Array(os) => {
+            for o in os {
+                roots_operand(o, out);
+            }
+        }
+        c::RVal::Len(p) => roots_place(p, out),
+        c::RVal::Deref(n, _) => {
+            if !out.contains(n) {
+                out.push(n.clone());
+            }
+        }
+    }
+}
+fn scalar(t: &c::Ty) -> bool {
+    matches!(
+        t,
+        c::Ty::Int(_) | c::Ty::SInt(_) | c::Ty::TargetInt(..) | c::Ty::Bool | c::Ty::Unit
+    )
+}
+
+// Canonical local names make a dictionary entry an operation on layouts,
+// independent of which statement or declaration requested it.
+fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)> {
+    let rename = |n: &str| {
+        names
+            .iter()
+            .position(|x| x == n)
+            .map(|i| format!("r{i}"))
+            .ok_or_else(|| err("unknown operation root"))
+    };
+    fn ix(i: &c::Ix, f: &impl Fn(&str) -> Result<String>) -> Result<c::Ix> {
+        Ok(match i {
+            c::Ix::Loc(n) => c::Ix::Loc(f(n)?),
+            _ => i.clone(),
+        })
+    }
+    fn root(r: &c::Root, f: &impl Fn(&str) -> Result<String>) -> Result<c::Root> {
+        Ok(match r {
+            c::Root::Loc(n) => c::Root::Loc(f(n)?),
+            _ => r.clone(),
+        })
+    }
+    fn place(p: &c::Place, f: &impl Fn(&str) -> Result<String>) -> Result<c::Place> {
+        Ok(match p {
+            c::Place::Loc(n) => c::Place::Loc(f(n)?),
+            c::Place::Field(n, k) => c::Place::Field(f(n)?, k.clone()),
+            c::Place::Elem(r, i) => c::Place::Elem(root(r, f)?, ix(i, f)?),
+            c::Place::Range(r, a, b) => c::Place::Range(root(r, f)?, ix(a, f)?, ix(b, f)?),
+            _ => p.clone(),
+        })
+    }
+    fn operand(o: &c::Operand, f: &impl Fn(&str) -> Result<String>) -> Result<c::Operand> {
+        Ok(match o {
+            // Ownership was checked on the original body. Both operations
+            // read identical runtime bytes; the helper creates no new right
+            // to use the source again and is never checked as source core.
+            c::Operand::Move(p) | c::Operand::Copy(p) => c::Operand::Copy(place(p, f)?),
+            _ => o.clone(),
+        })
+    }
+    fn args(as_: &[c::Arg], f: &impl Fn(&str) -> Result<String>) -> Result<Vec<c::Arg>> {
+        as_.iter()
+            .map(|a| {
+                Ok(match a {
+                    c::Arg::Val(o) => c::Arg::Val(operand(o, f)?),
+                    c::Arg::Shr(p) => c::Arg::Shr(place(p, f)?),
+                    c::Arg::Mut(p) => c::Arg::Mut(place(p, f)?),
+                })
+            })
+            .collect()
+    }
+    let mut modes = vec![c::Mode::Shr; names.len()];
+    let mut mutable = |p: &c::Place| {
+        if !p.is_static()
+            && let Some(i) = names.iter().position(|n| n == p.root())
+        {
+            modes[i] = c::Mode::Mut;
+        }
+    };
+    let body = match body {
+        c::Stmt::Drop(p) => {
+            mutable(p);
+            c::Stmt::Drop(place(p, &rename)?)
+        }
+        c::Stmt::Assign(p, r) => {
+            mutable(p);
+            if let c::RVal::Call(_, as_, _, _)
+            | c::RVal::Instance(_, as_, _, _)
+            | c::RVal::CallPtr(_, as_) = r
+            {
+                for a in as_ {
+                    if let c::Arg::Mut(p) = a {
+                        mutable(p);
+                    }
+                }
+            }
+            let r = match r {
+                c::RVal::Use(o) => c::RVal::Use(operand(o, &rename)?),
+                c::RVal::Prim(n, a, b) => {
+                    c::RVal::Prim(n.clone(), operand(a, &rename)?, operand(b, &rename)?)
+                }
+                c::RVal::Call(n, as_, ls, gs) => {
+                    c::RVal::Call(n.clone(), args(as_, &rename)?, ls.clone(), gs.clone())
+                }
+                c::RVal::Instance(t, as_, ls, gs) => {
+                    c::RVal::Instance(t.clone(), args(as_, &rename)?, ls.clone(), gs.clone())
+                }
+                c::RVal::CallPtr(o, as_) => {
+                    c::RVal::CallPtr(operand(o, &rename)?, args(as_, &rename)?)
+                }
+                c::RVal::Struct(n, fs) => c::RVal::Struct(
+                    n.clone(),
+                    fs.iter()
+                        .map(|(n, o)| Ok((n.clone(), operand(o, &rename)?)))
+                        .collect::<Result<_>>()?,
+                ),
+                c::RVal::Construct(t, fs) => c::RVal::Construct(
+                    t.clone(),
+                    fs.iter()
+                        .map(|(n, o)| Ok((n.clone(), operand(o, &rename)?)))
+                        .collect::<Result<_>>()?,
+                ),
+                c::RVal::Enum(n, v, os) => c::RVal::Enum(
+                    n.clone(),
+                    v.clone(),
+                    os.iter()
+                        .map(|o| operand(o, &rename))
+                        .collect::<Result<_>>()?,
+                ),
+                c::RVal::Variant(t, v, os) => c::RVal::Variant(
+                    t.clone(),
+                    v.clone(),
+                    os.iter()
+                        .map(|o| operand(o, &rename))
+                        .collect::<Result<_>>()?,
+                ),
+                c::RVal::Array(os) => c::RVal::Array(
+                    os.iter()
+                        .map(|o| operand(o, &rename))
+                        .collect::<Result<_>>()?,
+                ),
+                c::RVal::Len(p) => c::RVal::Len(place(p, &rename)?),
+                c::RVal::Deref(n, k) => c::RVal::Deref(rename(n)?, k.clone()),
+            };
+            c::Stmt::Assign(place(p, &rename)?, r)
+        }
+        _ => return Err(err("unsupported dictionary operation recipe")),
+    };
+    Ok((body, modes))
+}
+fn enum_variants(program: &c::Program, ty: &c::Ty) -> Result<Vec<(String, Vec<c::Ty>)>> {
+    match ty {
+        c::Ty::Bool => Ok(vec![("true".into(), vec![]), ("false".into(), vec![])]),
+        c::Ty::Named(n) => Ok(program
+            .enum_(n)
+            .ok_or_else(|| err("unknown enum"))?
+            .variants
+            .clone()),
+        c::Ty::Apply(n, ts, is) => {
+            let d = program
+                .generics
+                .enums
+                .iter()
+                .find(|d| d.definition.name == *n)
+                .ok_or_else(|| err("unknown generic enum"))?;
+            let subst = Substitution {
+                types: d
+                    .parameters
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .zip(ts.clone())
+                    .collect(),
+                indices: d.indices.iter().cloned().zip(is.clone()).collect(),
+            };
+            Ok(d.definition
+                .variants
+                .iter()
+                .map(|(n, ts)| (n.clone(), ts.iter().map(|t| subst.ty(t)).collect()))
+                .collect())
+        }
+        _ => Err(err("enum case requires a structural type")),
+    }
+}
+impl Plan {
+    fn new(
+        program: &c::Program,
+        identity: runtime::Identity,
+        f: c::FnDecl,
+        result_name: String,
+    ) -> Result<Self> {
+        let mut plan = Self {
+            identity,
+            slots: f
+                .params
+                .iter()
+                .map(|p| (p.name.clone(), p.ty.clone()))
+                .collect(),
+            definition: f,
+            operations: vec![],
+            control: Control::Return,
+            result: 0,
+        };
+        let body = plan
+            .definition
+            .body
+            .clone()
+            .ok_or_else(|| err("generic template has no body"))?;
+        fn slots(program: &c::Program, p: &mut Plan, s: &c::Stmt) -> Result<()> {
+            match s {
+                c::Stmt::Var(n, t) => {
+                    if p.slots.iter().any(|(old, _)| old == n) {
+                        return Err(err(
+                            "dictionary local shadowing needs distinct slot identities",
+                        ));
+                    }
+                    if *t == c::Ty::Named("_".into()) {
+                        return Err(err(
+                            "dictionary inference slots require an inferred core type",
+                        ));
+                    }
+                    p.slots.push((n.clone(), t.clone()));
+                }
+                c::Stmt::Block(ss) => {
+                    for s in ss {
+                        slots(program, p, s)?;
+                    }
+                }
+                c::Stmt::Ite(_, a, b) => {
+                    slots(program, p, a)?;
+                    slots(program, p, b)?;
+                }
+                c::Stmt::Loop(_, b) => slots(program, p, b)?,
+                c::Stmt::CaseE(o, arms) => {
+                    let ty = p.operand_type(program, o)?;
+                    let variants = enum_variants(program, &ty)?;
+                    for a in arms {
+                        let payload = variants
+                            .iter()
+                            .find(|(n, _)| n == &a.variant)
+                            .ok_or_else(|| err("unknown enum arm"))?;
+                        if payload.1.len() != a.binds.len() {
+                            return Err(err("wrong enum binder count"));
+                        }
+                        for (n, t) in a.binds.iter().zip(&payload.1) {
+                            slots(program, p, &c::Stmt::Var(n.clone(), t.clone()))?;
+                        }
+                        slots(program, p, &a.body)?;
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+        slots(program, &mut plan, &body)?;
+        plan.result = plan.slots.len();
+        plan.slots.push((result_name, plan.definition.ret.clone()));
+        plan.control = plan.control(&body)?;
+        // Instances clone only the signature, never the shared source body.
+        plan.definition.body = None;
+        Ok(plan)
+    }
+    fn operand_type(&self, program: &c::Program, o: &c::Operand) -> Result<c::Ty> {
+        let p = match o {
+            c::Operand::Copy(p) | c::Operand::Move(p) => p,
+            c::Operand::Bool(_) => return Ok(c::Ty::Bool),
+            _ => return Err(err("case operand has no enum place")),
+        };
+        let ty = self
+            .slots
+            .iter()
+            .find(|(n, _)| n == p.root())
+            .map(|(_, t)| t.clone())
+            .ok_or_else(|| err("unknown enum slot"))?;
+        match p {
+            c::Place::Loc(_) => Ok(ty),
+            c::Place::Field(_, field) => {
+                let (fields, subst) = match &ty {
+                    c::Ty::Named(n) => (
+                        program
+                            .struct_(n)
+                            .ok_or_else(|| err("unknown struct"))?
+                            .fields
+                            .as_slice(),
+                        Substitution::default(),
+                    ),
+                    c::Ty::Apply(n, ts, is) => {
+                        let d = program
+                            .generics
+                            .structs
+                            .iter()
+                            .find(|d| d.definition.name == *n)
+                            .ok_or_else(|| err("unknown generic struct"))?;
+                        (
+                            &d.definition.fields[..],
+                            Substitution {
+                                types: d
+                                    .parameters
+                                    .iter()
+                                    .map(|p| p.name.clone())
+                                    .zip(ts.clone())
+                                    .collect(),
+                                indices: d.indices.iter().cloned().zip(is.clone()).collect(),
+                            },
+                        )
+                    }
+                    _ => return Err(err("enum projection requires a structural receiver")),
+                };
+                fields
+                    .iter()
+                    .find(|(n, _)| n == field)
+                    .map(|(_, t)| subst.ty(t))
+                    .ok_or_else(|| err("unknown enum field"))
+            }
+            _ => Err(err("enum case requires a local or field")),
+        }
+    }
+    fn operation(&mut self, body: c::Stmt, roots: Vec<String>) -> Result<Control> {
+        let simple_operand = |o: &c::Operand| {
+            matches!(
+                o,
+                c::Operand::Copy(c::Place::Loc(_))
+                    | c::Operand::Move(c::Place::Loc(_))
+                    | c::Operand::Nat(_)
+                    | c::Operand::Integer(..)
+                    | c::Operand::TargetInteger(..)
+                    | c::Operand::Bool(_)
+                    | c::Operand::Unit
+            )
+        };
+        if roots.iter().all(|n| {
+            self.slots
+                .iter()
+                .find(|(s, _)| s == n)
+                .is_some_and(|(_, t)| scalar(t))
+        }) && matches!(&body,c::Stmt::Assign(c::Place::Loc(_),r) if match r {c::RVal::Use(o)=>simple_operand(o),c::RVal::Prim(_,a,b)=>simple_operand(a)&&simple_operand(b),_=>false})
+        {
+            return Ok(Control::Primitive(body));
+        }
+        let (body, modes) = canonical(&body, &roots)?;
+        let roots = roots
+            .into_iter()
+            .map(|n| {
+                self.slots
+                    .iter()
+                    .position(|(s, _)| *s == n)
+                    .ok_or_else(|| err(format!("dictionary operation has unknown slot {n}")))
+            })
+            .collect::<Result<_>>()?;
+        let i = self.operations.len();
+        self.operations.push(Operation { roots, modes, body });
+        Ok(Control::Operation(i))
+    }
+    fn control(&mut self, s: &c::Stmt) -> Result<Control> {
+        Ok(match s {
+            c::Stmt::Block(ss) => {
+                Control::Block(ss.iter().map(|s| self.control(s)).collect::<Result<_>>()?)
+            }
+            c::Stmt::Assign(p, r) => {
+                let mut roots = vec![];
+                roots_place(p, &mut roots);
+                roots_rval(r, &mut roots);
+                self.operation(s.clone(), roots)?
+            }
+            c::Stmt::Drop(p) => {
+                let mut roots = vec![];
+                roots_place(p, &mut roots);
+                self.operation(s.clone(), roots)?
+            }
+            c::Stmt::Ret(o, _) => {
+                let p = c::Place::Loc(self.slots[self.result].0.clone());
+                let mut roots = vec![p.root().to_string()];
+                roots_operand(o, &mut roots);
+                Control::Block(vec![
+                    self.operation(c::Stmt::Assign(p, c::RVal::Use(o.clone())), roots)?,
+                    Control::Return,
+                ])
+            }
+            c::Stmt::Ite(o, a, b) => Control::If(
+                o.clone(),
+                Box::new(self.control(a)?),
+                Box::new(self.control(b)?),
+            ),
+            c::Stmt::CaseE(o, arms) => {
+                let tag = format!("$case tag {}", self.slots.len());
+                if self.slots.iter().any(|(n, _)| *n == tag) {
+                    return Err(err("dictionary case slot collision"));
+                }
+                let tag_id = self.slots.len();
+                self.slots.push((tag.clone(), c::Ty::Int(32)));
+                let mut roots = vec![tag.clone()];
+                roots_operand(o, &mut roots);
+                for a in arms {
+                    for n in &a.binds {
+                        if !roots.contains(n) {
+                            roots.push(n.clone());
+                        }
+                    }
+                }
+                // A layout callback extracts only the active payload and writes
+                // a branch ordinal. Each actual branch body is compiled once.
+                let rename = |n: &str| {
+                    roots
+                        .iter()
+                        .position(|r| r == n)
+                        .map(|i| format!("r{i}"))
+                        .ok_or_else(|| err("missing enum root"))
+                };
+                let operand = match o {
+                    c::Operand::Bool(_) => o.clone(),
+                    c::Operand::Copy(c::Place::Loc(n)) | c::Operand::Move(c::Place::Loc(n)) => {
+                        c::Operand::Copy(c::Place::Loc(rename(n)?))
+                    }
+                    c::Operand::Copy(c::Place::Field(n, k))
+                    | c::Operand::Move(c::Place::Field(n, k)) => {
+                        c::Operand::Copy(c::Place::Field(rename(n)?, k.clone()))
+                    }
+                    _ => return Err(err("unsupported enum operand")),
+                };
+                let mut modes = vec![c::Mode::Shr; roots.len()];
+                modes[0] = c::Mode::Mut;
+                let mut recipes = vec![];
+                for (i, a) in arms.iter().enumerate() {
+                    let mut body = vec![c::Stmt::Assign(
+                        c::Place::Loc("r0".into()),
+                        c::RVal::Use(c::Operand::Nat(i as u64)),
+                    )];
+                    let mut binds = vec![];
+                    for (j, n) in a.binds.iter().enumerate() {
+                        let bound = format!("$payload {i} {j}");
+                        binds.push(bound.clone());
+                        modes[roots.iter().position(|r| r == n).unwrap()] = c::Mode::Mut;
+                        body.push(c::Stmt::Assign(
+                            c::Place::Loc(rename(n)?),
+                            c::RVal::Use(c::Operand::Move(c::Place::Loc(bound))),
+                        ));
+                    }
+                    recipes.push(c::Arm {
+                        variant: a.variant.clone(),
+                        binds,
+                        body: c::Stmt::Block(body),
+                    });
+                }
+                let roots = roots
+                    .iter()
+                    .map(|n| {
+                        self.slots
+                            .iter()
+                            .position(|(s, _)| s == n)
+                            .ok_or_else(|| err("unknown enum slot"))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                debug_assert_eq!(roots[0], tag_id);
+                let op = self.operations.len();
+                self.operations.push(Operation {
+                    roots,
+                    modes,
+                    body: c::Stmt::CaseE(operand, recipes),
+                });
+                Control::Block(vec![
+                    Control::Operation(op),
+                    Control::Select(
+                        tag,
+                        arms.iter()
+                            .map(|a| self.control(&a.body))
+                            .collect::<Result<_>>()?,
+                    ),
+                ])
+            }
+            c::Stmt::Loop(n, b) => Control::Loop(n.clone(), Box::new(self.control(b)?)),
+            c::Stmt::Brk(n) => Control::Break(n.clone()),
+            c::Stmt::Cont(n) => Control::Continue(n.clone()),
+            c::Stmt::Abort => Control::Abort,
+            c::Stmt::Assert(o) => Control::Assert(o.clone()),
+            c::Stmt::Skip
+            | c::Stmt::Var(..)
+            | c::Stmt::Step(..)
+            | c::Stmt::Take(..)
+            | c::Stmt::Put(..)
+            | c::Stmt::Unpack(..)
+            | c::Stmt::Destruct(..)
+            | c::Stmt::Pack(..)
+            | c::Stmt::End(..)
+            | c::Stmt::Prove(..)
+            | c::Stmt::Let(..) => Control::Block(vec![]),
+            _ => return Err(err(format!("dictionary lowering does not yet cover {s:?}"))),
+        })
+    }
+}
+impl<'p> Builder<'p> {
+    fn instance(&mut self, target: &c::CallTarget) -> Result<String> {
+        if let Some((_, name)) = self.instances.iter().find(|(t, _)| t == target) {
+            return Ok(name.clone());
+        }
+        let t = runtime::template(&mut self.env, target).map_err(err)?;
+        let plan = if let Some(i) = self.plans.iter().position(|p| p.identity == t.identity) {
+            i
+        } else {
+            let i = self.plans.len();
+            self.plans.push(Plan::new(
+                self.env.program,
+                t.identity,
+                t.definition.clone(),
+                self.layouts.fresh(),
+            )?);
+            i
+        };
+        let name = self.layouts.fresh();
+        self.instances.push((target.clone(), name.clone()));
+        self.pending.push_back(Instance {
+            plan,
+            name: name.clone(),
+            substitution: t.substitution,
+        });
+        Ok(name)
+    }
+    fn operand(&mut self, o: &c::Operand) -> Result<c::Operand> {
+        Ok(match o {
+            c::Operand::FnInstance(t) => c::Operand::FnAddr(self.instance(t)?),
+            _ => o.clone(),
+        })
+    }
+    fn args(&mut self, args: &[c::Arg]) -> Result<Vec<c::Arg>> {
+        args.iter()
+            .map(|a| {
+                Ok(match a {
+                    c::Arg::Val(o) => c::Arg::Val(self.operand(o)?),
+                    _ => a.clone(),
+                })
+            })
+            .collect()
+    }
+    fn rval(&mut self, r: &c::RVal) -> Result<c::RVal> {
+        Ok(match r {
+            c::RVal::Instance(t, args, ls, gs) => {
+                c::RVal::Call(self.instance(t)?, self.args(args)?, ls.clone(), gs.clone())
+            }
+            c::RVal::Construct(t, fs) => {
+                let c::Ty::Named(n) = self.layouts.ty(t).map_err(err)? else {
+                    return Err(err("generic constructor has no concrete layout"));
+                };
+                c::RVal::Struct(
+                    n,
+                    fs.iter()
+                        .map(|(n, o)| Ok((n.clone(), self.operand(o)?)))
+                        .collect::<Result<_>>()?,
+                )
+            }
+            c::RVal::Variant(t, n, os) => {
+                let c::Ty::Named(t) = self.layouts.ty(t).map_err(err)? else {
+                    return Err(err("generic variant has no concrete layout"));
+                };
+                c::RVal::Enum(
+                    t,
+                    n.clone(),
+                    os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?,
+                )
+            }
+            c::RVal::Use(o) => c::RVal::Use(self.operand(o)?),
+            c::RVal::Prim(n, a, b) => c::RVal::Prim(n.clone(), self.operand(a)?, self.operand(b)?),
+            c::RVal::Call(n, args, ls, gs) => {
+                c::RVal::Call(n.clone(), self.args(args)?, ls.clone(), gs.clone())
+            }
+            c::RVal::CallPtr(o, args) => c::RVal::CallPtr(self.operand(o)?, self.args(args)?),
+            c::RVal::Struct(n, fs) => c::RVal::Struct(
+                n.clone(),
+                fs.iter()
+                    .map(|(n, o)| Ok((n.clone(), self.operand(o)?)))
+                    .collect::<Result<_>>()?,
+            ),
+            c::RVal::Enum(n, v, os) => c::RVal::Enum(
+                n.clone(),
+                v.clone(),
+                os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?,
+            ),
+            c::RVal::Array(os) => {
+                c::RVal::Array(os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?)
+            }
+            _ => r.clone(),
+        })
+    }
+    fn statement(&mut self, s: &c::Stmt) -> Result<c::Stmt> {
+        Ok(match s {
+            c::Stmt::Block(ss) => c::Stmt::Block(
+                ss.iter()
+                    .map(|s| self.statement(s))
+                    .collect::<Result<_>>()?,
+            ),
+            c::Stmt::Var(n, t) if *t != c::Ty::Named("_".into()) => {
+                c::Stmt::Var(n.clone(), self.layouts.ty(t).map_err(err)?)
+            }
+            c::Stmt::Assign(p, r) => c::Stmt::Assign(p.clone(), self.rval(r)?),
+            c::Stmt::Ite(o, a, b) => c::Stmt::Ite(
+                self.operand(o)?,
+                Box::new(self.statement(a)?),
+                Box::new(self.statement(b)?),
+            ),
+            c::Stmt::CaseE(o, arms) => c::Stmt::CaseE(
+                self.operand(o)?,
+                arms.iter()
+                    .map(|a| {
+                        Ok(c::Arm {
+                            body: self.statement(&a.body)?,
+                            ..a.clone()
+                        })
+                    })
+                    .collect::<Result<_>>()?,
+            ),
+            c::Stmt::Loop(n, b) => c::Stmt::Loop(n.clone(), Box::new(self.statement(b)?)),
+            c::Stmt::Ret(o, gs) => c::Stmt::Ret(self.operand(o)?, gs.clone()),
+            c::Stmt::Assert(o) => c::Stmt::Assert(self.operand(o)?),
+            c::Stmt::Store(n, o, k) => c::Stmt::Store(n.clone(), self.operand(o)?, k.clone()),
+            c::Stmt::HoldCall(x, n, args, ls, gs) => c::Stmt::HoldCall(
+                x.clone(),
+                n.clone(),
+                self.args(args)?,
+                ls.clone(),
+                gs.clone(),
+            ),
+            _ => s.clone(),
+        })
+    }
+    fn signature(&mut self, mut f: c::FnDecl) -> Result<c::FnDecl> {
+        f.body = None;
+        for p in f.params.iter_mut().chain(&mut f.needs) {
+            p.ty = self.layouts.ty(&p.ty).map_err(err)?;
+        }
+        f.ret = self.layouts.ty(&f.ret).map_err(err)?;
+        for (_, t) in &mut f.gives {
+            *t = self.layouts.ty(t).map_err(err)?;
+        }
+        Ok(f)
+    }
+    fn run(mut self, threads: usize) -> Result<Program> {
+        for f in &self.env.program.fns {
+            let mut out = self.signature(f.clone())?;
+            out.body = f.body.as_ref().map(|b| self.statement(b)).transpose()?;
+            self.functions.push(out);
+        }
+        while let Some(instance) = self.pending.pop_front() {
+            let plan = &self.plans[instance.plan];
+            let signature = instance.substitution.function(&c::FnDecl {
+                body: None,
+                ..plan.definition.clone()
+            });
+            let slots = plan
+                .slots
+                .iter()
+                .map(|(_, t)| instance.substitution.ty(t))
+                .collect::<Vec<_>>();
+            let ops = plan.operations.clone();
+            let slot_names = plan
+                .slots
+                .iter()
+                .map(|(n, _)| n.clone())
+                .collect::<Vec<_>>();
+            let mut f = self.signature(signature)?;
+            f.name = instance.name;
+            let function = self.functions.len();
+            let slots = slots
+                .iter()
+                .map(|t| self.layouts.ty(t).map_err(err))
+                .collect::<Result<Vec<_>>>()?;
+            // Preparation collects the instance's slot types, but these are
+            // declarations only: this skeleton is replaced by a stack adapter.
+            f.body = Some(c::Stmt::Block(
+                slot_names
+                    .iter()
+                    .zip(&slots)
+                    .skip(f.params.len())
+                    .map(|(n, t)| c::Stmt::Var(n.clone(), t.clone()))
+                    .collect(),
+            ));
+            self.functions.push(f);
+            let mut helpers = vec![];
+            for op in ops {
+                let body = self.statement(&instance.substitution.statement(&op.body))?;
+                let params: Vec<_> = op
+                    .roots
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &i)| c::Param {
+                        name: format!("r{j}"),
+                        mode: op.modes[j],
+                        ty: slots[i].clone(),
+                    })
+                    .collect();
+                let key =
+                    serde_json::to_string(&(&params, &body)).map_err(|e| err(e.to_string()))?;
+                if let Some(i) = self.helper_cache.get(&key) {
+                    helpers.push(*i);
+                    continue;
+                }
+                let helper = c::FnDecl {
+                    name: self.layouts.fresh(),
+                    linkage: c::Linkage::Internal,
+                    params,
+                    lparams: vec![],
+                    needs: vec![],
+                    needs_p: vec![],
+                    ret: c::Ty::Unit,
+                    gives: vec![],
+                    gives_p: vec![],
+                    lresults: vec![],
+                    ret_mode: c::Mode::Val,
+                    typed_postcondition: None,
+                    body: Some(c::Stmt::Block(vec![
+                        body,
+                        c::Stmt::Ret(c::Operand::Unit, vec![]),
+                    ])),
+                };
+                self.helper_cache.insert(key, self.functions.len());
+                helpers.push(self.functions.len());
+                self.functions.push(helper);
+            }
+            self.compiled.push(CompiledInstance {
+                plan: instance.plan,
+                function,
+                helpers,
+                slots,
+            });
+        }
+        let mut layouts = self.layouts.finish();
+        layouts.fns = self.functions;
+        let checked = LoweringInput::prepare(&layouts)?;
+        // Skeletons have no return and no effects. They are replaced below;
+        // neither core checking nor backend verification consumes them.
+        let mut out = erase_monomorphic(&checked, threads)?;
+        let mut runtime = Runtime {
+            program: &mut out,
+            shims: FxMap::default(),
+        };
+        let mut shared = vec![];
+        for plan in &self.plans {
+            shared.push(runtime.shared(plan)?);
+        }
+        for i in &self.compiled {
+            let types = i
+                .slots
+                .iter()
+                .map(|t| checked.ty(t)?.ok_or_else(|| err("logical dictionary slot")))
+                .collect::<Result<Vec<_>>>()?;
+            runtime.adapter(&self.plans[i.plan], i, &types, &shared[i.plan])?;
+        }
+        Ok(out)
+    }
+}
+
+struct Shared {
+    function: usize,
+    frame: usize,
+    dictionary: usize,
+}
+struct Runtime<'a> {
+    program: &'a mut Program,
+    shims: FxMap<usize, usize>,
+}
+impl Runtime<'_> {
+    fn intern(&mut self, ty: Type) -> TypeId {
+        if let Some(i) = self.program.types.iter().position(|t| *t == ty) {
+            return TypeId(i);
+        }
+        let i = TypeId(self.program.types.len());
+        self.program.types.push(ty);
+        i
+    }
+    fn function(&self, name: String, result: TypeId) -> Function {
+        Function {
+            name,
+            linkage: Linkage::Internal,
+            params: vec![],
+            result,
+            locals: vec![],
+            body: None,
+            statements: vec![],
+        }
+    }
+    fn local(f: &mut Function, name: impl Into<String>, ty: TypeId) -> LocalId {
+        let i = LocalId(f.locals.len());
+        f.locals.push(Local {
+            name: name.into(),
+            ty,
+        });
+        i
+    }
+    fn parameter(f: &mut Function, name: impl Into<String>, ty: TypeId, mode: Mode) -> LocalId {
+        let i = Self::local(f, name, ty);
+        f.params.push(Param { local: i, mode });
+        i
+    }
+    fn stmt(f: &mut Function, s: Stmt) -> StmtId {
+        let i = StmtId(f.statements.len());
+        f.statements.push(s);
+        i
+    }
+    fn assign(f: &mut Function, local: LocalId, value: Value) -> StmtId {
+        Self::stmt(f, Stmt::Assign(Place::Local(local), value))
+    }
+    fn raw(&mut self) -> TypeId {
+        let unit = self.intern(Type::Unit);
+        self.intern(Type::Pointer(unit))
+    }
+    fn record(&mut self, name: String, fields: Vec<TypeId>) -> (usize, TypeId) {
+        let i = self.program.structs.len();
+        self.program.structs.push(Struct {
+            name,
+            linkage: Linkage::Internal,
+            copy: true,
+            discard: true,
+            has_erased_fields: false,
+            fields: fields
+                .into_iter()
+                .enumerate()
+                .map(|(i, ty)| Field {
+                    name: format!("f{i}"),
+                    ty,
+                })
+                .collect(),
+        });
+        (i, self.intern(Type::Struct(i)))
+    }
+    fn shared(&mut self, plan: &Plan) -> Result<Shared> {
+        let raw = self.raw();
+        let unit = self.intern(Type::Unit);
+        let (frame, frame_ty) = self.record(
+            format!("{:?} frame", plan.identity),
+            vec![raw; plan.slots.len()],
+        );
+        let mut callbacks = vec![];
+        for op in &plan.operations {
+            callbacks
+                .push(self.intern(Type::FnPtr(vec![(Mode::Value, raw); op.roots.len()], unit)));
+        }
+        let (dictionary, dict_ty) =
+            self.record(format!("{:?} dictionary", plan.identity), callbacks);
+        let mut f = self.function(format!("{:?} shared body", plan.identity), unit);
+        Self::parameter(&mut f, "frame", frame_ty, Mode::Shared);
+        Self::parameter(&mut f, "dictionary", dict_ty, Mode::Shared);
+        let body = self.control(plan, &mut f, &plan.control, &mut BTreeMap::new(), &mut 0)?;
+        f.body = Some(body);
+        let function = self.program.functions.len();
+        self.program.functions.push(f);
+        Ok(Shared {
+            function,
+            frame,
+            dictionary,
+        })
+    }
+    fn boolean(
+        &mut self,
+        plan: &Plan,
+        f: &mut Function,
+        o: &c::Operand,
+    ) -> Result<(Vec<StmtId>, Operand)> {
+        if let c::Operand::Bool(b) = o {
+            return Ok((vec![], Operand::Bool(*b)));
+        }
+        let (c::Operand::Copy(c::Place::Loc(n)) | c::Operand::Move(c::Place::Loc(n))) = o else {
+            return Err(err("dictionary condition needs a bool local"));
+        };
+        let i = plan
+            .slots
+            .iter()
+            .position(|(s, _)| s == n)
+            .ok_or_else(|| err("unknown dictionary condition"))?;
+        if plan.slots[i].1 != c::Ty::Bool {
+            return Err(err("dictionary condition is not statically bool"));
+        }
+        let boolean = self.intern(Type::Bool);
+        let ptr_ty = self.intern(Type::Pointer(boolean));
+        let ptr = Self::local(f, "condition address", ptr_ty);
+        let value = Self::local(f, "condition", boolean);
+        let ss = vec![
+            Self::assign(
+                f,
+                ptr,
+                Value::PointerCast(Operand::Read(Place::Field(LocalId(0), i)), ptr_ty),
+            ),
+            Self::assign(f, value, Value::Load(ptr)),
+        ];
+        Ok((ss, Operand::Read(Place::Local(value))))
+    }
+    fn scalar_type(&mut self, ty: &c::Ty) -> Result<TypeId> {
+        Ok(self.intern(match ty {
+            c::Ty::Int(32) | c::Ty::TargetInt(32, false) => Type::U32,
+            c::Ty::TargetInt(bits, signed) => Type::Integer {
+                bits: *bits,
+                signed: *signed,
+            },
+            c::Ty::Int(bits) => Type::Integer {
+                bits: *bits,
+                signed: false,
+            },
+            c::Ty::SInt(bits) => Type::Integer {
+                bits: *bits,
+                signed: true,
+            },
+            c::Ty::Bool => Type::Bool,
+            c::Ty::Unit => Type::Unit,
+            _ => return Err(err("a shared scalar operation depends on a generic layout")),
+        }))
+    }
+    fn slot_pointer(
+        &mut self,
+        plan: &Plan,
+        f: &mut Function,
+        n: &str,
+        ss: &mut Vec<StmtId>,
+    ) -> Result<(LocalId, TypeId)> {
+        let i = plan
+            .slots
+            .iter()
+            .position(|(s, _)| s == n)
+            .ok_or_else(|| err("unknown primitive slot"))?;
+        let ty = self.scalar_type(&plan.slots[i].1)?;
+        let ptr = self.intern(Type::Pointer(ty));
+        let address = Self::local(f, "scalar address", ptr);
+        ss.push(Self::assign(
+            f,
+            address,
+            Value::PointerCast(Operand::Read(Place::Field(LocalId(0), i)), ptr),
+        ));
+        Ok((address, ty))
+    }
+    fn scalar_operand(
+        &mut self,
+        plan: &Plan,
+        f: &mut Function,
+        o: &c::Operand,
+        ss: &mut Vec<StmtId>,
+    ) -> Result<Operand> {
+        Ok(match o {
+            c::Operand::Copy(c::Place::Loc(n)) | c::Operand::Move(c::Place::Loc(n)) => {
+                let (address, ty) = self.slot_pointer(plan, f, n, ss)?;
+                let value = Self::local(f, "scalar value", ty);
+                ss.push(Self::assign(f, value, Value::Load(address)));
+                Operand::Read(Place::Local(value))
+            }
+            c::Operand::Nat(n) => Operand::U32(
+                (*n).try_into()
+                    .map_err(|_| err("u32 literal outside its range"))?,
+            ),
+            c::Operand::TargetInteger(32, false, n) => {
+                Operand::U32(n.parse().map_err(|_| err("invalid u32 literal"))?)
+            }
+            c::Operand::Integer(bits, signed, n) | c::Operand::TargetInteger(bits, signed, n) => {
+                Operand::Integer {
+                    bits: *bits,
+                    signed: *signed,
+                    value: n.parse().map_err(|_| err("invalid integer literal"))?,
+                }
+            }
+            c::Operand::Bool(b) => Operand::Bool(*b),
+            c::Operand::Unit => Operand::Unit,
+            _ => return Err(err("unsupported shared scalar operand")),
+        })
+    }
+    fn primitive(&mut self, plan: &Plan, f: &mut Function, s: &c::Stmt) -> Result<StmtId> {
+        let c::Stmt::Assign(c::Place::Loc(n), r) = s else {
+            return Err(err("invalid shared primitive recipe"));
+        };
+        let mut ss = vec![];
+        let value = match r {
+            c::RVal::Use(o) => Value::Use(self.scalar_operand(plan, f, o, &mut ss)?),
+            c::RVal::Prim(op, a, b) => {
+                let op = match op.as_str() {
+                    "add" => Op::Add,
+                    "sub" => Op::Sub,
+                    "mul" => Op::Mul,
+                    "div" => Op::Div,
+                    "eq" => Op::Eq,
+                    "lt" => Op::Lt,
+                    "ne" => Op::Ne,
+                    _ => return Err(err(format!("unsupported shared primitive {op}"))),
+                };
+                Value::Prim(
+                    op,
+                    self.scalar_operand(plan, f, a, &mut ss)?,
+                    self.scalar_operand(plan, f, b, &mut ss)?,
+                )
+            }
+            _ => return Err(err("invalid shared primitive operation")),
+        };
+        let (address, ty) = self.slot_pointer(plan, f, n, &mut ss)?;
+        let result = Self::local(f, "scalar result", ty);
+        ss.push(Self::assign(f, result, value));
+        ss.push(Self::stmt(
+            f,
+            Stmt::Store(address, Operand::Read(Place::Local(result))),
+        ));
+        Ok(Self::stmt(f, Stmt::Block(ss)))
+    }
+    fn control(
+        &mut self,
+        plan: &Plan,
+        f: &mut Function,
+        s: &Control,
+        loops: &mut BTreeMap<String, usize>,
+        next_loop: &mut usize,
+    ) -> Result<StmtId> {
+        let out = match s {
+            Control::Block(ss) => Stmt::Block(
+                ss.iter()
+                    .map(|s| self.control(plan, f, s, loops, next_loop))
+                    .collect::<Result<_>>()?,
+            ),
+            Control::Operation(i) => {
+                let unit = self.intern(Type::Unit);
+                let local = Self::local(f, "operation", unit);
+                Stmt::Assign(
+                    Place::Local(local),
+                    Value::CallPtr(
+                        Operand::Read(Place::Field(LocalId(1), *i)),
+                        plan.operations[*i]
+                            .roots
+                            .iter()
+                            .map(|i| Arg::Value(Operand::Read(Place::Field(LocalId(0), *i))))
+                            .collect(),
+                    ),
+                )
+            }
+            Control::Primitive(s) => return self.primitive(plan, f, s),
+            Control::If(o, a, b) => {
+                let (mut ss, o) = self.boolean(plan, f, o)?;
+                let a = self.control(plan, f, a, loops, next_loop)?;
+                let b = self.control(plan, f, b, loops, next_loop)?;
+                ss.push(Self::stmt(f, Stmt::If(o, a, b)));
+                Stmt::Block(ss)
+            }
+            Control::Select(tag, arms) => {
+                let mut ss = vec![];
+                let tag = self.scalar_operand(
+                    plan,
+                    f,
+                    &c::Operand::Copy(c::Place::Loc(tag.clone())),
+                    &mut ss,
+                )?;
+                let boolean = self.intern(Type::Bool);
+                let mut next = Self::stmt(f, Stmt::Abort);
+                for (i, arm) in arms.iter().enumerate().rev() {
+                    let cond = Self::local(f, "variant selected", boolean);
+                    let compare = Self::assign(
+                        f,
+                        cond,
+                        Value::Prim(
+                            Op::Eq,
+                            tag,
+                            Operand::U32(i.try_into().map_err(|_| err("too many enum branches"))?),
+                        ),
+                    );
+                    let body = self.control(plan, f, arm, loops, next_loop)?;
+                    let branch =
+                        Self::stmt(f, Stmt::If(Operand::Read(Place::Local(cond)), body, next));
+                    next = Self::stmt(f, Stmt::Block(vec![compare, branch]));
+                }
+                ss.push(next);
+                Stmt::Block(ss)
+            }
+            Control::Loop(n, b) => {
+                let i = *next_loop;
+                *next_loop += 1;
+                let outer = loops.insert(n.clone(), i);
+                let b = self.control(plan, f, b, loops, next_loop)?;
+                if let Some(outer) = outer {
+                    loops.insert(n.clone(), outer);
+                } else {
+                    loops.remove(n);
+                }
+                Stmt::Loop(i, b)
+            }
+            Control::Break(n) => {
+                Stmt::Break(*loops.get(n).ok_or_else(|| err("unknown dictionary loop"))?)
+            }
+            Control::Continue(n) => {
+                Stmt::Continue(*loops.get(n).ok_or_else(|| err("unknown dictionary loop"))?)
+            }
+            Control::Return => Stmt::Return(Operand::Unit),
+            Control::Abort => Stmt::Abort,
+            Control::Assert(o) => {
+                let (mut ss, o) = self.boolean(plan, f, o)?;
+                ss.push(Self::stmt(f, Stmt::Assert(o)));
+                Stmt::Block(ss)
+            }
+        };
+        Ok(Self::stmt(f, out))
+    }
+    fn shim(&mut self, helper: usize) -> usize {
+        if let Some(i) = self.shims.get(&helper) {
+            return *i;
+        }
+        let raw = self.raw();
+        let unit = self.intern(Type::Unit);
+        let helper_f = self.program.functions[helper].clone();
+        let mut f = self.function(format!("{} dictionary entry", helper_f.name), unit);
+        let mut ss = vec![];
+        let mut args = vec![];
+        for (i, p) in helper_f.params.iter().enumerate() {
+            let input = Self::parameter(&mut f, format!("raw{i}"), raw, Mode::Value);
+            let ty = self.intern(Type::Pointer(helper_f.locals[p.local.0].ty));
+            let ptr = Self::local(&mut f, format!("typed{i}"), ty);
+            ss.push(Self::assign(
+                &mut f,
+                ptr,
+                Value::PointerCast(Operand::Read(Place::Local(input)), ty),
+            ));
+            args.push(match p.mode {
+                Mode::Shared => Arg::Shared(Place::Deref(ptr)),
+                Mode::Mutable => Arg::Mutable(Place::Deref(ptr)),
+                Mode::Value => unreachable!("operation roots are borrowed"),
+            });
+        }
+        let result = Self::local(&mut f, "result", unit);
+        ss.push(Self::assign(&mut f, result, Value::Call(helper, args)));
+        ss.push(Self::stmt(&mut f, Stmt::Return(Operand::Unit)));
+        f.body = Some(Self::stmt(&mut f, Stmt::Block(ss)));
+        let i = self.program.functions.len();
+        self.program.functions.push(f);
+        self.shims.insert(helper, i);
+        i
+    }
+    fn adapter(
+        &mut self,
+        plan: &Plan,
+        instance: &CompiledInstance,
+        slots: &[TypeId],
+        shared: &Shared,
+    ) -> Result<()> {
+        let unit = self.intern(Type::Unit);
+        let raw = self.raw();
+        let original = &self.program.functions[instance.function];
+        let mut f = self.function(original.name.clone(), original.result);
+        for (i, p) in plan.definition.params.iter().enumerate() {
+            Self::parameter(
+                &mut f,
+                p.name.clone(),
+                slots[i],
+                match p.mode {
+                    c::Mode::Val => Mode::Value,
+                    c::Mode::Shr => Mode::Shared,
+                    c::Mode::Mut => Mode::Mutable,
+                },
+            );
+        }
+        for (i, ty) in slots.iter().enumerate().skip(f.params.len()) {
+            Self::local(&mut f, plan.slots[i].0.clone(), *ty);
+        }
+        let mut ss = vec![];
+        let mut pointers = vec![];
+        for (i, ty) in slots.iter().enumerate() {
+            let pointer = self.intern(Type::Pointer(*ty));
+            let address = Self::local(&mut f, "slot address", pointer);
+            ss.push(Self::assign(
+                &mut f,
+                address,
+                Value::Address(Place::Local(LocalId(i))),
+            ));
+            let erased = Self::local(&mut f, "erased slot address", raw);
+            ss.push(Self::assign(
+                &mut f,
+                erased,
+                Value::PointerCast(Operand::Read(Place::Local(address)), raw),
+            ));
+            pointers.push(Operand::Read(Place::Local(erased)));
+        }
+        let frame_ty = self.intern(Type::Struct(shared.frame));
+        let frame = Self::local(&mut f, "frame", frame_ty);
+        ss.push(Self::assign(
+            &mut f,
+            frame,
+            Value::Struct(shared.frame, pointers),
+        ));
+        let dict_ty = self.intern(Type::Struct(shared.dictionary));
+        let dictionary = Self::local(&mut f, "dictionary", dict_ty);
+        let callbacks = instance
+            .helpers
+            .iter()
+            .map(|&i| Operand::Function(self.shim(i)))
+            .collect();
+        ss.push(Self::assign(
+            &mut f,
+            dictionary,
+            Value::Struct(shared.dictionary, callbacks),
+        ));
+        let done = Self::local(&mut f, "done", unit);
+        ss.push(Self::assign(
+            &mut f,
+            done,
+            Value::Call(
+                shared.function,
+                vec![
+                    Arg::Shared(Place::Local(frame)),
+                    Arg::Shared(Place::Local(dictionary)),
+                ],
+            ),
+        ));
+        ss.push(Self::stmt(
+            &mut f,
+            Stmt::Return(Operand::Read(Place::Local(LocalId(plan.result)))),
+        ));
+        f.body = Some(Self::stmt(&mut f, Stmt::Block(ss)));
+        self.program.functions[instance.function] = f;
+        Ok(())
+    }
+}
+
+pub(super) fn compile(checked: &Checked<'_>, threads: usize) -> Result<Program> {
+    let source = checked.source();
+    Builder {
+        env: Environment::new(source),
+        layouts: LayoutBuilder::new(source).map_err(err)?,
+        functions: vec![],
+        plans: vec![],
+        instances: vec![],
+        pending: VecDeque::new(),
+        compiled: vec![],
+        helper_cache: FxMap::default(),
+    }
+    .run(threads)
+}

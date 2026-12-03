@@ -2091,7 +2091,16 @@ impl<'w> R<'w> {
                 // a declaration inside a block
                 self.declaration(n, false);
             }
-            Kind::PathExpr | Kind::PathType | Kind::QualifiedType => {
+            Kind::QualifiedExpr | Kind::QualifiedType => {
+                for child in n.children() {
+                    if child.kind() == Kind::Ident {
+                        self.used(child, Def::Member);
+                    } else if !child.is_token() {
+                        self.walk(child);
+                    }
+                }
+            }
+            Kind::PathExpr | Kind::PathType => {
                 let old = self.type_namespace;
                 self.type_namespace = n.kind() != Kind::PathExpr;
                 self.path_type(n);

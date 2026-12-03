@@ -1,0 +1,11 @@
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
+fn recurse<T>(again: bool,x: T,y: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));
+    if again { second<T>(false,x,y) } else { x }
+}
+fn second<T>(again: bool,x: T,y: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));
+    if again { recurse<T>(false,x,y) } else { x }
+}
+fn main() -> u32 { recurse<u32>(true,42,7) }

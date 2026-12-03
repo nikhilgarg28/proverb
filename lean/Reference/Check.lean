@@ -1,4 +1,6 @@
 import Reference.Foreign
+import Reference.Coherence
+import Reference.GenericQueries
 
 /-!
 The bodies of functions: what type each expression has, and whether each
@@ -44,7 +46,9 @@ structure BSt where
   /-- Literal and negation checks wait for all uses to fix inferred types. -/
   literals : Array (Nat × Ty × Nat × Bool) := #[]
   negations : Array (Nat × Ty) := #[]
+  requirements : Array (Nat × FnSig × Array Ty) := #[]
   errors : Array (String × Nat) := #[]
+  errorNodes : Array Nat := #[]
   /-- the loops around, innermost first: for `loop`, the variable of its
   value -/
   loops : List (Option Nat) := []
@@ -63,16 +67,12 @@ def nameOf (tok : Nat) : B RDef := do
 
 def report (code : String) (n : Nat) : B Unit := do
   let f ← file
-  modify fun s => { s with errors := s.errors.push (code, f.line n) }
+  modify fun s => { s with errors := s.errors.push (code, f.line n),errorNodes := s.errorNodes.push n }
 
 /-- Check the declaration's visibility region, including its package/module identity. -/
 def checkVisibility (vis : Nat) (declFile : Nat) (tok : Nat) : B Unit := do
   let c ← read
-  let source := c.w.files[declFile]!
-  let here := c.w.files[c.fi]!
-  let allowed := vis == 3 || declFile == c.fi ||
-    (source.pkg == here.pkg && (vis == 2 || (vis == 1 && source.src.dirs == here.src.dirs)))
-  if !allowed then report "P0204" tok
+  if !visibleFrom c.w vis declFile c.fi then report "P0204" tok
 
 def unsupported (why : String) : B Unit :=
   modify fun s => if s.unsupported.isSome then s else { s with unsupported := some why }
@@ -99,6 +99,7 @@ partial def zonk (t : Ty) : B Ty := do
   | .array e n => return .array (← zonk e) n
   | .slice e => return .slice (← zonk e)
   | .adt k as => return .adt k (← as.mapM zonk)
+  | .assoc k m as => return .assoc k m (← as.mapM zonk)
   | .ptr e => return .ptr (← zonk e)
   | u => return u
 
@@ -108,11 +109,25 @@ def bind (i : Nat) (t : Ty) : B Unit :=
 def isInt : Ty → Bool | .int _ => true | _ => false
 def isFloat : Ty → Bool | .float _ => true | _ => false
 
+private partial def containsAssociated : Ty → Bool
+  | .assoc .. => true
+  | .adt _ args | .tuple args => args.any containsAssociated
+  | .ptr t | .slice t | .array t _ => containsAssociated t
+  | _ => false
+
+def resolvedType (t : Ty) : B Ty := do
+  let t ← zonk t
+  if !containsAssociated t then return t
+  let cx ← read
+  if hasInvalidAssociated cx.w t then return .error
+  if (cx.w.files[cx.sig.file]!.src.child cx.sig.node "WhereClause").isSome then return t
+  return (Queries.normalize cx.w cx.sc cx.sig.bounds t).toOption.getD t
+
 /-- Whether two types agree, binding variables so that they do. A type
 not known here, or not found, agrees with every type. -/
 partial def unify (a b : Ty) : B Bool := do
-  let a ← shallow a
-  let b ← shallow b
+  let a ← resolvedType a
+  let b ← resolvedType b
   match a, b with
   -- a variable met by a type not known, or not found, takes it
   | .var i, .unknown | .unknown, .var i =>
@@ -164,6 +179,11 @@ partial def unify (a b : Ty) : B Bool := do
     let mut ok := true
     for (x, y) in xs.zip ys do ok := (← unify x y) && ok
     return ok
+  | .assoc k m xs, .assoc l n ys =>
+    -- Associated outputs are not injective. Equality of outputs cannot infer
+    -- the receiver or select a trait application backwards from a result.
+    if k != l || m != n then return false
+    return (← xs.mapM zonk) == (← ys.mapM zonk)
   | .ptr x, .ptr y => unify x y
   | .param i, .param j => return i == j
   | _, _ => return false
@@ -178,6 +198,33 @@ def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
 /-- Fresh variables for the generic parameters of a declaration. -/
 def instantiate (gens : Array Generic) : B (Array Ty) :=
   gens.mapM fun _ => fresh
+
+/-- Explicit arguments on a function/method name bind that declaration's own
+parameters. Enclosing implementation parameters still come from its receiver.
+The CST attaches these arguments directly to the final path segment. -/
+def callTypes (n : Nat) (s : FnSig) : B (Array Ty) := do
+  let mut vs ← instantiate s.generics
+  let f ← file
+  let cx ← read
+  let written := if f.kind n == "MethodCall" then f.child n "GenericArgs"
+    else ((f.nodes n)[0]?.bind fun callee =>
+      if f.kind callee == "QualifiedExpr" then f.child callee "GenericArgs"
+      else (segments f callee).2)
+  let some written := written | return vs
+  let own := (genericsIn cx.w.files[s.file]!.src s.node).size
+  let offset := s.generics.size - own
+  let given := f.nodes written
+  if given.size != own then report "P0201" written
+  for i in [:min given.size own] do
+    let g := given[i]!
+    if s.generics[offset+i]!.kind == .type then
+      if !isType (f.kind g) then
+        report "P0209" g
+        vs := vs.set! (offset+i) .error
+      else
+        for (code,pos) in typeErrors cx.w cx.fi g (some cx.sc) do report code pos
+        vs := vs.set! (offset+i) (readTy cx.w cx.sc g)
+  return vs
 
 /-- The tokens of an operator between the parts of an expression. -/
 def operator (f : SFile) (n : Nat) : String := Id.run do
@@ -213,6 +260,7 @@ partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
   let res := (← get).result
   modify fun s => { s with result := false }
   let t ← exprInner n exp res
+  let t ← resolvedType t
   -- what is expected of an expression whose type is not known takes that
   if t == .unknown then
     if let some e := exp then let _ ← unify e .unknown
@@ -595,7 +643,7 @@ This does not prove relation laws or implement generic instance selection. -/
 partial def hasEq (t : Ty) : B Bool := do
   match ← shallow t with
   | .int _ | .float _ | .bool | .char | .str | .ptr _ => return true
-  | .param _ =>
+  | .param _ | .assoc .. =>
     unsupported "generic comparison-bound availability is not checked"
     return true
   | .unknown | .error | .var _ | .never => return true
@@ -609,7 +657,7 @@ partial def hasEq (t : Ty) : B Bool := do
 partial def hasOrd (t : Ty) : B Bool := do
   match ← shallow t with
   | .int _ | .float _ | .char | .bool | .ptr _ => return true
-  | .param _ =>
+  | .param _ | .assoc .. =>
     unsupported "generic comparison-bound availability is not checked"
     return true
   | .unknown | .error | .var _ | .never => return true
@@ -770,8 +818,10 @@ partial def unknownArgs (n : Nat) : B Unit := do
     let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
     let _ ← expr inner (some .unknown)
 
-partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty) : B Ty := do
-  let vs ← instantiate s.generics
+partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
+    (application : Array Ty := #[]) : B Ty := do
+  let vs ← callTypes n s
+  for (v,t) in vs.toList.zip application.toList do let _ ← unify v t
   let ps := s.params.map fun p => (p.mode, p.ty.subst vs)
   let ps := if receiver then
       match s.receiver, s.owner with
@@ -779,14 +829,73 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty) : 
       | _, _ => ps
     else ps
   args n ps
+  if !s.generics.isEmpty then
+    modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
   let t := s.ret.subst vs
   expect n t exp
   return t
+
+/-- Short generic member paths use only declared evidence. Repeated evidence
+for one application is one candidate; desired result types do not select it. -/
+partial def boundMembers (actual : Ty) (name : String) : B (Array (Nat × TraitApplication)) := do
+  let w := (← read).w
+  let actual ← zonk actual
+  let mut available := (← read).sig.bounds
+  if let .assoc owner member arguments := actual then
+    let declared := (w.associatedBounds[(owner,member)]?).getD #[]
+    available := available ++ declared.map fun b => {b with
+      receiver := b.receiver.subst arguments.toArray
+      arguments := b.arguments.map (·.subst arguments.toArray)}
+  let mut candidates := #[]
+  for bound in available do
+    if bound.receiver != actual then continue
+    for i in (w.traitMembers[bound.key]?).getD #[] do
+      if w.fns[i]!.name == name && !candidates.contains (i,bound) then
+        candidates := candidates.push (i,bound)
+  return candidates
 
 partial def call (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let callee := (f.nodes n)[0]!
   let w := (← read).w
+  if f.kind callee == "QualifiedExpr" then
+    let ts := (f.nodes callee).filter (fun c => isType (f.kind c))
+    let some receiver := ts[0]? | return .error
+    let some traitPath := ts[1]? | return .error
+    let some last := (segments f traitPath).1.back? | return .error
+    let tok := (f.child callee "Ident").getD callee
+    let .item key ← nameOf last | report "P0203" tok; return .error
+    let sc := (← read).sc
+    for (code,pos) in typeErrors w (← read).fi receiver (some sc) do report code pos
+    let receiver := readTy w sc receiver
+    let given := (((segments f traitPath).2.map f.nodes).getD #[])
+    let expected := (w.locate key).map (fun (fi,decl) => (genericsIn w.files[fi]!.src decl).size) |>.getD 0
+    if given.size != expected then
+      report "P0201" traitPath
+      unknownArgs n
+      return .error
+    let mut arguments := #[]
+    for a in given do
+      if !isType (f.kind a) then
+        report "P0209" a
+        arguments := arguments.push .error
+      else
+        for (code,pos) in typeErrors w (← read).fi a (some sc) do report code pos
+        arguments := arguments.push (readTy w sc a)
+    let app : TraitApplication := {key,receiver,arguments}
+    let explicit := (← read).sig.bounds.contains app
+    let candidates := w.instances.filter fun inst =>
+      inst.application.key == key && receiverMayMatch w
+        (.tuple (inst.application.receiver :: inst.application.arguments.toList))
+        (.tuple (receiver :: arguments.toList))
+    let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
+    if members.size != 1 || (!explicit && candidates.size != 1) then
+      report (if candidates.size > 1 then "P0219" else "P0203") tok
+      unknownArgs n
+      return .error
+    let sig := w.fns[members[0]!]!
+    checkVisibility sig.vis sig.visFile tok
+    return ← callSig n sig true exp (#[receiver] ++ arguments)
   if f.kind callee == "PathExpr" then
     let toks := pathToks f callee
     let some last := toks.back? | return .error
@@ -830,6 +939,46 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     | .member =>
       -- `Type::f(..)`: a declared associated function; a primitive's
       -- concrete trait implementations participate in the same lookup.
+      if toks.size == 2 then
+        let sc := (← read).sc
+        let abstractReceiver := match ← nameOf toks[0]! with
+          | .loc d "generic" => sc.generics.findIdx? (·.decl == d) |>.map Ty.param
+          | .selfType => match sc.selfTy with
+            | some t@(.param _) | some t@(.assoc ..) => some t
+            | _ => none
+          | _ => none
+        if let some receiver := abstractReceiver then
+          if let some segment := ((f.nodes callee).filter (fun c => f.kind c == "PathSeg"))[0]? then
+            if (f.child segment "GenericArgs").isSome || (f.child segment "ValueArgs").isSome then
+              report "P0201" segment
+              unknownArgs n
+              return .error
+          let candidates ← boundMembers receiver (f.text last)
+          if candidates.size != 1 then
+            report (if candidates.isEmpty then "P0203" else "P0219") last
+            unknownArgs n
+            return .error
+          let (i,app) := candidates[0]!
+          let sig := w.fns[i]!
+          checkVisibility sig.vis sig.visFile last
+          return ← callSig n sig true exp (#[app.receiver] ++ app.arguments)
+      if toks.size == 2 && (← nameOf toks[0]!) == .selfType then
+        if let some receiver := (← read).sc.selfTy then
+          if let some segment := ((f.nodes callee).filter (fun c => f.kind c == "PathSeg"))[0]? then
+            if (f.child segment "GenericArgs").isSome || (f.child segment "ValueArgs").isSome then
+              report "P0201" segment
+              unknownArgs n
+              return .error
+          let (own,legacy) := match receiver with
+            | .adt key _ => (((w.methods[key]?).getD #[]), #[])
+            | .int integer => (((w.intMethods[integer]?).getD #[]), ((w.intIfaceMethods[integer]?).getD #[]))
+            | _ => (#[],#[])
+          let candidates ← concreteMembers receiver (f.text last) own legacy
+          if candidates.size != 1 then
+            report (if candidates.isEmpty then "P0203" else "P0219") last
+            unknownArgs n
+            return .error
+          return ← associatedConcreteCall n last receiver candidates[0]! exp
       if toks.size ≥ 2 then
         if let .builtin "prim" integer ← nameOf toks[toks.size - 2]! then
           if intNames.contains integer then
@@ -871,26 +1020,120 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     unknownArgs n
     return .unknown
 
+/-- A concrete call exposes the trait declaration, including default members.
+Ordinary methods and trait applications share one ambiguity check. -/
+partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
+    (legacy : Array Nat) : B (Array (Nat × Option Nat)) := do
+  let w := (← read).w
+  let mut out := #[]
+  for i in own ++ legacy do
+    let sig := w.fns[i]!
+    if sig.implementedTrait.any w.traitMembers.contains then continue
+    if sig.name == name && sig.owner.all (fun h => receiverMayMatch w h actual) then
+      out := out.push (i,none)
+  for j in [:w.instances.size] do
+    let inst := w.instances[j]!
+    if !receiverMayMatch w inst.application.receiver actual then continue
+    for i in (w.traitMembers[inst.application.key]?).getD #[] do
+      if w.fns[i]!.name == name then out := out.push (i,some j)
+  return out
+
+/-- A type path fixes the implementation receiver without supplying a value
+receiver; any `self` parameter remains an explicit first call argument. -/
+partial def associatedConcreteCall (n tok : Nat) (rt : Ty) (choice : Nat × Option Nat)
+    (exp : Option Ty) : B Ty := do
+  let w := (← read).w
+  let sig := w.fns[choice.1]!
+  checkVisibility sig.vis sig.visFile tok
+  if let some j := choice.2 then
+    let inst := w.instances[j]!
+    let is ← instantiate inst.generics
+    let app := inst.application
+    let _ ← unify (app.receiver.subst is) rt
+    return ← callSig n sig true exp ((#[app.receiver] ++ app.arguments).map (·.subst is))
+  let vs ← instantiate sig.generics
+  if let some selfTy := sig.owner then
+    let _ ← unify (selfTy.subst vs) rt
+  return ← callSig n sig true exp vs
+
+partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
+    (exp : Option Ty) : B Ty := do
+  let f ← file
+  let w := (← read).w
+  let sig := w.fns[choice.1]!
+  let tok := (f.child n "Ident").getD n
+  checkVisibility sig.vis sig.visFile tok
+  if sig.receiver.isNone then
+    unknownArgs n
+    report "P0203" tok
+    return .error
+  let vs ← callTypes n sig
+  if let some j := choice.2 then
+    let inst := w.instances[j]!
+    let is ← instantiate inst.generics
+    let app := inst.application
+    let _ ← unify (app.receiver.subst is) rt
+    for (v,t) in vs.toList.zip (app.receiver :: app.arguments.toList) do
+      let _ ← unify v (t.subst is)
+  else if let some selfTy := sig.owner then
+    let _ ← unify (selfTy.subst vs) rt
+  if let some (.mut, _) := sig.receiver then changeable recv recv
+  args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
+  if !sig.generics.isEmpty then
+    modify fun st => {st with requirements := st.requirements.push (n,sig,vs)}
+  let result := sig.ret.subst vs
+  expect n result exp
+  return result
+
 partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let w := (← read).w
   let recv := (f.nodes n)[0]!
   let rt ← expr recv none
+  let rt ← resolvedType rt
   let name := ((f.children n).find? (fun c => f.kind c == "Ident")).map f.text |>.getD ""
-  if let .int integer := ← shallow rt then
-    let matchesInstance (i : Nat) := w.fns[i]!.name == name && w.fns[i]!.receiver.isSome
-    let own := ((w.intMethods[integer]?).getD #[]).find? matchesInstance
-    let viaIface := ((w.intIfaceMethods[integer]?).getD #[]).find? matchesInstance
-    match own <|> viaIface with
-    | some i =>
-      let s := w.fns[i]!
-      checkVisibility s.vis s.visFile ((f.child n "Ident").getD n)
-      let vs ← instantiate s.generics
-      if let some (.mut, _) := s.receiver then changeable recv recv
-      args n (s.params.map fun p => (p.mode, p.ty.subst vs))
-      let t := s.ret.subst vs
-      expect n t exp
-      return t
+  let abstract := match ← shallow rt with
+    | .param _ | .assoc .. => true
+    | _ => false
+  if abstract then
+    let candidates ← boundMembers rt name
+    let tok := (f.child n "Ident").getD n
+    if candidates.size != 1 then
+      unknownArgs n
+      report (if candidates.isEmpty then "P0203" else "P0219") tok
+      return .error
+    let (i,bound) := candidates[0]!
+    let sig := w.fns[i]!
+    checkVisibility sig.vis sig.visFile tok
+    if sig.receiver.isNone then
+      unknownArgs n
+      report "P0203" tok
+      return .error
+    let vs ← callTypes n sig
+    for (v,t) in vs.toList.zip (bound.receiver :: bound.arguments.toList) do
+      let _ ← unify v t
+    if let some (.mut, _) := sig.receiver then changeable recv recv
+    args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
+    if !sig.generics.isEmpty then
+      modify fun st => {st with requirements := st.requirements.push (n,sig,vs)}
+    let result := sig.ret.subst vs
+    expect n result exp
+    return result
+  let primitive := match ← shallow rt with
+    | .int _ | .bool | .char | .float _ | .tuple _ => true
+    | _ => false
+  if primitive then
+    let actual ← zonk rt
+    let (own,legacy) := match actual with
+      | .int integer => (((w.intMethods[integer]?).getD #[]), ((w.intIfaceMethods[integer]?).getD #[]))
+      | _ => (#[],#[])
+    let candidates ← concreteMembers actual name own legacy
+    if candidates.size > 1 then
+      report "P0219" ((f.child n "Ident").getD n)
+      unknownArgs n
+      return .error
+    match candidates[0]? with
+    | some choice => return ← concreteCall n recv rt choice exp
     | none =>
       if ["truncate", "try_from", "narrow"].contains name then
         unsupported "integer conversion method declarations await the conversion/generic work"
@@ -905,19 +1148,15 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       return .error
   match ← adtOf rt with
   | some (a, _) =>
-    let own := ((w.methods[a.key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
-    let viaIface := ((w.ifaceMethods[a.key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
-    match own <|> viaIface with
-    | some i =>
-      let s := w.fns[i]!
-      checkVisibility s.vis s.visFile ((f.child n "Ident").getD n)
-      let vs ← instantiate s.generics
-      if let some o := s.owner then let _ ← unify (o.subst vs) rt
-      if let some (.mut, _) := s.receiver then changeable recv recv
-      args n (s.params.map fun p => (p.mode, p.ty.subst vs))
-      let t := s.ret.subst vs
-      expect n t exp
-      return t
+    let actual ← zonk rt
+    let candidates ← concreteMembers actual name
+      ((w.methods[a.key]?).getD #[]) ((w.ifaceMethods[a.key]?).getD #[])
+    if candidates.size > 1 then
+      report "P0219" ((f.child n "Ident").getD n)
+      unknownArgs n
+      return .error
+    match candidates[0]? with
+    | some choice => concreteCall n recv rt choice exp
     | none =>
       unknownArgs n
       if ["lend", "lend_mut", "acquire", "release"].contains name then
@@ -926,7 +1165,10 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       -- the standard types' methods, and an interface's default methods,
       -- are not declared to this stage
       if (← read).w.files[a.file]!.standard then return .unknown
-      if !((w.ifaces[a.key]?).getD #[]).isEmpty then return .unknown
+      if ((w.ifaceReceivers[a.key]?).getD #[]).any (fun (h,members) =>
+          receiverMayMatch w h actual && members.all (·.contains name)) then
+        unsupported "applicable trait default/member dispatch is not compared yet"
+        return .unknown
       -- a method the type does not have (`P0203`)
       if let some tok := (f.children n).find? (fun c => f.kind c == "Ident") then report "P0203" tok
       return .error
@@ -942,6 +1184,7 @@ partial def fieldOf (n : Nat) : B Ty := do
   let f ← file
   let recv := (f.nodes n)[0]!
   let rt ← expr recv none
+  let rt ← resolvedType rt
   let some tok := (f.children n).find? (fun c => f.kind c == "Ident" || f.kind c == "Int") | return .error
   let name := f.text tok
   match ← shallow rt with
@@ -1181,7 +1424,9 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   if let some pos := externFunctionError w s then
     return .ok { errors := #[("P0221", f.line pos)] }
   if s.logic || toCome f b then none
-  let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner }
+  let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
+  if unsupportedShortAssociated w sc s.node then
+    return .error "short associated lookup uses an unrepresented receiver, application or visibility context"
   let run : B Unit := do
     for p in s.params do
       let l : Local := { ty := p.ty, mode := p.mode, mutable := p.mutable || p.mode == .mut }
@@ -1198,10 +1443,10 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
         | .int => bind i (.int "i32")
         | .float => bind i (.float 64)
         | .any => pure ()
-    let exprs ← (← get).exprs.mapM fun (n, t) => do return (n, ← zonk t)
+    let exprs ← (← get).exprs.mapM fun (n, t) => do return (n, ← resolvedType t)
     let mut locals : Std.HashMap Nat Local := {}
     for (d, l) in (← get).locals.toList do
-      let t ← zonk l.ty
+      let t ← resolvedType l.ty
       locals := locals.insert d { l with ty := t }
     modify fun st => { st with exprs, locals }
     for (n, t) in (← get).negations do
@@ -1212,6 +1457,13 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
         -- The unsigned-minus error already explains this invalid operand.
         if !(negative && !signed name) && !literalFits name magnitude negative w.pointerBits then
           report "P0207" n
+    for (n,callee,arguments) in (← get).requirements do
+      if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
+      let actual ← arguments.mapM zonk
+      match Queries.callRequirements w sc s.bounds callee actual with
+      | .ok (some _) => report "P0225" n
+      | .ok none => pure ()
+      | .error _ => unsupported "generic call requirements use unrepresented metadata"
   let ((), st) := (run { w, fi := s.file, sig := s, sc }).run {}
   match st.unsupported with
   | some why => some (.error why)
@@ -1224,12 +1476,28 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213",
-   "P0220", "P0221", "P0222"]
+   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0238", "P0225"]
 
 def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Array FileResult × Array String := Id.run do
-  let w := build files pointerBits
+  let mut w := build files pointerBits
   let mut out : Array FileResult := files.map fun tf =>
     { pkg := tf.pkg, path := tf.path, uses := #[], errors := #[], skipped := #[] }
+  -- These compiler-known classes have no ordinary or logical arguments.
+  -- Check written arguments before converting a bound into a class flag.
+  for fi in [:files.size] do
+    let tf := files[fi]!
+    let f := tf.src
+    for n in [:f.elems.size] do
+      if f.kind n != "Bound" then continue
+      let some path := f.child n "PathType" | continue
+      let some name := (segments f path).1.back? | continue
+      let isClass := match tf.names[name]? with
+        | some (.builtin _ name) | some (.planned _ name) => ["Copy","Discard"].contains name
+        | _ => false
+      if !isClass then continue
+      for args in (f.nodes path).flatMap (fun c => if f.kind c == "PathSeg" then f.nodes c else #[c]) do
+        if ["GenericArgs","ValueArgs"].contains (f.kind args) && !(f.nodes args).isEmpty then
+          out := out.modify fi fun r => {r with errors := r.errors.push ("P0201",f.line args)}
   -- Constant evaluation and its expression typing are not implemented by
   -- this reference. Report that boundary explicitly, including associated
   -- constants, rather than silently accepting their unchecked literals.
@@ -1241,10 +1509,55 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       let stop := f.elems[n]!.next
       let skipped := (n, stop, f.line n, f.line (stop - 1), "constant/static initializer checking", false)
       out := out.modify fi fun r => { r with skipped := r.skipped.push skipped }
+  -- Ordinary methods in the declaration's own module share one namespace.
+  -- Trait members retain their own application identity.
+  for (key, adt) in w.adts.toList do
+    let declared := w.files[adt.file]!
+    let mut seen : List String := []
+    for id in (w.methods[key]?).getD #[] do
+      let sig := w.fns[id]!
+      let source := w.files[sig.file]!
+      if source.pkg != declared.pkg || source.src.dirs != declared.src.dirs then continue
+      if seen.contains sig.name then
+        let tok := (source.src.child sig.node "Ident").getD sig.node
+        out := out.modify sig.file fun r => {r with errors := r.errors.push ("P0219",source.src.line tok)}
+      else seen := sig.name :: seen
+  let (heads, _) := implementationHeads w
+  for h in heads do
+    if let some (.variable _) := h.parts.head? then
+      let source := w.files[h.file]!.src
+      if (source.children h.node).any (fun c => source.kind c == "Ident" && source.text c == "derive") then continue
+      out := out.modify h.file fun r => {r with errors := r.errors.push ("P0238", source.line h.node)}
+  let (headErrors, headSkipped) := coherenceErrors w
+  for (fi, pos) in headErrors do
+    out := out.modify fi fun r => { r with errors := r.errors.push ("P0235", w.files[fi]!.src.line pos) }
+  for (fi, pos) in headSkipped do
+    let f := w.files[fi]!.src
+    let stop := f.elems[pos]!.next
+    let skipped := (pos, stop, f.line pos, f.line (stop - 1),
+      "implementation head uses a type not represented by structural coherence checking", true)
+    out := out.modify fi fun r => { r with skipped := r.skipped.push skipped }
+  let cycles := Queries.declarationCycles w
+  w := {w with invalidAssociated := cycles.invalidTraits}
+  for path in cycles.paths do
+    if let some (fi,pos) := path.head? then
+      out := out.modify fi fun r => {r with errors := r.errors.push ("P0236",w.files[fi]!.src.line pos)}
+  for (fi,pos,why) in cycles.unsupported do
+    let f := w.files[fi]!.src
+    let stop := f.elems[pos]!.next
+    let skipped := (pos,stop,f.line pos,f.line (stop-1),"associated-definition checking: " ++ why,true)
+    out := out.modify fi fun r => {r with skipped := r.skipped.push skipped}
   for (fi, pos) in externTypeErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0222", w.files[fi]!.src.line pos) }
   for s in w.fns do
     let f := w.files[s.file]!.src
+    let sc : TyScope := {file := s.file,generics := s.generics,selfTy := s.owner,traitContext := s.traitContext}
+    if unsupportedShortAssociated w sc s.node then
+      let stop := f.elems[s.node]!.next
+      let skipped := (s.node,stop,f.line s.node,f.line (stop-1),
+        "short associated lookup uses an unrepresented receiver, application or visibility context",true)
+      out := out.modify s.file fun r => {r with skipped := r.skipped.push skipped}
+      continue
     -- A declaration can lack a body and still expose an index that this
     -- runtime-only representation cannot compare. Preserve body-only
     -- signature coverage, but explicitly exclude these roots as well.
@@ -1261,7 +1574,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         ((f.child r "NamedRet").map (fun nr => (f.nodes nr).flatMap (f.nodes ·))).getD #[])).getD #[]
     for t in written do
       if isType (f.kind t) then
-        let errs := (typeErrors w s.file t).map fun (c, tok) => (c, f.line tok)
+        let errs := (typeErrors w s.file t (some {file := s.file,generics := s.generics,selfTy := s.owner,traitContext := s.traitContext})).map fun (c, tok) => (c, f.line tok)
         out := out.modify s.file fun r => { r with errors := r.errors ++ errs }
     match checkFn w s with
     | none => pure ()

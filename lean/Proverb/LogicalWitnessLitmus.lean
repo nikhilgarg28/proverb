@@ -1,0 +1,249 @@
+import Proverb.Litmus
+
+namespace Proverb.LogicalWitnessLitmus
+open Litmus
+abbrev LTerm := ProofKernel.Term
+private def c (n : String) : LTerm := .constant n []
+private def app := ProofKernel.Term.app
+private def interface : LTerm :=
+  app (app (.constant "PSigma" [0,0]) (c "True")) (.lam (c "True") (c "True"))
+private def witness : LTerm :=
+  [c "True", .lam (c "True") (c "True"), c "True.intro", c "True.intro"].foldl app (.constant "PSigma.mk" [0,0])
+private def main : FnDecl := {name := "main",ret := u32,body := some (.ret (.nat 42) [])}
+private def program : Program := {
+  traits := [{name := "Truth",logicalInterface := some interface}]
+  impls := [{name := "truth-u32",application := {name := "Truth",receiver := u32},logicalWitness := some witness}]
+  fns := [main] }
+
+private def relationFamily : LTerm :=
+  let relation : LTerm := .pi (.bound 0) (.pi (.bound 1) (.sort 0))
+  let law : LTerm := .lam relation (.pi (.bound 1) (app (app (.bound 1) (.bound 0)) (.bound 0)))
+  .lam (.sort 1) ([relation,law].foldl app (.constant "PSigma" [1,0]))
+private def reflexiveWitness (carrier : LTerm) (forged : Bool := false) : LTerm :=
+  let relation : LTerm := .pi carrier (.pi carrier (.sort 0))
+  let law : LTerm := .lam relation (.pi carrier (app (app (.bound 1) (.bound 0)) (.bound 0)))
+  let relationBody := if forged then c "False" else
+    [carrier,.bound 1,.bound 0].foldl app (.constant "Eq" [1])
+  let equality := .lam carrier (.lam carrier relationBody)
+  let proof := .lam carrier ([carrier,.bound 0].foldl app (.constant "Eq.refl" [1]))
+  [relation,law,equality,proof].foldl app (.constant "PSigma.mk" [1,0])
+private def modelProgram : Program := {program with
+  traits := [{name := "Relation",logicalModels := ["Self"],logicalInterface := some relationFamily}]
+  impls := [{
+    name := "u32-relation"
+    application := {name := "Relation",receiver := u32}
+    logicalWitness := some (reflexiveWitness (c "Nat"))}]}
+
+private def twoModelProgram : Program :=
+  let family : LTerm := .lam (.sort 1) (.lam (.sort 1)
+    ([.bound 1,.lam (.bound 1) (.bound 1)].foldl app (.constant "PSigma" [1,1])))
+  let pair : LTerm := [c "Bool",.lam (c "Bool") (c "Nat"),c "Bool.true",.nat "42"].foldl app (.constant "PSigma.mk" [1,1])
+  {program with
+    traits := [{name := "Pair",parameters := [{name := "Argument"}],logicalModels := ["Self","Argument"],logicalInterface := some family}]
+    impls := [{name := "bool-nat-pair",application := {name := "Pair",receiver := .bool,types := [u32]},logicalWitness := some pair}]}
+
+
+private def truth (receiver : Ty) : TraitApplication := {name := "Truth",receiver}
+private def wrapped (t : Ty) : Ty := .apply "Wrap" [t] []
+private def genericWitnessProgram : Program := {
+  genericStructs := [{parameters := [{name := "T"}],definition := {name := "Wrap",fields := [("value",.param "T")]}}]
+  traits := [{name := "Truth",logicalInterface := some interface}]
+  impls := [
+    {name := "truth-u32",application := truth u32,logicalWitness := some witness},
+    {name := "truth-wrap",parameters := [{name := "T"}],bounds := [truth (.param "T")],
+      application := truth (wrapped (.param "T")),
+      logicalWitness := some (.lam (.sort 1) (.lam interface (.bound 0)))}]
+  genericFns := [{
+    parameters := [{name := "T"}]
+    bounds := [truth (.param "T")]
+    definition := {
+      name := "read"
+      ret := u32
+      typedPostcondition := some {
+        evidence := [truth (.param "T")]
+        condition := .lam interface (.lam (c "Nat") (c "True"))
+        proof := .lam interface (c "True.intro") }
+      body := some (.ret (.nat 42) []) } }]
+  fns := [{
+    name := "main"
+    ret := u32
+    typedPostcondition := some {
+      condition := .lam (c "Nat") (c "True")
+      proof := .lam (c "Nat") (.lam (c "True") (.bound 0)) }
+    body := some (blk [
+      letv "r" u32 (.instance (.function "read" [wrapped u32] []) [] [] []),
+      .ret (mv "r") []]) }] }
+
+
+private def doubledWitnessProgram : Program :=
+  let pair (a b : Ty) : Ty := .apply "Wrap2" [a,b] []
+  let d : ImplDecl := {
+    name := "truth-wrap2"
+    parameters := [{name := "A"},{name := "B"}]
+    bounds := [truth (.param "A"),truth (.param "B")]
+    application := truth (pair (.param "A") (.param "B"))
+    logicalWitness := some (.lam (.sort 1) (.lam (.sort 1)
+      (.lam interface (.lam interface (.bound 1))))) }
+  {genericWitnessProgram with
+    genericStructs := [{parameters := d.parameters,definition := {name := "Wrap2",fields := [("a",.param "A"),("b",.param "B")]}}]
+    impls := [genericWitnessProgram.impls[0]!,d]
+    fns := genericWitnessProgram.fns.map fun f => {f with body := some (blk [
+      letv "r" u32 (.instance (.function "read" [pair u32 u32] []) [] [] []),.ret (mv "r") []])} }
+
+
+private def genericReflexive : LTerm :=
+  let rel := .pi (.bound 0) (.pi (.bound 1) (.sort 0))
+  let law := .lam rel (.pi (.bound 1) (app (app (.bound 1) (.bound 0)) (.bound 0)))
+  let op := .lam (.bound 0) (.lam (.bound 1)
+    ([.bound 2,.bound 1,.bound 0].foldl app (.constant "Eq" [1])))
+  let proof := .lam (.bound 0) ([.bound 1,.bound 0].foldl app (.constant "Eq.refl" [1]))
+  .lam (.sort 1) ([rel,law,op,proof].foldl app (.constant "PSigma.mk" [1,0]))
+private def genericDependentProgram (wrong : Bool := false) : Program :=
+  let relation (receiver argument : Ty) : TraitApplication := {name := "Relation",receiver,types := [argument]}
+  let pair (a b : Ty) : Ty := .apply "Wrap2" [a,b] []
+  let binder := app relationFamily (.bound 1)
+  let witness := .lam (.sort 1) (.lam (.sort 1) (.lam binder (.lam binder (.bound (if wrong then 0 else 1)))))
+  let concreteInterface := app relationFamily (c "Nat")
+  {
+    structs := [{name := "Source",fields := []}]
+    genericStructs := [{parameters := [{name := "A"},{name := "B"}],definition := {name := "Wrap2",fields := [("a",.param "A"),("b",.param "B")]}}]
+    traits := [{name := "Relation",parameters := [{name := "Argument"}],logicalModels := ["Argument"],logicalInterface := some relationFamily}]
+    impls := [
+      {name := "source-relation",parameters := [{name := "T"}],application := relation (.named "Source") (.param "T"),logicalWitness := some genericReflexive},
+      {name := "wrap-relation",parameters := [{name := "A"},{name := "B"}],
+        bounds := [relation (.named "Source") (.param "A"),relation (.named "Source") (.param "B")],
+        application := relation (pair (.param "A") (.param "B")) (.param "A"),logicalWitness := some witness}]
+    fns := [{main with typedPostcondition := some {
+      evidence := [relation (pair u32 .bool) u32]
+      condition := .lam concreteInterface (.lam (c "Nat") (c "True"))
+      proof := .lam concreteInterface (c "True.intro")}}] }
+
+private def genericWitnessTests : List Test := [
+  {name := "generic witness models and dependent bounds retain their order",rule := "core.check.generic-logic",accept := true,
+    prog := genericDependentProgram,run := some (.returned "42")},
+  {name := "generic witness cannot exchange dependent bound slots",rule := "core.check.generic-logic",accept := false,
+    prog := genericDependentProgram true},
+  {name := "distinct witness bounds retain slots when their instances coincide",rule := "core.check.generic-logic",accept := true,
+    prog := doubledWitnessProgram,run := some (.returned "42")},
+  {name := "duplicate declared witness bounds share one slot",rule := "core.check.generic-logic",accept := true,
+    prog := {genericWitnessProgram with impls := genericWitnessProgram.impls.map fun d => {d with bounds := d.bounds ++ d.bounds}},run := some (.returned "42")},
+  {name := "a generic logical witness passes its checked bound",rule := "core.check.generic-logic",accept := true,
+    prog := genericWitnessProgram,run := some (.returned "42")},
+  {name := "a generic logical witness cannot omit its model binder",rule := "core.check.generic-logic",accept := false,
+    prog := {genericWitnessProgram with impls := genericWitnessProgram.impls.map fun d => if d.name == "truth-wrap" then
+      {d with logicalWitness := some (.lam (c "True") (.bound 0))} else d}},
+  {name := "a generic logical witness cannot assume a missing bound",rule := "core.check.generic-logic",accept := false,
+    prog := {genericWitnessProgram with impls := genericWitnessProgram.impls.map fun d => if d.name == "truth-wrap" then {d with bounds := []} else d}},
+  {name := "a generic logical witness requires the instantiated bound",rule := "core.check.instance",accept := false,
+    prog := {genericWitnessProgram with impls := genericWitnessProgram.impls.filter (·.name != "truth-u32")}},
+  {name := "an unused generic logical witness is still checked",rule := "core.check.generic-logic",accept := false,
+    prog := {genericWitnessProgram with fns := [main],genericFns := [],impls := genericWitnessProgram.impls.map fun d => if d.name == "truth-wrap" then
+      {d with logicalWitness := some (.lam (.sort 1) (.lam (c "True") (.nat "42")))} else d}},
+  {name := "a logical witness cannot hide growing evidence recursion",rule := "core.check.impl.founded",accept := false,
+    prog := {genericWitnessProgram with impls := genericWitnessProgram.impls.map fun d => if d.name == "truth-wrap" then
+      {d with bounds := [truth (wrapped (wrapped (.param "T")))]} else d}}
+]
+
+def tests : List Test := genericWitnessTests ++ [
+  {name := "a logical family retains both model arguments in order",rule := "core.check.generic-logic",accept := true,
+    prog := twoModelProgram,run := some (.returned "42")},
+  {name := "logical family model arguments cannot be swapped",rule := "core.check.instance",accept := false,
+    prog := {twoModelProgram with traits := twoModelProgram.traits.map fun t => {t with logicalModels := ["Argument","Self"]}}},
+  {name := "a trait law shares its operation and receiver model",rule := "core.check.generic-logic",accept := true,
+    prog := modelProgram,run := some (.returned "42")},
+  {name := "a dependent trait law must prove the supplied operation",rule := "core.check.generic-logic",accept := false,
+    prog := {modelProgram with impls := modelProgram.impls.map fun d => {d with logicalWitness := some (reflexiveWitness (c "Nat") true)}}},
+  {name := "a trait witness cannot replace the receiver model",rule := "core.check.instance",accept := false,
+    prog := {modelProgram with impls := modelProgram.impls.map fun d => {d with logicalWitness := some (reflexiveWitness (c "Bool"))}}},
+  {name := "a trait logical family cannot invent a model parameter",rule := "core.check.generic",accept := false,
+    prog := {modelProgram with traits := modelProgram.traits.map fun t => {t with logicalModels := ["Missing"]}}},
+  {name := "a trait logical family cannot duplicate a model parameter",rule := "core.check.generic",accept := false,
+    prog := {modelProgram with traits := modelProgram.traits.map fun t => {t with logicalModels := ["Self","Self"]}}},
+  {name := "model parameters cannot exist without a logical interface",rule := "core.check.generic",accept := false,
+    prog := {modelProgram with traits := modelProgram.traits.map fun t => {t with logicalInterface := none},impls := []}},
+  {name := "a trait logical witness is independently kernel checked",rule := "core.check.generic-logic",
+    accept := true,prog := program,run := some (.returned "42")},
+  {name := "an unused logical witness cannot contain a value instead of a proof",rule := "core.check.generic-logic",
+    accept := false,prog := {program with impls := program.impls.map fun d => {d with logicalWitness := some (.nat "42")}}},
+  {name := "an implementation cannot omit its logical witness",rule := "core.check.trait",
+    accept := false,prog := {program with impls := program.impls.map fun d => {d with logicalWitness := none}}},
+  {name := "a logical witness requires a declared interface",rule := "core.check.trait",
+    accept := false,prog := {program with traits := program.traits.map fun t => {t with logicalInterface := none}}},
+  {name := "a logical interface must itself be a type",rule := "logic.theory",
+    accept := false,prog := {program with traits := program.traits.map fun t => {t with logicalInterface := some (.nat "42")}}}]
+
+/-- Dependent witnesses with large mathematical values. Mutations alter the
+value, the proof, the declared family or the metadata presence independently. -/
+private def generatedClosed (seed : Nat) : Program × Bool := Id.run do
+  let number := (seed * 1103515245 + 12345) % 2147483648
+  let n : LTerm := .nat (toString (2^64 + number))
+  let other : LTerm := .nat (toString (2^64 + number + 1))
+  let eq (a b : LTerm) := [c "Nat",a,b].foldl app (.constant "Eq" [1])
+  let family : LTerm := .lam (c "Nat") (eq (.bound 0) n)
+  let pairType := [c "Nat",family].foldl app (.constant "PSigma" [1,0])
+  let mode := number % 8
+  let value := if mode == 1 then other else n
+  let proof := if mode == 2 then c "True.intro" else [c "Nat",n].foldl app (.constant "Eq.refl" [1])
+  let pair := [c "Nat",family,value,proof].foldl app (.constant "PSigma.mk" [1,0])
+  let declaration := if mode == 3 then some n else if mode == 4 then none else some pairType
+  let witness := if mode == 5 then none else if mode == 6 then some (.bound 0) else some pair
+  let p := {program with
+    traits := [{name := "Truth",logicalInterface := declaration}]
+    impls := [{name := "truth-u32",application := {name := "Truth",receiver := u32},logicalWitness := witness}]}
+  return (p,mode == 0 || mode == 7)
+
+private def generatedFamily (seed : Nat) : Program × Bool := Id.run do
+  let mode := seed % 8
+  let boolean := seed / 8 % 2 == 0
+  let argument := seed / 16 % 2 == 0
+  let carrier := c (if boolean then "Bool" else "Nat")
+  let wrong := c (if boolean then "Nat" else "Bool")
+  let ty := if boolean then Ty.bool else u32
+  let parameter := if argument then "Argument" else "Self"
+  let t : TraitDecl := {
+    name := "Relation",parameters := if argument then [{name := "Argument"}] else []
+    logicalModels := if mode == 3 then ["Missing"] else if mode == 6 then [parameter,parameter] else [parameter]
+    logicalInterface := if mode == 4 then none else some relationFamily}
+  let d : ImplDecl := {
+    name := "relation-instance",application := {name := "Relation",receiver := if argument then u32 else ty,types := if argument then [ty] else []}
+    logicalWitness := if mode == 5 then none else some (reflexiveWitness (if mode == 2 then wrong else carrier) (mode == 1))}
+  return ({program with traits := [t],impls := [d]},mode == 0 || mode == 7)
+
+def generated (seed : Nat) : Program × Bool :=
+  if seed % 2 == 0 then generatedClosed (seed/2) else generatedFamily (seed/2)
+
+
+/-- Generic witnesses exercise declaration arity separately from instantiation.
+The old closed/family generator remains unchanged. -/
+def generatedGeneric (seed : Nat) : Program × Bool := Id.run do
+  let mode := seed % 10
+  let base := if seed / 10 % 3 == 0 then genericWitnessProgram else if seed / 10 % 3 == 1 then doubledWitnessProgram else genericDependentProgram
+  let mut p := base
+  if mode == 1 then
+    p := {p with impls := p.impls.map fun d => if d.parameters.isEmpty then d else {d with logicalWitness := some witness}}
+  if mode == 2 then p := {p with impls := p.impls.filter (fun d => d.name != "truth-u32" && d.name != "source-relation")}
+  if mode == 3 then
+    p := {p with impls := p.impls.map fun d => if d.parameters.isEmpty then d else {d with bounds := []}}
+  if mode == 4 then
+    p := {p with impls := p.impls.map fun d => if d.parameters.isEmpty then d else {d with logicalWitness := none}}
+  if mode == 5 then p := {p with impls := p.impls ++ [p.impls[1]!]}
+  if mode == 6 then
+    p := {p with impls := p.impls.map fun d => if d.parameters.isEmpty then d else
+      {d with bounds := [d.application],logicalWitness := some witness}}
+  if mode == 7 then
+    p := {p with impls := p.impls.map fun d => if d.parameters.isEmpty then d else {d with logicalWitness := some (.bound 0)}}
+  if mode == 8 then
+    p := {p with impls := p.impls.map fun d => {d with bounds := d.bounds ++ d.bounds}}
+  return (p,mode == 0 || mode == 8 || mode == 9)
+
+def generatedGenericChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let (p,accept) := generatedGeneric seed
+    (checkProgram p (some env)).isOk == accept
+
+def generatedChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let (p,accept) := generated seed
+    (checkProgram p (some env)).isOk == accept
+
+end Proverb.LogicalWitnessLitmus

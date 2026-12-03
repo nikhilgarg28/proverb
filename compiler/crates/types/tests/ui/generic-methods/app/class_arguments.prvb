@@ -1,0 +1,7 @@
+trait BadCopy { type Out: Copy<u32>; }
+trait BadDiscard { type Out: ?Discard<u32>; }
+fn generic<T: Copy<u32>>(value: T) -> T { value }
+struct Bad<T: Copy<u32>> { value: T }
+trait BadLogicalCopy { type Out: Copy(7); }
+trait BadLogicalDiscard { type Out: ?Discard(7); }
+fn logical_class<T: Copy(7)>(value: T) -> T { value }

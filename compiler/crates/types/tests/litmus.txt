@@ -12,6 +12,15 @@ conservative-extern/nested-opt-in.reject.prvb: P0222
 conservative-extern/ordinary-type.reject.prvb: P0221
 core-semantics/incomplete-whole.reject.prvb: P0205
 core-semantics/integer-out-of-range.reject.prvb: P0207
+gen-assoc/abstract-in-generic.reject.prvb: P0200
+gen-assoc/definition-names-itself.reject.prvb: P0236
+gen-assoc/definitions-name-each-other.reject.prvb: P0236
+gen-assoc/linear-item-undeclared.reject.prvb: P0200
+gen-assoc/two-bounds-two-types.reject.prvb: P0200
+gen-impl/overlapping.reject.prvb: P0235
+gen-instance/argument-not-copy.reject.prvb: P0225
+gen-param/field-of-parameter.reject.prvb: P0203
+mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
 mod-vis/field-other-file.reject.prvb: P0204
 name-binding/constant-call.reject.prvb: P0209
 name-binding/nearest-call.reject.prvb: P0209
@@ -37,7 +46,7 @@ type-numeric/no-saturating-right.reject.prvb: P0203
 type-numeric/no-saturating-shift.reject.prvb: P0203
 type-numeric/optional-bound.reject.prvb: P0206
 type-numeric/pointer-order.reject.prvb: P0200
-type-numeric/statement-result.reject.prvb: P0200 P0200
+type-numeric/statement-result.reject.prvb: P0200
 type-numeric/target-type-identity.reject.prvb: P0200
 type-numeric/tuple-accessor.accept.prvb: P0217 P0217 P0220
 type-numeric/tuple-accessor.reject.prvb: P0217 P0217

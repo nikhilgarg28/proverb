@@ -1,4 +1,60 @@
 {
+  "generics": {
+    "functions": [
+      {
+        "parameters": [
+          {
+            "name": "T",
+            "copy": false,
+            "discard": true
+          }
+        ],
+        "bounds": [],
+        "equalities": [],
+        "definition": {
+          "name": "generic",
+          "params": [
+            {
+              "name": "x",
+              "mode": "Val",
+              "ty": {
+                "Param": "T"
+              }
+            }
+          ],
+          "lparams": [],
+          "needs": [],
+          "needs_p": [],
+          "ret": {
+            "Param": "T"
+          },
+          "gives": [],
+          "gives_p": [],
+          "body": {
+            "Block": [
+              {
+                "Ret": [
+                  {
+                    "Move": {
+                      "Loc": "x"
+                    }
+                  },
+                  []
+                ]
+              }
+            ]
+          },
+          "lresults": [],
+          "ret_mode": "Val"
+        },
+        "logical": false
+      }
+    ],
+    "structs": [],
+    "enums": [],
+    "traits": [],
+    "impls": []
+  },
   "target": {
     "pointer_width": "W64",
     "endian": "Little"

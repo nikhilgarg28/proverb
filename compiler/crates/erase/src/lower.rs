@@ -22,7 +22,7 @@ struct Loop<'p> {
 }
 
 struct Lower<'a, 'p> {
-    checked: &'a Checked<'p>,
+    checked: &'a LoweringInput<'p>,
     locals: Vec<Local>,
     slots: FxMap<(&'p str, TypeId), LocalId>,
     env: FxMap<&'p str, Binding>,
@@ -36,6 +36,20 @@ struct Lower<'a, 'p> {
 }
 
 impl<'a, 'p> Lower<'a, 'p> {
+    fn empty_drop(&self, ty: TypeId) -> bool {
+        match self.node(ty) {
+            Type::U32
+            | Type::Integer { .. }
+            | Type::Bool
+            | Type::Unit
+            | Type::Pointer(_)
+            | Type::FnPtr(..) => true,
+            Type::Struct(i) => self.checked.program.structs[*i].discard,
+            Type::Enum(i) => self.checked.source.enums[*i].plain,
+            Type::Array(t, _) => self.empty_drop(*t),
+            Type::Slice(_) => false,
+        }
+    }
     fn bind(&mut self, name: &'p str, new: Option<Binding>) {
         let old = match new {
             Some(b) => self.env.insert(name, b),
@@ -232,7 +246,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                 (*n).try_into()
                     .map_err(|_| Error::new("runtime literal is outside u32"))?,
             ),
-            c::Operand::Integer(bits, signed, n) => {
+            c::Operand::Integer(bits, signed, n) | c::Operand::TargetInteger(bits, signed, n) => {
                 if *bits == 32 && !signed {
                     Operand::U32(n.parse().map_err(|_| Error::new("invalid u32 literal"))?)
                 } else {
@@ -244,6 +258,11 @@ impl<'a, 'p> Lower<'a, 'p> {
                             .map_err(|_| Error::new("invalid integer literal"))?,
                     }
                 }
+            }
+            c::Operand::FnInstance(_) => {
+                return Err(Error::new(
+                    "generic function addresses must be compiled before erasure",
+                ));
             }
             c::Operand::FnAddr(n) => Operand::Function(self.checked.functions[n.as_str()]),
             c::Operand::Bool(b) => Operand::Bool(*b),
@@ -273,6 +292,11 @@ impl<'a, 'p> Lower<'a, 'p> {
     }
     fn value(&mut self, r: &c::RVal) -> Result<(Value, TypeId)> {
         Ok(match r {
+            c::RVal::Instance(..) | c::RVal::Construct(..) | c::RVal::Variant(..) => {
+                return Err(Error::new(
+                    "generic operations must be compiled before erasure",
+                ));
+            }
             c::RVal::Use(o) => {
                 let o = self.operand(o)?;
                 (Value::Use(o), self.operand_ty(o))
@@ -417,6 +441,19 @@ impl<'a, 'p> Lower<'a, 'p> {
     fn stmt(&mut self, s: &'p c::Stmt) -> Result<(StmtId, bool)> {
         let empty = || (Stmt::Block(Vec::new()), true);
         let (stmt, flow) = match s {
+            c::Stmt::Drop(p) => {
+                if matches!(self.env.get(p.root()), Some(Binding::Ghost)) {
+                    empty()
+                } else {
+                    let place = self.place(p)?;
+                    if !self.empty_drop(self.place_ty(place)) {
+                        return Err(Error::new(
+                            "a nontrivial Discard implementation needs runtime drop glue",
+                        ));
+                    }
+                    empty()
+                }
+            }
             c::Stmt::Skip
             | c::Stmt::Step(..)
             | c::Stmt::Take(..)
@@ -711,7 +748,7 @@ impl<'a, 'p> Lower<'a, 'p> {
 }
 
 pub(super) fn function<'p>(
-    checked: &Checked<'p>,
+    checked: &LoweringInput<'p>,
     f: &'p c::FnDecl,
 ) -> Result<(Function, Vec<Type>)> {
     let mut l = Lower {

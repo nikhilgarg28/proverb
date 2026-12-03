@@ -1,0 +1,10 @@
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
+trait Recursive {
+    fn recurse(again: bool,x: Self) -> (r: Self) gives(@(same<ModelOf<Self>>(x,r))) {
+        rewrite same<ModelOf<Self>>(x,x) => (x === x) using unfold!(same<ModelOf<Self>>(x,x));
+        if again { Self::recurse(false,x) } else { x }
+    }
+}
+impl Recursive for u32 {}
+fn main() -> u32 { <u32 as Recursive>::recurse(true,42) }

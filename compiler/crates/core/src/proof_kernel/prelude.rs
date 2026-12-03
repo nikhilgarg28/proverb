@@ -1,0 +1,248 @@
+//! Types of the fixed kernel vocabulary. These are the constructors and
+//! elimination principles of the admitted logical data, plus natural-number
+//! operations. User text cannot add a bodyless declaration to this table.
+use super::{Result, Term};
+
+pub(super) fn arity(name: &str) -> Option<usize> {
+    Some(match name {
+        "Eq.rec" | "PSigma" | "PSigma.mk" | "PSigma.fst" | "PSigma.snd" => 2,
+        "Nat.le" | "Nat.le.refl" | "Nat.le.step" | "Nat.le.rec" => 0,
+        "Nat.rec" | "Bool.rec" | "False.elim" | "Eq" | "Eq.refl" => 1,
+        "Nat" | "Nat.zero" | "Nat.succ" | "Nat.pred" | "Nat.add" | "Nat.mul" | "Nat.sub"
+        | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro" | "False" | "And"
+        | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr" | "Or.elim" => 0,
+        _ => return None,
+    })
+}
+
+// Named templates are lowered hygienically to de Bruijn terms. They are only
+// a notation for this fixed table, not a name-resolution shortcut in the kernel.
+#[derive(Clone)]
+enum T {
+    V(&'static str),
+    C(&'static str, Vec<u32>),
+    Sort(u32),
+    App(Box<T>, Box<T>),
+    Pi(&'static str, Box<T>, Box<T>),
+}
+fn v(n: &'static str) -> T {
+    T::V(n)
+}
+fn c(n: &'static str) -> T {
+    T::C(n, vec![])
+}
+fn cu(n: &'static str, u: u32) -> T {
+    T::C(n, vec![u])
+}
+fn app(f: T, a: T) -> T {
+    T::App(Box::new(f), Box::new(a))
+}
+fn apps(f: T, args: impl IntoIterator<Item = T>) -> T {
+    args.into_iter().fold(f, app)
+}
+fn pi(n: &'static str, a: T, b: T) -> T {
+    T::Pi(n, Box::new(a), Box::new(b))
+}
+fn arrow(a: T, b: T) -> T {
+    pi("_", a, b)
+}
+fn close(t: &T, ctx: &mut Vec<&'static str>) -> Term {
+    match t {
+        T::V(n) => Term::Bound {
+            index: ctx
+                .iter()
+                .rev()
+                .position(|x| x == n)
+                .expect("closed prelude template") as u32,
+        },
+        T::C(n, levels) => Term::Constant {
+            name: (*n).into(),
+            levels: levels.clone(),
+        },
+        T::Sort(level) => Term::Sort { level: *level },
+        T::App(f, a) => Term::App {
+            r#fn: Box::new(close(f, ctx)),
+            arg: Box::new(close(a, ctx)),
+        },
+        T::Pi(n, a, b) => {
+            let domain = close(a, ctx);
+            ctx.push(n);
+            let body = close(b, ctx);
+            ctx.pop();
+            Term::Pi {
+                domain: Box::new(domain),
+                body: Box::new(body),
+            }
+        }
+    }
+}
+pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
+    if arity(name) != Some(levels.len()) {
+        return Err(format!("invalid primitive {name}"));
+    }
+    let u = levels.first().copied().unwrap_or(0);
+    let prop = T::Sort(0);
+    let nat = c("Nat");
+    let bool_ = c("Bool");
+    let pair = |op| apps(c(op), [v("a"), v("b")]);
+    let binary_props = |body| pi("a", prop.clone(), pi("b", prop.clone(), body));
+    let t = match name {
+        "Nat" | "Bool" => T::Sort(1),
+        "True" | "False" => prop.clone(),
+        "Nat.zero" => nat.clone(),
+        "Nat.succ" | "Nat.pred" => arrow(nat.clone(), nat.clone()),
+        "Nat.add" | "Nat.mul" | "Nat.sub" => arrow(nat.clone(), arrow(nat.clone(), nat.clone())),
+        "Bool.false" | "Bool.true" => bool_.clone(),
+        "True.intro" => c("True"),
+        "False.elim" => pi("C", T::Sort(u), arrow(c("False"), v("C"))),
+        "And" | "Or" => binary_props(prop.clone()),
+        "And.intro" => binary_props(arrow(v("a"), arrow(v("b"), pair("And")))),
+        "And.left" => binary_props(arrow(pair("And"), v("a"))),
+        "And.right" => binary_props(arrow(pair("And"), v("b"))),
+        "Or.inl" => binary_props(arrow(v("a"), pair("Or"))),
+        "Or.inr" => binary_props(arrow(v("b"), pair("Or"))),
+        "Or.elim" => binary_props(pi(
+            "C",
+            prop.clone(),
+            arrow(
+                pair("Or"),
+                arrow(arrow(v("a"), v("C")), arrow(arrow(v("b"), v("C")), v("C"))),
+            ),
+        )),
+        "Eq" => pi("A", T::Sort(u), arrow(v("A"), arrow(v("A"), prop.clone()))),
+        "Eq.refl" => pi(
+            "A",
+            T::Sort(u),
+            pi("a", v("A"), apps(cu("Eq", u), [v("A"), v("a"), v("a")])),
+        ),
+        "Nat.le" => arrow(nat.clone(), arrow(nat.clone(), prop.clone())),
+        "Nat.le.refl" => pi("n", nat.clone(), apps(c("Nat.le"), [v("n"), v("n")])),
+        "Nat.le.step" => pi(
+            "n",
+            nat.clone(),
+            pi(
+                "m",
+                nat.clone(),
+                arrow(
+                    apps(c("Nat.le"), [v("n"), v("m")]),
+                    apps(c("Nat.le"), [v("n"), app(c("Nat.succ"), v("m"))]),
+                ),
+            ),
+        ),
+        "Nat.le.rec" => {
+            let le = |x, y| apps(c("Nat.le"), [x, y]);
+            let motive = |x, h| apps(v("motive"), [x, h]);
+            let refl = app(c("Nat.le.refl"), v("n"));
+            let next = apps(c("Nat.le.step"), [v("n"), v("m"), v("h")]);
+            let step = pi(
+                "m",
+                nat.clone(),
+                pi(
+                    "h",
+                    le(v("n"), v("m")),
+                    arrow(
+                        motive(v("m"), v("h")),
+                        motive(app(c("Nat.succ"), v("m")), next),
+                    ),
+                ),
+            );
+            pi(
+                "n",
+                nat.clone(),
+                pi(
+                    "motive",
+                    pi("m", nat.clone(), arrow(le(v("n"), v("m")), prop.clone())),
+                    arrow(
+                        motive(v("n"), refl),
+                        arrow(
+                            step,
+                            pi(
+                                "m",
+                                nat.clone(),
+                                pi("h", le(v("n"), v("m")), motive(v("m"), v("h"))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        }
+        "PSigma" | "PSigma.mk" | "PSigma.fst" | "PSigma.snd" => {
+            let w = levels[1];
+            let pair = || apps(T::C("PSigma", levels.to_vec()), [v("A"), v("B")]);
+            let body = match name {
+                "PSigma" => T::Sort(1.max(u).max(w)),
+                "PSigma.mk" => pi("x", v("A"), arrow(app(v("B"), v("x")), pair())),
+                "PSigma.fst" => arrow(pair(), v("A")),
+                _ => pi(
+                    "p",
+                    pair(),
+                    app(
+                        v("B"),
+                        apps(
+                            T::C("PSigma.fst", levels.to_vec()),
+                            [v("A"), v("B"), v("p")],
+                        ),
+                    ),
+                ),
+            };
+            pi("A", T::Sort(u), pi("B", arrow(v("A"), T::Sort(w)), body))
+        }
+        "Eq.rec" => {
+            let w = levels[1];
+            let eq = |x, y| apps(cu("Eq", w), [v("A"), x, y]);
+            let motive = |x, h| apps(v("motive"), [x, h]);
+            let refl = apps(cu("Eq.refl", w), [v("A"), v("a")]);
+            pi(
+                "A",
+                T::Sort(w),
+                pi(
+                    "a",
+                    v("A"),
+                    pi(
+                        "motive",
+                        pi("b", v("A"), arrow(eq(v("a"), v("b")), T::Sort(u))),
+                        arrow(
+                            motive(v("a"), refl),
+                            pi(
+                                "b",
+                                v("A"),
+                                pi("h", eq(v("a"), v("b")), motive(v("b"), v("h"))),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        }
+        "Bool.rec" => pi(
+            "motive",
+            arrow(bool_.clone(), T::Sort(u)),
+            arrow(
+                app(v("motive"), c("Bool.false")),
+                arrow(
+                    app(v("motive"), c("Bool.true")),
+                    pi("b", bool_.clone(), app(v("motive"), v("b"))),
+                ),
+            ),
+        ),
+        "Nat.rec" => pi(
+            "motive",
+            arrow(nat.clone(), T::Sort(u)),
+            arrow(
+                app(v("motive"), c("Nat.zero")),
+                arrow(
+                    pi(
+                        "n",
+                        nat.clone(),
+                        arrow(
+                            app(v("motive"), v("n")),
+                            app(v("motive"), app(c("Nat.succ"), v("n"))),
+                        ),
+                    ),
+                    pi("n", nat.clone(), app(v("motive"), v("n"))),
+                ),
+            ),
+        ),
+        _ => return Err(format!("unknown primitive {name}")),
+    };
+    Ok(close(&t, &mut vec![]))
+}

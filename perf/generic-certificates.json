@@ -1,0 +1,238 @@
+{
+  "machine": "b038eec645a2",
+  "base": "f2b9502743f7a87ffc07fedd8179c7d216a0af0d",
+  "head": "f2b9502 plus abstract generic runtime certificates",
+  "method": "same machine release, one thread; bench-one best of up to five runs with one-second early cutoff; preceding stages excluded; whole-process peak RSS",
+  "binaries": {
+    "base": "1a59c750420ad6d38980f620228c6c77b80719564ac23fdcc1942d8d5c27f16d",
+    "head": "14a490326edc5c60eb551855e94bd988abbf88f4b0717987ac6afd93b93974f9",
+    "signature": "319cb144630e7d04fe0d8aab7e3f438afe4a09e10e5ab98db4e4a5ae7014117d"
+  },
+  "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r, x))) { x }\nfn forward_0(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_1(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_2(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_3(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_4(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_5(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_6(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_7(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_8(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_9(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_10(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_11(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_12(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_13(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_14(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_15(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_16(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_17(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_18(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_19(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_20(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_21(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_22(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_23(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_24(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_25(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_26(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_27(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_28(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_29(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_30(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_31(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_32(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_33(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_34(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_35(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_36(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_37(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_38(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_39(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_40(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_41(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_42(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_43(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_44(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_45(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_46(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_47(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_48(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_49(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_50(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_51(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_52(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_53(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_54(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_55(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_56(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_57(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_58(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_59(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_60(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_61(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_62(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_63(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_64(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_65(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_66(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_67(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_68(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_69(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_70(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_71(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_72(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_73(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_74(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_75(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_76(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_77(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_78(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_79(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\n",
+  "source_sha256": "4067f05c34cecad67219400eface675798d7dad30fd9a2d402e6c1377e26f503",
+  "samples": [
+    {
+      "workload": "generic-forwarders-80",
+      "version": "base",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 0.913883,
+      "errors": 81,
+      "parse_ms": 0.0,
+      "rss_kb": 9476
+    },
+    {
+      "workload": "generic-forwarders-80",
+      "version": "head",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 60.894330000000004,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88384
+    },
+    {
+      "workload": "scalar-certificates-80",
+      "version": "base",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 27.211897,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 51500
+    },
+    {
+      "workload": "scalar-certificates-80",
+      "version": "head",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 31.468028,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 51820
+    },
+    {
+      "workload": "closed-witnesses-40",
+      "version": "base",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 58.949988000000005,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71024
+    },
+    {
+      "workload": "closed-witnesses-40",
+      "version": "head",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 59.223763,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71504
+    },
+    {
+      "workload": "generic-forwarders-80",
+      "version": "base",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 1.12146,
+      "errors": 81,
+      "parse_ms": 0.0,
+      "rss_kb": 9356
+    },
+    {
+      "workload": "generic-forwarders-80",
+      "version": "head",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 56.378631,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88576
+    },
+    {
+      "workload": "scalar-certificates-80",
+      "version": "base",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 30.910019000000002,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 51428
+    },
+    {
+      "workload": "scalar-certificates-80",
+      "version": "head",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 26.256694,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 51804
+    },
+    {
+      "workload": "closed-witnesses-40",
+      "version": "base",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 59.186148,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71112
+    },
+    {
+      "workload": "closed-witnesses-40",
+      "version": "head",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 54.051075,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71476
+    },
+    {
+      "workload": "generic-forwarders-80-long-callee-400",
+      "version": "head",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 74.36118,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 89076
+    },
+    {
+      "workload": "generic-forwarders-80-long-callee-400",
+      "version": "signature",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 62.301969,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 89236
+    },
+    {
+      "workload": "generic-forwarders-80",
+      "version": "signature",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 85.310885,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88576
+    },
+    {
+      "workload": "scalar-certificates-80",
+      "version": "signature",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 25.55976,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 51816
+    },
+    {
+      "workload": "closed-witnesses-40",
+      "version": "signature",
+      "repeat": 0,
+      "accepted": true,
+      "check_ms": 62.406097,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71588
+    },
+    {
+      "workload": "generic-forwarders-80-long-callee-400",
+      "version": "head",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 77.067779,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88872
+    },
+    {
+      "workload": "generic-forwarders-80-long-callee-400",
+      "version": "signature",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 67.78698499999999,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 89072
+    },
+    {
+      "workload": "generic-forwarders-80",
+      "version": "signature",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 78.938999,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 88448
+    },
+    {
+      "workload": "scalar-certificates-80",
+      "version": "signature",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 31.867320999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 51676
+    },
+    {
+      "workload": "closed-witnesses-40",
+      "version": "signature",
+      "repeat": 1,
+      "accepted": true,
+      "check_ms": 94.33588,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 71396
+    }
+  ],
+  "optimization": "Generic-call derivation instantiates only the callee signature, not its body; every original body certificate is still checked separately.",
+  "long_callee_source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r, x))) { let v0 = x; let v1 = v0; let v2 = v1; let v3 = v2; let v4 = v3; let v5 = v4; let v6 = v5; let v7 = v6; let v8 = v7; let v9 = v8; let v10 = v9; let v11 = v10; let v12 = v11; let v13 = v12; let v14 = v13; let v15 = v14; let v16 = v15; let v17 = v16; let v18 = v17; let v19 = v18; let v20 = v19; let v21 = v20; let v22 = v21; let v23 = v22; let v24 = v23; let v25 = v24; let v26 = v25; let v27 = v26; let v28 = v27; let v29 = v28; let v30 = v29; let v31 = v30; let v32 = v31; let v33 = v32; let v34 = v33; let v35 = v34; let v36 = v35; let v37 = v36; let v38 = v37; let v39 = v38; let v40 = v39; let v41 = v40; let v42 = v41; let v43 = v42; let v44 = v43; let v45 = v44; let v46 = v45; let v47 = v46; let v48 = v47; let v49 = v48; let v50 = v49; let v51 = v50; let v52 = v51; let v53 = v52; let v54 = v53; let v55 = v54; let v56 = v55; let v57 = v56; let v58 = v57; let v59 = v58; let v60 = v59; let v61 = v60; let v62 = v61; let v63 = v62; let v64 = v63; let v65 = v64; let v66 = v65; let v67 = v66; let v68 = v67; let v69 = v68; let v70 = v69; let v71 = v70; let v72 = v71; let v73 = v72; let v74 = v73; let v75 = v74; let v76 = v75; let v77 = v76; let v78 = v77; let v79 = v78; let v80 = v79; let v81 = v80; let v82 = v81; let v83 = v82; let v84 = v83; let v85 = v84; let v86 = v85; let v87 = v86; let v88 = v87; let v89 = v88; let v90 = v89; let v91 = v90; let v92 = v91; let v93 = v92; let v94 = v93; let v95 = v94; let v96 = v95; let v97 = v96; let v98 = v97; let v99 = v98; let v100 = v99; let v101 = v100; let v102 = v101; let v103 = v102; let v104 = v103; let v105 = v104; let v106 = v105; let v107 = v106; let v108 = v107; let v109 = v108; let v110 = v109; let v111 = v110; let v112 = v111; let v113 = v112; let v114 = v113; let v115 = v114; let v116 = v115; let v117 = v116; let v118 = v117; let v119 = v118; let v120 = v119; let v121 = v120; let v122 = v121; let v123 = v122; let v124 = v123; let v125 = v124; let v126 = v125; let v127 = v126; let v128 = v127; let v129 = v128; let v130 = v129; let v131 = v130; let v132 = v131; let v133 = v132; let v134 = v133; let v135 = v134; let v136 = v135; let v137 = v136; let v138 = v137; let v139 = v138; let v140 = v139; let v141 = v140; let v142 = v141; let v143 = v142; let v144 = v143; let v145 = v144; let v146 = v145; let v147 = v146; let v148 = v147; let v149 = v148; let v150 = v149; let v151 = v150; let v152 = v151; let v153 = v152; let v154 = v153; let v155 = v154; let v156 = v155; let v157 = v156; let v158 = v157; let v159 = v158; let v160 = v159; let v161 = v160; let v162 = v161; let v163 = v162; let v164 = v163; let v165 = v164; let v166 = v165; let v167 = v166; let v168 = v167; let v169 = v168; let v170 = v169; let v171 = v170; let v172 = v171; let v173 = v172; let v174 = v173; let v175 = v174; let v176 = v175; let v177 = v176; let v178 = v177; let v179 = v178; let v180 = v179; let v181 = v180; let v182 = v181; let v183 = v182; let v184 = v183; let v185 = v184; let v186 = v185; let v187 = v186; let v188 = v187; let v189 = v188; let v190 = v189; let v191 = v190; let v192 = v191; let v193 = v192; let v194 = v193; let v195 = v194; let v196 = v195; let v197 = v196; let v198 = v197; let v199 = v198; let v200 = v199; let v201 = v200; let v202 = v201; let v203 = v202; let v204 = v203; let v205 = v204; let v206 = v205; let v207 = v206; let v208 = v207; let v209 = v208; let v210 = v209; let v211 = v210; let v212 = v211; let v213 = v212; let v214 = v213; let v215 = v214; let v216 = v215; let v217 = v216; let v218 = v217; let v219 = v218; let v220 = v219; let v221 = v220; let v222 = v221; let v223 = v222; let v224 = v223; let v225 = v224; let v226 = v225; let v227 = v226; let v228 = v227; let v229 = v228; let v230 = v229; let v231 = v230; let v232 = v231; let v233 = v232; let v234 = v233; let v235 = v234; let v236 = v235; let v237 = v236; let v238 = v237; let v239 = v238; let v240 = v239; let v241 = v240; let v242 = v241; let v243 = v242; let v244 = v243; let v245 = v244; let v246 = v245; let v247 = v246; let v248 = v247; let v249 = v248; let v250 = v249; let v251 = v250; let v252 = v251; let v253 = v252; let v254 = v253; let v255 = v254; let v256 = v255; let v257 = v256; let v258 = v257; let v259 = v258; let v260 = v259; let v261 = v260; let v262 = v261; let v263 = v262; let v264 = v263; let v265 = v264; let v266 = v265; let v267 = v266; let v268 = v267; let v269 = v268; let v270 = v269; let v271 = v270; let v272 = v271; let v273 = v272; let v274 = v273; let v275 = v274; let v276 = v275; let v277 = v276; let v278 = v277; let v279 = v278; let v280 = v279; let v281 = v280; let v282 = v281; let v283 = v282; let v284 = v283; let v285 = v284; let v286 = v285; let v287 = v286; let v288 = v287; let v289 = v288; let v290 = v289; let v291 = v290; let v292 = v291; let v293 = v292; let v294 = v293; let v295 = v294; let v296 = v295; let v297 = v296; let v298 = v297; let v299 = v298; let v300 = v299; let v301 = v300; let v302 = v301; let v303 = v302; let v304 = v303; let v305 = v304; let v306 = v305; let v307 = v306; let v308 = v307; let v309 = v308; let v310 = v309; let v311 = v310; let v312 = v311; let v313 = v312; let v314 = v313; let v315 = v314; let v316 = v315; let v317 = v316; let v318 = v317; let v319 = v318; let v320 = v319; let v321 = v320; let v322 = v321; let v323 = v322; let v324 = v323; let v325 = v324; let v326 = v325; let v327 = v326; let v328 = v327; let v329 = v328; let v330 = v329; let v331 = v330; let v332 = v331; let v333 = v332; let v334 = v333; let v335 = v334; let v336 = v335; let v337 = v336; let v338 = v337; let v339 = v338; let v340 = v339; let v341 = v340; let v342 = v341; let v343 = v342; let v344 = v343; let v345 = v344; let v346 = v345; let v347 = v346; let v348 = v347; let v349 = v348; let v350 = v349; let v351 = v350; let v352 = v351; let v353 = v352; let v354 = v353; let v355 = v354; let v356 = v355; let v357 = v356; let v358 = v357; let v359 = v358; let v360 = v359; let v361 = v360; let v362 = v361; let v363 = v362; let v364 = v363; let v365 = v364; let v366 = v365; let v367 = v366; let v368 = v367; let v369 = v368; let v370 = v369; let v371 = v370; let v372 = v371; let v373 = v372; let v374 = v373; let v375 = v374; let v376 = v375; let v377 = v376; let v378 = v377; let v379 = v378; let v380 = v379; let v381 = v380; let v382 = v381; let v383 = v382; let v384 = v383; let v385 = v384; let v386 = v385; let v387 = v386; let v388 = v387; let v389 = v388; let v390 = v389; let v391 = v390; let v392 = v391; let v393 = v392; let v394 = v393; let v395 = v394; let v396 = v395; let v397 = v396; let v398 = v397; let v399 = v398; v399 }\nfn forward_0(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_1(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_2(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_3(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_4(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_5(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_6(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_7(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_8(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_9(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_10(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_11(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_12(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_13(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_14(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_15(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_16(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_17(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_18(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_19(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_20(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_21(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_22(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_23(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_24(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_25(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_26(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_27(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_28(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_29(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_30(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_31(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_32(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_33(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_34(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_35(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_36(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_37(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_38(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_39(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_40(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_41(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_42(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_43(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_44(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_45(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_46(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_47(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_48(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_49(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_50(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_51(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_52(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_53(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_54(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_55(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_56(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_57(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_58(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_59(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_60(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_61(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_62(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_63(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_64(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_65(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_66(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_67(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_68(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_69(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_70(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_71(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_72(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_73(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_74(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_75(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_76(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_77(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_78(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\nfn forward_79(value: u32) -> (r: u32) gives(@(same<ModelOf<u32>>(r, value))) { identity<u32>(value) }\n",
+  "long_callee_source_sha256": "7423153f6608dc53d9e6889818ec22883328dfca4d49f7af2ea706ef0acf8929"
+}

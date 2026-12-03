@@ -1,0 +1,7 @@
+use std::logical::ModelOf;
+trait Relation {
+    logic fn rel(a: ModelOf<Self>,b: ModelOf<Self>) -> Prop;
+}
+logic fn related<T: Relation>(a: ModelOf<T>,b: ModelOf<T>) -> Prop { T::rel(a,b) }
+fn identity<T: Relation>(x: T) -> (r: T) gives(@(related<T>(x,r))) { x }
+fn main() -> u32 { 42 }

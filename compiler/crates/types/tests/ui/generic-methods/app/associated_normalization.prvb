@@ -1,0 +1,23 @@
+trait Source { type Item; fn get(&self) -> Self::Item; }
+struct Const { }
+impl Source for Const { type Item = u32; fn get(&self) -> Self::Item { 42 } }
+struct Wrap<T> { value: T }
+impl<T: Source> Source for Wrap<T> {
+    type Item = T::Item;
+    fn get(&self) -> Self::Item { self.value.get() }
+}
+fn read<T: Source>(value: &T) -> T::Item { value.get() }
+fn nested() -> u32 { let value = Wrap { value: Wrap { value: Const { } } }; read(&value) }
+
+trait Family { type Out; }
+impl Family for usize { type Out = bool; }
+impl Family for u64 { type Out = u32; }
+fn pointer_sized() -> <usize as Family>::Out { true }
+fn fixed_width() -> <u64 as Family>::Out { 42u32 }
+struct Record { value: u32 }
+impl Family for bool { type Out = Record; }
+impl Family for char { type Out = [u32; 2]; }
+fn field(value: <bool as Family>::Out) -> u32 { value.value }
+fn element(value: <char as Family>::Out) -> u32 { value[0] }
+fn numeric(value: <u64 as Family>::Out) -> u32 { value + 1 }
+fn compare(value: <u64 as Family>::Out) -> bool { value < 42 }

@@ -69,6 +69,7 @@ pub struct Sig {
     pub ret: G<TyId>,
     pub gives: Vec<(Name, G<TyId>)>,
     pub gives_p: Vec<G<TermId>>,
+    pub typed_postcondition: bool,
     /// for each of `gives_p`, whether it mentions a `final` value
     pub gives_p_final: Vec<bool>,
     /// whether a runtime parameter has a permission type
@@ -91,6 +92,7 @@ impl Sig {
             || !self.needs_p.is_empty()
             || !self.gives.is_empty()
             || !self.gives_p.is_empty()
+            || self.typed_postcondition
             || !self.lparams.is_empty()
             || !self.lresults.is_empty()
             || self.ret_mode != Mode::Val
@@ -145,6 +147,9 @@ pub struct Decls<'p> {
     pub ops: Ops,
     /// whether a struct is linear
     pub any_linear: bool,
+    /// Private, validated generic checking evidence; never serialized input.
+    abstract_at: Table,
+    discard_at: Table,
     struct_at: Table,
     static_at: Table,
     enum_at: Table,
@@ -200,6 +205,13 @@ impl Table {
 
 impl<'p> Decls<'p> {
     pub fn new(prog: &'p Program) -> Decls<'p> {
+        Self::with_generic_evidence(prog, &[], &[])
+    }
+    pub(crate) fn with_generic_evidence(
+        prog: &'p Program,
+        abstract_types: &'p [crate::syntax::TypeParameter],
+        discard_types: &'p [(String, bool)],
+    ) -> Decls<'p> {
         let mut names = Names::default();
         // about how many names the declarations have: each field and
         // parameter brings two or three
@@ -340,6 +352,7 @@ impl<'p> Decls<'p> {
                         .map(|t| G(store.lower_term(t, &mut |s| names.intern(s))))
                         .collect(),
                     gives_p_final: f.gives_p.iter().map(has_final).collect(),
+                    typed_postcondition: f.typed_postcondition.is_some(),
                     lresults: f.lresults.iter().map(|x| names.intern(x)).collect(),
                     ret_mode: f.ret_mode,
                     internal: f.linkage == Linkage::Internal,
@@ -361,6 +374,19 @@ impl<'p> Decls<'p> {
             .collect();
 
         let any_linear = structs.iter().any(|d| d.linear);
+        let abstract_types: Vec<_> = abstract_types
+            .iter()
+            .map(|p| {
+                (
+                    names.intern(&p.name),
+                    u32::from(p.copy) | (u32::from(p.discard) << 1),
+                )
+            })
+            .collect();
+        let discard_types: Vec<_> = discard_types
+            .iter()
+            .map(|(n, discard)| (names.intern(n), u32::from(*discard)))
+            .collect();
         // every name is numbered; the tables can be sized
         let len = names.len();
         let mut ops = Ops::new(len);
@@ -371,6 +397,8 @@ impl<'p> Decls<'p> {
             Table::new(len, all.enumerate().map(|(i, n)| (n, i as u32)))
         };
         Decls {
+            abstract_at: Table::new(len, abstract_types.into_iter()),
+            discard_at: Table::new(len, discard_types.into_iter()),
             struct_at: numbered(&mut structs.iter().map(|d| d.name)),
             enum_at: numbered(&mut enums.iter().map(|d| d.name)),
             fn_at: numbered(&mut fns.iter().map(|d| d.name)),
@@ -437,8 +465,11 @@ impl<'p> Decls<'p> {
     /// Whether values of a type, in the store `st`, are copied.
     pub fn is_copy(&self, st: &Store, t: TyId) -> bool {
         match st.ty_node(t) {
+            TyNode::Param(n) => self.abstract_at.get(n).is_some_and(|bits| bits & 1 != 0),
+            TyNode::Generic(_) => false,
             TyNode::Int(_)
             | TyNode::SInt(_)
+            | TyNode::TargetInt(..)
             | TyNode::Bool
             | TyNode::Unit
             | TyNode::Ptr(_)
@@ -455,8 +486,10 @@ impl<'p> Decls<'p> {
     /// no action.
     pub fn is_plain(&self, st: &Store, t: TyId) -> bool {
         match st.ty_node(t) {
+            TyNode::Param(_) | TyNode::Generic(_) => false,
             TyNode::Int(_)
             | TyNode::SInt(_)
+            | TyNode::TargetInt(..)
             | TyNode::Bool
             | TyNode::Unit
             | TyNode::Ptr(_)
@@ -468,6 +501,22 @@ impl<'p> Decls<'p> {
             TyNode::Array(u, _) => self.is_plain(st, u),
             TyNode::Perm(..) | TyNode::Slice(_) => false,
             TyNode::Ref(..) => true,
+        }
+    }
+    pub fn type_prepared(&self, st: &Store, t: TyId) -> bool {
+        st.is_prepared(t, &|n| self.abstract_at.get(n).is_some())
+    }
+    pub fn is_discard(&self, st: &Store, t: TyId) -> bool {
+        match st.ty_node(t) {
+            TyNode::Param(n) => self.abstract_at.get(n).is_some_and(|bits| bits & 2 != 0),
+            TyNode::Generic(_) | TyNode::Slice(_) => false,
+            TyNode::Named(n) | TyNode::Indexed(n, _) => self
+                .discard_at
+                .get(n)
+                .map_or_else(|| self.marks(n).is_some_and(|(_, plain)| plain), |v| v != 0),
+            TyNode::Perm(n, _) => !self.perm_linear(n),
+            TyNode::Array(u, _) => self.is_discard(st, u),
+            _ => true,
         }
     }
 }

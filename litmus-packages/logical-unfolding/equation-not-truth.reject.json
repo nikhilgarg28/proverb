@@ -9,9 +9,6 @@
     "app/proverb.toml": "[package]\nname = \"app\"\n",
     "app/main.prvb": "logic fn p() -> Prop { False }\nlogic fn lie() -> @(p()) { unfold!(p()) }\n"
   },
-  "unparsed": {
-    "app/main.prvb": "proof-producing unfold! expression awaits parser implementation (RFC 0008)"
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "type does not match"

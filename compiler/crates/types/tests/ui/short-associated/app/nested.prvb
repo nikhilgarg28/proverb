@@ -1,0 +1,9 @@
+trait Nested { type Out; }
+struct NA {}
+struct NB {}
+impl Nested for NA { type Out = <NB::Out as Nested>::Out; }
+impl Nested for NB { type Out = NA; }
+
+trait Dependent { type Item; }
+struct DependentS {}
+impl Dependent for DependentS { type Item = NA::Out; }

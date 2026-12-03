@@ -1,5 +1,6 @@
 //! Checked core → typed runtime IR. Nothing here knows about C.
 
+mod dictionary;
 pub mod ir;
 mod lower;
 
@@ -46,6 +47,14 @@ type Result<T> = std::result::Result<T, Error>;
 /// change while this value exists. Preparation never trusts fixture metadata.
 pub struct Checked<'p> {
     source: &'p core::Program,
+    lowering: Option<LoweringInput<'p>>,
+}
+
+/// Runtime layout recipes. Unlike `Checked`, these are not independent core
+/// programs: generic compilation may insert adapter skeletons here. This
+/// private type can never be used as a checking or executable-entry token.
+struct LoweringInput<'p> {
+    source: &'p core::Program,
     pub(crate) program: Program,
     pub(crate) types: FxMap<Type, TypeId>,
     pub(crate) structs: FxMap<&'p str, usize>,
@@ -65,6 +74,24 @@ impl<'p> Checked<'p> {
             function: None,
             message: format!("core rejected the program: {e}"),
         })?;
+        if !source.generics.is_empty() {
+            return Ok(Self {
+                source,
+                lowering: None,
+            });
+        }
+        Ok(Self {
+            source,
+            lowering: Some(LoweringInput::prepare(source)?),
+        })
+    }
+}
+
+impl<'p> LoweringInput<'p> {
+    // Only erasure's generic compiler uses this on layout/operation recipes
+    // derived from immutable checked original core. These recipes are not
+    // independent source declarations and confer no additional authority.
+    fn prepare(source: &'p core::Program) -> Result<Self> {
         let mut c = Self {
             source,
             program: Program::default(),
@@ -220,7 +247,11 @@ impl<'p> Checked<'p> {
     }
     fn type_node(&self, t: &core::Ty) -> Result<Option<Type>> {
         Ok(Some(match t {
-            core::Ty::Int(32) => Type::U32,
+            core::Ty::Int(32) | core::Ty::TargetInt(32, false) => Type::U32,
+            core::Ty::TargetInt(bits, signed) if matches!(bits, 32 | 64) => Type::Integer {
+                bits: *bits,
+                signed: *signed,
+            },
             core::Ty::Bool => Type::Bool,
             core::Ty::Unit => Type::Unit,
             core::Ty::Perm(..) => return Ok(None),
@@ -379,6 +410,19 @@ pub fn map_items<T: Send>(count: usize, threads: usize, f: impl Fn(usize) -> T +
 }
 
 pub fn erase(checked: &Checked<'_>, threads: usize) -> Result<Program> {
+    if !checked.source.generics.is_empty() {
+        return dictionary::compile(checked, threads);
+    }
+    erase_monomorphic(
+        checked
+            .lowering
+            .as_ref()
+            .expect("monomorphic checked layouts"),
+        threads,
+    )
+}
+
+fn erase_monomorphic(checked: &LoweringInput<'_>, threads: usize) -> Result<Program> {
     let results = map_items(checked.source.fns.len(), threads, |i| {
         lower::function(checked, &checked.source.fns[i]).map_err(|mut e| {
             e.function = Some(checked.source.fns[i].name.clone());

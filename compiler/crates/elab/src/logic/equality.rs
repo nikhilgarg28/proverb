@@ -1,0 +1,263 @@
+//! Checked applications of the standard equality lemmas. These are ordinary
+//! Eq.rec proof terms, not kernel declarations or assumptions. Source lookup
+//! must identify the actual standard name before this elaboration is used.
+use super::*;
+use traits::shifted;
+
+fn eq(level: u32, ty: Term, left: Term, right: Term) -> Term {
+    apps(cu("Eq", vec![level]), [ty, left, right])
+}
+fn refl(level: u32, ty: Term, value: Term) -> Term {
+    apps(cu("Eq.refl", vec![level]), [ty, value])
+}
+struct Equation {
+    level: u32,
+    ty: Term,
+    left: Term,
+    right: Term,
+    proof: Term,
+}
+impl Equation {
+    /// Substitute along the equation in an ordinary proposition-valued motive.
+    fn substitute(&self, predicate: Term, proof: Term) -> Term {
+        let motive = lam(
+            self.ty.clone(),
+            lam(
+                eq(
+                    self.level,
+                    shifted(&self.ty, 1, 0),
+                    shifted(&self.left, 1, 0),
+                    Term::Bound { index: 0 },
+                ),
+                app(shifted(&predicate, 2, 0), Term::Bound { index: 1 }),
+            ),
+        );
+        apps(
+            cu("Eq.rec", vec![0, self.level]),
+            [
+                self.ty.clone(),
+                self.left.clone(),
+                motive,
+                proof,
+                self.right.clone(),
+                self.proof.clone(),
+            ],
+        )
+    }
+}
+impl Context<'_> {
+    fn equation(&mut self, expression: Node<'_>) -> Result<Equation> {
+        let proof = self.expr(expression)?;
+        let ty = runtime::substitute_binders(&self.infer(proof.clone(), expression)?);
+        let mut head = &ty;
+        let mut arguments = vec![];
+        while let Term::App { r#fn, arg } = head {
+            arguments.push((**arg).clone());
+            head = r#fn;
+        }
+        arguments.reverse();
+        let (Term::Constant { name, levels }, [ty, left, right]) = (head, arguments.as_slice())
+        else {
+            return Err(self.mismatch(expression));
+        };
+        if name != "Eq" || levels.len() != 1 {
+            return Err(self.mismatch(expression));
+        }
+        Ok(Equation {
+            level: levels[0],
+            ty: ty.clone(),
+            left: left.clone(),
+            right: right.clone(),
+            proof,
+        })
+    }
+    pub(super) fn equality_helper(
+        &mut self,
+        call: Node<'_>,
+        target: Node<'_>,
+    ) -> Result<Option<Term>> {
+        if target.kind() != K::PathExpr {
+            return Ok(None);
+        }
+        let segments: Vec<_> = target
+            .children()
+            .filter(|n| n.kind() == K::PathSeg)
+            .collect();
+        let Some(token) = segments.last().and_then(|s| s.child(K::Ident)) else {
+            return Ok(None);
+        };
+        let Some(Def::Planned(id)) = resolved_at(self.resolved, self.file, token.index()) else {
+            return Ok(None);
+        };
+        let (name, module, _) = proverb_resolve::names::PLANNED[id as usize];
+        if module != "logical" || !matches!(name, "sym" | "trans" | "congr" | "subst") {
+            return Ok(None);
+        }
+        if target.child(K::ValueArgs).is_some()
+            || segments
+                .iter()
+                .any(|s| s.child(K::GenericArgs).is_some() || s.child(K::ValueArgs).is_some())
+        {
+            return Err(unsupported(
+                target,
+                "explicit arguments on this equality lemma",
+            ));
+        }
+        let args = call.child(K::Args).map(children).unwrap_or_default();
+        let arity = match name {
+            "sym" => 1,
+            "subst" => 3,
+            _ => 2,
+        };
+        if args.len() != arity {
+            return Err(self.mismatch(call));
+        }
+        let e = self.equation(args[0])?;
+        let value = match name {
+            "sym" => {
+                let p = lam(
+                    e.ty.clone(),
+                    eq(
+                        e.level,
+                        shifted(&e.ty, 1, 0),
+                        Term::Bound { index: 0 },
+                        shifted(&e.left, 1, 0),
+                    ),
+                );
+                e.substitute(p, refl(e.level, e.ty.clone(), e.left.clone()))
+            }
+            "trans" => {
+                let f = self.equation(args[1])?;
+                let expected = eq(e.level, e.ty.clone(), e.right.clone(), f.right.clone());
+                if !self.check(f.proof.clone(), expected) {
+                    return Err(self.mismatch(args[1]));
+                }
+                let p = lam(
+                    e.ty.clone(),
+                    eq(
+                        e.level,
+                        shifted(&e.ty, 1, 0),
+                        shifted(&e.left, 1, 0),
+                        Term::Bound { index: 0 },
+                    ),
+                );
+                f.substitute(p, e.proof)
+            }
+            "congr" => {
+                let f = self.expr(args[1])?;
+                let left = app(f.clone(), e.left.clone());
+                let result_ty = self.infer(left.clone(), args[1])?;
+                let Term::Sort { level } = self.infer(result_ty.clone(), args[1])? else {
+                    return Err(self.mismatch(args[1]));
+                };
+                if !self.check(f.clone(), pi(e.ty.clone(), shifted(&result_ty, 1, 0))) {
+                    return Err(self.mismatch(args[1]));
+                }
+                let p = lam(
+                    e.ty.clone(),
+                    eq(
+                        level,
+                        shifted(&result_ty, 1, 0),
+                        shifted(&left, 1, 0),
+                        app(shifted(&f, 1, 0), Term::Bound { index: 0 }),
+                    ),
+                );
+                e.substitute(p, refl(level, result_ty, left))
+            }
+            "subst" => {
+                let predicate = self.expr(args[1])?;
+                if !self.check(predicate.clone(), pi(e.ty.clone(), Term::Sort { level: 0 })) {
+                    return Err(self.mismatch(args[1]));
+                }
+                let proof =
+                    self.logical_value(args[2], &app(predicate.clone(), e.left.clone()), args[1])?;
+                e.substitute(predicate, proof)
+            }
+            _ => unreachable!(),
+        };
+        self.infer(value.clone(), call)?;
+        Ok(Some(value))
+    }
+    pub(super) fn logical_closure(&mut self, expression: Node<'_>) -> Result<Term> {
+        let old = self.parameters.len();
+        let result = (|| {
+            let params = expression
+                .child(K::Params)
+                .map(children)
+                .unwrap_or_default();
+            for param in params {
+                let name = param
+                    .child(K::IdentPat)
+                    .and_then(|p| p.child(K::Ident))
+                    .ok_or_else(|| unsupported(param, "this logical closure parameter"))?;
+                let annotation = param
+                    .children()
+                    .skip_while(|n| n.kind() != K::Colon)
+                    .skip(1)
+                    .find(|n| !n.is_token())
+                    .ok_or_else(|| {
+                        unsupported(param, "an unannotated logical closure parameter")
+                    })?;
+                let ty = self.ty(annotation)?;
+                self.parameters.push((name.index(), ty));
+            }
+            let nodes = children(expression);
+            let body = *nodes
+                .last()
+                .ok_or_else(|| unsupported(expression, "this logical closure"))?;
+            let value = if let Some(arrow) = expression.child(K::Arrow) {
+                let _ = arrow;
+                let annotation = nodes
+                    .get(1)
+                    .ok_or_else(|| unsupported(expression, "this closure result"))?;
+                let ty = self.ty(*annotation)?;
+                self.logical_value(body, &ty, *annotation)?
+            } else {
+                self.expr(body)?
+            };
+            Ok(self.close_from(old, value, true))
+        })();
+        self.parameters.truncate(old);
+        result
+    }
+    pub(super) fn prove_expression(&mut self, expression: Node<'_>) -> Result<Term> {
+        let args = children(expression);
+        let Some(proposition) = args.first() else {
+            return Err(unsupported(expression, "this proof"));
+        };
+        let ty = self.expr(*proposition)?;
+        if !self.check(ty.clone(), Term::Sort { level: 0 }) {
+            return Err(self.mismatch(*proposition));
+        }
+        if args.len() == 2 {
+            return self.logical_value(args[1], &ty, *proposition);
+        }
+        self.proof(&ty).ok_or_else(|| {
+            Box::new(codes::logical_proof(
+                expression.span(),
+                proposition.text(self.text),
+                proposition.span(),
+            ))
+        })
+    }
+    pub(super) fn inferred_block(&mut self, block: Node<'_>) -> Result<Term> {
+        let rewrites = self.rewrites.len();
+        let locals = self.local_values.len();
+        let result = (|| {
+            let nodes = children(block);
+            let Some((tail, prefix)) = nodes.split_last() else {
+                return Err(unsupported(block, "an empty logical expression"));
+            };
+            for statement in prefix {
+                self.logical_statement(*statement)?;
+            }
+            if tail.kind() != K::ExprStmt || tail.child(K::Semi).is_some() {
+                return Err(unsupported(*tail, "a logical block without a final value"));
+            }
+            self.expr(one(*tail)?)
+        })();
+        self.rewrites.truncate(rewrites);
+        self.local_values.truncate(locals);
+        result
+    }
+}

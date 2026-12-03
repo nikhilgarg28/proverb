@@ -1,0 +1,387 @@
+//! Small, proof-producing closure of declared facts. Conjunction elimination,
+//! implication application and Boolean discrimination use ordinary kernel terms.
+//! This is a candidate search, never an assumption or a separate acceptance rule.
+use super::*;
+use traits::shifted;
+
+fn spine(term: &Term) -> (&Term, Vec<&Term>) {
+    let mut head = term;
+    let mut arguments = vec![];
+    while let Term::App { r#fn, arg } = head {
+        arguments.push(arg.as_ref());
+        head = r#fn;
+    }
+    arguments.reverse();
+    (head, arguments)
+}
+fn bool_eq(left: Term, right: Term) -> Term {
+    apps(cu("Eq", vec![1]), [c("Bool"), left, right])
+}
+fn truth(term: &Term) -> Option<bool> {
+    match term {
+        Term::Constant { name, levels } if levels.is_empty() => match name.as_str() {
+            "Bool.false" => Some(false),
+            "Bool.true" => Some(true),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+fn uses_binder(term: &Term, depth: u32) -> bool {
+    match term {
+        Term::Bound { index } => *index == depth,
+        Term::App { r#fn, arg } => uses_binder(r#fn, depth) || uses_binder(arg, depth),
+        Term::Lam { domain, body } | Term::Pi { domain, body } => {
+            uses_binder(domain, depth) || uses_binder(body, depth + 1)
+        }
+        Term::LetE {
+            r#type,
+            value,
+            body,
+        } => {
+            uses_binder(r#type, depth) || uses_binder(value, depth) || uses_binder(body, depth + 1)
+        }
+        _ => false,
+    }
+}
+fn rigid_type_head(term: &Term) -> Option<(u8, u32)> {
+    match term {
+        Term::Pi { .. } => Some((0, 0)),
+        Term::Sort { level } => Some((1, *level)),
+        Term::Bound { index } => Some((2, *index)),
+        _ => {
+            let (Term::Constant { name, .. }, _) = spine(term) else {
+                return None;
+            };
+            // Distinct fixed type constructors cannot convert to one another.
+            // Do not compare their arguments: proof irrelevance may identify
+            // different proofs inside the same constructor application.
+            let tag = match name.as_str() {
+                "Nat" => 10,
+                "Bool" => 11,
+                "True" => 12,
+                "False" => 13,
+                "And" => 14,
+                "Or" => 15,
+                "Eq" => 16,
+                "Nat.le" => 17,
+                "PSigma" => 18,
+                _ => return None,
+            };
+            Some((tag, 0))
+        }
+    }
+}
+fn incompatible_types(a: &Term, b: &Term) -> bool {
+    match (rigid_type_head(a), rigid_type_head(b)) {
+        (Some(a), Some(b)) => a != b,
+        // Applications can differ syntactically yet convert, notably when
+        // they receive different proofs of the same proposition. Leave these
+        // to the kernel rather than treating unequal syntax as nonconversion.
+        _ => false,
+    }
+}
+/// A proof of unequal Boolean constructors gives False by transporting True
+/// through a family that distinguishes the two constructors.
+fn discriminate(left_true: bool, proof: Term) -> Term {
+    let left = c(if left_true { "Bool.true" } else { "Bool.false" });
+    let right = c(if left_true { "Bool.false" } else { "Bool.true" });
+    let family = lam(
+        c("Bool"),
+        apps(
+            cu("Bool.rec", vec![1]),
+            [
+                lam(c("Bool"), Term::Sort { level: 0 }),
+                c(if left_true { "False" } else { "True" }),
+                c(if left_true { "True" } else { "False" }),
+                Term::Bound { index: 0 },
+            ],
+        ),
+    );
+    let motive = lam(
+        c("Bool"),
+        lam(
+            bool_eq(left.clone(), Term::Bound { index: 0 }),
+            app(family, Term::Bound { index: 1 }),
+        ),
+    );
+    apps(
+        cu("Eq.rec", vec![0, 1]),
+        [c("Bool"), left, motive, c("True.intro"), right, proof],
+    )
+}
+
+/// Nat's checked recursor derives `n + 1 <= m -> n <= m`.
+/// This is an ordinary proof term, not an arithmetic acceptance shortcut.
+fn weaken_natural_order() -> Term {
+    let b = |index| Term::Bound { index };
+    let le = |left, right| apps(c("Nat.le"), [left, right]);
+    let succ = |n| app(c("Nat.succ"), n);
+    lam(
+        c("Nat"),
+        lam(
+            c("Nat"),
+            lam(
+                le(succ(b(1)), b(0)),
+                apps(
+                    c("Nat.le.rec"),
+                    [
+                        succ(b(2)),
+                        lam(c("Nat"), lam(le(succ(b(3)), b(0)), le(b(4), b(1)))),
+                        apps(c("Nat.le.step"), [b(2), b(2), app(c("Nat.le.refl"), b(2))]),
+                        lam(
+                            c("Nat"),
+                            lam(
+                                le(succ(b(3)), b(0)),
+                                lam(le(b(4), b(1)), apps(c("Nat.le.step"), [b(5), b(2), b(0)])),
+                            ),
+                        ),
+                        b(1),
+                        b(0),
+                    ],
+                ),
+            ),
+        ),
+    )
+}
+
+impl Context<'_> {
+    /// Rigid type heads cannot become definitionally equal by conversion.
+    /// With active rewrites, retain the ordinary transport path instead.
+    pub(super) fn possible_bound_candidate(&self, value: &Term, goal: &Term) -> bool {
+        if !self.rewrites.is_empty() {
+            return true;
+        }
+        let Term::Bound { index } = value else {
+            return true;
+        };
+        let Some(position) = self.parameters.len().checked_sub(*index as usize + 1) else {
+            return false;
+        };
+        let ty = runtime::substitute_binders(&shifted(&self.parameters[position].1, index + 1, 0));
+        !incompatible_types(&ty, goal)
+    }
+    fn fact_type(&mut self, value: &Term) -> Option<Term> {
+        // Parameter types are already checked in their preceding telescope.
+        // Reuse them instead of reinferring a closed lambda for every fact.
+        if let Term::Bound { index } = value {
+            let position = self.parameters.len().checked_sub(*index as usize + 1)?;
+            return Some(runtime::substitute_binders(&shifted(
+                &self.parameters[position].1,
+                index + 1,
+                0,
+            )));
+        }
+        let checked = self
+            .environment
+            .infer(self.close(value.clone(), true))
+            .ok()?;
+        let mut ty = checked.type_();
+        for _ in &self.parameters {
+            let Term::Pi { body, .. } = ty else {
+                return None;
+            };
+            ty = body;
+        }
+        Some(runtime::substitute_binders(ty))
+    }
+
+    fn weakened_order_parts(&mut self, ty: &Term, goal_key: &Term) -> Option<(Term, Term, Term)> {
+        if self.rewrites.is_empty() && rigid_type_head(goal_key).is_some_and(|head| head != (17, 0))
+        {
+            return None;
+        }
+        fn parts(ty: &Term) -> Option<(Term, Term)> {
+            let (Term::Constant { name, levels }, args) = spine(ty) else {
+                return None;
+            };
+            if name != "Nat.le" || !levels.is_empty() {
+                return None;
+            }
+            let [left, right] = args.as_slice() else {
+                return None;
+            };
+            let (Term::Constant { name, levels }, args) = spine(left) else {
+                return None;
+            };
+            if name != "Nat.succ" || !levels.is_empty() {
+                return None;
+            }
+            let [smaller] = args.as_slice() else {
+                return None;
+            };
+            Some(((*smaller).clone(), (*right).clone()))
+        }
+        let (left, right, strict) = if let Some((left, right)) = parts(ty) {
+            (left, right, ty.clone())
+        } else {
+            let normalized = self.rewrite_steps(ty)?.0;
+            let (left, right) = parts(&normalized)?;
+            (left, right, normalized)
+        };
+        let weak = apps(c("Nat.le"), [left.clone(), right.clone()]);
+        let weak_key = self.rewrite_steps(&weak)?.0;
+        if incompatible_types(&weak_key, goal_key) {
+            return None;
+        }
+        Some((left, right, strict))
+    }
+    fn weaken_order_fact(
+        &mut self,
+        proof: Term,
+        ty: &Term,
+        goal: &Term,
+        goal_key: &Term,
+    ) -> Option<Term> {
+        let (left, right, strict) = self.weakened_order_parts(ty, goal_key)?;
+        let proof = self.convert(proof, &strict)?;
+        self.convert(apps(weaken_natural_order(), [left, right, proof]), goal)
+    }
+
+    pub(super) fn proof_from_facts(&mut self, goal: &Term, candidates: &[Term]) -> Option<Term> {
+        let mut facts = candidates
+            .iter()
+            .filter_map(|term| self.fact_type(term).map(|ty| (term.clone(), ty)))
+            .collect::<Vec<_>>();
+        let mut at = 0;
+        // Each projection removes one And constructor from a finite fact type.
+        while at < facts.len() {
+            let (proof, ty) = facts[at].clone();
+            let (head, arguments) = spine(&ty);
+            if let (Term::Constant { name, levels }, [left, right]) = (head, arguments.as_slice())
+                && name == "And"
+                && levels.is_empty()
+            {
+                for (projection, part) in [("And.left", *left), ("And.right", *right)] {
+                    let value = apps(
+                        c(projection),
+                        [(*left).clone(), (*right).clone(), proof.clone()],
+                    );
+                    if let Some(answer) = self.convert(value.clone(), goal) {
+                        return Some(answer);
+                    }
+                    facts.push((value, part.clone()));
+                }
+            }
+            at += 1;
+        }
+        // Apply a declared implication to an established premise. More involved
+        // chains can be written explicitly; no speculative fact is retained.
+        // Normalize each key once, including the explicitly active rewrites.
+        // Failed candidate selection is not a judgement; selected applications
+        // still undergo full conversion. Avoid a whole-context check for every
+        // irrelevant function/fact pair.
+        let goal_key = self.rewrite_steps(goal)?.0;
+        let fact_keys = facts
+            .iter()
+            .map(|(_, ty)| self.rewrite_steps(ty).map(|r| r.0))
+            .collect::<Vec<_>>();
+        for (function, ty) in &facts {
+            if let Term::Pi { domain, body } = ty {
+                if !uses_binder(body, 0) {
+                    let result = traits::instantiate(body, &[c("True.intro")], 0);
+                    if incompatible_types(&self.rewrite_steps(&result)?.0, &goal_key)
+                        && self.weakened_order_parts(&result, &goal_key).is_none()
+                    {
+                        continue;
+                    }
+                }
+                let domain_key = self.rewrite_steps(domain)?.0;
+                if !fact_keys.iter().any(|key| {
+                    key.as_ref()
+                        .is_none_or(|key| !incompatible_types(key, &domain_key))
+                }) || !self.check((**domain).clone(), Term::Sort { level: 0 })
+                {
+                    continue;
+                }
+                for ((proof, _), key) in facts.iter().zip(&fact_keys) {
+                    if key
+                        .as_ref()
+                        .is_some_and(|key| incompatible_types(key, &domain_key))
+                    {
+                        continue;
+                    }
+                    if let Some(argument) = self.convert(proof.clone(), domain) {
+                        let result_type =
+                            traits::instantiate(body, std::slice::from_ref(&argument), 0);
+                        let value = app(function.clone(), argument);
+                        if let Some(answer) = self.convert(value.clone(), goal).or_else(|| {
+                            self.weaken_order_fact(value, &result_type, goal, &goal_key)
+                        }) {
+                            return Some(answer);
+                        }
+                    }
+                }
+            }
+        }
+        let mut equations = vec![];
+        for (proof, ty) in &facts {
+            if let Some(answer) = self.weaken_order_fact(proof.clone(), ty, goal, &goal_key) {
+                return Some(answer);
+            }
+            if ty == &c("False") {
+                let value = apps(cu("False.elim", vec![0]), [goal.clone(), proof.clone()]);
+                if let Some(answer) = self.convert(value, goal) {
+                    return Some(answer);
+                }
+            }
+            let (head, args) = spine(ty);
+            if let (Term::Constant { name, levels }, [ty, left, right]) = (head, args.as_slice())
+                && name == "Eq"
+                && levels == &[1]
+                && **ty == c("Bool")
+            {
+                equations.push(((*left).clone(), (*right).clone(), proof.clone()));
+            }
+        }
+        for (left, right, proof) in &equations {
+            if let (Some(a), Some(b)) = (truth(left), truth(right))
+                && a != b
+            {
+                let value = apps(
+                    cu("False.elim", vec![0]),
+                    [goal.clone(), discriminate(a, proof.clone())],
+                );
+                if let Some(answer) = self.convert(value, goal) {
+                    return Some(answer);
+                }
+            }
+            for (other_left, other_right, other_proof) in &equations {
+                if left != other_left {
+                    continue;
+                }
+                if let (Some(a), Some(b)) = (truth(right), truth(other_right))
+                    && a != b
+                {
+                    // From x = a and x = b obtain a = b, retaining both proofs.
+                    let motive = lam(
+                        c("Bool"),
+                        lam(
+                            bool_eq(shifted(left, 1, 0), Term::Bound { index: 0 }),
+                            bool_eq(Term::Bound { index: 1 }, shifted(other_right, 2, 0)),
+                        ),
+                    );
+                    let contradiction = apps(
+                        cu("Eq.rec", vec![0, 1]),
+                        [
+                            c("Bool"),
+                            left.clone(),
+                            motive,
+                            other_proof.clone(),
+                            right.clone(),
+                            proof.clone(),
+                        ],
+                    );
+                    let value = apps(
+                        cu("False.elim", vec![0]),
+                        [goal.clone(), discriminate(a, contradiction)],
+                    );
+                    if let Some(answer) = self.convert(value, goal) {
+                        return Some(answer);
+                    }
+                }
+            }
+        }
+        None
+    }
+}

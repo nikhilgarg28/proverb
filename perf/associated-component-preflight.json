@@ -1,0 +1,1203 @@
+{
+  "machine": "b038eec645a2",
+  "binaries": {
+    "base": "2f0fc7c61a5874a41e75caae084fb43142996a4429f031b52b5cd1386e799f76",
+    "uncached": "ec7a113ccdbd17012e6c2e5947693ea0ee3421463d72fb46e9b41f6f2d335669",
+    "head": "cd4450365036f3e751ea4fe5ec3c39e591d7d1b83a2d48d52efa621ca14b39bf"
+  },
+  "method": "paired optimized type-stage wall measurements; leaf-first and root-first associated-bound chains; base private-certificate checkpoint, uncached initial preflight, head shared declaration fragments",
+  "samples": [
+    {
+      "accepted": true,
+      "check_ms": 3.322183,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8524,
+      "order": "leaf",
+      "size": 8,
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.1484159999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8548,
+      "order": "leaf",
+      "size": 8,
+      "version": "uncached",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.843054,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8052,
+      "order": "leaf",
+      "size": 8,
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.897585,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8404,
+      "order": "leaf",
+      "size": 8,
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.919327,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8448,
+      "order": "leaf",
+      "size": 8,
+      "version": "uncached",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.858026,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 7988,
+      "order": "leaf",
+      "size": 8,
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.8877099999999998,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8080,
+      "order": "leaf",
+      "size": 8,
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.921189,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8288,
+      "order": "leaf",
+      "size": 8,
+      "version": "uncached",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.981208,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8048,
+      "order": "leaf",
+      "size": 8,
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.868691,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8528,
+      "order": "root",
+      "size": 8,
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.061077,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8488,
+      "order": "root",
+      "size": 8,
+      "version": "uncached",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.02916,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8052,
+      "order": "root",
+      "size": 8,
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.841942,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8368,
+      "order": "root",
+      "size": 8,
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.8767929999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8468,
+      "order": "root",
+      "size": 8,
+      "version": "uncached",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.882051,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 7992,
+      "order": "root",
+      "size": 8,
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.842332,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8416,
+      "order": "root",
+      "size": 8,
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.8329280000000003,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8560,
+      "order": "root",
+      "size": 8,
+      "version": "uncached",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 4.396286,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8052,
+      "order": "root",
+      "size": 8,
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.3060799999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8464,
+      "order": "leaf",
+      "size": 16,
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.052854,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8540,
+      "order": "leaf",
+      "size": 16,
+      "version": "uncached",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.857284,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8092,
+      "order": "leaf",
+      "size": 16,
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.993427,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8348,
+      "order": "leaf",
+      "size": 16,
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.05044,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8480,
+      "order": "leaf",
+      "size": 16,
+      "version": "uncached",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.332369,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 7968,
+      "order": "leaf",
+      "size": 16,
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.283546,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8448,
+      "order": "leaf",
+      "size": 16,
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.038914,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8284,
+      "order": "leaf",
+      "size": 16,
+      "version": "uncached",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.12392,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8096,
+      "order": "leaf",
+      "size": 16,
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.790986,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8360,
+      "order": "root",
+      "size": 16,
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.9290819999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8412,
+      "order": "root",
+      "size": 16,
+      "version": "uncached",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.053545,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8076,
+      "order": "root",
+      "size": 16,
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.813609,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8184,
+      "order": "root",
+      "size": 16,
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.839019,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8536,
+      "order": "root",
+      "size": 16,
+      "version": "uncached",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.260893,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8072,
+      "order": "root",
+      "size": 16,
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.228635,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8324,
+      "order": "root",
+      "size": 16,
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.2413339999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8508,
+      "order": "root",
+      "size": 16,
+      "version": "uncached",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.0526440000000004,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8076,
+      "order": "root",
+      "size": 16,
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.8666389999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8332,
+      "order": "leaf",
+      "size": 32,
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.962432,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8484,
+      "order": "leaf",
+      "size": 32,
+      "version": "uncached",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.169688,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8108,
+      "order": "leaf",
+      "size": 32,
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.108006,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8324,
+      "order": "leaf",
+      "size": 32,
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.678761,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8344,
+      "order": "leaf",
+      "size": 32,
+      "version": "uncached",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.933677,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8172,
+      "order": "leaf",
+      "size": 32,
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.8294729999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8360,
+      "order": "leaf",
+      "size": 32,
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.6836889999999998,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8348,
+      "order": "leaf",
+      "size": 32,
+      "version": "uncached",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.962351,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8044,
+      "order": "leaf",
+      "size": 32,
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.830635,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8296,
+      "order": "root",
+      "size": 32,
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.177429,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8496,
+      "order": "root",
+      "size": 32,
+      "version": "uncached",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.9189860000000003,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8048,
+      "order": "root",
+      "size": 32,
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.8476209999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8488,
+      "order": "root",
+      "size": 32,
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.943943,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8400,
+      "order": "root",
+      "size": 32,
+      "version": "uncached",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.127075,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8048,
+      "order": "root",
+      "size": 32,
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.943382,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8492,
+      "order": "root",
+      "size": 32,
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.0143169999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8344,
+      "order": "root",
+      "size": 32,
+      "version": "uncached",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.282585,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8172,
+      "order": "root",
+      "size": 32,
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.1205149999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8608,
+      "order": "leaf",
+      "size": 64,
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 5.611386,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8464,
+      "order": "leaf",
+      "size": 64,
+      "version": "uncached",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.163999,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8220,
+      "order": "leaf",
+      "size": 64,
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.267141,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8436,
+      "order": "leaf",
+      "size": 64,
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 5.37108,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8528,
+      "order": "leaf",
+      "size": 64,
+      "version": "uncached",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.124641,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8348,
+      "order": "leaf",
+      "size": 64,
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.275744,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8408,
+      "order": "leaf",
+      "size": 64,
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 5.245474,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8556,
+      "order": "leaf",
+      "size": 64,
+      "version": "uncached",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.558354,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8224,
+      "order": "leaf",
+      "size": 64,
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.9986539999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8316,
+      "order": "root",
+      "size": 64,
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.023371,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8332,
+      "order": "root",
+      "size": 64,
+      "version": "uncached",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.005855,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8288,
+      "order": "root",
+      "size": 64,
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.004072,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8488,
+      "order": "root",
+      "size": 64,
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.357156,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8524,
+      "order": "root",
+      "size": 64,
+      "version": "uncached",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.2939309999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8412,
+      "order": "root",
+      "size": 64,
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.036961,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8356,
+      "order": "root",
+      "size": 64,
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.126333,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8524,
+      "order": "root",
+      "size": 64,
+      "version": "uncached",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.23867,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8416,
+      "order": "root",
+      "size": 64,
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.108006,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8424,
+      "order": "leaf",
+      "size": 128,
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 11.070927,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8760,
+      "order": "leaf",
+      "size": 128,
+      "version": "uncached",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.628117,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8556,
+      "order": "leaf",
+      "size": 128,
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.885106,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8412,
+      "order": "leaf",
+      "size": 128,
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 11.884983,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8892,
+      "order": "leaf",
+      "size": 128,
+      "version": "uncached",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.129629,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8684,
+      "order": "leaf",
+      "size": 128,
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.98913,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8448,
+      "order": "leaf",
+      "size": 128,
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 11.280617999999999,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8696,
+      "order": "leaf",
+      "size": 128,
+      "version": "uncached",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.2719400000000003,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8492,
+      "order": "leaf",
+      "size": 128,
+      "version": "head",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.869173,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8572,
+      "order": "root",
+      "size": 128,
+      "version": "base",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.0846519999999997,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8840,
+      "order": "root",
+      "size": 128,
+      "version": "uncached",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.146804,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8788,
+      "order": "root",
+      "size": 128,
+      "version": "head",
+      "repeat": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.266912,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8484,
+      "order": "root",
+      "size": 128,
+      "version": "base",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.060666,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8676,
+      "order": "root",
+      "size": 128,
+      "version": "uncached",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.42808,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8724,
+      "order": "root",
+      "size": 128,
+      "version": "head",
+      "repeat": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 2.910223,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8444,
+      "order": "root",
+      "size": 128,
+      "version": "base",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.291118,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8744,
+      "order": "root",
+      "size": 128,
+      "version": "uncached",
+      "repeat": 2
+    },
+    {
+      "accepted": true,
+      "check_ms": 3.182276,
+      "errors": 0,
+      "parse_ms": 0.0,
+      "rss_kb": 8660,
+      "order": "root",
+      "size": 128,
+      "version": "head",
+      "repeat": 2
+    }
+  ],
+  "source_generator": "trait T0 { type Out; }; each Ti { type Out:T(i-1); }; source order reversed for root-first",
+  "final_reviewed_head": {
+    "sha256": "18ac9fe6a61f98d623aceb00e418f98e662b17ad75bd910cf0fcb07711af90ec",
+    "samples": [
+      {
+        "accepted": true,
+        "check_ms": 3.135195,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 8244,
+        "size": 64,
+        "order": "leaf",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 4.698245999999999,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 8244,
+        "size": 64,
+        "order": "leaf",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.111079,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 8312,
+        "size": 64,
+        "order": "leaf",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 4.474464,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 8248,
+        "size": 64,
+        "order": "root",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.268363,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 8440,
+        "size": 64,
+        "order": "root",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 4.581874,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 8244,
+        "size": 64,
+        "order": "root",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.480889,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 8564,
+        "size": 128,
+        "order": "leaf",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 4.843051999999999,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 8584,
+        "size": 128,
+        "order": "leaf",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.3643549999999998,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 8516,
+        "size": 128,
+        "order": "leaf",
+        "repeat": 2
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.166111,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 8812,
+        "size": 128,
+        "order": "root",
+        "repeat": 0
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.542841,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 8812,
+        "size": 128,
+        "order": "root",
+        "repeat": 1
+      },
+      {
+        "accepted": true,
+        "check_ms": 3.365027,
+        "errors": 0,
+        "parse_ms": 0.0,
+        "rss_kb": 8620,
+        "size": 128,
+        "order": "root",
+        "repeat": 2
+      }
+    ],
+    "note": "after trait-local coherence isolation and complete failed-provenance memoization"
+  },
+  "instructions_128": [
+    {
+      "family": "represented",
+      "order": "leaf",
+      "version": "base",
+      "instructions": 30326291
+    },
+    {
+      "family": "represented",
+      "order": "leaf",
+      "version": "uncached",
+      "instructions": 129087146
+    },
+    {
+      "family": "represented",
+      "order": "leaf",
+      "version": "final",
+      "instructions": 33577945
+    },
+    {
+      "family": "represented",
+      "order": "root",
+      "version": "base",
+      "instructions": 30325702
+    },
+    {
+      "family": "represented",
+      "order": "root",
+      "version": "uncached",
+      "instructions": 32497582
+    },
+    {
+      "family": "represented",
+      "order": "root",
+      "version": "final",
+      "instructions": 33599444
+    },
+    {
+      "family": "unsupported-leaf",
+      "order": "leaf",
+      "version": "base",
+      "instructions": 30322735
+    },
+    {
+      "family": "unsupported-leaf",
+      "order": "leaf",
+      "version": "uncached",
+      "instructions": 96139416
+    },
+    {
+      "family": "unsupported-leaf",
+      "order": "leaf",
+      "version": "final",
+      "instructions": 32455484
+    },
+    {
+      "family": "unsupported-leaf",
+      "order": "root",
+      "version": "base",
+      "instructions": 30313159
+    },
+    {
+      "family": "unsupported-leaf",
+      "order": "root",
+      "version": "uncached",
+      "instructions": 96362265
+    },
+    {
+      "family": "unsupported-leaf",
+      "order": "root",
+      "version": "final",
+      "instructions": 32471125
+    }
+  ],
+  "unsupported_leaf_source": "T0 has Copy supertrait, currently unrepresented by source query metadata; no cycle verdict claimed for those components"
+}

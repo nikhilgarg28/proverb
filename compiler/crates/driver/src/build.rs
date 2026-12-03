@@ -128,7 +128,21 @@ fn tool(command: &mut Command, stage: &str) -> Result<()> {
     Ok(())
 }
 fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Option<PathBuf>> {
-    let checked = timings.measure("core-check+erase-prepare",||proverb_erase::Checked::new(&loaded.program)).map_err(|e| {
+    let specialized = if options.release && !loaded.program.generics.is_empty() {
+        Some(
+            timings
+                .measure("generic-specialize", || {
+                    proverb_core::generics::specialize::Specialized::new(&loaded.program)
+                })
+                .map_err(backend_error)?,
+        )
+    } else {
+        None
+    };
+    let runtime_source = specialized
+        .as_ref()
+        .map_or(&loaded.program, |p| p.program());
+    let checked = timings.measure("core-check+erase-prepare",||proverb_erase::Checked::new(runtime_source)).map_err(|e| {
         if e.kind==proverb_erase::ErrorKind::Rejected {
             let mut failure = Failure::new(900,e.to_string(),"The checked-core boundary rejected this program. If it came from source, report this compiler bug with the saved core.");
             if !options.core {
@@ -143,16 +157,23 @@ fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Op
     })?;
     let executable;
     let ordinary;
+    let erase_stage = if runtime_source.generics.is_empty() {
+        "erase"
+    } else {
+        "generic-dictionary+erase"
+    };
     let (ir, entry) = if options.needs_entry() {
         let source = timings.measure("entry-check",||proverb_codegen::EntrySource::new(&checked))
             .map_err(|e|Failure::new(902,e,"Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."))?;
         executable = timings
-            .measure("erase", || source.erase(options.threads))
+            .measure(erase_stage, || source.erase(options.threads))
             .map_err(backend_error)?;
         (executable.program(), Some(executable.entry()))
     } else {
         ordinary = timings
-            .measure("erase", || proverb_erase::erase(&checked, options.threads))
+            .measure(erase_stage, || {
+                proverb_erase::erase(&checked, options.threads)
+            })
             .map_err(|e| backend_error(e.to_string()))?;
         (&ordinary, None)
     };

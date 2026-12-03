@@ -1,0 +1,102 @@
+{
+  "base_commit": "1d891bc4a3c3eebea48b480cb5e3191bec9806e9",
+  "head": "2ab0a442080753b72b98a6736bd7335b73f46db4 plus generic requirement and implementation-index changes",
+  "command": "xtask bench-one <corpus> types <threads>",
+  "corpora": {
+    "frozen-main": {
+      "files": 66800,
+      "lines": 553000
+    },
+    "current": {
+      "files": 72400,
+      "lines": 650000
+    }
+  },
+  "notes": [
+    "Same machine and corpus per comparison; best of up to five runs.",
+    "Unindexed and indexed binaries differ by declaration indexes and the P0225 diagnostic-code activation; error counts are unchanged.",
+    "Wall times include shared-host noise; these are not preservation proofs."
+  ],
+  "results": [
+    {
+      "accepted": true,
+      "check_ms": 302.35213799999997,
+      "errors": 14600,
+      "parse_ms": 0.0,
+      "rss_kb": 423524,
+      "corpus": "frozen-main",
+      "revision": "main",
+      "threads": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 137.436869,
+      "errors": 14600,
+      "parse_ms": 0.0,
+      "rss_kb": 440892,
+      "corpus": "frozen-main",
+      "revision": "main",
+      "threads": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 332.307326,
+      "errors": 14600,
+      "parse_ms": 0.0,
+      "rss_kb": 441496,
+      "corpus": "frozen-main",
+      "revision": "indexed",
+      "threads": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 163.430229,
+      "errors": 14600,
+      "parse_ms": 0.0,
+      "rss_kb": 471992,
+      "corpus": "frozen-main",
+      "revision": "indexed",
+      "threads": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 1505.431746,
+      "errors": 16600,
+      "parse_ms": 0.0,
+      "rss_kb": 498460,
+      "corpus": "current",
+      "revision": "unindexed",
+      "threads": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 407.852867,
+      "errors": 16600,
+      "parse_ms": 0.0,
+      "rss_kb": 521120,
+      "corpus": "current",
+      "revision": "unindexed",
+      "threads": 0
+    },
+    {
+      "accepted": true,
+      "check_ms": 794.243683,
+      "errors": 16600,
+      "parse_ms": 0.0,
+      "rss_kb": 502820,
+      "corpus": "current",
+      "revision": "indexed",
+      "threads": 1
+    },
+    {
+      "accepted": true,
+      "check_ms": 305.523508,
+      "errors": 16600,
+      "parse_ms": 0.0,
+      "rss_kb": 526160,
+      "corpus": "current",
+      "revision": "indexed",
+      "threads": 0
+    }
+  ]
+}

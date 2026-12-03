@@ -1,0 +1,113 @@
+{
+  "generics": {
+    "functions": [
+      {
+        "parameters": [
+          {
+            "name": "T",
+            "copy": false,
+            "discard": true
+          }
+        ],
+        "bounds": [
+          {
+            "name": "Relation",
+            "receiver": {
+              "Param": "T"
+            },
+            "types": [],
+            "indices": []
+          }
+        ],
+        "equalities": [],
+        "definition": {
+          "name": "identity",
+          "params": [
+            {
+              "name": "x",
+              "mode": "Val",
+              "ty": {
+                "Param": "T"
+              }
+            }
+          ],
+          "lparams": [],
+          "needs": [],
+          "needs_p": [],
+          "ret": {
+            "Param": "T"
+          },
+          "gives": [],
+          "gives_p": [],
+          "body": {
+            "Block": [
+              {
+                "Ret": [
+                  {
+                    "Move": {
+                      "Loc": "x"
+                    }
+                  },
+                  []
+                ]
+              }
+            ]
+          },
+          "lresults": [],
+          "ret_mode": "Val"
+        },
+        "logical": false
+      }
+    ],
+    "structs": [],
+    "enums": [],
+    "traits": [
+      {
+        "name": "Relation",
+        "parameters": [],
+        "indices": [],
+        "bounds": [],
+        "associated": [],
+        "members": []
+      }
+    ],
+    "impls": []
+  },
+  "target": {
+    "pointer_width": "W64",
+    "endian": "Little"
+  },
+  "structs": [],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "main",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Nat": 42
+              },
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    }
+  ],
+  "scopes": [],
+  "statics": []
+}

@@ -1,0 +1,10 @@
+error[P0225]: `S` does not satisfy `Discard` required by `T`
+ --> app/main.prvb:5:49
+  |
+5 | logic fn concrete(n: Nat) -> @(n === n) { check<S>(n) }
+  |                                                 ^ this type is not known to satisfy `Discard`
+  |
+  = generic type parameters require Discard by default
+help: use a type satisfying `Discard`, or change the declared bound and check the generic body again
+
+the core checker accepts the program

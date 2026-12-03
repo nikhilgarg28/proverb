@@ -1,0 +1,24 @@
+trait Good {
+    logic fn ok(n: Nat) -> Prop;
+    logic fn law(n: Nat) -> @(Self::ok(n));
+    fn identity(x: u32) -> (r: u32) gives(@(r === x && Self::ok(r))) {
+        let proof: @(Self::ok(x)) = Self::law(x);
+        x
+    }
+}
+struct Wrap<T> { value: T }
+impl Good for u32 {
+    logic fn ok(n: Nat) -> Prop { n === n }
+    logic fn law(n: Nat) -> @(Self::ok(n)) {
+        rewrite Self::ok(n) => (n === n) using unfold!(Self::ok(n));
+        _
+    }
+}
+impl<T: Good> Good for Wrap<T> {
+    logic fn ok(n: Nat) -> Prop { T::ok(n) }
+    logic fn law(n: Nat) -> @(Self::ok(n)) {
+        rewrite Self::ok(n) => T::ok(n) using unfold!(Self::ok(n));
+        T::law(n)
+    }
+}
+fn main() -> u32 { <Wrap<u32> as Good>::identity(42) }

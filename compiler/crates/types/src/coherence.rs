@@ -1,0 +1,268 @@
+//! G7a: declaration identity and ordinary type structure determine overlap.
+//! This is not instance application: bounds and logical equalities are not
+//! discharged here. Unsupported head types return None, never a fake type.
+use crate::{
+    codes,
+    items::{GenericKind, Reader, Sigs},
+    ty::{FastMap, Kind, Store, Ty},
+};
+use proverb_resolve::{Def, FileId, ItemId};
+use proverb_syntax::{Diagnostic, Source};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Pattern {
+    Var(usize),
+    Node(String, Vec<Pattern>),
+}
+
+fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
+    let (name, parts) = match i.kind(t) {
+        Kind::Param(n) => return Some(Pattern::Var(n as usize)),
+        Kind::Int(n) => (n.name().to_string(), vec![]),
+        Kind::Float(n) => (format!("f{n}"), vec![]),
+        Kind::Bool => ("bool".into(), vec![]),
+        Kind::Char => ("char".into(), vec![]),
+        Kind::Str => ("str".into(), vec![]),
+        Kind::Never => ("!".into(), vec![]),
+        Kind::Tuple(l) => ("tuple".into(), (0..i.len(l)).map(|n| i.at(l, n)).collect()),
+        Kind::Array(t, Some(n)) => (format!("array:{n}"), vec![t]),
+        Kind::Slice(t) => ("slice".into(), vec![t]),
+        Kind::Std(s, l) => (
+            format!("std:{s:?}"),
+            (0..i.len(l)).map(|n| i.at(l, n)).collect(),
+        ),
+        Kind::Adt(id, l) => {
+            let a = sigs.adts.get(&id)?;
+            let args: Vec<_> = (0..i.len(l)).map(|n| i.at(l, n)).collect();
+            if a.generics.len() != args.len()
+                || a.generics.iter().any(|g| g.kind == GenericKind::Const)
+            {
+                return None;
+            }
+            (
+                format!("adt:{}", id.0),
+                a.generics
+                    .iter()
+                    .zip(&args)
+                    .filter_map(|(g, t)| (g.kind != GenericKind::Logical).then_some(*t))
+                    .collect(),
+            )
+        }
+        _ => return None,
+    };
+    Some(Pattern::Node(
+        name,
+        parts
+            .into_iter()
+            .map(|t| pattern(sigs, i, t))
+            .collect::<Option<_>>()?,
+    ))
+}
+
+fn scoped(p: &Pattern, side: usize) -> Pattern {
+    match p {
+        Pattern::Var(n) => Pattern::Var(n * 2 + side),
+        Pattern::Node(k, args) => {
+            Pattern::Node(k.clone(), args.iter().map(|p| scoped(p, side)).collect())
+        }
+    }
+}
+fn resolved<'a>(mut p: &'a Pattern, bindings: &'a FastMap<usize, Pattern>) -> &'a Pattern {
+    while let Pattern::Var(n) = p {
+        match bindings.get(n) {
+            Some(t) => p = t,
+            None => break,
+        }
+    }
+    p
+}
+fn occurs(n: usize, p: &Pattern, bindings: &FastMap<usize, Pattern>) -> bool {
+    match resolved(p, bindings) {
+        Pattern::Var(v) => n == *v,
+        Pattern::Node(_, args) => args.iter().any(|p| occurs(n, p, bindings)),
+    }
+}
+fn overlap(a: &[Pattern], b: &[Pattern]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    // Most disjoint concrete applications differ at an outer constructor.
+    // Avoid allocating renamed equations for those pairs.
+    if a.iter().zip(b).any(|(a, b)| {
+        matches!((a,b),
+        (Pattern::Node(x,xs),Pattern::Node(y,ys)) if x != y || xs.len() != ys.len())
+    }) {
+        return false;
+    }
+    let mut pending: Vec<_> = a
+        .iter()
+        .zip(b)
+        .map(|(a, b)| (scoped(a, 0), scoped(b, 1)))
+        .collect();
+    let mut bindings = FastMap::default();
+    while let Some((a, b)) = pending.pop() {
+        let a = resolved(&a, &bindings);
+        let b = resolved(&b, &bindings);
+        if a == b {
+            continue;
+        }
+        match (a, b) {
+            (Pattern::Var(n), p) | (p, Pattern::Var(n)) => {
+                if occurs(*n, p, &bindings) {
+                    return false;
+                }
+                bindings.insert(*n, p.clone());
+            }
+            (Pattern::Node(n, xs), Pattern::Node(m, ys)) => {
+                if n != m || xs.len() != ys.len() {
+                    return false;
+                }
+                pending.extend(xs.iter().cloned().zip(ys.iter().cloned()));
+            }
+        }
+    }
+    true
+}
+
+/// Filter only provably incompatible ordinary receiver shapes. This does
+/// not establish the implementation's bounds or logical index obligations.
+pub(crate) fn receiver_may_match(sigs: &Sigs, store: &impl Store, head: Ty, actual: Ty) -> bool {
+    fn rigid(p: Pattern) -> Pattern {
+        match p {
+            Pattern::Var(n) => Pattern::Node(format!("abstract:{n}"), vec![]),
+            Pattern::Node(k, xs) => Pattern::Node(k, xs.into_iter().map(rigid).collect()),
+        }
+    }
+    match (pattern(sigs, store, head), pattern(sigs, store, actual)) {
+        (Some(a), Some(b)) => overlap(&[a], &[rigid(b)]),
+        _ => true,
+    }
+}
+
+pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    // Group by original trait declaration, then discriminate nominal receiver
+    // roots. Generic receiver heads are compared against every root.
+    #[derive(Default)]
+    struct Group {
+        heads: Vec<(usize, Vec<Pattern>)>,
+        roots: FastMap<String, Vec<usize>>,
+        generic: Vec<usize>,
+    }
+    let mut groups: FastMap<ItemId, Group> = FastMap::default();
+    for (index, imp) in sigs.impls.iter().enumerate() {
+        let Some((Def::Item(trait_id), name)) = &imp.interface else {
+            continue;
+        };
+        let node = reader.tree(imp.file).node(imp.node);
+        if matches!(sigs.interner.global_kind(imp.self_ty), Kind::Param(_))
+            && !node.children().any(|c| {
+                c.kind() == proverb_syntax::Kind::Ident && c.text(reader.text(imp.file)) == "derive"
+            })
+        {
+            let at = node
+                .child(proverb_syntax::Kind::Impl)
+                .unwrap_or(node)
+                .span();
+            out.push((
+                imp.file,
+                Diagnostic::new(
+                    codes::BLANKET_IMPL,
+                    "a general blanket implementation is not permitted",
+                    at,
+                    "the receiver is an unconstrained type parameter",
+                )
+                .note("bounds do not make a general blanket implementation legal")
+                .help("implement the trait for an explicit receiver type, such as `Wrapper<T>`"),
+            ));
+        }
+        let Some(args) = &imp.interface_args else {
+            continue;
+        };
+        let Some(parts) = std::iter::once(imp.self_ty)
+            .chain(args.iter().copied())
+            .map(|t| pattern(sigs, &sigs.interner, t))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let group = groups.entry(*trait_id).or_default();
+        let candidates: Vec<usize> = match &parts[0] {
+            Pattern::Node(root, _) => group
+                .roots
+                .get(root)
+                .into_iter()
+                .flatten()
+                .chain(group.generic.iter())
+                .copied()
+                .collect(),
+            Pattern::Var(_) => (0..group.heads.len()).collect(),
+        };
+        if let Some((old, _)) = candidates
+            .iter()
+            .map(|i| &group.heads[*i])
+            .find(|(_, ps)| overlap(ps, &parts))
+        {
+            let old = &sigs.impls[*old];
+            let node = reader.tree(imp.file).node(imp.node);
+            let old_node = reader.tree(old.file).node(old.node);
+            // The impl token alone keeps labels short, even with large bodies.
+            let span = node
+                .children()
+                .find(|n| n.kind() == proverb_syntax::Kind::Impl)
+                .unwrap_or(node)
+                .span();
+            let old_span = old_node
+                .children()
+                .find(|n| n.kind() == proverb_syntax::Kind::Impl)
+                .unwrap_or(old_node)
+                .span();
+            let mut d = Diagnostic::new(
+                codes::IMPL_OVERLAP,
+                format!("overlapping implementations of `{name}`"),
+                span,
+                "this head has an instance in common with an earlier implementation",
+            );
+            d = if old.file == imp.file {
+                d.also(old_span, "the earlier implementation")
+            } else {
+                let file = reader.resolved.world.file(old.file);
+                d.related(
+                    &Source::new(&file.path, &file.text),
+                    old_span,
+                    "the earlier implementation",
+                )
+            };
+            out.push((imp.file,d.note("bounds, associated outputs and logical indices do not distinguish implementation heads")
+                .help("use disjoint ordinary receiver or trait type arguments, or remove the duplicate implementation")));
+        }
+        let at = group.heads.len();
+        match &parts[0] {
+            Pattern::Node(root, _) => group.roots.entry(root.clone()).or_default().push(at),
+            Pattern::Var(_) => group.generic.push(at),
+        }
+        group.heads.push((index, parts));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn n(k: &str, args: Vec<Pattern>) -> Pattern {
+        Pattern::Node(k.into(), args)
+    }
+    #[test]
+    fn independent_scopes_repetitions_and_occurs_check() {
+        let x = Pattern::Var(0);
+        let u = n("u32", vec![]);
+        let b = n("bool", vec![]);
+        assert!(overlap(&[x.clone(), u.clone()], &[b.clone(), x.clone()]));
+        assert!(!overlap(&[x.clone(), x.clone()], &[u.clone(), b]));
+        assert!(overlap(&[x.clone(), x.clone()], &[u.clone(), u]));
+        assert!(!overlap(
+            &[x.clone(), n("Wrap", vec![x.clone()])],
+            &[n("Wrap", vec![x.clone()]), x]
+        ));
+    }
+}
