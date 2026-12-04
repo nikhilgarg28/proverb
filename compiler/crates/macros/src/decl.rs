@@ -189,11 +189,15 @@ pub fn derive_entries(item: Node, text: &str) -> Vec<(String, Span, Span)> {
     out
 }
 
+/// A function of a type's inherent implementation: the type, the name
+/// and where it is.
+pub type Member = (String, String, Span);
+
 /// The names declarations give, as a collision is judged
 /// (`macro.collision`): items by name, and the functions of an inherent
 /// implementation by its type and name. A name a use imported a
 /// declaration under (`Pꞏd123`) is the declaration's own.
-pub fn names_of(text: &str) -> (Vec<(String, Span)>, Vec<(String, String, Span)>) {
+pub fn names_of(text: &str) -> (Vec<(String, Span)>, Vec<Member>) {
     let parsed = proverb_syntax::parse(text);
     let mut items = Vec::new();
     let mut members = Vec::new();
