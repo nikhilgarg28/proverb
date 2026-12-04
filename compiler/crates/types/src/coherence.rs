@@ -3,7 +3,7 @@
 //! discharged here. Unsupported head types return None, never a fake type.
 use crate::{
     codes,
-    items::{GenericKind, Reader, Sigs},
+    items::{GenericKind, ImplSig, Reader, Sigs},
     ty::{FastMap, Kind, Store, Ty},
 };
 use proverb_resolve::{Def, FileId, ItemId};
@@ -139,6 +139,59 @@ pub(crate) fn receiver_may_match(sigs: &Sigs, store: &impl Store, head: Ty, actu
     }
 }
 
+/// Manifest crates use normalized type heads so an alias cannot give an
+/// implementation ownership of a foreign declaration.
+fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> Option<Diagnostic> {
+    let world = &reader.resolved.world;
+    let module = world.file(imp.file).module;
+    let owning_crate = world.module(module).package;
+    let trait_item = world.item(trait_id);
+    if !world.organized_modules.contains_key(&module)
+        || owning_crate == world.module(trait_item.module).package
+    {
+        return None;
+    }
+
+    let args = imp.interface_args.as_ref()?;
+    let mut uncovered = None;
+    let mut local = None;
+    for ty in std::iter::once(imp.self_ty).chain(args.iter().copied()) {
+        match sigs.interner.global_kind(ty) {
+            Kind::Adt(id, _) if world.module(world.item(id).module).package == owning_crate => {
+                local = Some(&world.item(id).name);
+                break;
+            }
+            Kind::Param(index) if uncovered.is_none() => {
+                uncovered = imp.generics.get(index as usize).map(|g| &g.name);
+            }
+            Kind::Unknown => return None,
+            _ => {}
+        }
+    }
+
+    let message = match (local, uncovered) {
+        (Some(_), None) => return None,
+        (Some(ty), Some(parameter)) => {
+            format!("uncovered type parameter {parameter} precedes local type {ty}")
+        }
+        (None, _) => format!(
+            "implementation has no local trait or local type anchor for `{}`",
+            trait_item.name
+        ),
+    };
+    let node = reader.tree(imp.file).node(imp.node);
+    let span = node
+        .child(proverb_syntax::Kind::Impl)
+        .unwrap_or(node)
+        .span();
+    Some(Diagnostic::new(
+        proverb_resolve::codes::INCOHERENT_IMPL,
+        message,
+        span,
+        "this implementation is outside the owning crate",
+    ).help("Define the trait in this crate, or use a local receiver or ordinary trait type argument before any uncovered type parameter."))
+}
+
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
     // Group by original trait declaration, then discriminate nominal receiver
@@ -175,6 +228,10 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 .note("bounds do not make a general blanket implementation legal")
                 .help("implement the trait for an explicit receiver type, such as `Wrapper<T>`"),
             ));
+        }
+        if let Some(error) = orphan(reader, sigs, imp, *trait_id) {
+            out.push((imp.file, error));
+            continue;
         }
         let Some(args) = &imp.interface_args else {
             continue;
