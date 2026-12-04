@@ -8,3 +8,47 @@ pub fn unreachable(p: @False) -> ! { match p {} }
 // Aborts when `c` is false: a run-time test turned into a fact
 // (`ops.assert`).
 pub fn assert(c: bool) gives(@c) { .. }
+
+// `unreachable(p: @False) -> !` (`logic.unreachable`) is still found
+// through the compiler's provisional names: the surface grammar has no
+// `!` type to declare it with (std/README.md).
+
+// -- The `?` protocol (proposed, RFC 0002; `ops.try.trait`) -------------------
+//
+// RFC 0002 is proposed, not accepted (issues/try-blocks.md). These
+// declarations follow its schema so that `std` has a concrete shape to
+// review; nothing in the compiler reads them yet.
+
+// What `branch` decides at run time: go on with the output, or leave with
+// the residual.
+pub enum Branch<T: ?Discard, R: ?Discard> {
+    Continue(T),
+    Break(R),
+}
+
+// The same decision on snapshots, for contracts.
+#[derive(Logical)]
+pub enum TryView<S: Logical, R: Logical> {
+    Continue(S),
+    Break(R),
+}
+
+pub trait Try {
+    type Output: ?Discard;
+    type Residual: ?Discard;
+
+    // Which way a value goes, as a pure function of its snapshot.
+    logic fn view(s: Snap<Self>) -> TryView<Snap<Output>, Snap<Residual>>;
+
+    fn branch(self) -> (b: Branch<Output, Residual>)
+        gives(@(match snap(b) {
+            Branch::Continue(x) => Self::view(snap(self)) === TryView::Continue(x),
+            Branch::Break(r) => Self::view(snap(self)) === TryView::Break(r),
+        }));
+
+    fn from_output(x: Output) -> (r: Self)
+        gives(@(Self::view(snap(r)) === TryView::Continue(snap(x))));
+
+    fn from_residual(x: Residual) -> (r: Self)
+        gives(@(Self::view(snap(r)) === TryView::Break(snap(x))));
+}
