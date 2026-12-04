@@ -2853,3 +2853,42 @@ storage = {{ path = "../storage" }}
         }
     }
 }
+
+#[test]
+fn git_manifest_constraints_are_checked_before_acquisition() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("src")).unwrap();
+    w.write("src/lib.prvb", "fn unused() {}");
+    for (entry, error) in [
+        (
+            r#"package = "github.com/acme/toolkit/codec", branch = "main", tag = "codec/v1.0.0""#,
+            "select at most one Git",
+        ),
+        (
+            r#"package = "github.com/acme/toolkit/codec", git = "https://github.com/other/toolkit.git""#,
+            "does not match the GitHub package authority",
+        ),
+        (
+            r#"package = "github.com/acme/toolkit/codec", subdirectory = "other""#,
+            "does not match the GitHub package identity",
+        ),
+        (
+            r#"package = "github.com/acme/toolkit/codec", branch = "main", version = "^1""#,
+            "version assertion needs one full version",
+        ),
+        (
+            r#"package = "github.com/acme/toolkit/codec", version = "no version""#,
+            "invalid version requirement",
+        ),
+    ] {
+        w.write("Proverb.toml", format!(
+            "[package]\nname = \"app\"\n[target.'cfg(any())'.dependencies]\ncodec = {{ {entry} }}\n",
+        ));
+        let result = w.run(&["check"]);
+        assert!(
+            !result.status.success() && text(&result).contains(error),
+            "{}",
+            text(&result)
+        );
+    }
+}
