@@ -879,7 +879,19 @@ fn dependencies(
         for field in entry.keys() {
             if !matches!(
                 field.as_str(),
-                "path" | "cfg" | "public" | "optional" | "features" | "default-features"
+                "path"
+                    | "cfg"
+                    | "public"
+                    | "optional"
+                    | "features"
+                    | "default-features"
+                    | "package"
+                    | "git"
+                    | "subdirectory"
+                    | "version"
+                    | "branch"
+                    | "tag"
+                    | "rev"
             ) {
                 return Err(bad(path, format!("unsupported dependency field `{field}`")));
             }
@@ -904,6 +916,24 @@ fn dependencies(
             .map(|value| append_words(value, "features", path))
             .transpose()?
             .unwrap_or_default();
+        if [
+            "package",
+            "git",
+            "subdirectory",
+            "version",
+            "branch",
+            "tag",
+            "rev",
+        ]
+        .into_iter()
+        .any(|field| entry.contains_key(field))
+        {
+            validate_git_requirement(entry, path)?;
+            return Err(bad(
+                path,
+                "Git dependency fetching and locking are not available in this build",
+            ));
+        }
         let source = string(entry, "path", path)?
             .ok_or_else(|| bad(path, "this build supports local path dependencies"))?;
         if Path::new(source).is_absolute() {
@@ -951,6 +981,33 @@ fn dependencies(
         }
     }
     Ok(output)
+}
+
+fn validate_git_requirement(entry: &Table, path: &Path) -> Result<()> {
+    let identity = string(entry, "package", path)?
+        .filter(|name| {
+            name.split_once('/')
+                .is_some_and(|(domain, package)| !domain.is_empty() && !package.is_empty())
+        })
+        .ok_or_else(|| bad(path, "a Git dependency needs a canonical package identity"))?;
+    if entry.contains_key("path") {
+        return Err(bad(
+            path,
+            "a dependency selects either a path or a Git package",
+        ));
+    }
+    let repository = string(entry, "git", path)?;
+    let subdirectory = string(entry, "subdirectory", path)?;
+    proverb_package::GitHubLocation::from_identity(identity, repository, subdirectory)
+        .map_err(|error| bad(path, error))?;
+    proverb_package::GitRequirement::parse(
+        string(entry, "version", path)?,
+        string(entry, "branch", path)?,
+        string(entry, "tag", path)?,
+        string(entry, "rev", path)?,
+    )
+    .map_err(|error| bad(path, error))?;
+    Ok(())
 }
 
 fn unsupported_target_fields(entry: &Table, path: &Path) -> Result<()> {
