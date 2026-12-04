@@ -52,8 +52,16 @@ def run : IO Unit := do
   let future := Reference.ProofPlan.response (request.setObjVal! "function"
     (fnJson.setObjVal! "future_contract" (Json.bool true)))
   require "unknown semantic metadata is reported" ((future.getObjValAs? String "kind").toOption == some "unsupported")
+  let retained : ModelOrigin := {name := "Source",arguments := [.constant "Int" []]}
+  let aggregateProgram : Program := {structs := [{name := "$layout",modelOrigin := some retained,fields := [("n",.sint 128)]}]}
+  let aggregateJson ← checked (Json.parse (Export.program aggregateProgram))
+  let decoded ← checked (Reference.ProofPlan.decodeProgram aggregateJson)
+  let [decoded] := decoded.structs | throw (IO.userError "aggregate declaration was omitted")
+  let some origin := decoded.modelOrigin | throw (IO.userError "model origin was omitted")
+  require "aggregate export and independent decoding retain source model identity"
+    (origin.name == retained.name && origin.arguments == retained.arguments && decoded.fields == [("n",.sint 128)])
   let aggregate := Reference.ProofPlan.response (request.setObjVal! "program"
-    (pJson.setObjVal! "structs" (toJson [Json.mkObj [("name",Json.str "NotYetRepresented")]])))
+    (pJson.setObjVal! "enums" (toJson [Json.mkObj [("name",Json.str "NotYetRepresented")]])))
   require "unrepresented declaration collections are never silently omitted"
     ((aggregate.getObjValAs? String "kind").toOption == some "unsupported")
   let badTarget := Reference.ProofPlan.response (request.setObjVal! "program"

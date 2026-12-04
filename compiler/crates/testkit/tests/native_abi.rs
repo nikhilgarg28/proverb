@@ -49,6 +49,7 @@ fn abi_program() -> (Program, String) {
         let name = format!("Record{fields}");
         let ty = Ty::Named(name.clone());
         p.structs.push(StructDecl {
+            model_origin: None,
             linear: false,
             invariants: vec![],
             name: name.clone(),
@@ -135,6 +136,7 @@ fn abi_program() -> (Program, String) {
         }
     }
     p.structs.push(StructDecl {
+        model_origin: None,
         linear: false,
         invariants: vec![],
         name: "Flags".into(),
@@ -202,6 +204,7 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
             perms: vec![],
             enums: vec![],
             structs: vec![StructDecl {
+                model_origin: None,
                 linear: false,
                 invariants: vec![],
                 name: "Record".into(),
@@ -237,6 +240,7 @@ fn trusted_c_bindings_return_small_and_large_aggregates() {
         // The nested record begins at byte 4, so its address cannot carry
         // the eight-byte alignment required by a native stack-argument copy.
         p.structs.push(StructDecl {
+            model_origin: None,
             linear: false,
             invariants: vec![],
             name: "Outer".into(),

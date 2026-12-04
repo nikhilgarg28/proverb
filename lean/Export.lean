@@ -213,11 +213,16 @@ def genericFn (f : GenericFnDecl) : String := jobj [
   ("equalities",jarr (f.equalities.map fun (a,b) => jarr [ty a,ty b])),
   ("definition",fnDecl f.definition),("logical",jbool f.logical)]
 
-def structDecl (d : StructDecl) : String := jobj [
+private def modelOriginFields (origin : Option ModelOrigin) : List (String × String) :=
+  origin.toList.map fun value => ("model_origin",jobj [
+    ("name",jstr value.name),("arguments",(Lean.toJson value.arguments).compress)])
+
+def structDecl (d : StructDecl) : String := jobj ([
   ("name",jstr d.name),("linkage",linkage d.linkage),
   ("fields",jarr (d.fields.map fun (n,t) => jarr [jstr n,ty t])),
   ("copy",jbool d.copy),("plain",jbool d.plain),("linear",jbool d.linear),
-  ("invariants",jarr (d.invariants.map term))]
+  ("invariants",jarr (d.invariants.map term))] ++
+  modelOriginFields d.modelOrigin)
 
 def enumDecl (d : EnumDecl) : String := jobj [
   ("name",jstr d.name),("linkage",linkage d.linkage),
@@ -262,6 +267,7 @@ def program (p : Program) : String := jobj ([
     ("name", jstr d.name),
     ("fields", jarr (d.fields.map fun (f, t) => jarr [jstr f, ty t])),
     ("copy", jbool d.copy), ("plain", jbool d.plain), ("linear", jbool d.linear), ("invariants", jarr (d.invariants.map term))] ++
+    modelOriginFields d.modelOrigin ++
     (if d.linkage == .internal then [] else [("linkage", linkage d.linkage)])))),
   ("enums", jarr (p.enums.map fun d => jobj ([
     ("name", jstr d.name),
@@ -395,7 +401,7 @@ def main (args : List String) : IO UInt32 := do
       Lean.initSearchPath (← Lean.findSysroot)
       let env ← Lean.importModules #[{module := `Init}] {}
       IO.FS.createDirAll dir
-      let tests := Litmus.tests ++ GenericLitmus.tests ++ SignedModelLitmus.tests ++ TypedPostconditionLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests
+      let tests := Litmus.tests ++ GenericLitmus.tests ++ SignedModelLitmus.tests ++ AggregateModelLitmus.tests ++ TypedPostconditionLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests
       for t in tests do
         let kind := if t.accept then "accept" else "reject"
         IO.FS.writeFile s!"{dir}/{Export.slug t.name}.{kind}.json" (Export.fixture t (some env) ++ "\n")
@@ -482,6 +488,21 @@ def main (args : List String) : IO UInt32 := do
         h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
           ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
       IO.println s!"wrote {count} generated signed model certificates to {file}"
+      pure 0
+  | ["aggregate-model", n, file] =>
+      let some count := n.toNat? | do IO.eprintln "aggregate-model: the count is not a number"; pure 1
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
+      let h ← IO.FS.Handle.mk file .write
+      for seed in [0:count] do
+        let (p,expected) := AggregateModelLitmus.generated seed
+        let (v,e) := Export.verdict (checkProgram p (some env))
+        if (v == "accept") != expected then
+          IO.eprintln s!"aggregate-model seed {seed} disagrees with its planted expectation"
+          return 1
+        h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
+          ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
+      IO.println s!"wrote {count} generated aggregate model certificates to {file}"
       pure 0
   | ["evidence", n, file] =>
       let some count := n.toNat? | do IO.eprintln "evidence: the count is not a number"; pure 1

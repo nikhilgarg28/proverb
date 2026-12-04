@@ -82,6 +82,7 @@ fn structure(
     linear: bool,
 ) -> core::StructDecl {
     core::StructDecl {
+        model_origin: None,
         name,
         linkage: core::Linkage::Internal,
         fields,

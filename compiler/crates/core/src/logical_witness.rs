@@ -12,22 +12,7 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 fn model(ty: &Ty) -> Result<Term> {
-    if *ty == Ty::Unit {
-        return Ok(Term::Constant {
-            name: "PUnit".into(),
-            levels: vec![1],
-        });
-    }
-    let name = match ty {
-        Ty::Int(_) | Ty::TargetInt(_, false) => "Nat",
-        Ty::SInt(_) | Ty::TargetInt(_, true) => "Int",
-        Ty::Bool => "Bool",
-        _ => return Err("this logical witness model is not represented yet".into()),
-    };
-    Ok(Term::Constant {
-        name: name.into(),
-        levels: vec![],
-    })
+    crate::runtime_model::model_type(None, &Models::new(), ty)
 }
 /// Apply exactly the models named by the declaration's telescope. The result
 /// is an unchecked candidate type; callers still admit it through the kernel.
@@ -78,16 +63,7 @@ fn pi(domain: Term, body: Term) -> Term {
         body: Box::new(body),
     }
 }
-pub(crate) fn model_using(models: &Models, ty: &Ty) -> Result<Term> {
-    if let Ty::Param(name) = ty {
-        models
-            .get(name)
-            .cloned()
-            .ok_or_else(|| "unbound logical witness model parameter".into())
-    } else {
-        model(ty)
-    }
-}
+
 fn shift(term: &Term, depth: u32) -> Result<Term> {
     Ok(match term {
         Term::Bound { index } if *index >= depth => Term::Bound {
@@ -126,6 +102,14 @@ impl Scope {
         parameters: &[TypeParameter],
         bounds: &[TraitApplication],
     ) -> Result<Self> {
+        Self::new_in(traits, parameters, bounds, None)
+    }
+    pub(crate) fn new_in(
+        traits: &[TraitDecl],
+        parameters: &[TypeParameter],
+        bounds: &[TraitApplication],
+        program: Option<&Program>,
+    ) -> Result<Self> {
         let mut models = Models::new();
         for (i, p) in parameters.iter().enumerate() {
             let index = u32::try_from(parameters.len() - 1 - i)
@@ -153,7 +137,7 @@ impl Scope {
                 continue;
             };
             let domain = instantiated_with(declaration, bound, interface, |ty| {
-                model_using(&scope.models, ty)
+                crate::runtime_model::model_type(program, &scope.models, ty)
             })?;
             scope.domains.push(domain);
             for term in scope.models.values_mut() {
@@ -284,7 +268,14 @@ pub(crate) fn selected(
                     .ok_or("undetermined logical witness model parameter")?;
                 term = app(
                     term,
-                    shifted_by(&model_using(self.models, ty)?, self.nodes.len())?,
+                    shifted_by(
+                        &crate::runtime_model::model_type(
+                            Some(self.environment.program),
+                            self.models,
+                            ty,
+                        )?,
+                        self.nodes.len(),
+                    )?,
                 );
             }
             for argument in &arguments {
@@ -307,7 +298,14 @@ pub(crate) fn selected(
                 .as_ref()
                 .ok_or("logical witness has no interface")?;
             let ty = instantiated_with(tr, application, interface, |ty| {
-                shifted_by(&model_using(self.models, ty)?, self.nodes.len())
+                shifted_by(
+                    &crate::runtime_model::model_type(
+                        Some(self.environment.program),
+                        self.models,
+                        ty,
+                    )?,
+                    self.nodes.len(),
+                )
             })?;
             let value = WitnessRef::Node(self.nodes.len());
             self.nodes.push(WitnessNode { ty, value: term });
@@ -354,9 +352,9 @@ pub fn implementation_type(p: &Program, d: &crate::ImplDecl) -> Result<Term> {
         .logical_interface
         .as_ref()
         .ok_or("no logical implementation interface")?;
-    let scope = Scope::new(&p.generics.traits, &d.parameters, &d.bounds)?;
+    let scope = Scope::new_in(&p.generics.traits, &d.parameters, &d.bounds, Some(p))?;
     let result = instantiated_with(declaration, &d.application, interface, |ty| {
-        model_using(&scope.models, ty)
+        crate::runtime_model::model_type(Some(p), &scope.models, ty)
     })?;
     Ok(scope.close(result, false))
 }

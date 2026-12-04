@@ -258,7 +258,19 @@ impl<'a> Context<'a> {
                 index: (self.parameters.len() - 1 - position) as u32,
             });
         }
-        traits::concrete_model(receiver)
+        let available = self
+            .runtime_models
+            .iter()
+            .map(|(r, position)| {
+                (
+                    r.clone(),
+                    Term::Bound {
+                        index: (self.parameters.len() - 1 - position) as u32,
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        self.traits.model(receiver, &available)
     }
 
     fn bind_witness(&mut self, receiver: Receiver, tr: proverb_resolve::ItemId) {
@@ -381,22 +393,7 @@ impl<'a> Context<'a> {
             let [argument] = args.as_slice() else {
                 return Err(unsupported(n, "a model type without one explicit argument"));
             };
-            let parts = children(*argument);
-            let [part] = parts.as_slice() else {
-                return Err(unsupported(*argument, "this runtime model type"));
-            };
-            if part.kind() != K::PathSeg
-                || part.child(K::GenericArgs).is_some()
-                || part.child(K::ValueArgs).is_some()
-                || argument.child(K::ValueArgs).is_some()
-            {
-                return Err(unsupported(*argument, "this runtime model type"));
-            }
-            let name = part
-                .children()
-                .find(|n| matches!(n.kind(), K::Ident | K::SelfUpper))
-                .ok_or_else(|| unsupported(*argument, "this runtime model type"))?;
-            let receiver = self.traits.receiver_token(self, name)?;
+            let receiver = self.traits.receiver(self, *argument)?;
             return self.model(&receiver).ok_or_else(|| {
                 unsupported(
                     *argument,
@@ -583,6 +580,98 @@ impl<'a> Context<'a> {
                 .method(self, n)?
                 .ok_or_else(|| unsupported(n, "this qualified logical member")),
             K::ParenExpr | K::ExprStmt => self.expr(one(n)?),
+            K::FieldExpr => {
+                let base = children(n)
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| unsupported(n, "this model field"))?;
+                let name = n
+                    .children()
+                    .skip_while(|c| c.kind() != K::Dot)
+                    .find(|c| c.kind() == K::Ident)
+                    .ok_or_else(|| unsupported(n, "this model field"))?;
+                let body = self.checked.bodies[self.current.0 as usize]
+                    .as_ref()
+                    .ok_or_else(|| unsupported(n, "this model field's source type"))?;
+                let ty = body
+                    .exprs
+                    .get(&base.index())
+                    .copied()
+                    .or_else(|| {
+                        let token = base.child(K::PathSeg)?.child(K::Ident)?;
+                        let Def::Local(local) =
+                            resolved_at(self.resolved, self.file, token.index())?
+                        else {
+                            return None;
+                        };
+                        body.locals.get(&local.decl).map(|local| local.ty)
+                    })
+                    .ok_or_else(|| unsupported(base, "this model field's source type"))?;
+                let view = proverb_types::View {
+                    global: &self.checked.sigs.interner,
+                    local: &body.local,
+                };
+                let receiver = Receiver::from_view(
+                    view,
+                    ty,
+                    &self.checked.sigs.fns[self.current.0 as usize].generics,
+                )
+                .ok_or_else(|| unsupported(base, "this model field's runtime receiver"))?;
+                let adt_id = match &receiver {
+                    Receiver::Item(id) | Receiver::Applied(id, _) => *id,
+                    _ => return Err(unsupported(base, "this structural model field receiver")),
+                };
+                let adt = &self.checked.sigs.adts[&adt_id];
+                let field = adt
+                    .fields
+                    .iter()
+                    .find(|f| f.name == name.text(self.text))
+                    .ok_or_else(|| unsupported(name, "this structural model field"))?;
+                let world = &self.resolved.world;
+                let here = world.file(self.file).module;
+                let there = world.file(adt.file).module;
+                let visible = adt.file == self.file
+                    || match field.vis {
+                        proverb_resolve::Vis::File => false,
+                        proverb_resolve::Vis::Module => here == there,
+                        proverb_resolve::Vis::Package => {
+                            world.module(here).package == world.module(there).package
+                        }
+                        proverb_resolve::Vis::Public => true,
+                    };
+                if !visible {
+                    return Err(Box::new(
+                        Diagnostic::new(
+                            proverb_types::codes::MEMBER_NOT_VISIBLE,
+                            format!(
+                                "the field `{}` of `{}` is visible only in {}",
+                                field.name,
+                                adt.name,
+                                field.vis.reach()
+                            ),
+                            name.span(),
+                            "used here, outside it",
+                        )
+                        .help("use a public operation or prove a fact about the whole model"),
+                    ));
+                }
+                let value = self.expr(base)?;
+                let available = self
+                    .runtime_models
+                    .iter()
+                    .map(|(r, position)| {
+                        (
+                            r.clone(),
+                            Term::Bound {
+                                index: (self.parameters.len() - 1 - position) as u32,
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                self.traits
+                    .field_model(&receiver, &available, value, name.text(self.text))
+                    .ok_or_else(|| unsupported(n, "this structural model field"))
+            }
             K::UnfoldExpr => self.unfold(one(n)?),
             K::Block => self.inferred_block(n),
             K::ClosureExpr => self.logical_closure(n),
@@ -1064,7 +1153,7 @@ pub(crate) fn elaborate(
 ) -> BTreeSet<u32> {
     let previous_errors = diags.len();
     let previous_definitions = program.logical_definitions.len();
-    let mut traits = Traits::new(resolved, checked, names, diags);
+    let mut traits = Traits::new(resolved, checked, names, program, diags);
     // Candidate identities are available to obligation construction. Their
     // definitions still have to be admitted in dependency order, and the core
     // independently checks every witness. Failed source exposes no annotation.
@@ -1587,18 +1676,20 @@ fn postcondition(
         cx.bind_witness(receiver, *tr);
         evidence.push(bound.clone());
     }
-    let model = |ty: &Ty, count: usize| match ty {
-        Ty::Param(name) => generic
+    let model = |ty: &Ty, count: usize| {
+        let models = generic
             .iter()
-            .position(|p| &p.name == name)
-            .map(|position| Term::Bound {
-                index: (count - 1 - position) as u32,
-            }),
-        Ty::Int(_) | Ty::TargetInt(_, false) => Some(c("Nat")),
-        Ty::SInt(_) | Ty::TargetInt(_, true) => Some(c("Int")),
-        Ty::Bool => Some(c("Bool")),
-        Ty::Unit => Some(cu("PUnit", vec![1])),
-        _ => None,
+            .enumerate()
+            .map(|(position, p)| {
+                (
+                    p.name.clone(),
+                    Term::Bound {
+                        index: (count - 1 - position) as u32,
+                    },
+                )
+            })
+            .collect();
+        proverb_core::runtime_model::model_type(Some(&cx.traits.model_program), &models, ty).ok()
     };
     if decl.child(K::Needs).is_some() {
         return Err(unsupported(decl, "a typed contract with requirements"));

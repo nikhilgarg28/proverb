@@ -341,6 +341,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                         && !drops
                         && adt.fields.iter().all(|f| f.logical || lw.plain(f.ty));
                     let mut definition = StructDecl {
+                        model_origin: None,
                         linear: adt.not_discard,
                         invariants: Vec::new(),
                         linkage,

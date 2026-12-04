@@ -264,8 +264,18 @@ pub enum Stmt {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelOrigin {
+    pub name: String,
+    #[serde(default)]
+    pub arguments: Vec<crate::proof_kernel::Term>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StructDecl {
     pub name: String,
+    /// Checked logical identity retained across physical layout renaming.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_origin: Option<ModelOrigin>,
     #[serde(default, skip_serializing_if = "Linkage::is_internal")]
     pub linkage: Linkage,
     pub fields: Vec<(String, Ty)>,

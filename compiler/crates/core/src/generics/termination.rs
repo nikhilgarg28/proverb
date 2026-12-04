@@ -520,6 +520,7 @@ mod tests {
         }];
         p.generics.impls.push(d);
         let definition = |name: &str, field| StructDecl {
+            model_origin: None,
             name: name.into(),
             linkage: Linkage::Internal,
             fields: vec![("value".into(), field)],

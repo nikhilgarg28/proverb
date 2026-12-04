@@ -2,6 +2,52 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn aggregate_models_support_generic_struct_contracts() {
+    let (core, diagnostics) = elaborate(include_str!("generic-struct-models.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn aggregate_model_certificates_reject_changed_fields_and_stale_current_values() {
+    let source = include_str!("generic-struct-models.prvb");
+    for invalid in [
+        source.replace("let n=p.n;", "let n=7u32;"),
+        source.replace(
+            "current=keep<Pair>(p);\n        h=_;",
+            "current=keep<Pair>(Pair { n:7, b:false });\n        h=_;",
+        ),
+        source.replace(
+            "let value=p.value;",
+            "let value=keep<T>(p.value); prove(false);",
+        ),
+    ] {
+        let (core, diagnostics) = elaborate(&invalid);
+        assert!(
+            !diagnostics.is_empty() || proverb_core::check_program(&core.program).is_err(),
+            "false aggregate certificate accepted"
+        );
+    }
+}
+
+#[test]
+fn aggregate_model_field_access_respects_source_visibility() {
+    let source = "// file: library/definitions.prvb\npub struct Pair { n:u32 }\n// file: library/client.prvb\nlogic fn same(a:Nat,b:Nat)->Prop { a === b }\nfn read(p:Pair)->(r:u32) gives(@(same(p.n,r))) { let h = unfold!(same(0,0)); 0 }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    let diagnostics = if checked.errors() != 0 {
+        checked.render(&resolved)
+    } else {
+        proverb_elab::elaborate(&resolved, &checked, 1).render(&resolved)
+    };
+    assert!(
+        diagnostics.contains("the field `n` of `Pair` is visible only in its file"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn signed_models_support_generic_proofs_and_keep_runtime_type_identity() {
     let (core, diagnostics) = elaborate(include_str!("generic-signed-models.prvb"));
     assert!(diagnostics.is_empty(), "{diagnostics}");

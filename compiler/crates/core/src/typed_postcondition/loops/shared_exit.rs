@@ -21,15 +21,18 @@ fn named(point: &SourcePoint, id: u32) -> Result<&Fact> {
     }
     Ok(fact)
 }
-fn model(point: &SourcePoint, ty: &Ty) -> Result<Term> {
-    model_type(
-        &point
-            .state
-            .models
-            .iter()
-            .map(|(n, t)| (n.clone(), t.clone()))
-            .collect(),
+fn model(
+    env: &mut CheckedLogicEnv,
+    point: &SourcePoint,
+    ty: &Ty,
+    value: Option<&Term>,
+) -> Result<Term> {
+    crate::runtime_model::captured(
+        env,
+        &point.state.domains,
+        &point.state.models.clone().into_iter().collect(),
         ty,
+        value,
     )
 }
 
@@ -126,7 +129,7 @@ pub fn derive(
             .locals
             .get(name)
             .ok_or("proof loop exit: changed place has no outer declaration")?;
-        let domain = model(&joined.point, &local.ty)?;
+        let domain = model(env, &joined.point, &local.ty, local.value.as_ref())?;
         let values = points
             .iter()
             .map(|p| {
@@ -179,8 +182,10 @@ pub fn derive(
             match (&local.value, &actual.value) {
                 (None, None) => {}
                 (Some(value), Some(actual)) => {
-                    let model =
-                        join::substitute(&edge.arguments, &model(&joined.point, &local.ty)?)?;
+                    let model = join::substitute(
+                        &edge.arguments,
+                        &model(env, &joined.point, &local.ty, local.value.as_ref())?,
+                    )?;
                     let expected = join::substitute(&edge.arguments, value)?;
                     check_at(
                         env,

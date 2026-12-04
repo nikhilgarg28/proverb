@@ -30,7 +30,7 @@ private def checkPoint (env : Lean.Environment) (definitions : List ProofKernel.
   for (name,value) in point.state.locals do
     let some ty := point.state.types.lookup name | throw "loop source: local has no runtime type"
     if let some value := value then
-      checkAt env definitions domains value (← ProofLoop.model point.state.models ty)
+      checkAt env definitions domains value (← RuntimeModel.captured env definitions domains point.state.models ty (some value))
 
 private def stateUsing (images : List Term) (state : ProofLoop.State) : Except String ProofLoop.State := do
   let locals ← state.locals.mapM fun (name,value) => do
@@ -90,9 +90,11 @@ private def currentValues (point : Point) (places : List (String × Ty)) : Excep
     unless point.state.types.lookup name == some ty do throw "loop source: kept place changed its runtime type"
     point.state.read (.copy (.loc name))
 
-private def familyType (point : Point) (places : List (String × Ty)) : Except String Term := do
-  let domains ← places.zipIdx.mapM fun ((_,ty),index) =>
-    ProofLoop.model (ProofLoop.shiftModels index point.state.models) ty
+private def familyType (env : Lean.Environment) (definitions : List ProofKernel.Definition) (point : Point) (places : List (String × Ty)) : Except String Term := do
+  let domains ← places.zipIdx.mapM fun ((name,ty),index) => do
+    let model ← RuntimeModel.captured env definitions (point.telescope.map (·.domain))
+      point.state.models ty ((point.state.locals.lookup name).getD none)
+    pure (ProofLoop.shift index model)
   return domains.foldr ProofKernel.Term.pi (.sort 0)
 
 /-- Initialize only at a real function-entry telescope. Runtime guarantees
@@ -180,7 +182,7 @@ def Context.declareKept (context : Context) (env : Lean.Environment)
     let some ty := context.point.state.types.lookup name | throw "loop source: unknown kept place"
     pure (name,ty)
   let domains := context.point.telescope.map (·.domain)
-  checkAt env definitions domains family (← familyType context.point places)
+  checkAt env definitions domains family (← familyType env definitions context.point places)
   let type := apply family (← currentValues context.point places)
   let next ← context.event env definitions (.boundProof id type proof)
   return {next with kept := next.kept ++ [{id,owner := next.source.scopes.getLast?.getD 0,places,family}]}
@@ -238,8 +240,10 @@ def enterHead (env : Lean.Environment) (definitions : List ProofKernel.Definitio
   unless head.telescope.take entry.point.telescope.length == entry.point.telescope &&
       (head.telescope.drop entry.point.telescope.length).map (·.origin) == expected do
     throw "loop source: loop head has an unexpected binder identity or order"
-  let headDomains ← cutpoint.carried.zipIdx.mapM fun ((_,ty),index) =>
-    ProofLoop.model (ProofLoop.shiftModels index entry.point.state.models) ty
+  let headDomains ← cutpoint.carried.zipIdx.mapM fun ((name,ty),index) => do
+    let model ← RuntimeModel.captured env definitions (entry.point.telescope.map (·.domain))
+      entry.point.state.models ty ((entry.point.state.locals.lookup name).getD none)
+    pure (ProofLoop.shift index model)
   unless cutpoint.invariantType == headDomains.foldr ProofKernel.Term.pi (.sort 0) do
     throw "loop source: invariant type does not match carried places"
   let mut templates : List ProofLoop.KeptTemplate := []

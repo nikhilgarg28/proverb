@@ -22,6 +22,22 @@ and, on the Lean side, in `lean/Proverb/Syntax.lean` with the writer in
 Constructor names are those of `src/syntax.rs`. A record's keys are its
 field names there.
 
+## Retained logical model identity
+
+Concrete struct declarations may carry `model_origin`, an object with a source
+`name` and `arguments` (closed typed-kernel model terms). Layout specialization
+uses it to retain the original constructor and model arguments when assigning a
+physical layout name. Generic struct templates cannot override this metadata.
+Every argument must check as `Sort 1`, including unused declarations. Omitting
+it uses the concrete declaration's own name and no model arguments.
+
+For represented nonrecursive structs, models are checked dependent products of
+the actual field models, followed by a nominal marker. Origin metadata never
+replaces field types, grants a proof or adds runtime storage. The marker retains
+phantom model arguments as well. Recursive, indexed and enum models remain
+outside this representation. Both the ordinary and generic declaration exporters
+preserve this field; the independent comparison decoder rejects unknown fields.
+
 ## Foreign metadata
 
 Function, struct and enum declarations have optional `linkage`: `"Internal"`

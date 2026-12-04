@@ -292,7 +292,7 @@ impl Engine<'_> {
                     continue;
                 }
                 Stmt::Var(name, ty) => {
-                    model_type(&d.models, ty)?;
+                    d.declarations.model(&d.models, ty)?;
                     if state
                         .locals
                         .insert(
@@ -316,28 +316,38 @@ impl Engine<'_> {
                     let ty = if *o == Operand::Unit {
                         Ty::Unit
                     } else {
-                        operand_type(&state.locals, o)?
+                        d.operand_type(&state.locals, o)?
                     };
                     if state.locals.get(name).is_none_or(|l| l.ty != ty) {
                         return Err("proof loop trace: assignment type mismatch".into());
                     }
-                    let value = state.consume(o)?;
+                    let value = state.consume(d, o)?;
                     state.locals.get_mut(name).unwrap().value = Some(value);
                     {
                         pending = after.into();
                         continue;
                     }
                 }
+                Stmt::Assign(Place::Loc(name), crate::RVal::Struct(ty, fields)) => {
+                    state.construct(d, name, &Ty::Named(ty.clone()), fields)?;
+                    pending = after.into();
+                    continue;
+                }
+                Stmt::Assign(Place::Loc(name), crate::RVal::Construct(ty, fields)) => {
+                    state.construct(d, name, ty, fields)?;
+                    pending = after.into();
+                    continue;
+                }
                 Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, left, right)) => {
                     if state.locals.get(name).is_none_or(|l| l.ty != Ty::Bool) {
                         return Err("proof loop trace: comparison destination is not Bool".into());
                     }
-                    let ty = operand_type(&state.locals, left)?;
-                    if ty != operand_type(&state.locals, right)? {
+                    let ty = d.operand_type(&state.locals, left)?;
+                    if ty != d.operand_type(&state.locals, right)? {
                         return Err("proof loop trace: comparison operand types differ".into());
                     }
-                    let left = state.consume(left)?;
-                    let right = state.consume(right)?;
+                    let left = state.consume(d, left)?;
+                    let right = state.consume(d, right)?;
                     let fact = comparison_facts(
                         op,
                         &ty,
@@ -390,14 +400,14 @@ impl Engine<'_> {
                         let ty = if operand == Operand::Unit {
                             Ty::Unit
                         } else {
-                            operand_type(&state.locals, &operand)?
+                            d.operand_type(&state.locals, &operand)?
                         };
                         if ty != parameter.ty {
                             return Err("proof loop trace: call argument type mismatch".into());
                         }
-                        values.push(state.consume(&operand)?);
+                        values.push(state.consume(d, &operand)?);
                     }
-                    let domain = model_type(&d.models, &callee.ret)?;
+                    let domain = d.declarations.model(&d.models, &callee.ret)?;
                     let mut next = state.shifted(1)?;
                     next.locals.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
                     let mut domains = vec![domain.clone()];
@@ -462,14 +472,14 @@ impl Engine<'_> {
                     let ty = if *o == Operand::Unit {
                         Ty::Unit
                     } else {
-                        operand_type(&state.locals, o)?
+                        d.operand_type(&state.locals, o)?
                     };
                     if &ty != self.result_type {
                         return Err("proof loop trace: return type mismatch".into());
                     }
                     Report::terminal(app(
                         applied(d.post.clone(), inputs),
-                        value(&state.locals, o)?,
+                        d.value(&state.locals, o)?,
                     ))
                 }
                 Stmt::Ite(test, yes, no) => self.branch(
@@ -562,7 +572,7 @@ impl Engine<'_> {
                     let mut models = d.models.clone();
                     let mut domains = vec![];
                     for (_, ty) in &carried {
-                        domains.push(model_type(&models, ty)?);
+                        domains.push(d.declarations.model(&models, ty)?);
                         models = shift_models(&models)?;
                     }
                     let invariant_type = closed(&domains, Term::Sort { level: 0 }, false);
@@ -677,10 +687,10 @@ impl Engine<'_> {
         arms: [(usize, &'a Stmt); 2],
         rest: &[Work<'a>],
     ) -> Result<Report> {
-        if operand_type(&state.locals, test)? != Ty::Bool {
+        if d.operand_type(&state.locals, test)? != Ty::Bool {
             return Err("proof loop trace: branch condition is not Bool".into());
         }
-        let condition = state.consume(test)?;
+        let condition = state.consume(d, test)?;
         let mut reports = vec![];
         for ((index, code), tag) in arms.into_iter().zip([true, false]) {
             let guard = equality(

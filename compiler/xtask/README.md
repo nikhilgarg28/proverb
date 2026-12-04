@@ -153,3 +153,14 @@ wrong model types and forged proofs. The fixed signed-model litmus also executes
 all positive cases across the backend/profile matrix. Source signed-generic
 certificates join `diff-proof` and source-scope comparison; this rechecks emitted
 terms and does not prove source-to-core preservation.
+
+
+The `aggregate-model` core generator plants changed field values, changed
+nominal identity, malformed origin arguments, wrong model types and forged
+certificates. Nonrecursive struct construction, generic model arguments and
+field projection are decoded by the independent plan/control/loop adapter.
+The struct source fixture contributes exact plan/loop comparisons and actual
+kernel/source-scope requests; enum declarations remain an explicit adapter gap.
+`RuntimeModelTests.lean` and `RuntimeModelCoreTests.lean` cover nested/phantom
+arguments, physical renaming, unused malformed metadata and checked source-point
+type inference. Export/decode round-trip tests retain origin metadata.

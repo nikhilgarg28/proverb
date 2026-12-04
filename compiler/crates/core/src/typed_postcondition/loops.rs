@@ -56,7 +56,7 @@ fn merge_effects(left: &mut Effects, right: Effects) {
 }
 fn consumed(operand: &Operand, writes: &mut BTreeSet<String>) -> Result<()> {
     match operand {
-        Operand::Move(Place::Loc(name)) => {
+        Operand::Move(Place::Loc(name) | Place::Field(name, _)) => {
             writes.insert(name.clone());
         }
         Operand::Move(_) => return Err("typed loop: projected moves are not represented".into()),
@@ -72,6 +72,11 @@ fn effects(code: &Stmt) -> Result<Effects> {
             writes.insert(name.clone());
             match value {
                 crate::RVal::Use(o) => consumed(o, &mut writes)?,
+                crate::RVal::Struct(_, fields) | crate::RVal::Construct(_, fields) => {
+                    for (_, o) in fields {
+                        consumed(o, &mut writes)?;
+                    }
+                }
                 crate::RVal::Prim(_, a, b) => {
                     consumed(a, &mut writes)?;
                     consumed(b, &mut writes)?;
@@ -185,12 +190,29 @@ impl State {
             order: self.order.clone(),
         })
     }
-    fn consume(&mut self, operand: &Operand) -> Result<Term> {
-        let term = value(&self.locals, operand)?;
-        if let Operand::Move(Place::Loc(name)) = operand {
+    fn consume(&mut self, d: &Derivation<'_>, operand: &Operand) -> Result<Term> {
+        let term = d.value(&self.locals, operand)?;
+        if let Operand::Move(Place::Loc(name) | Place::Field(name, _)) = operand {
             self.locals.get_mut(name).unwrap().value = None;
         }
         Ok(term)
+    }
+    fn construct(
+        &mut self,
+        d: &Derivation<'_>,
+        name: &str,
+        ty: &Ty,
+        fields: &[(String, Operand)],
+    ) -> Result<()> {
+        if self.locals.get(name).is_none_or(|local| local.ty != *ty) {
+            return Err("typed loop: constructor destination type mismatch".into());
+        }
+        let value = d.construct(&self.locals, ty, fields)?;
+        for (_, operand) in fields {
+            self.consume(d, operand)?;
+        }
+        self.locals.get_mut(name).unwrap().value = Some(value);
+        Ok(())
     }
     fn values(&self, carried: &[(String, Ty)]) -> Result<Vec<Term>> {
         carried
@@ -313,7 +335,7 @@ fn walk<'a>(
             }
             Stmt::Skip => {}
             Stmt::Var(name, ty) => {
-                model_type(&d.models, ty)?;
+                d.declarations.model(&d.models, ty)?;
                 if state.locals.contains_key(name) {
                     return Err("typed loop: duplicate local".into());
                 }
@@ -330,13 +352,19 @@ fn walk<'a>(
                 let ty = if *o == Operand::Unit {
                     Ty::Unit
                 } else {
-                    operand_type(&state.locals, o)?
+                    d.operand_type(&state.locals, o)?
                 };
                 if state.locals.get(name).is_none_or(|local| local.ty != ty) {
                     return Err("typed loop: assignment changes place type".into());
                 }
-                let term = state.consume(o)?;
+                let term = state.consume(d, o)?;
                 state.locals.get_mut(name).unwrap().value = Some(term);
+            }
+            Stmt::Assign(Place::Loc(name), crate::RVal::Struct(ty, fields)) => {
+                state.construct(d, name, &Ty::Named(ty.clone()), fields)?;
+            }
+            Stmt::Assign(Place::Loc(name), crate::RVal::Construct(ty, fields)) => {
+                state.construct(d, name, ty, fields)?;
             }
             Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, a, b)) => {
                 if state
@@ -346,12 +374,12 @@ fn walk<'a>(
                 {
                     return Err("typed loop: comparison destination must be Bool".into());
                 }
-                let ty = operand_type(&state.locals, a)?;
-                if ty != operand_type(&state.locals, b)? {
+                let ty = d.operand_type(&state.locals, a)?;
+                if ty != d.operand_type(&state.locals, b)? {
                     return Err("typed loop: comparison types differ".into());
                 }
-                let left = state.consume(a)?;
-                let right = state.consume(b)?;
+                let left = state.consume(d, a)?;
+                let right = state.consume(d, b)?;
                 let fact = comparison_facts(
                     op,
                     &ty,
@@ -394,14 +422,14 @@ fn walk<'a>(
                     let ty = if o == Operand::Unit {
                         Ty::Unit
                     } else {
-                        operand_type(&state.locals, &o)?
+                        d.operand_type(&state.locals, &o)?
                     };
                     if ty != parameter.ty {
                         return Err("typed loop: call argument type mismatch".into());
                     }
-                    values.push(state.consume(&o)?);
+                    values.push(state.consume(d, &o)?);
                 }
-                let domain = model_type(&d.models, &callee.ret)?;
+                let domain = d.declarations.model(&d.models, &callee.ret)?;
                 let mut next = state.shifted(1)?;
                 next.locals.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
                 if let Some(post) = &callee.typed_postcondition {
@@ -454,14 +482,14 @@ fn walk<'a>(
                 let ty = if *o == Operand::Unit {
                     Ty::Unit
                 } else {
-                    operand_type(&state.locals, o)?
+                    d.operand_type(&state.locals, o)?
                 };
                 if &ty != result_ty {
                     return Err("typed loop: return type mismatch".into());
                 }
                 return Ok(app(
                     applied(d.post.clone(), inputs),
-                    value(&state.locals, o)?,
+                    d.value(&state.locals, o)?,
                 ));
             }
             Stmt::Ite(test, yes, no) => {
@@ -520,7 +548,7 @@ fn walk<'a>(
                 let mut models = d.models.clone();
                 let mut domains = vec![];
                 for (_, ty) in &carried {
-                    domains.push(model_type(&models, ty)?);
+                    domains.push(d.declarations.model(&models, ty)?);
                     models = shift_models(&models)?;
                 }
                 let invariant_ty = closed(&domains, Term::Sort { level: 0 }, false);
@@ -589,10 +617,10 @@ fn branch<'a>(
     arms: [&'a Stmt; 2],
     rest: &[&'a Stmt],
 ) -> Result<Term> {
-    if operand_type(&state.locals, test)? != Ty::Bool {
+    if d.operand_type(&state.locals, test)? != Ty::Bool {
         return Err("typed loop: condition must be Bool".into());
     }
-    let test = state.consume(test)?;
+    let test = state.consume(d, test)?;
     let mut goals = vec![];
     for (arm, tag) in arms.into_iter().zip([true, false]) {
         let guard = equality(

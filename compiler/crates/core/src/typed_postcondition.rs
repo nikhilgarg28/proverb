@@ -39,6 +39,9 @@ impl<'a> From<&'a crate::Program> for Declarations<'a> {
     }
 }
 impl Declarations<'_> {
+    fn model(&self, models: &Models, ty: &Ty) -> Result<Term> {
+        crate::runtime_model::model_type(self.program, models, ty)
+    }
     fn witness(
         &self,
         models: &Models,
@@ -75,7 +78,9 @@ impl Declarations<'_> {
         bounds: &[crate::TraitApplication],
         term: &Term,
     ) -> Result<Term> {
-        let initial = apply_models(models, arguments, term)?;
+        let initial = arguments.iter().try_fold(term.clone(), |f, ty| {
+            Ok::<_, String>(app(f, self.model(models, ty)?))
+        })?;
         bounds.iter().try_fold(initial, |term, a| {
             Ok(app(term, self.witness(models, evidence, a)?))
         })
@@ -99,20 +104,17 @@ fn pi(domain: Term, body: Term) -> Term {
         body: Box::new(body),
     }
 }
+#[cfg(test)]
 fn model_type(models: &Models, ty: &Ty) -> Result<Term> {
-    match ty {
-        Ty::Param(name) => models
-            .get(name)
-            .cloned()
-            .ok_or("typed postcondition: unbound model parameter".into()),
-        Ty::Int(_) | Ty::TargetInt(_, false) => Ok(c("Nat")),
-        Ty::SInt(_) | Ty::TargetInt(_, true) => Ok(c("Int")),
-        Ty::Bool => Ok(c("Bool")),
-        Ty::Unit => Ok(unit_model()),
-        _ => Err("typed postcondition: this runtime model type is not represented".into()),
-    }
+    crate::runtime_model::model_type(None, models, ty)
 }
-fn value(locals: &Locals, operand: &Operand) -> Result<Term> {
+
+fn value_in(
+    program: Option<&crate::Program>,
+    models: &Models,
+    locals: &Locals,
+    operand: &Operand,
+) -> Result<Term> {
     match operand {
         Operand::Unit => Ok(Term::Constant {
             name: "PUnit.unit".into(),
@@ -122,6 +124,28 @@ fn value(locals: &Locals, operand: &Operand) -> Result<Term> {
             .get(x)
             .and_then(|local| local.value.clone())
             .ok_or_else(|| format!("typed postcondition: {x} has no model value")),
+        Operand::Copy(Place::Field(parent, field)) | Operand::Move(Place::Field(parent, field)) => {
+            let local = locals
+                .get(parent)
+                .ok_or("typed postcondition: missing field parent")?;
+            let value = local
+                .value
+                .clone()
+                .ok_or("typed postcondition: field parent has no model value")?;
+            let program = program.ok_or("typed postcondition: field model needs declarations")?;
+            let (shape, types) = crate::runtime_model::struct_model(program, models, &local.ty)?;
+            let index = shape
+                .fields
+                .iter()
+                .position(|(name, _)| name == field)
+                .ok_or("typed postcondition: unknown field")?;
+            crate::runtime_model::project(
+                &types,
+                &crate::runtime_model::marker(&shape.origin)?.0,
+                value,
+                index,
+            )
+        }
         Operand::Nat(n) => Ok(Term::Nat {
             value: n.to_string(),
         }),
@@ -153,12 +177,7 @@ fn value(locals: &Locals, operand: &Operand) -> Result<Term> {
         _ => Err("typed postcondition: this operand is not represented".into()),
     }
 }
-fn unit_model() -> Term {
-    Term::Constant {
-        name: "PUnit".into(),
-        levels: vec![1],
-    }
-}
+
 fn app(f: Term, arg: Term) -> Term {
     Term::App {
         r#fn: Box::new(f),
@@ -286,6 +305,61 @@ struct Derivation<'a> {
     declarations: Declarations<'a>,
 }
 impl Derivation<'_> {
+    fn value(&self, locals: &Locals, operand: &Operand) -> Result<Term> {
+        value_in(self.declarations.program, &self.models, locals, operand)
+    }
+    fn operand_type(&self, locals: &Locals, operand: &Operand) -> Result<Ty> {
+        if let Operand::Copy(Place::Field(parent, field))
+        | Operand::Move(Place::Field(parent, field)) = operand
+        {
+            let ty = &locals
+                .get(parent)
+                .ok_or("typed postcondition: missing field parent")?
+                .ty;
+            let program = self
+                .declarations
+                .program
+                .ok_or("typed postcondition: field type needs declarations")?;
+            let (shape, _) = crate::runtime_model::struct_model(program, &self.models, ty)?;
+            return shape
+                .fields
+                .into_iter()
+                .find(|(n, _)| n == field)
+                .map(|(_, ty)| ty)
+                .ok_or("typed postcondition: unknown field".into());
+        }
+        if *operand == Operand::Unit {
+            return Ok(Ty::Unit);
+        }
+        operand_type(locals, operand)
+    }
+    fn construct(&self, locals: &Locals, ty: &Ty, fields: &[(String, Operand)]) -> Result<Term> {
+        let program = self
+            .declarations
+            .program
+            .ok_or("typed postcondition: constructor needs declarations")?;
+        let (shape, types) = crate::runtime_model::struct_model(program, &self.models, ty)?;
+        let names = fields
+            .iter()
+            .map(|(name, _)| name)
+            .collect::<std::collections::HashSet<_>>();
+        if fields.len() != shape.fields.len() || names.len() != fields.len() {
+            return Err("typed postcondition: wrong constructor fields".into());
+        }
+        let values = shape
+            .fields
+            .iter()
+            .map(|(name, _)| {
+                let operand = fields
+                    .iter()
+                    .find(|(field, _)| field == name)
+                    .ok_or("typed postcondition: missing constructor field")?;
+                self.value(locals, &operand.1)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let (tail, marker) = crate::runtime_model::marker(&shape.origin)?;
+        crate::runtime_model::product_value(&types, tail, &values, marker)
+    }
     fn callee<'b>(
         &'b self,
         call: &'b crate::RVal,
@@ -421,7 +495,7 @@ impl Derivation<'_> {
                 return self.body::<TRACE>(locals, inputs, &code, trace);
             }
             Stmt::Var(name, ty) => {
-                model_type(&self.models, ty)?;
+                self.declarations.model(&self.models, ty)?;
                 if locals.contains_key(name) {
                     return Err(format!("typed postcondition: duplicate local {name}"));
                 }
@@ -437,22 +511,36 @@ impl Derivation<'_> {
                 if !locals.contains_key(name) {
                     return Err(format!("typed postcondition: undeclared local {name}"));
                 }
-                let value = value(locals, operand)?;
+                let value = self.value(locals, operand)?;
+                locals.get_mut(name).unwrap().value = Some(value);
+            }
+            Stmt::Assign(Place::Loc(name), crate::RVal::Construct(ty, fields)) => {
+                if !locals.contains_key(name) {
+                    return Err("typed postcondition: undeclared constructor destination".into());
+                }
+                let value = self.construct(locals, ty, fields)?;
+                locals.get_mut(name).unwrap().value = Some(value);
+            }
+            Stmt::Assign(Place::Loc(name), crate::RVal::Struct(ty, fields)) => {
+                if !locals.contains_key(name) {
+                    return Err("typed postcondition: undeclared constructor destination".into());
+                }
+                let value = self.construct(locals, &Ty::Named(ty.clone()), fields)?;
                 locals.get_mut(name).unwrap().value = Some(value);
             }
             Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, left, right)) => {
                 if locals.get(name).is_none_or(|local| local.ty != Ty::Bool) {
                     return Err("typed postcondition: comparison destination must be bool".into());
                 }
-                let ty = operand_type(locals, left)?;
-                if ty != operand_type(locals, right)? {
+                let ty = self.operand_type(locals, left)?;
+                if ty != self.operand_type(locals, right)? {
                     return Err("typed postcondition: comparison operand types differ".into());
                 }
                 let facts = comparison_facts(
                     op,
                     &ty,
-                    shift(&value(locals, left)?, 0)?,
-                    shift(&value(locals, right)?, 0)?,
+                    shift(&self.value(locals, left)?, 0)?,
+                    shift(&self.value(locals, right)?, 0)?,
                     Term::Bound { index: 0 },
                 )?;
                 let mut next = shifted(locals)?;
@@ -487,14 +575,14 @@ impl Derivation<'_> {
                 let arguments = arguments
                     .iter()
                     .map(|arg| match arg {
-                        crate::Arg::Val(o) => value(locals, o),
+                        crate::Arg::Val(o) => self.value(locals, o),
                         crate::Arg::Shr(Place::Loc(x)) => {
-                            value(locals, &Operand::Copy(Place::Loc(x.clone())))
+                            self.value(locals, &Operand::Copy(Place::Loc(x.clone())))
                         }
                         _ => Err("typed postcondition: mutable or projected call argument".into()),
                     })
                     .collect::<Result<Vec<_>>>()?;
-                let result_type = model_type(&self.models, &callee.ret)?;
+                let result_type = self.declarations.model(&self.models, &callee.ret)?;
                 if contract.is_none() {
                     // The signature guarantees a result of this type, but no
                     // proposition about it. In particular, do not inspect the
@@ -572,7 +660,7 @@ impl Derivation<'_> {
             Stmt::Ret(operand, permissions) if permissions.is_empty() => {
                 let goal = app(
                     inputs.iter().cloned().fold(self.post.clone(), app),
-                    value(locals, operand)?,
+                    self.value(locals, operand)?,
                 );
                 if TRACE {
                     trace.as_mut().expect("trace enabled").goal(goal.clone());
@@ -631,7 +719,7 @@ impl Derivation<'_> {
         mut trace: Option<&mut plan::Trace>,
     ) -> Result<Term> {
         let [yes, no] = branches;
-        let test = value(locals, test)?;
+        let test = self.value(locals, test)?;
         let mut branch_traces = Vec::new();
         let mut branch = |truth, (arm_index, statement)| -> Result<Term> {
             let premise = [
@@ -688,11 +776,6 @@ fn shift_models(models: &Models) -> Result<Models> {
         .collect()
 }
 
-fn apply_models(models: &Models, arguments: &[Ty], term: &Term) -> Result<Term> {
-    arguments
-        .iter()
-        .try_fold(term.clone(), |f, t| Ok(app(f, model_type(models, t)?)))
-}
 /// Apply explicit model/evidence arguments under exactly the declared scope.
 /// These remain candidate terms; checking the resulting certificate is required.
 pub fn instantiated_terms(
@@ -721,7 +804,12 @@ pub fn instantiated_condition_in(
         bounds,
         ..program.into()
     };
-    let scope = Scope::new(declarations.traits, parameters, bounds)?;
+    let scope = Scope::new_in(
+        declarations.traits,
+        parameters,
+        bounds,
+        declarations.program,
+    )?;
     Ok(scope.close(
         declarations.apply(&scope.models, &scope.evidence, post, &post.condition)?,
         true,
@@ -739,7 +827,12 @@ fn instantiated_terms_scoped(
         bounds,
         ..declarations
     };
-    let scope = Scope::new(declarations.traits, parameters, bounds)?;
+    let scope = Scope::new_in(
+        declarations.traits,
+        parameters,
+        bounds,
+        declarations.program,
+    )?;
     Ok((
         scope.close(
             declarations.apply(&scope.models, &scope.evidence, post, &post.condition)?,
@@ -817,14 +910,19 @@ fn contract_scope(
     bounds: &[crate::TraitApplication],
 ) -> Result<(Scope, Vec<Term>, Term, Models)> {
     contract_shape(function)?;
-    let scope = Scope::new(declarations.traits, parameters, bounds)?;
+    let scope = Scope::new_in(
+        declarations.traits,
+        parameters,
+        bounds,
+        declarations.program,
+    )?;
     let mut models = scope.models.clone();
     let mut domains = Vec::new();
     for p in &function.params {
-        domains.push(model_type(&models, &p.ty)?);
+        domains.push(declarations.model(&models, &p.ty)?);
         models = shift_models(&models)?;
     }
-    let result_type = model_type(&models, &function.ret)?;
+    let result_type = declarations.model(&models, &function.ret)?;
     let mut names = std::collections::HashSet::new();
     if function.params.iter().any(|p| !names.insert(&p.name)) {
         return Err("typed postcondition: duplicate parameter".into());
@@ -991,7 +1089,7 @@ pub(crate) fn discharge_evidence(
     program: &crate::Program,
     post: &TypedPostcondition,
 ) -> Result<TypedPostcondition> {
-    if post.evidence.is_empty() && post.proof_arguments.is_none() {
+    if post.models.is_empty() && post.evidence.is_empty() && post.proof_arguments.is_none() {
         return Ok(post.clone());
     }
     let (condition, proof) = instantiated_terms_in(program, &[], &[], post)?;
