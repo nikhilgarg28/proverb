@@ -42,20 +42,21 @@ def sameArtifactContext (a b : ArtifactContext) : Bool :=
   a.targetRevision == b.targetRevision && a.compilerRevision == b.compilerRevision &&
     a.options.all (b.options.contains ·) && b.options.all (a.options.contains ·)
 
-/-- The core checker sees the complete ordered declarations in its
-environment, including definitions used by proof evaluation and the
-presence or absence of external or internal declarations. Ordinary sibling
-runtime bodies do not participate. This is also a conservative replay key
-when the set of individual queries is not available. -/
+/-- Prepared runtime checks share the non-function declaration environment.
+A receipt separately records the function signatures it queried. Replay
+compares those observations against the current function signature table. -/
 structure CoreCheckRevision where
   context : ArtifactContext
   declarationRevision : String
   functionRevision : String
+  signatures : List (String × Observation)
   deriving Repr
 
 def reusableCoreCheck (a b : CoreCheckRevision) : Bool :=
   sameArtifactContext a.context b.context &&
   a.declarationRevision == b.declarationRevision &&
-  a.functionRevision == b.functionRevision
+  a.functionRevision == b.functionRevision &&
+  a.signatures.all (fun (name, previous) =>
+    ((b.signatures.lookup name).getD .absent) == previous)
 
 end Reference.Organization
