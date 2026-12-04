@@ -398,7 +398,7 @@ def main (args : List String) : IO UInt32 := do
       Lean.initSearchPath (← Lean.findSysroot)
       let env ← Lean.importModules #[{module := `Init}] {}
       IO.FS.createDirAll dir
-      let tests := Litmus.tests ++ GenericLitmus.tests ++ TypedPostconditionLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests
+      let tests := Litmus.tests ++ GenericLitmus.tests ++ SignedModelLitmus.tests ++ TypedPostconditionLitmus.tests ++ LogicalWitnessLitmus.tests ++ LogicalEvidenceLitmus.tests ++ MemberCertificateLitmus.tests
       for t in tests do
         let kind := if t.accept then "accept" else "reject"
         IO.FS.writeFile s!"{dir}/{Export.slug t.name}.{kind}.json" (Export.fixture t (some env) ++ "\n")
@@ -470,6 +470,21 @@ def main (args : List String) : IO UInt32 := do
         h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
           ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
       IO.println s!"wrote {count} generated comparison certificates to {file}"
+      pure 0
+  | ["signed-model", n, file] =>
+      let some count := n.toNat? | do IO.eprintln "signed-model: the count is not a number"; pure 1
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
+      let h ← IO.FS.Handle.mk file .write
+      for seed in [0:count] do
+        let (p,expected) := SignedModelLitmus.generated seed
+        let (v,e) := Export.verdict (checkProgram p (some env))
+        if (v == "accept") != expected then
+          IO.eprintln s!"signed-model seed {seed} disagrees with its planted expectation"
+          return 1
+        h.putStrLn (Export.jobj [("seed",toString seed),("verdict",Export.jstr v),
+          ("error",Export.jopt (e.map Export.jstr)),("program",Export.program p)])
+      IO.println s!"wrote {count} generated signed model certificates to {file}"
       pure 0
   | ["evidence", n, file] =>
       let some count := n.toNat? | do IO.eprintln "evidence: the count is not a number"; pure 1

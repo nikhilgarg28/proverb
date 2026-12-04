@@ -20,7 +20,7 @@ This task does not reopen them or make pending proposals accepted.
 |---|---|---|
 | P1: proofs after runtime statements | Checked proof bindings, `prove`, `unfold!` and rewrites after ordinary locals and calls, with exact captures and callee evidence; no entry-prefix restriction for straight-line represented code | Complete |
 | P2: proof scope and control flow | Lexical proof/rewrite scopes through branches and early returns, joins, mutation and represented loops; earlier equations keep old snapshots, missing facts cannot cross paths, and unproved statements cannot be silently erased | In progress |
-| P3: logical models and identity | Aggregate, associated and indexed model arguments and equality transport; logical indices retain source identity and relationships while erasing at runtime | Open |
+| P3: logical models and identity | Aggregate, associated and indexed model arguments and equality transport; logical indices retain source identity and relationships while erasing at runtime | In progress |
 | P4: generic logical interfaces | Self-dependent interfaces, ordinary trait/member parameters, associated logical families, checked operations/laws/defaults and generic evidence composition | Open |
 | P5: frontend completeness | Ordinary transparent type-alias elaboration, parameterized/indexed/cross-module associated lookup, trait-import scope, complete represented requirements and exact source signature diagnostics | Open |
 | P6: ownership and resources | Generic mutable/resource contracts, lawful permission transfer, associated Copy/Discard rules, accessors/holds, memory operations, intrinsic binding identity and eligible function addresses across actual layouts | Open |
@@ -1052,3 +1052,54 @@ resource effects still depend on P3/P6; proof-valued alias tails and the recorde
 let-divergence gap remain P5. Further integration must keep these limits explicit.
 P2 remains open across those dependencies while work moves to P3's model coverage;
 P3–P9 and the parent reconciliation task remain open.
+
+
+### 2026-12-04, P3 signed integer models
+
+Signed fixed-width and target-width runtime integers now use unbounded Int
+models in both checkers, logical trait evidence, elaboration, joins and loops.
+Nonnegative literals use Int.ofNat and negative literals use Int.negSucc of
+one less than their magnitude; arbitrary-precision magnitudes retain i128
+extremes and do not bound the logical domain. Runtime range/type checks remain
+separate. Different source integer types still select their own implementations
+even when their logical models coincide. The fixed kernel vocabulary admits
+Lean's actual Int datatype and its two constructors, with no axioms or new trust.
+
+The independent Lean model adds 59 acceptance/rejection cases and 1,000 generated
+cases for exact values, wrong signs/successors, invalid ranges, wrong models and
+forged certificates. Rust agrees on all of them. All 27 positive core cases execute
+through sanitized C, Cranelift and both LLVM optimization levels, in development
+and release. The source fixture covers signed generic calls, logical trait
+defaults, explicit unfolding, historical captures, joins, real loop backedges,
+all signed widths and isize. Its distinct i8/i128 implementations retain their
+identity and its final signed result is observed through the same matrix.
+Mutating negative-value encoding in Rust admits false successor claims and
+fails the regression; the independent Lean mutation also fails its model tests.
+The original checks are restored.
+
+Full Rust workspace tests including documentation pass, with 163 logical tests,
+27 generic execution tests and 32 core unit tests; formatting and workspace
+clippy pass. The full Lean suite passes all 724 litmus programs, 20,000 random
+programs and seven 1,000-case certificate families. Core comparison includes
+those cases and 20,000 search questions, with zero disagreements. Actual-kernel
+comparison checks 6,582 terms/2,253 accepted plus 229 direct-context comparisons.
+Plan comparison checks 2,003 requests/1,820 exact contexts; control comparison
+checks 5,009/2,959; loop comparison checks 1,200/944 exact obligations/traces;
+source-scope comparison checks 4,024/2,014 accepted. All report zero disagreements.
+The adapters retain their documented unsupported cases and do not establish a
+source-to-core preservation theorem. Repository checks report 547 rules,
+362 examples, 108 issues, zero errors and two existing warnings.
+
+`perf/generic-proof-signed-models.json` retains frozen d3ce4f8/head hashes,
+exact sources, whole-source verdicts and raw same-machine measurements. Six
+existing accepted workloads change -0.096% to +0.093% elaboration instructions;
+small-core checking changes from 13,896,131 to 13,910,205 (+0.101%). The new
+signed fixture costs 69,298,126 elaboration instructions and 11.3 ms median.
+The baseline rejects that source, so its cheaper failure is not comparable work.
+The seven-loop stress case was not repeated; these measure compiler costs,
+not generated runtime speed.
+
+P3 remains open for aggregate, associated and indexed models. Signed arithmetic,
+order reasoning and general source Int literal/operator elaboration are also
+not completed by this model bridge. P2's dependent gaps and P4–P9 remain open;
+the parent reconciliation task is not closed.

@@ -42,6 +42,7 @@ structure Request where
 A source spelling cannot grant access to an arbitrary constant in Lean's import. -/
 def primitives : List String := [
   "Nat", "Nat.zero", "Nat.succ", "Nat.pred", "Nat.rec", "Nat.add", "Nat.mul", "Nat.sub",
+  "Int", "Int.ofNat", "Int.negSucc",
   "Bool", "Bool.false", "Bool.true", "Bool.rec",
   "PUnit", "PUnit.unit", "PUnit.rec",
   "True", "True.intro", "False", "False.elim",

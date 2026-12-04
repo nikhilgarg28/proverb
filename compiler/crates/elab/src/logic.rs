@@ -548,7 +548,7 @@ impl<'a> Context<'a> {
     }
     fn builtin(&self, n: Node<'_>, name: &str) -> Result<Term> {
         match name {
-            "Nat" => Ok(c("Nat")),
+            "Nat" | "Int" => Ok(c(name)),
             "Bool" | "bool" => Ok(c("Bool")),
             "Prop" => Ok(Term::Sort { level: 0 }),
             "True" | "False" => Ok(c(name)),
@@ -1595,6 +1595,7 @@ fn postcondition(
                 index: (count - 1 - position) as u32,
             }),
         Ty::Int(_) | Ty::TargetInt(_, false) => Some(c("Nat")),
+        Ty::SInt(_) | Ty::TargetInt(_, true) => Some(c("Int")),
         Ty::Bool => Some(c("Bool")),
         Ty::Unit => Some(cu("PUnit", vec![1])),
         _ => None,

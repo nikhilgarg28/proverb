@@ -20,6 +20,7 @@ fn model(ty: &Ty) -> Result<Term> {
     }
     let name = match ty {
         Ty::Int(_) | Ty::TargetInt(_, false) => "Nat",
+        Ty::SInt(_) | Ty::TargetInt(_, true) => "Int",
         Ty::Bool => "Bool",
         _ => return Err("this logical witness model is not represented yet".into()),
     };

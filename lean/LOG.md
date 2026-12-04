@@ -787,3 +787,13 @@ valid, while retargeting it to the current value rejects. Removing exported
 witness admission makes the independent rejection test fail. Frontend lexical
 binding-stack bookkeeping is checked by source tests and final certificates,
 not assumed to be a preservation theorem.
+
+### Signed integer logical models
+
+Typed runtime obligations and logical trait evidence now map signed fixed-width
+and target-width integers to mathematical Int. Native Lean constructor cases
+represent exact values independently of the Rust BigInt conversion. The signed
+model litmus and generator reject changed signs, false successor claims,
+out-of-range runtime operands, Nat certificates for Int values and forged proofs.
+Runtime declaration/type identities remain distinct when models coincide.
+Int arithmetic and source numeric-expression elaboration are separate gaps.

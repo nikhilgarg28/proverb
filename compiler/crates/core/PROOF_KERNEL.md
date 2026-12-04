@@ -13,7 +13,7 @@ retroactively change what an existing certificate proves.
 Terms use de Bruijn binders and concrete universe levels. The current vocabulary
 contains sorts, dependent functions, lambdas, applications, lets, unbounded
 natural literals and a fixed logical prelude. The prelude includes Nat/Bool
-constructors and recursors, their represented operations, propositional
+constructors and recursors, mathematical Int constructors, their represented operations, propositional
 constructors/eliminators, natural order, dependent pairs and equality transport. User constants require bodies;
 there are no user axioms, metavariables or unchecked recursive declarations.
 Opaque definitions are checked before their bodies become unavailable to
@@ -73,7 +73,7 @@ The predicate's type and the certificate's proposition are checked independently
 an arbitrary well-typed value cannot serve as a certificate. These guarantees
 also preserve the existing ban on taking a contracted function's address.
 
-This fragment supports unsigned integer and Boolean models, value/shared scalar
+This fragment supports unsigned/signed integer and Boolean models, value/shared scalar
 parameters, abstract generic model parameters, straight-line statements, Boolean
 branches and ordinary/direct generic/trait-member typed calls.
 It rejects mutable/resource contracts, mixed legacy contracts,
@@ -111,7 +111,7 @@ proof. This evidence is erased and is not a runtime dictionary field. Model
 types do not identify implementations: unsigned integers share Nat models while
 retaining distinct declaration/application identities.
 
-The source fragment supports Self-dependent models for unsigned integers and
+The source fragment supports Self-dependent models for unsigned/signed integers and
 Boolean values, dependent logical member signatures, checked defaults, and
 explicit model/evidence parameters on logical helpers. Signature dependencies
 determine member order, independent of source declaration order. Defaults bind
@@ -143,7 +143,7 @@ Generic runtime certificates quantify one abstract Sort 1 model for every ordina
 type parameter. Explicit `models` arguments apply the closed predicate and
 certificate; type substitution retains them through specialization. Abstract
 models are not assigned Nat, Bool or a shared layout identity. The current
-concrete model bridge covers unsigned integers and Bool. Every typed generic
+concrete model bridge covers unsigned integers, signed integers, Bool and Unit. Every typed generic
 body is checked before dictionary compilation, and specialized certificates are
 checked again. Generic calls instantiate checked declarations, with fresh result
 and guarantee binders; call and branch binders shift model terms as well as value
@@ -298,3 +298,13 @@ condition predicate, and the join checks its common proposition over current
 values. This does not reopen user proof holes, export arbitrary branch facts or
 re-run effectful calls as logical expressions. Ordinary Or constructors supply
 disjunction introductions; final certificates use no extra kernel assumptions.
+
+Signed fixed-width and target-width integers use unbounded `Int` models. Their
+ordinary runtime types and source implementation identities remain distinct.
+Nonnegative values encode as `Int.ofNat n`; negative values encode as
+`Int.negSucc (abs(n)-1)`, using arbitrary-precision magnitudes. Runtime range
+checking is independent and cannot be discharged by a logical certificate.
+Signed values flow through typed calls, joins, loops, explicit unfolding and
+logical trait models in the represented whole-place fragment. Signed arithmetic,
+order reasoning and general source Int literal/operator elaboration are separate
+coverage gaps; this bridge does not implement those operations.

@@ -2,6 +2,23 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn signed_models_support_generic_proofs_and_keep_runtime_type_identity() {
+    let (core, diagnostics) = elaborate(include_str!("generic-signed-models.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for source in [
+        "fn bad(n:i32)->(r:i32) gives(@(r === n)) { let h: @(n === n) = _; -1 }",
+        "fn bad(n:i128)->(r:i128) gives(@(r === n)) { let old=n; let mut n=n; let h: @(n === old) = _; n=-1; prove(n === old) by h; n }",
+    ] {
+        let (_, diagnostics) = elaborate(source);
+        assert!(
+            !diagnostics.is_empty(),
+            "invalid signed proof accepted: {source}"
+        );
+    }
+}
+
+#[test]
 fn mixed_proof_blocks_export_only_their_checked_value() {
     let prelude = format!(
         "{RUNTIME_POST} fn learn(n:u32)->u32 gives(@(model(n) === n)) {{ rewrite model(n) => n using unfold!(model(n)); n }}"

@@ -19,3 +19,5 @@ import Proverb.LogicalWitnessLitmus
 import Proverb.LogicalEvidenceLitmus
 
 import Proverb.MemberCertificateLitmus
+
+import Proverb.SignedModelLitmus

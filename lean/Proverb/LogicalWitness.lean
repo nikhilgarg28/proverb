@@ -7,6 +7,7 @@ namespace Proverb.LogicalWitness
 private def model (ty : Ty) : Except String ProofKernel.Term :=
   match ty with
   | .int _ | .targetInt _ false => .ok (.constant "Nat" [])
+  | .sint _ | .targetInt _ true => .ok (.constant "Int" [])
   | .bool => .ok (.constant "Bool" [])
   | .unit => .ok (.constant "PUnit" [1])
   | _ => .error "this logical witness model is not represented yet"

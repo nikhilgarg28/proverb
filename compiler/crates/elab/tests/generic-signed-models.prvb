@@ -1,0 +1,49 @@
+use std::logical::ModelOf;
+
+logic fn same<A: Logical + Copy>(a:A,b:A)->Prop { a === b }
+fn keep<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
+    rewrite same<ModelOf<T>>(x,x) => x === x using unfold!(same<ModelOf<T>>(x,x));
+    x
+}
+fn through<T: Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
+    let y=keep<T>(x);
+    let h=prove(same<ModelOf<T>>(x,y));
+    let mut again=again;
+    while again { again=false; }
+    prove(same<ModelOf<T>>(x,y)) by h;
+    y
+}
+trait ModelIdentity {
+    logic fn identity(value:ModelOf<Self>)->ModelOf<Self>;
+    logic fn forward(value:ModelOf<Self>)->ModelOf<Self> { Self::identity(value) }
+}
+impl ModelIdentity for i8 { logic fn identity(value:Int)->Int { value } }
+impl ModelIdentity for i128 { logic fn identity(value:Int)->Int { value } }
+logic fn helper<T:ModelIdentity>(value:ModelOf<T>)->ModelOf<T> { T::forward(value) }
+logic fn signed(value:Int)->Int { helper<i8>(helper<i128>(value)) }
+
+// Identical logical models do not merge runtime implementation identities.
+trait Tag { fn tag(&self)->u32; }
+impl Tag for i8 { fn tag(&self)->u32 { 11 } }
+impl Tag for i128 { fn tag(&self)->u32 { 42 } }
+fn tag<T:Tag>(x:&T)->u32 { x.tag() }
+
+fn retained(n:i32,b:bool)->(r:i32) gives(@(r === n)) {
+    let saved=n;
+    let mut current=n;
+    let h=unfold!(same<Int>(n,saved));
+    if b { current=-7; } else { current=9; }
+    rewrite same<Int>(n,saved) => n === saved using h;
+    prove(same<Int>(n,saved));
+    saved
+}
+fn main()->i128 {
+    let a=through<i8>(-128,true);
+    through<i16>(-32768,false);
+    retained(through<i32>(-2147483648,true),true);
+    through<i64>(-9223372036854775808,false);
+    through<i128>(-170141183460469231731687303715884105728,true);
+    through<isize>(-7,false);
+    let b=through<i128>(-42,true);
+    if tag<i8>(&a) == 11 && tag<i128>(&b) == 42 { b } else { 0 }
+}

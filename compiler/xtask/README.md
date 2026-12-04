@@ -146,3 +146,10 @@ zero/nonzero iterations and retained pre-loop proof values. Mutating the failure
 connective is detected; explicit-break, stale-value and lexical-scope rejections
 remain tested. Source predicate construction is still not independently parsed
 by the Lean frontend reference.
+
+The `signed-model` core comparison generator covers signed widths, exact
+negative magnitudes, wrong-sign/successor certificates, invalid runtime ranges,
+wrong model types and forged proofs. The fixed signed-model litmus also executes
+all positive cases across the backend/profile matrix. Source signed-generic
+certificates join `diff-proof` and source-scope comparison; this rechecks emitted
+terms and does not prove source-to-core preservation.
