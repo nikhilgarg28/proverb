@@ -479,7 +479,7 @@ impl<'p> Decls<'p> {
             | TyNode::ExternFn(..) => true,
             TyNode::Named(n) | TyNode::Indexed(n, _) => self.marks(n).is_some_and(|(copy, _)| copy),
             TyNode::Array(u, _) => self.is_copy(st, u),
-            TyNode::Perm(..) | TyNode::Slice(_) => false,
+            TyNode::Perm(..) | TyNode::Slice(_) | TyNode::Str => false,
             TyNode::Ref(_, exclusive, _) => !exclusive,
         }
     }
@@ -501,7 +501,7 @@ impl<'p> Decls<'p> {
                 self.marks(n).is_some_and(|(_, plain)| plain)
             }
             TyNode::Array(u, _) => self.is_plain(st, u),
-            TyNode::Perm(..) | TyNode::Slice(_) => false,
+            TyNode::Perm(..) | TyNode::Slice(_) | TyNode::Str => false,
             TyNode::Ref(..) => true,
         }
     }

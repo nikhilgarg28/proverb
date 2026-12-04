@@ -192,6 +192,7 @@ partial def pattern (parameters : List String) : Ty → Option GenericHead.Patte
   | .sint w => some (.node s!"i{w}" [])
   | .targetInt w sign => some (.node s!"target:{sign}:{w}" [])
   | .bool => some (.node "bool" [])
+  | .str => some (.node "str" [])
   | .unit => some (.node "unit" [])
   | .ptr t => do return .node "ptr" [← pattern parameters t]
   | .array t n => do return .node s!"array:{n}" [← pattern parameters t]

@@ -51,6 +51,48 @@ struct Lexer<'a> {
     lifetime_reported: bool,
 }
 
+/// Return the UTF-8 text of an ordinary or raw string token.
+pub fn string_value(token: &str) -> Option<String> {
+    if let Some(raw) = token.strip_prefix("r\"") {
+        return Some(raw.strip_suffix('"')?.into());
+    }
+    let body = token.strip_prefix('"')?.strip_suffix('"')?;
+    if !body.contains('\\') {
+        return Some(body.into());
+    }
+    let mut text = String::with_capacity(body.len());
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        let c = if c == '\\' {
+            match chars.next()? {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                '\\' => '\\',
+                '\'' => '\'',
+                '"' => '"',
+                '0' => '\0',
+                'x' => {
+                    let high = chars.next()?.to_digit(16)?;
+                    let low = chars.next()?.to_digit(16)?;
+                    char::from_u32(high * 16 + low).filter(char::is_ascii)?
+                }
+                'u' => {
+                    let hex = chars.as_str().strip_prefix('{')?;
+                    let (hex, rest) = hex.split_once('}')?;
+                    chars = rest.chars();
+                    char::from_u32(u32::from_str_radix(hex, 16).ok()?)?
+                }
+                _ => return None,
+            }
+        } else {
+            c
+        };
+        text.push(c);
+    }
+    Some(text)
+}
+
 pub fn lex(text: &str) -> Lexed {
     let mut lx = Lexer {
         text,

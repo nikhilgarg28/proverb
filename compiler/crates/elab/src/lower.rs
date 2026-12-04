@@ -89,6 +89,7 @@ impl Types<'_> {
                 CTy::Int(t.bits(self.sigs.target))
             }),
             Kind::Bool => Some(CTy::Bool),
+            Kind::Str => Some(CTy::Str),
             Kind::Array(elem, Some(len)) if len <= u64::from(u32::MAX) => {
                 Some(CTy::Array(Box::new(self.core_ty(elem)?), len))
             }
@@ -205,6 +206,7 @@ struct Lw<'a> {
     text: &'a str,
     /// the statements of each block being written, innermost last
     blocks: Vec<Vec<Stmt>>,
+    text_literals: FastMap<u32, proverb_core::StaticDecl>,
     /// the core names declared in each block, for `end`
     scopes: Vec<Vec<String>>,
     /// each loop being written: its label and how many scopes are outside it
@@ -417,7 +419,7 @@ pub(crate) fn function(
     id: FnId,
     f: &FnSig,
     body: &Body,
-) -> R<FnDecl> {
+) -> R<(FnDecl, Vec<proverb_core::StaticDecl>)> {
     let world = &resolved.world;
     let file = world.file(f.file);
     let tree = &file.parsed.tree;
@@ -464,6 +466,7 @@ pub(crate) fn function(
         file: f.file,
         text: &file.text,
         blocks: vec![Vec::new()],
+        text_literals: FastMap::default(),
         scopes: vec![Vec::new()],
         loops: Vec::new(),
         names: HashMap::default(),
@@ -560,21 +563,29 @@ pub(crate) fn function(
     }
     let stmts = lw.blocks.pop().unwrap_or_default();
     let _ = id;
-    Ok(FnDecl {
-        lresults: Vec::new(),
-        ret_mode: proverb_core::Mode::Val,
-        typed_postcondition: None,
-        linkage: crate::linkage(decl, f.vis, &f.name),
-        name: names.fns[&id].clone(),
-        params,
-        lparams: Vec::new(),
-        needs: Vec::new(),
-        needs_p,
-        ret,
-        gives: Vec::new(),
-        gives_p,
-        body: block.map(|_| Stmt::Block(stmts)),
-    })
+    let mut text_literals = lw.text_literals.into_iter().collect::<Vec<_>>();
+    text_literals.sort_unstable_by_key(|(node, _)| *node);
+    Ok((
+        FnDecl {
+            lresults: Vec::new(),
+            ret_mode: proverb_core::Mode::Val,
+            typed_postcondition: None,
+            linkage: crate::linkage(decl, f.vis, &f.name),
+            name: names.fns[&id].clone(),
+            params,
+            lparams: Vec::new(),
+            needs: Vec::new(),
+            needs_p,
+            ret,
+            gives: Vec::new(),
+            gives_p,
+            body: block.map(|_| Stmt::Block(stmts)),
+        },
+        text_literals
+            .into_iter()
+            .map(|(_, literal)| literal)
+            .collect(),
+    ))
 }
 
 impl<'a> Lw<'a> {
@@ -914,7 +925,14 @@ impl<'a> Lw<'a> {
                 }
             }
             Place::Elem(..) | Place::Range(..) => {}
-            Place::Stat(..) => return Err(ny(inner.span(), "here", "this alias")),
+            Place::Stat(_) if mode == Mode::Shr => {}
+            Place::Stat(_) => {
+                return Err(ny(
+                    inner.span(),
+                    "a literal is immutable",
+                    "a mutable alias of text",
+                ));
+            }
         }
         let core = self.declare(name_tok.index(), name_tok.text(self.text));
         let core_mode = match mode {
@@ -1065,7 +1083,27 @@ impl<'a> Lw<'a> {
 
     // ---- places and operands -----------------------------------------------
 
-    /// A place: a local, or a field of a local.
+    fn text_place(&mut self, token: Node<'_>) -> R<Place> {
+        let index = token.index();
+        if let Some(literal) = self.text_literals.get(&index) {
+            return Ok(Place::Stat(literal.name.clone()));
+        }
+        let text = proverb_syntax::lex::string_value(token.text(self.text))
+            .ok_or_else(|| ny(token.span(), "here", "this text literal"))?;
+        let name = format!("#text:{}:{index}", self.file.0);
+        self.text_literals.insert(
+            index,
+            proverb_core::StaticDecl {
+                name: name.clone(),
+                ty: CTy::Str,
+                init: Term::Const(text),
+                is_mut: false,
+            },
+        );
+        Ok(Place::Stat(name))
+    }
+
+    /// A place: a local, a field, an indexed place or an immutable literal.
     fn place(&mut self, e: Node<'a>) -> R<Place> {
         match e.kind() {
             K::ParenExpr => match first_expr(e) {
@@ -1096,6 +1134,7 @@ impl<'a> Lw<'a> {
                     "a place that is not a local or a field of one",
                 )),
             },
+            K::Lit if e.child(K::Str).is_some() => self.text_place(e.child(K::Str).unwrap()),
             K::IndexExpr => self.index_place(e),
             K::FieldExpr => {
                 let base = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this field"))?;
@@ -1188,6 +1227,10 @@ impl<'a> Lw<'a> {
             K::ParenExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             K::PathExpr => self.local_of(e).is_some(),
             K::FieldExpr | K::IndexExpr => first_expr(e).is_some_and(|b| self.is_place(b)),
+            K::Lit => e.child(K::Str).is_some_and(|t| {
+                let text = t.text(self.text);
+                text.starts_with('"') || text.starts_with("r\"")
+            }),
             _ => false,
         }
     }
@@ -1893,7 +1936,7 @@ impl<'a> Lw<'a> {
         if self.is_len_call(e, name_tok)
             && matches!(
                 self.tys.kind(self.ty_of(recv)?),
-                Kind::Array(..) | Kind::Slice(_)
+                Kind::Array(..) | Kind::Slice(_) | Kind::Str
             )
         {
             let place = self.place(recv)?;
@@ -2465,7 +2508,15 @@ impl<'a> Lw<'a> {
                             self.term(recv)?;
                             return Ok(Term::Nat(len));
                         }
-                        Some(Kind::Slice(_)) => return Ok(app("len", vec![self.term(recv)?])),
+                        Some(Kind::Slice(_) | Kind::Str) => {
+                            if let Some(token) = recv.child(K::Str)
+                                && let Some(text) =
+                                    proverb_syntax::lex::string_value(token.text(self.text))
+                            {
+                                return Ok(Term::Nat(text.len() as u64));
+                            }
+                            return Ok(app("len", vec![self.term(recv)?]));
+                        }
                         _ => {}
                     }
                 }

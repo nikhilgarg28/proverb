@@ -170,6 +170,31 @@ impl<'p> LoweringInput<'p> {
             c.program.type_exports.push((name.clone(), ty));
         }
         for d in &source.statics {
+            if d.ty == core::Ty::Str {
+                let core::Term::Const(text) = &d.init else {
+                    return Err(Error::new("a text static needs a UTF-8 literal"));
+                };
+                c.add_type(&d.ty)?;
+                let element = c.types[&Type::Integer {
+                    bits: 8,
+                    signed: false,
+                }];
+                let ty = c.intern(Type::Array(element, text.len() as u64));
+                let init = text
+                    .bytes()
+                    .map(|byte| Operand::Integer {
+                        bits: 8,
+                        signed: false,
+                        value: IntegerValue::Unsigned(u128::from(byte)),
+                    })
+                    .collect();
+                c.program.statics.push(Static {
+                    name: d.name.clone(),
+                    ty,
+                    init,
+                });
+                continue;
+            }
             let ty = c
                 .add_type(&d.ty)?
                 .ok_or_else(|| Error::new("logical static"))?;
@@ -270,6 +295,12 @@ impl<'p> LoweringInput<'p> {
                 self.ty(t)?
                     .ok_or_else(|| Error::new("logical array element"))?,
                 *n,
+            ),
+            core::Ty::Str => Type::Slice(
+                self.types[&Type::Integer {
+                    bits: 8,
+                    signed: false,
+                }],
             ),
             core::Ty::Slice(t) => Type::Slice(
                 self.ty(t)?

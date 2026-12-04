@@ -818,6 +818,8 @@ partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
       let (written, inner) :=
         if f.kind g == "RefExpr" then
           (if f.has g "Mut" then Mode.mut else .shr, (f.nodes g)[0]!)
+        else if m == .shr && t == .str && f.kind g == "Lit" && (f.child g "Str").isSome then
+          (.shr, g)
         else (.val, g)
       if written != m then report "P0202" g
       if written == .mut then changeable inner g
@@ -1110,7 +1112,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let rt ← resolvedType rt
   let name := ((f.children n).find? (fun c => f.kind c == "Ident")).map f.text |>.getD ""
   let hasLength := match ← shallow rt with
-    | .array .. | .slice _ => true
+    | .array .. | .slice _ | .str => true
     | _ => false
   if hasLength && name == "len" && ((f.child n "Args").map (fun a => (f.nodes a).isEmpty)).getD false then
     let result := Ty.int "usize"

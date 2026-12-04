@@ -382,6 +382,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             TyNode::Ref(k, true, u) => format!("RefMut<{}, {}>", self.term(k), self.ty(u)),
             TyNode::Array(u, n) => format!("[{}; {}]", self.ty(u), self.term(n)),
             TyNode::Slice(u) => format!("[{}]", self.ty(u)),
+            TyNode::Str => "str".into(),
             TyNode::FnPtr(ps, r) => {
                 let ps: Vec<String> = self
                     .st
@@ -540,6 +541,13 @@ impl<'a, 'p> Cx<'a, 'p> {
         let d = self.static_of(x)?;
         let ty = self.st.import_ty(&self.d.store, d.ty);
         let init = self.st.import(&self.d.store, d.init, &mut |_| None);
+        if self.st.ty_node(ty) == TyNode::Str
+            && let Node::Const(text) = self.st.node(init)
+        {
+            let len = self.n(text).len() as u64;
+            let len = self.st.nat(len);
+            return Ok((ty, self.st.mk2(crate::intern::TEXT, init, len)));
+        }
         Ok((ty, init))
     }
 
@@ -609,7 +617,7 @@ impl<'a, 'p> Cx<'a, 'p> {
     fn len_term(&mut self, ty: TyId, t: TermId) -> Chk<TermId> {
         match self.st.ty_node(ty) {
             TyNode::Array(_, n) => Ok(n),
-            TyNode::Slice(_) => {
+            TyNode::Slice(_) | TyNode::Str => {
                 let len = self.st.konst(LEN);
                 Ok(self.st.app(len, t))
             }
@@ -3104,7 +3112,14 @@ fn check_prepared(
     let d = Decls::with_generic_evidence(prog, abstract_types, discard_types);
     // static.class: a static holds no permission and no linear value
     for (s, sd) in d.statics.iter().zip(&prog.statics) {
-        if !d.is_plain(&d.store, s.ty.0) {
+        if sd.ty == crate::Ty::Str {
+            if sd.is_mut {
+                return Err("a text literal is immutable".into());
+            }
+            if !matches!(sd.init, crate::Term::Const(_)) {
+                return Err("a text static needs a UTF-8 literal".into());
+            }
+        } else if !d.is_plain(&d.store, s.ty.0) {
             return Err(format!("static {}: its type is not plain", sd.name));
         }
     }

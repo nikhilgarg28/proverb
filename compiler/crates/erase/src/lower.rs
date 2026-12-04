@@ -180,28 +180,41 @@ impl<'a, 'p> Lower<'a, 'p> {
         }
     }
     fn borrow_place(&mut self, p: &c::Place) -> Result<Place> {
-        if let c::Place::Range(root, lo, hi) = p {
-            let id = self.local(root.name())?;
-            let t = match self.node(self.locals[id.0].ty) {
-                Type::Array(t, _) | Type::Slice(t) => *t,
-                _ => return Err(Error::new("range needs an array or slice")),
-            };
-            let ty = self.type_id(Type::Slice(t))?;
-            let tmp = LocalId(self.locals.len());
-            self.locals.push(Local {
-                name: format!("_slice{}", tmp.0),
-                ty,
-            });
-            let s = StmtId(self.statements.len());
-            self.statements.push(Stmt::Assign(
-                Place::Local(tmp),
-                Value::Range(id, self.index(lo)?, self.index(hi)?),
-            ));
-            self.pending.push(s);
-            Ok(Place::Local(tmp))
-        } else {
-            self.place(p)
-        }
+        let (base, lo, hi) = match p {
+            c::Place::Range(root, lo, hi) => {
+                let id = self.local(root.name())?;
+                (Place::Local(id), self.index(lo)?, self.index(hi)?)
+            }
+            c::Place::Stat(name)
+                if self
+                    .checked
+                    .source
+                    .static_(name)
+                    .is_some_and(|d| d.ty == c::Ty::Str) =>
+            {
+                let base = self.place(p)?;
+                let Type::Array(_, len) = self.node(self.place_ty(base)) else {
+                    return Err(Error::new("a text literal needs a byte array"));
+                };
+                (base, Index::Literal(0), Index::Literal(*len))
+            }
+            _ => return self.place(p),
+        };
+        let element = match self.node(self.place_ty(base)) {
+            Type::Array(t, _) | Type::Slice(t) => *t,
+            _ => return Err(Error::new("range needs an array or slice")),
+        };
+        let ty = self.type_id(Type::Slice(element))?;
+        let tmp = LocalId(self.locals.len());
+        self.locals.push(Local {
+            name: format!("_slice{}", tmp.0),
+            ty,
+        });
+        let stmt = StmtId(self.statements.len());
+        self.statements
+            .push(Stmt::Assign(Place::Local(tmp), Value::Range(base, lo, hi)));
+        self.pending.push(stmt);
+        Ok(Place::Local(tmp))
     }
     fn index(&self, ix: &c::Ix) -> Result<Index> {
         Ok(match ix {

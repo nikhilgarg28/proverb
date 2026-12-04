@@ -521,7 +521,10 @@ def runMain (prog : Program) (fuel : Nat := 100000) : Outcome :=
       match d.body with
       | none => .stuck "main has no body"
       | some body =>
-          let statics := prog.statics.filterMap fun s => (termVal s.init).map (s.name, ·)
+          let statics := prog.statics.filterMap fun s =>
+            match s.ty, s.init with
+            | .str, .const text => some (s.name, .arr (text.toUTF8.data.toList.map fun b => .int b.toNat))
+            | _, _ => (termVal s.init).map (s.name, ·)
           match exec prog fuel body { statics := statics } with
           | .ok (.ret v, _) => .returned v.show
           | .ok _ => .stuck "main ended without returning"

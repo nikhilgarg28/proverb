@@ -504,7 +504,8 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         HashMap::default();
     for (f, r) in sigs.fns.iter().zip(lowered) {
         match r {
-            Some(Ok(decl)) => {
+            Some(Ok((decl, literals))) => {
+                program.statics.extend(literals);
                 let lw = lower::Types {
                     sigs,
                     names: &names,

@@ -42,6 +42,7 @@ pub enum Ty {
     Indexed(String, Vec<Term>),
     Array(Box<Ty>, u64),
     Slice(Box<Ty>),
+    Str,
     FnPtr(Vec<(Mode, Ty)>, Box<Ty>),
     ExternFn(Vec<Ty>, Box<Ty>),
     /// A permission type `K(index)`.

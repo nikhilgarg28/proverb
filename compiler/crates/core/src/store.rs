@@ -64,6 +64,7 @@ pub enum TyNode {
     /// `[T; n]`: the length is the term of a literal, `n`
     Array(TyId, TermId),
     Slice(TyId),
+    Str,
     /// `fn(M T, ..) -> T`: a list of a mode and a type for each parameter.
     FnPtr(ListId, TyId),
     /// `extern fn(T, ..) -> T`: a list of types.
@@ -138,6 +139,7 @@ enum TyTag {
     Param,
     Generic,
     TargetInt,
+    Str,
 }
 
 impl TyNode {
@@ -160,6 +162,7 @@ impl TyNode {
             TyNode::Ref(k, e, u) => (TyTag::Ref, k.0, u32::from(e), u.0),
             TyNode::Array(u, n) => (TyTag::Array, u.0, n.0, 0),
             TyNode::Slice(u) => (TyTag::Slice, u.0, 0, 0),
+            TyNode::Str => (TyTag::Str, 0, 0, 0),
             TyNode::FnPtr(l, r) => (TyTag::FnPtr, l.0, r.0, 0),
             TyNode::ExternFn(l, r) => (TyTag::ExternFn, l.0, r.0, 0),
         };
@@ -375,7 +378,7 @@ impl Store {
 
     /// `[T]`: a type whose values are only behind a borrow.
     pub fn is_unsized(&self, t: TyId) -> bool {
-        matches!(self.ty_node(t), TyNode::Slice(_))
+        matches!(self.ty_node(t), TyNode::Slice(_) | TyNode::Str)
     }
 
     /// The declaration a named or indexed type refers to.
@@ -523,6 +526,7 @@ impl Store {
                 TyNode::Array(u, self.nat(*n))
             }
             Ty::Slice(u) => TyNode::Slice(self.lower_ty(u, name)),
+            Ty::Str => TyNode::Str,
             Ty::FnPtr(ps, r) => {
                 let ps: Vec<(Mode, TyId)> = ps
                     .iter()
@@ -1015,6 +1019,9 @@ impl Store {
     /// The length of a sequence, simplified through updates, ranges and
     /// literals.
     fn len_of(&mut self, t: TermId) -> TermId {
+        if let Some((crate::intern::TEXT, _, n)) = self.as_binary(t) {
+            return n;
+        }
         if let Some((u, _, _)) = self.as_ternary(t, UPDATE) {
             return self.len_of(u);
         }

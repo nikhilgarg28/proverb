@@ -133,7 +133,7 @@ partial def isCopy (prog : Program) : Ty → Bool
       | _, some d => d.copy
       | _, _ => false
   | .array t _ => isCopy prog t
-  | .perm _ _ | .slice _ => false
+  | .perm _ _ | .slice _ | .str => false
   | .param _ | .assoc .. => false
   | t@(.apply ..) => ((Generics.classes prog {} [] t).toOption.map (·.copy)).getD false
 
@@ -146,7 +146,7 @@ partial def isPlain (prog : Program) : Ty → Bool
       | _, some d => d.plain
       | _, _ => false
   | .array t _ => isPlain prog t
-  | .perm _ _ | .slice _ => false
+  | .perm _ _ | .slice _ | .str => false
   | .param _ | .assoc .. => false
   | t@(.apply ..) => ((Generics.classes prog {} [] t).toOption.map (·.plain)).getD false
 
@@ -173,10 +173,15 @@ def staticOf (prog : Program) (x : String) : Chk StaticDecl :=
   | none => err s!"unknown static {x}"
   | some d => if d.isMut then err s!"static mut {x} is not a place: its storage is reached through acquire" else pure d
 
+def staticContent (d : StaticDecl) : Term :=
+  match d.ty, d.init with
+  | .str, .const text => Term.mk2 "text" (.const text) (.nat text.utf8ByteSize)
+  | _, _ => d.init
+
 /-- The type and content of the root of an element or range place. -/
 def rootOf (prog : Program) (s : Sym) : Root → Chk (Ty × Content)
   | .loc x => getLocal s x
-  | .stat x => do let d ← staticOf prog x; pure (d.ty, .flat (.whole d.init))
+  | .stat x => do let d ← staticOf prog x; pure (d.ty, .flat (.whole (staticContent d)))
 
 def elemTy : Ty → Chk Ty
   | .array t _ | .slice t => pure t
@@ -209,7 +214,7 @@ def ixTerm (s : Sym) : Ix → Chk Term
 /-- The length of an array or slice whose content is `t`. -/
 def lenTerm : Ty → Term → Chk Term
   | .array _ n, _ => pure (.nat n)
-  | .slice _, t => pure (Term.app (.const "len") t)
+  | .slice _, t | .str, t => pure (Term.app (.const "len") t)
   | _, _ => err "the length of a value that is not an array or a slice"
 
 def wholeRoot (prog : Program) (s : Sym) (r : Root) : Chk (Ty × Term) := do
@@ -256,7 +261,7 @@ def readFC (prog : Program) (s : Sym) : Place → Chk FC
           match fs.lookup f with
           | some fc => pure fc
           | none => err s!"no field {f} in {x}"
-  | .stat x => do let d ← staticOf prog x; pure (.whole d.init)
+  | .stat x => do let d ← staticOf prog x; pure (.whole (staticContent d))
   | p => do let (t, _) ← partTerm prog s p; pure (.whole t)
 
 /-- The content of a place that is about to be changed: a field of a whole
@@ -307,10 +312,11 @@ def updatePart (prog : Program) (s : Sym) (p : Place) (v : Term) : Chk Sym :=
   | .loc x => do
       let (ty, content) ← getLocal s x
       let mut next := setLocal s x (.flat (.whole v))
-      if let (.slice _, .flat (.whole old)) := (ty, content) then
-        let before ← lenTerm ty old
-        let after ← lenTerm ty v
-        next := { next with facts := next.facts ++ [Term.mk2 "eq" after before] }
+      if let .flat (.whole old) := content then
+        if ty.isUnsized then
+          let before ← lenTerm ty old
+          let after ← lenTerm ty v
+          next := { next with facts := next.facts ++ [Term.mk2 "eq" after before] }
       pure next
   | .field x f => do
       let (ty, c) ← getLocal s x
@@ -1207,7 +1213,11 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) 
 def checkStatics (prog : Program) : Chk Unit := do
   for d in prog.statics do
     -- static.class: a static holds no permission and no linear value
-    if !isPlain prog d.ty then err s!"static {d.name}: its type is not plain"
+    if d.ty == .str then
+      match d.init with
+      | .const _ => if d.isMut then err "a text literal is immutable"
+      | _ => err "a text static needs a UTF-8 literal"
+    else if !isPlain prog d.ty then err s!"static {d.name}: its type is not plain"
 
 def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment := none) : Chk Unit := do
   if !prog.logicalDefinitions.isEmpty then
