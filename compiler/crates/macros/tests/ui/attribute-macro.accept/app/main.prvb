@@ -1,0 +1,24 @@
+use macros::{Struct, Enum, Impl, Items};
+
+macro fn getters<S>(s: Struct<S>) -> Impl<S> {
+    let mut fs: Items = ``;
+    for f in s.fields { fs += `fn $(f.name)(&self) -> $(f.ty) { self.$f }`; }
+    `impl S { $fs }`
+}
+
+#[getters]
+struct P { x: u32, y: bool }
+
+fn f(p: P) -> u32 { if p.y() { p.x() } else { 0u32 } }
+
+// an enum's variants, counted where the macro runs
+macro fn counted<S>(e: Enum<S>) -> Impl<S> {
+    let mut n = 0u32;
+    for v in e.variants { n = n + 1u32; }
+    `impl S { fn variants() -> u32 { $n } }`
+}
+
+#[counted]
+enum E { A, B(u32) }
+
+fn g() -> u32 { E::variants() }

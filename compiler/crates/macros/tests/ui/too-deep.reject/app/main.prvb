@@ -1,0 +1,5 @@
+use macros::Expr;
+
+macro fn forever(e: Expr<u32>) -> Expr<u32> { `forever!($e)` }
+
+fn f() -> u32 { forever!(1u32) }

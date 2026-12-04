@@ -1,0 +1,32 @@
+== expanded app/main.prvb
+
+
+// a variadic parameter takes any number of arguments, as a ConstArray
+
+
+
+
+
+
+// a fragment grows with `+=`; a generic macro's code runs once for every
+// type, since no type decides what it generates
+
+
+
+
+
+
+
+// a loop over a range of integers
+
+
+
+
+
+
+
+fn f() -> u32 { ((((0u32) + { let xsꞏ0ꞏa1x1: u32 = (1u32); xsꞏ0ꞏa1x1 }) + { let xsꞏ1ꞏa1x3: u32 = (2u32); xsꞏ1ꞏa1x3 }) + { let xsꞏ2ꞏa1x5: u32 = (3u32); xsꞏ2ꞏa1x5 }) + (0u32) }
+fn g(a: u32) -> u32 { ({ let mut tꞏ3 = 0u32; tꞏ3 = tꞏ3 + (a);tꞏ3 = tꞏ3 + (2u32);tꞏ3 = tꞏ3 + (a); tꞏ3 }) }
+fn h() -> u32 { (((((0u32) + 1u32) + 2u32) + 4u32) + 8u32) }
+== reported
+the core checker accepts the program

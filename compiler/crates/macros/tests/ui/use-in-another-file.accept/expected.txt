@@ -1,0 +1,14 @@
+== expanded app/defs.prvb
+
+
+pub(mod) struct Meters { pub(mod) v: u32 }
+
+fn read(m: Meters) -> u32 { let Meters { v } = m; v }
+
+
+
+fn valueꞏdef(eꞏp0: Meters) -> u32 { (read((eꞏp0))) }
+== expanded app/main.prvb
+fn f() -> u32 { (valueꞏdef((Meters { v: 4u32 }))) }
+== reported
+the core checker accepts the program

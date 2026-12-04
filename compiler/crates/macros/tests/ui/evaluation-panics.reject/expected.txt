@@ -1,0 +1,21 @@
+== expanded app/main.prvb
+
+
+
+
+
+
+
+fn f() -> u32 { (3u32) + ꞏfailed }
+== reported
+error[P0412]: evaluating `at_most_ten` panicked
+ --> app/main.prvb:8:38
+  |
+3 | macro fn at_most_ten(n: u32) -> Expr<u32> {
+  |          ----------- the macro
+...
+8 | fn f() -> u32 { at_most_ten!(3u32) + at_most_ten!(30u32) }
+  |                                      ^^^^^^^^^^^^^^^^^^^ evaluated for this use
+  |
+  = the calls when it stopped: at_most_ten
+

@@ -5,7 +5,8 @@ saying what it means and how to fix it. `proverb explain Pnnnn` prints the
 same page. What a diagnostic must contain is in
 [design/diagnostics.md](../design/diagnostics.md). Codes below P0100 are the
 parser's; P0100 to P0199 are name resolution's; P0200 to P0299 are type
-checking's; P0300 to P0399 are elaboration's.
+checking's; P0300 to P0399 are elaboration's; P0400 to P0499 are the
+expansion of macros'.
 P0900 and P0901 report core/backend failures. P0902 reports an ineligible
 executable entry, and P0903 reports build tool or filesystem failures.
 P0904 reports invalid test declarations or selections. P0905 reports

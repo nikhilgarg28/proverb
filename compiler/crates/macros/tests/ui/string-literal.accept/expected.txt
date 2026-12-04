@@ -1,0 +1,13 @@
+== expanded app/main.prvb
+
+
+fn size(s: &str) -> usize { 1usize }
+
+
+
+fn f() -> usize { (sizeꞏd187577(&"Proverb")) }
+
+fn sizedꞏdef() -> usize { (size(&"")) }
+use app::size as sizeꞏd187577;
+== reported
+the core checker accepts the program

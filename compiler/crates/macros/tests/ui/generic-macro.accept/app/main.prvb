@@ -1,0 +1,10 @@
+use macros::Expr;
+
+enum Light { Red, Green }
+
+// a generic template, checked once; each use's code is made at its types
+macro fn first<T>(a: Expr<T>, b: Expr<T>) -> Expr<T> { `{ let x = $a; let y = $b; x }` }
+
+fn f(a: u32, b: u32) -> u32 { first!(a, b) }
+
+fn g() -> Light { first!(Light::Green, Light::Red) }

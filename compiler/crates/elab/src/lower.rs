@@ -111,6 +111,11 @@ pub(crate) struct LoweredFunction {
     pub literals: Vec<proverb_core::StaticDecl>,
     pub proofs: ProofSites,
     pub source_scopes: Option<SourceMarkers>,
+    /// the arguments of each macro use in the function, as lowered, for
+    /// `inline` to place (RFC 0006)
+    /// not cached: a function with uses is lowered afresh each time
+    #[serde(skip)]
+    pub uses: Vec<crate::inline::Use>,
 }
 
 /// A construct not elaborated yet, as an error of this module.
@@ -165,10 +170,23 @@ pub(crate) struct Types<'a> {
     pub names: &'a Names,
     pub local: Option<&'a proverb_types::ty::Interner>,
     pub parameters: &'a [proverb_types::Generic],
+    /// the type arguments a generic function is lowered at, each a global
+    /// type with no parameter in it: the body of one instance
+    pub instance: Option<&'a [Ty]>,
 }
 
 impl Types<'_> {
     fn kind(&self, t: Ty) -> Kind {
+        let k = self.kind_here(t);
+        if let (Kind::Param(i), Some(args)) = (k, self.instance)
+            && let Some(&a) = args.get(i as usize)
+        {
+            return self.sigs.interner.global_kind(a);
+        }
+        k
+    }
+
+    fn kind_here(&self, t: Ty) -> Kind {
         match self.local {
             Some(local) => View {
                 global: &self.sigs.interner,
@@ -256,7 +274,10 @@ impl Types<'_> {
                 CTy::Int(t.bits(self.sigs.target))
             }),
             Kind::Bool => Some(CTy::Bool),
-            Kind::Str => Some(CTy::Str),
+            Kind::Str => Some(match &self.names.macro_str {
+                Some(m) => CTy::Named(m.ty.clone()),
+                None => CTy::Str,
+            }),
             Kind::Array(elem, Some(len)) if len <= u64::from(u32::MAX) => {
                 Some(CTy::Array(Box::new(self.core_ty(elem)?), len))
             }
@@ -337,6 +358,9 @@ impl Types<'_> {
     fn copy_with(&self, t: Ty, parameter: &impl Fn(u32) -> bool) -> bool {
         match self.kind(t) {
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Never => true,
+            // in macro code a `str` is a value of the evaluator's, held by a
+            // handle: a `Literal` with value semantics (`macro.literal`)
+            Kind::Str => self.names.macro_str.is_some(),
             Kind::Tuple(l) => self.list_empty(l),
             Kind::Array(elem, _) => self.copy_with(elem, parameter),
             Kind::Param(i) => parameter(i),
@@ -363,6 +387,7 @@ impl Types<'_> {
     pub fn plain(&self, t: Ty) -> bool {
         match self.kind(t) {
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Never | Kind::Float(_) => true,
+            Kind::Str => self.names.macro_str.is_some(),
             Kind::Tuple(l) => self.list_empty(l),
             Kind::Array(elem, _) => self.plain(elem),
             Kind::Adt(id, _) => self.sigs.adts.get(&id).is_some_and(|a| {
@@ -432,6 +457,12 @@ struct Lw<'a> {
     typed_proofs: bool,
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
     discard_evidence: HashMap<Ty, bool>,
+    /// the arguments of each macro use in the function, as lowered, for
+    /// `inline` to place (RFC 0006)
+    uses: Vec<crate::inline::Use>,
+    /// whether this is a macro's definition check, whose placements of
+    /// arguments are each a read of a parameter, even of `()`
+    definition: bool,
 }
 
 /// An alias, `let x = &p;` or `let x = &mut p;` (`values.alias`): in the
@@ -620,6 +651,7 @@ fn segments(path: Node<'_>) -> Vec<Node<'_>> {
         .collect()
 }
 
+#[allow(clippy::type_complexity)]
 pub(crate) fn function(
     resolved: &Resolved,
     checked: &Checked,
@@ -628,6 +660,7 @@ pub(crate) fn function(
     f: &FnSig,
     body: &Body,
     typed_contract: bool,
+    instance: Option<&[Ty]>,
 ) -> R<LoweredFunction> {
     let world = &resolved.world;
     let file = world.file(f.file);
@@ -647,6 +680,7 @@ pub(crate) fn function(
         names,
         local: Some(&body.local),
         parameters,
+        instance,
     };
     let member = f.trait_owner.is_some()
         || f.owner
@@ -725,6 +759,8 @@ pub(crate) fn function(
         ended_locals: FastSet::default(),
         flows: Vec::new(),
         shown: HashMap::default(),
+        uses: Vec::new(),
+        definition: proverb_macros::is_definition(&f.name),
         logical_rewrites: if typed_contract {
             fn collect(
                 resolved: &Resolved,
@@ -960,6 +996,7 @@ pub(crate) fn function(
         (Stmt::Block(stmts), vec![], block.map(|_| lw.proof_markers))
     };
     let _ = id;
+    let uses = std::mem::take(&mut lw.uses);
     let definition = FnDecl {
         trusted,
         intrinsic,
@@ -1008,6 +1045,7 @@ pub(crate) fn function(
         proofs,
         literals: literals.into_iter().map(|(_, literal)| literal).collect(),
         source_scopes,
+        uses,
     })
 }
 
@@ -2273,6 +2311,9 @@ impl<'a> Lw<'a> {
         if e.kind() == K::TupleExpr && first_expr(e).is_none() {
             return Ok(Operand::Unit);
         }
+        if self.unit_placement(e)? {
+            return Ok(Operand::Unit);
+        }
         if self.is_place(e) {
             let ty = self.ty_of(e)?;
             let p = self.place(e)?;
@@ -2300,6 +2341,30 @@ impl<'a> Lw<'a> {
         match tok.kind() {
             K::True => Ok(Operand::Bool(true)),
             K::False => Ok(Operand::Bool(false)),
+            K::Str if self.tys.names.macro_str.is_some() => {
+                // in macro code, a literal is a value the evaluator holds,
+                // made from the literal's static by its number
+                let m = self.tys.names.macro_str.clone().expect("macro code");
+                let Place::Stat(name) = self.text_place(tok)? else {
+                    return Err(ny(tok.span(), "here", "this text literal"));
+                };
+                let number = name.rsplit(':').next().unwrap_or("0").to_string();
+                let file = self.file.0;
+                let t = self.temp(CTy::Named(m.ty));
+                self.emit(Stmt::Assign(
+                    Place::Loc(t.clone()),
+                    RVal::Call(
+                        m.literal,
+                        vec![
+                            Arg::Val(Operand::Nat(u64::from(file))),
+                            Arg::Val(Operand::Nat(number.parse().unwrap_or(0))),
+                        ],
+                        Vec::new(),
+                        Vec::new(),
+                    ),
+                ));
+                Ok(Operand::Move(Place::Loc(t)))
+            }
             K::Char => {
                 let text = tok.text(self.text);
                 let scalar = proverb_syntax::lex::character_value(text).ok_or_else(|| {
@@ -2638,6 +2703,31 @@ impl<'a> Lw<'a> {
             return self.equality_call(e, l, r, target, permissions, op == "!=");
         }
         let ty = self.ty_of(l)?;
+        if let (Kind::Str, Some(m)) = (self.tys.kind(ty), self.tys.names.macro_str.clone())
+            && matches!(op.as_str(), "+" | "==" | "!=")
+        {
+            // in macro code, `+` and `==` on `str` are the evaluator's
+            let a = self.operand(l)?;
+            let b = self.operand(r)?;
+            let (f, ty) = if op == "+" {
+                (m.concat, CTy::Named(m.ty))
+            } else {
+                (m.equal, CTy::Bool)
+            };
+            let t = self.temp(ty);
+            self.emit(Stmt::Assign(
+                Place::Loc(t.clone()),
+                RVal::Call(f, vec![Arg::Val(a), Arg::Val(b)], Vec::new(), Vec::new()),
+            ));
+            if op == "!=" {
+                return Ok(RVal::Prim(
+                    "eq".into(),
+                    Operand::Move(Place::Loc(t)),
+                    Operand::Bool(false),
+                ));
+            }
+            return Ok(RVal::Use(Operand::Move(Place::Loc(t))));
+        }
         if !matches!(self.tys.kind(ty), Kind::Int(_) | Kind::Bool | Kind::Char) {
             return Err(ny(
                 e.span(),
@@ -3073,6 +3163,40 @@ impl<'a> Lw<'a> {
             )
         })?;
         self.check_std_source(fid, callee.span())?;
+        // a macro use the front end checked as a call of the template's
+        // definition check: its arguments are lowered each on its own, and
+        // placed where the template places them (`inline`)
+        if proverb_macros::is_definition(&f.name) {
+            let args: Vec<Node<'a>> = e.child(K::Args).map(exprs).unwrap_or_default();
+            let mut captured = Vec::new();
+            for a in args {
+                self.blocks.push(Vec::new());
+                let value = self.operand(a);
+                let stmts = self.blocks.pop().unwrap_or_default();
+                captured.push((stmts, value?));
+            }
+            // a generic macro's definition check, lowered at this use's types
+            let instance = if f.generics.is_empty() {
+                None
+            } else {
+                Some(self.definition_instance(e, fid, f)?)
+            };
+            self.uses.push(crate::inline::Use {
+                args: captured,
+                instance,
+            });
+            return Ok(RVal::Call(
+                format!(
+                    "{}{}{}",
+                    self.tys.names.fns[&fid],
+                    crate::inline::USE,
+                    self.uses.len() - 1
+                ),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ));
+        }
         if f.resource_step {
             let permissions = self.lifetime_arguments(fid, e)?;
             self.emit(Stmt::Step(
@@ -3260,6 +3384,7 @@ impl<'a> Lw<'a> {
                     names: self.tys.names,
                     local: None,
                     parameters: &f.generics,
+                    instance: None,
                 };
                 let subst = proverb_core::generics::substitute::Substitution {
                     types: f
@@ -3898,7 +4023,100 @@ impl<'a> Lw<'a> {
     }
 
     /// An expression for what it does, its value dropped.
+    /// The core of a generic macro's definition check at the type arguments
+    /// of the use `e`: its body lowered with every type parameter seen as
+    /// its argument (`Types::instance`).
+    fn definition_instance(&self, e: Node<'a>, fid: FnId, f: &FnSig) -> R<FnDecl> {
+        let call = self.body.calls.get(&e.index()).ok_or_else(|| {
+            ny(
+                e.span(),
+                "used here",
+                "a generic macro use without its type arguments",
+            )
+        })?;
+        let args = &call.arguments;
+        let concrete = |t: Ty| -> bool {
+            fn walk(sigs: &proverb_types::Sigs, t: Ty) -> bool {
+                t.is_global()
+                    && match sigs.interner.global_kind(t) {
+                        Kind::Param(_) | Kind::Associated(..) => false,
+                        Kind::Adt(_, l) | Kind::Tuple(l) => {
+                            sigs.interner.global_list(l).iter().all(|t| walk(sigs, *t))
+                        }
+                        Kind::Array(t, _) | Kind::Slice(t) => walk(sigs, t),
+                        _ => true,
+                    }
+            }
+            walk(&self.checked.sigs, t)
+        };
+        if !args.iter().all(|t| concrete(*t)) {
+            return Err(ny(
+                e.span(),
+                "used here",
+                "a generic macro used at types the compiler made while checking this function",
+            ));
+        }
+        let body = self
+            .checked
+            .bodies
+            .get(fid.0 as usize)
+            .and_then(|b| b.as_ref())
+            .ok_or_else(|| {
+                ny(
+                    e.span(),
+                    "used here",
+                    "a macro whose template is not checked",
+                )
+            })?;
+        let lowered = function(
+            self.resolved,
+            self.checked,
+            self.tys.names,
+            fid,
+            f,
+            body,
+            false,
+            Some(args),
+        )?;
+        let (decl, uses) = (lowered.definition, lowered.uses);
+        if !uses.is_empty() {
+            return Err(ny(
+                e.span(),
+                "used here",
+                "a generic macro whose template uses macros",
+            ));
+        }
+        Ok(decl)
+    }
+
+    /// In a macro's definition check, a placement of an argument of type
+    /// `()` is a read of its parameter all the same, so that `inline` finds
+    /// where to put the argument's code. Whether `e` was one.
+    fn unit_placement(&mut self, e: Node<'a>) -> R<bool> {
+        if !self.definition {
+            return Ok(false);
+        }
+        let mut e = e;
+        while e.kind() == K::ParenExpr && exprs(e).len() == 1 {
+            e = exprs(e)[0];
+        }
+        if e.kind() != K::PathExpr || !e.text(self.text).contains('\u{A78F}') {
+            return Ok(false);
+        }
+        let ty = self.ty_of(e)?;
+        if !matches!(self.core_ty(ty, e.span())?, CTy::Unit) {
+            return Ok(false);
+        }
+        let p = self.place(e)?;
+        let t = self.temp(CTy::Unit);
+        self.emit(Stmt::Assign(Place::Loc(t), RVal::Use(Operand::Move(p))));
+        Ok(true)
+    }
+
     fn effect(&mut self, e: Node<'a>) -> R<()> {
+        if self.unit_placement(e)? {
+            return Ok(());
+        }
         match e.kind() {
             K::AbortExpr => {
                 self.emit(Stmt::Abort);

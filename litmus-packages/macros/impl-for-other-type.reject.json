@@ -1,0 +1,15 @@
+{
+  "question": "May add_impl attach an implementation for a different type?",
+  "spec": [
+    "macro.value.generated"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn wrong<S>(s: Struct<S>) -> Struct {\n    let mut b: Struct = `struct $(s.name + \"View\") {}`;\n    b.add_impl(`impl S { fn view() {} }`);\n    b\n}\n\n#[wrong]\nstruct P { x: u32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "add_impl takes an implementation for PView"
+  }
+}

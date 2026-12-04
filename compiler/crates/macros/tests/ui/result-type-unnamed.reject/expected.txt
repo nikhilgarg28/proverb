@@ -1,0 +1,10 @@
+== expanded app/main.prvb
+
+== reported
+error[P0405]: the result of `one` must name its type
+ --> app/main.prvb:3:19
+  |
+3 | macro fn one() -> Expr { `1u32` }
+  |                   ^^^^ `Expr` is `Expr<Any>`: an expression of a type the macro does not name
+help: name the type of the expression, as in `Expr<u32>`, or a type parameter of the macro, as in `Expr<T>`
+

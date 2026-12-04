@@ -28,7 +28,10 @@ def resolveCase (kinds : Array String) (tokens : Array Bool) (std : SPackage)
   let pkgs ← pkgs.mapM (packageOfJson kinds tokens)
   -- the standard library, unless the case is it
   let all := if pkgs.any (·.standard) then pkgs else #[std] ++ pkgs
-  let (files, unsupported) := Resolve.resolveAll all planned
+  let macros ← match c.getObjVal? "macros" with
+    | .ok m => do (← m.getArr?).mapM (·.getStr?)
+    | .error _ => pure #[]
+  let (files, unsupported) := Resolve.resolveAll all planned macros
   let files := files.map fun r => Json.mkObj
     [("package", jstr r.pkg), ("path", jstr r.path),
      ("trust_sites", toJson r.trustSites),

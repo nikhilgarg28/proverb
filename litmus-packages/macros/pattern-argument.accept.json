@@ -1,0 +1,11 @@
+{
+  "question": "Is an argument for a Pat parameter parsed as a pattern?",
+  "spec": [
+    "macro.use.call"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn matches<T>(e: Expr<T>, p: Pat<T>) -> Expr<bool> { `match $e { $p => true, _ => false }` }\n\nfn f(o: Option<u32>) -> bool { matches!(o, Some(_)) }\n"
+  }
+}

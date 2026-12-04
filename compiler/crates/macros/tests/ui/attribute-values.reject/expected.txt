@@ -1,0 +1,40 @@
+== expanded app/main.prvb
+
+
+struct Rename { to: u32 }
+
+
+
+// an attribute of a type that is not declared
+struct A { #[attr(Renam { to: 1u32 })] a: u32 }
+
+// two of one type on a field
+struct B { #[attr(Rename { to: 1u32 })] #[attr(Rename { to: 2u32 })] b: u32 }
+
+// a macro is used on an item, not on a field
+struct C { #[mark] c: u32 }
+== reported
+error[P0417]: `Renam` is not declared
+ --> app/main.prvb:8:12
+  |
+8 | struct A { #[attr(Renam { to: 1u32 })] a: u32 }
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ the type of this attribute
+  |
+  = an attribute's value is a constant of a declared struct or enum
+
+error[P0417]: `b` already has a `Rename`
+  --> app/main.prvb:11:41
+   |
+11 | struct B { #[attr(Rename { to: 1u32 })] #[attr(Rename { to: 2u32 })] b: u32 }
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ a second value of the type
+   |
+   = a part carries at most one value of a type
+
+error[P0417]: `mark` is a macro, and an attribute on a field is #[attr(..)]
+  --> app/main.prvb:14:12
+   |
+14 | struct C { #[mark] c: u32 }
+   |            ^^^^^^^ a macro is used on an item
+   |
+   = `#[attr(v)]` attaches a value to a field, variant or parameter, which macros read; it has no other effect
+

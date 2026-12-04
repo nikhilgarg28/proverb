@@ -24,6 +24,13 @@ use std::collections::HashMap;
 )]
 pub struct Ty(pub(crate) u32);
 
+impl Ty {
+    /// Whether the type is interned in the global interner, not in a body's.
+    pub fn is_global(self) -> bool {
+        self.0 & LOCAL == 0
+    }
+}
+
 /// A list of types: a run in the list arena of an interner.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct List {

@@ -1,0 +1,11 @@
+== expanded app/main.prvb
+
+== reported
+error[P0400]: this compiler cannot run `empty` yet: it gives a `Result`
+ --> app/main.prvb:3:36
+  |
+3 | macro fn empty<S>(s: Struct<S>) -> Result<Impl<S>, Error> { Ok(`impl S {}`) }
+  |                                    ^^^^^^^^^^^^^^^^^^^^^^ not yet built
+  |
+  = RFC 0006 is being built in steps; see `proverb explain P0400` for the macros this compiler runs
+

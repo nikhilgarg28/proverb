@@ -1,0 +1,11 @@
+{
+  "question": "Is $f.clone() the field f followed by a call, not $(f.clone)?",
+  "spec": [
+    "macro.template.splice"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn cloner<S>(s: Struct<S>) -> Impl<S> {\n    let me: Var<S> = Var::receiver();\n    let mut inits: Inits = ``;\n    for f in s.fields { inits += `$f: $me.$f.clone(),`; }\n    `impl S { fn cloned(&$me) -> Self { S { $inits } } }`\n}\n\n#[cloner]\nstruct P { name: String }\n"
+  }
+}

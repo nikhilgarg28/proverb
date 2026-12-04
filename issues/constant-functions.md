@@ -16,3 +16,9 @@ Functions callable in a constant, and whether one function can serve as both a r
 ### 2026-11-30, restructure
 
 Moved here from the list of open questions.
+
+### 2026-12-03, RFC 0006
+
+Macros need ordinary functions evaluated at compile time. The owner's
+direction is one evaluator for both, built for macros first:
+[macro-evaluator](macro-evaluator.md).

@@ -1,0 +1,5 @@
+use macros::Expr;
+
+macro fn halve(e: Expr<u32>) -> Expr<u32> { `{ let x = $e; x / 2u32 }` }
+
+fn f() -> u32 { halve!(true) }

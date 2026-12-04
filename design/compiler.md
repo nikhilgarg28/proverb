@@ -15,7 +15,7 @@ source → parse → resolve → type-check → elaborate → check core → era
 
 | Stage | Output | Notes |
 |---|---|---|
-| Parse | Syntax tree | No macros |
+| Parse | Syntax tree | |
 | Resolve | Resolved tree | Names and imports; `for`, `using`, `?`, format literals and closures rewritten. The package signature comes from here, from declarations alone |
 | Type-check | Typed tree | Types, trait implementations, modes, `.` through `Deref`; contracts attached; holes located |
 | Elaborate | Core, with proof terms | Moves and copies, ends of scope, `pack` and `unpack`, permission arguments, joins. Proof search runs here and is not trusted |

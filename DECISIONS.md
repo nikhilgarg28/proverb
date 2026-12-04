@@ -12,7 +12,6 @@ is the authority on what a rule says; this file records that it was chosen.
 | Compiles to C; C ABI and C struct layout; imports C headers | Reach every platform and library C reaches |
 | A failure aborts; no unwinding | An open place is then never observed, and destructors need no failure paths |
 | Integer overflow is always checked; wrapping is explicit | When an operation returns, its model is the mathematical result |
-| No macros | Compile time, and everything stays typed |
 | A module depends only on signatures | Compile time |
 | Generics: dictionary passing in development builds, specialization in release, one ABI | Compile time without a second semantics |
 | The language knows interfaces, never library types | Anything that can be a library is a library |

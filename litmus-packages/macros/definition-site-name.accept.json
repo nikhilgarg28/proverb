@@ -1,0 +1,11 @@
+{
+  "question": "Does a name in a template mean what it means where the macro is declared?",
+  "spec": [
+    "macro.value.identity"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nfn base() -> i64 { 10 }\n\nmacro fn plus_base(e: Expr<i64>) -> Expr<i64> { `$e + base()` }\n\nfn f() -> i64 {\n    let base = 3;\n    plus_base!(base)\n}\n"
+  }
+}

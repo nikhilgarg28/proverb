@@ -27,6 +27,7 @@ usage: proverb <command>
                                      --json prints each error as one line of JSON
   resolve [--names] [<path>..]       resolve a manifest package or explicit source files
                                      --names prints what each name refers to
+  expand [<path>..]                    print each file whose macro uses were expanded, as expanded
   typecheck [--types] [<path>..]       check the names and types of packages, read as for `resolve`
                                      --types prints the type of each local
   elab [--core] [<path>..]             translate packages to the core and check it there
@@ -60,6 +61,7 @@ fn main() -> ExitCode {
         Some("test") => testing::command(&args[1..]),
         Some("parse") => parse_files(&args[1..]),
         Some("resolve") => source_command(SourceStage::Resolve, &args[1..]),
+        Some("expand") => source_command(SourceStage::Expand, &args[1..]),
         Some("check" | "c") => build::command(build_options::Mode::Check, &args[1..]),
         Some("build" | "b") => build::command(build_options::Mode::Build, &args[1..]),
         Some("run" | "r") => build::command(build_options::Mode::Run, &args[1..]),
@@ -324,6 +326,9 @@ fn update_lock(args: &[String]) -> ExitCode {
 #[derive(Clone, Copy)]
 enum SourceStage {
     Resolve,
+    /// Print each file whose text the uses of macros changed, as it reads
+    /// once they are expanded (RFC 0006).
+    Expand,
     Typecheck,
     Elaborate,
 }
@@ -335,6 +340,7 @@ fn source_command(stage: SourceStage, args: &[String]) -> ExitCode {
     }
     let flag = match stage {
         SourceStage::Resolve => "--names",
+        SourceStage::Expand => "--expanded",
         SourceStage::Typecheck => "--types",
         SourceStage::Elaborate => "--core",
     };
@@ -370,7 +376,7 @@ fn source_command(stage: SourceStage, args: &[String]) -> ExitCode {
     match result {
         Ok(Some(status)) => status,
         Ok(None) => match packages(&options) {
-            Ok(sources) => examine(&proverb_resolve::resolve(sources), stage, detail, &options),
+            Ok(sources) => examine(&proverb_comptime::resolve(sources), stage, detail, &options),
             Err(error) => {
                 pipeline::render_failure(&error, &options);
                 ExitCode::FAILURE
@@ -392,12 +398,19 @@ fn examine(
     if matches!(stage, SourceStage::Resolve) && detail {
         print!("{}", resolved.dump());
     }
+    if matches!(stage, SourceStage::Expand) {
+        for f in &resolved.world.files {
+            if f.shown.is_some() {
+                println!("// {}\n{}", f.path, f.text);
+            }
+        }
+    }
     for (index, file) in resolved.files.iter().enumerate() {
         for diagnostic in &file.diags {
             pipeline::report_source(resolved, index, diagnostic, options.json);
         }
     }
-    if matches!(stage, SourceStage::Resolve) || resolved.errors() > 0 {
+    if matches!(stage, SourceStage::Resolve | SourceStage::Expand) || resolved.errors() > 0 {
         return errors(resolved.errors());
     }
     if matches!(stage, SourceStage::Typecheck) {

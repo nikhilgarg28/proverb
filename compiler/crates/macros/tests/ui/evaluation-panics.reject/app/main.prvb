@@ -1,0 +1,8 @@
+use macros::Expr;
+
+macro fn at_most_ten(n: u32) -> Expr<u32> {
+    assert(n <= 10u32);
+    `$n`
+}
+
+fn f() -> u32 { at_most_ten!(3u32) + at_most_ten!(30u32) }

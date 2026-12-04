@@ -1,0 +1,15 @@
+{
+  "question": "May a macro's result be an expression whose type it does not name?",
+  "spec": [
+    "macro.use.call"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn pick(n: u32) -> Expr { if n == 0u32 { `true` } else { `1u32` } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the result of pick must name its type"
+  }
+}

@@ -111,6 +111,8 @@ kinds! {
         Question "`?`",
         At "`@`",
         Hash "`#`",
+        // code between backticks: a macro's template (RFC 0006)
+        Template "a template",
         // text the lexer could make nothing of; it has been reported
         Unknown "text that is not Proverb",
         Eof "the end of the file",
@@ -294,6 +296,17 @@ kinds! {
         WitnessExpr,
         Args,
         ComputeProof,
+        // macros (RFC 0006)
+        MacroFnItem,
+        // `derive X using m;` (RFC 0006)
+        DeriveItem,
+        MacroItem,
+        TemplateExpr,
+        MacroCall,
+        MacroType,
+        MacroPat,
+        MacroArgs,
+        MacroArg,
     }
 }
 
@@ -312,6 +325,7 @@ impl Kind {
                 | Self::NeverType
                 | Self::ArrowType
                 | Self::QualifiedType
+                | Self::MacroType
         )
     }
 }

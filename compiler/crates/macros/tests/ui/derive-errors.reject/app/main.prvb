@@ -1,0 +1,16 @@
+use macros::{Struct, Impl, TraitImpl};
+
+trait Describe { fn describe() -> u32; }
+trait Count { fn count() -> u32; }
+
+// the derive macro of a trait implements that trait
+macro fn describe<S>(s: Struct<S>) -> Impl<S> { let n = 1u32; `impl S { fn describe() -> u32 { $n } }` }
+
+derive Describe using describe;
+
+// a trait of another package is derived where it is declared
+derive Clone using describe;
+
+// a trait with no derive macro cannot be derived
+#[derive(Count)]
+struct P { x: u32 }

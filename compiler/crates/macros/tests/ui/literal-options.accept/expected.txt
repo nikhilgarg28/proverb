@@ -1,0 +1,31 @@
+== expanded app/main.prvb
+// A macro's last parameter, of a `Literal` struct, is its options
+// (`macro.use.options`): a use gives them by name. Another parameter of a
+// `Literal` type takes a literal, and a value of one is placed in a
+// template as a literal (`macro.literal`).
+
+
+#[derive(Copy         )]
+enum Side { Left, Right }
+
+#[derive(Copy         )]
+struct Limits { lo: u32, hi: u32, side: Side }
+
+
+struct Opts { prefix: str, shift: u32 }
+
+
+
+
+
+
+struct P { x: u32 }
+impl Pꞏd221032 { fn get_limits() -> Limitsꞏd325432 { Limitsꞏd325432 { lo: 1u32, hi: 9u32, side: Sideꞏd751427::Right } } fn shift() -> u32 { 2u32 } }
+
+fn f() -> u32 { let l: Limits = P::get_limits(); l.hi + P::shift() }
+
+use app::P as Pꞏd221032;
+use app::Limits as Limitsꞏd325432;
+use app::Side as Sideꞏd751427;
+== reported
+the core checker accepts the program

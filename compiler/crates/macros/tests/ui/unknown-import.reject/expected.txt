@@ -1,0 +1,13 @@
+== expanded app/main.prvb
+
+
+
+
+fn oneꞏdef() -> u32 { (1u32) }
+== reported
+error[P0411]: the module `macros` declares no `Nope`
+ --> app/main.prvb:1:20
+  |
+1 | use macros::{Expr, Nope};
+  |                    ^^^^ not found in the module
+

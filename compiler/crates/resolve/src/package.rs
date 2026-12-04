@@ -191,8 +191,18 @@ pub struct File {
     pub module: ModuleId,
     /// the path as given, for messages
     pub path: String,
+    /// the text, after the uses of macros in it are expanded
     pub text: String,
     pub parsed: Parsed,
+    /// the text as written, when expansion changed it (RFC 0006)
+    pub shown: Option<proverb_syntax::Shown>,
+}
+
+impl File {
+    /// The file, for rendering a diagnostic: in the text as written.
+    pub fn source(&self) -> proverb_syntax::Source<'_> {
+        proverb_syntax::Source::expanded(&self.path, &self.text, self.shown.as_ref())
+    }
 }
 
 pub struct Package {
@@ -557,6 +567,7 @@ impl World {
                     path: shown,
                     text,
                     parsed: parsed.pop().expect("one parse per file"),
+                    shown: None,
                 });
                 world.declare(id);
             }
@@ -854,6 +865,12 @@ impl World {
     }
 
     pub fn visible(&self, item: &Item, from: FileId) -> bool {
+        // the definition check of a macro is reached by the macro's uses,
+        // and what it names is judged where the macro is declared (RFC 0006)
+        if proverb_macros::is_definition(&item.name) {
+            let here = self.file(from).module;
+            return self.module(item.module).package == self.module(here).package;
+        }
         self.visibility_permits(item.vis, item.file, from)
     }
 }

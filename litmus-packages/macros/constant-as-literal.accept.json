@@ -1,0 +1,11 @@
+{
+  "question": "Is a computed constant placed as a literal?",
+  "spec": [
+    "macro.template.splice"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn field_count<S>(s: Struct<S>) -> Impl<S> { `impl S { fn count() -> usize { $(s.fields.len()) } }` }\n\n#[field_count]\nstruct P { x: u32, y: u32 }\n\nfn f() -> usize { P::count() }\n"
+  }
+}

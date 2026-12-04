@@ -1,0 +1,24 @@
+== expanded app/main.prvb
+// A macro generates a struct and attaches an implementation to it
+// (`macro.value.generated`); names are built from strings.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+struct P { x: u32, y: bool }
+struct PBuilder { x: u32,y: bool, }impl PBuilder { fn with_x(self, v: u32) -> u32 { 0u32 }fn with_y(self, v: bool) -> u32 { 0u32 } }
+
+fn f(b: PBuilder) -> u32 { b.with_x(3u32) }
+== reported
+the core checker accepts the program

@@ -1,0 +1,23 @@
+// A macro's last parameter, of a `Literal` struct, is its options
+// (`macro.use.options`): a use gives them by name. Another parameter of a
+// `Literal` type takes a literal, and a value of one is placed in a
+// template as a literal (`macro.literal`).
+use macros::{Struct, Impl};
+
+#[derive(Copy, Literal)]
+enum Side { Left, Right }
+
+#[derive(Copy, Literal)]
+struct Limits { lo: u32, hi: u32, side: Side }
+
+#[derive(Literal)]
+struct Opts { prefix: str, shift: u32 }
+
+macro fn limits<S>(s: Struct<S>, l: Limits, o: Opts) -> Impl<S> {
+    `impl S { fn $(o.prefix + "limits")() -> Limits { $l } fn shift() -> u32 { $(o.shift) } }`
+}
+
+#[limits(Limits { lo: 1u32, hi: 9u32, side: Side::Right }, shift = 2u32, prefix = "get_")]
+struct P { x: u32 }
+
+fn f() -> u32 { let l: Limits = P::get_limits(); l.hi + P::shift() }
