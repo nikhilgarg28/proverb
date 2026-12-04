@@ -1,13 +1,13 @@
 struct Pair { current: u32, next: u32 }
 fn pair(n: u32) -> Pair {
     if n == 0 { return Pair { current: 0, next: 1 }; }
-    let half = n / 2;
+    let half = n >> 1;
     let p = pair(half);
     let a = p.current;
     let b = p.next;
     let c = a * (2 * b - a);
     let d = a * a + b * b;
-    if half * 2 == n { Pair { current: c, next: d } }
+    if (n & 1) == 0 { Pair { current: c, next: d } }
     else { Pair { current: d, next: c + d } }
 }
 pub extern fn bench(n: u32) -> u32 {

@@ -5,11 +5,10 @@ pub extern fn bench(n: u32) -> u32 {
     while start <= n {
         let mut x = start;
         while x > 1 {
-            let half = x / 2;
-            if half * 2 == x { x = half; } else { x = 3 * x + 1; }
-            total = total + 1;
+            if x % 2 == 0 { x >>= 1; } else { x = 3 * x + 1; }
+            total += 1;
         }
-        start = start + 1;
+        start += 1;
     }
     total
 }
