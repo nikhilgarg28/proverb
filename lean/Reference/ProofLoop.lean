@@ -16,9 +16,12 @@ private partial def writeLegacy : Proverb.Term → Json
   | .const name => con "Const" (.str name)
   | .nat value => if value < 2^64 then con "Nat" (toJson value) else con "BigNat" (.str (toString value))
   | .bool value => con "Bool" (.bool value)
+  | .bytes text => con "Bytes" (.str text)
   | .app f a => con "App" (toJson [writeLegacy f,writeLegacy a])
 private partial def writeTy : Ty → Json
   | .bool => .str "Bool"
+  | .char => .str "Char"
+  | .str => .str "Str"
   | .unit => .str "Unit"
   | .int width => con "Int" (toJson width)
   | .sint width => con "SInt" (toJson width)
