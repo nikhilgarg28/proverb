@@ -507,9 +507,19 @@ private def captureType (edge : Edge) : Term → Except String Term
   | .constant "PUnit.unit" [1] => pure (.constant "PUnit" [1])
   | _ => throw "proof join: historical capture is not a context value"
 
+/-- Infer a compound historical value under its actual predecessor telescope.
+Every domain is checked by the native kernel through the closed lambda. -/
+private def inferredCaptureType (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (edge : Edge) (value : Term) : Except String Term := do
+  let mut type ← ProofKernel.infer env definitions (edge.domains.foldr ProofKernel.Term.lam value)
+  for _ in edge.domains do
+    let .pi _ body := type | throw "proof join: inferred capture telescope differs"
+    type := body
+  return type
+
 /-- Locate a missing immutable value in the same proposition structure on all
 paths. Lambda-local variables are never promoted into the outer telescope. -/
-private partial def missingCapture (edges : List Edge) (terms : List Term)
+private partial def missingCapture (env : Lean.Environment) (definitions : List ProofKernel.Definition) (edges : List Edge) (terms : List Term)
     (depth : Nat := 0) : Except String (List Term × List Term) := do
   unless !edges.isEmpty && edges.length == terms.length do
     throw "proof join: historical capture predecessor arity differs"
@@ -521,34 +531,47 @@ private partial def missingCapture (edges : List Edge) (terms : List Term)
     unless (abstractImages edges values).isOk do
       if let .ok domains := (edges.zip values).mapM (fun (edge,value) => captureType edge value) then
         return (values,domains)
-  let first := terms.head!
-  match first with
-  | .app .. =>
-    let parts ← terms.mapM fun t => match t with
-      | .app f a => pure (f,a)
-      | _ => throw "proof join: named proposition shapes differ"
-    match missingCapture edges (parts.map Prod.fst) depth with
-    | .ok pair => pure pair
-    | .error _ => missingCapture edges (parts.map Prod.snd) depth
-  | .lam .. | .pi .. =>
-    let lambda := match first with | .lam .. => true | _ => false
-    let parts ← terms.mapM fun t => match t,lambda with
-      | .lam d b,true | .pi d b,false => pure (d,b)
-      | _,_ => throw "proof join: named proposition binder shapes differ"
-    match missingCapture edges (parts.map Prod.fst) depth with
-    | .ok pair => pure pair
-    | .error _ => missingCapture edges (parts.map Prod.snd) (depth+1)
-  | .letE .. =>
-    let parts ← terms.mapM fun t => match t with
-      | .letE d v b => pure (d,v,b)
-      | _ => throw "proof join: named proposition let shapes differ"
-    match missingCapture edges (parts.map (·.1)) depth with
-    | .ok pair => pure pair
-    | .error _ =>
-      match missingCapture edges (parts.map (·.2.1)) depth with
+  -- Preserve common proposition/family structure before abstracting a whole
+  -- expression. In particular, And components must not become an opaque Prop.
+  let structural : Except String (List Term × List Term) := do
+    let first := terms.head!
+    match first with
+    | .app .. =>
+      let parts ← terms.mapM fun t => match t with
+        | .app f a => pure (f,a)
+        | _ => throw "proof join: named proposition shapes differ"
+      match missingCapture env definitions edges (parts.map Prod.fst) depth with
       | .ok pair => pure pair
-      | .error _ => missingCapture edges (parts.map (·.2.2)) (depth+1)
-  | _ => throw "proof join: named proposition has no recoverable historical capture"
+      | .error _ => missingCapture env definitions edges (parts.map Prod.snd) depth
+    | .lam .. | .pi .. =>
+      let lambda := match first with | .lam .. => true | _ => false
+      let parts ← terms.mapM fun t => match t,lambda with
+        | .lam d b,true | .pi d b,false => pure (d,b)
+        | _,_ => throw "proof join: named proposition binder shapes differ"
+      match missingCapture env definitions edges (parts.map Prod.fst) depth with
+      | .ok pair => pure pair
+      | .error _ => missingCapture env definitions edges (parts.map Prod.snd) (depth+1)
+    | .letE .. =>
+      let parts ← terms.mapM fun t => match t with
+        | .letE d v b => pure (d,v,b)
+        | _ => throw "proof join: named proposition let shapes differ"
+      match missingCapture env definitions edges (parts.map (·.1)) depth with
+      | .ok pair => pure pair
+      | .error _ =>
+        match missingCapture env definitions edges (parts.map (·.2.1)) depth with
+        | .ok pair => pure pair
+        | .error _ => missingCapture env definitions edges (parts.map (·.2.2)) (depth+1)
+    | _ => throw "proof join: named proposition has no recoverable historical capture"
+  if let .ok found := structural then return found
+  let values ← terms.mapM (lower depth)
+  if (abstractImages edges values).isOk then
+    throw "proof join: historical capture already has a common expression"
+  -- Distinct universe numerals cannot share an exact type; recursively lifting
+  -- their types would only increase both numerals forever.
+  if values.any (fun t => match t with | .sort _ => true | _ => false) then
+    throw "proof join: historical universe numerals differ"
+  let domains ← (edges.zip values).mapM fun (edge,value) => inferredCaptureType env definitions edge value
+  return (values,domains)
 
 /-- Add explicit erased arguments for historical values which have no current
 runtime-place image. Dependent model arguments are recovered first. Each value
@@ -558,7 +581,7 @@ partial def recoverImages (env : Lean.Environment) (definitions : List ProofKern
     (joined : JoinedPoint) (terms : List Term) (pending : List (List Term) := []) : Except String (JoinedPoint × Term) := do
   if let .ok term := abstractImages joined.edges terms then return (joined,term)
   unless !pending.contains terms do throw "proof join: cyclic historical model dependency"
-  let (values,domains) ← missingCapture joined.edges terms
+  let (values,domains) ← missingCapture env definitions joined.edges terms
   let (joined,domain) ← recoverImages env definitions joined domains (terms :: pending)
   let joined ← joined.extend env definitions
     {origin := .sourceJoinFact joined.point.id joined.point.kernel.telescope.length,domain} values

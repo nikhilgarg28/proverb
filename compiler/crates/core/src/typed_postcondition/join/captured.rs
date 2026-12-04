@@ -26,10 +26,15 @@ fn capture_type(edge: &Edge, value: &Term) -> Result<Term> {
     }
 }
 
-fn missing_capture(edges: &[Edge], terms: &[Term], depth: usize) -> Result<(Vec<Term>, Vec<Term>)> {
-    let first = terms
-        .first()
-        .ok_or("proof join: missing historical capture")?;
+fn missing_capture(
+    env: &mut CheckedLogicEnv,
+    edges: &[Edge],
+    terms: &[Term],
+    depth: usize,
+) -> Result<(Vec<Term>, Vec<Term>)> {
+    if terms.is_empty() {
+        return Err("proof join: missing historical capture".into());
+    }
     let edge = edges
         .first()
         .ok_or("proof join: missing historical predecessor")?;
@@ -66,6 +71,61 @@ fn missing_capture(edges: &[Edge], terms: &[Term], depth: usize) -> Result<(Vec<
             return Ok((values, domains));
         }
     }
+    // Keep the shared proposition/family structure before abstracting a whole
+    // expression, so useful components such as And's right side remain visible.
+    if let Ok(found) = structural_missing(env, edges, terms, depth) {
+        return Ok(found);
+    }
+    let values = terms
+        .iter()
+        .map(|t| lower(t, depth))
+        .collect::<Result<Vec<_>>>()?;
+    if abstract_images(edges, &values).is_ok() {
+        return Err("proof join: historical capture already has a common expression".into());
+    }
+    if values.iter().any(|t| matches!(t, Term::Sort { .. })) {
+        return Err("proof join: historical universe numerals differ".into());
+    }
+    let domains = edges
+        .iter()
+        .zip(&values)
+        .map(|(edge, value)| {
+            let mut ty = env
+                .infer(
+                    edge.domains
+                        .iter()
+                        .rev()
+                        .fold(value.clone(), |body, domain| Term::Lam {
+                            domain: Box::new(domain.clone()),
+                            body: Box::new(body),
+                        }),
+                )?
+                .type_()
+                .clone();
+            // Inference can leave a recursor motive applied to its argument.
+            // Reduce beta/let structure before sharing the model, preserving
+            // named declarations. Otherwise `(fun _ => Bool) old` and `Bool`
+            // become an unrelated abstract type and lose the known Bool model.
+            ty = env.normalize_opaque(ty)?;
+            for _ in &edge.domains {
+                let Term::Pi { body, .. } = ty else {
+                    return Err("proof join: inferred capture telescope differs".into());
+                };
+                ty = *body;
+            }
+            Ok(ty)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok((values, domains))
+}
+
+fn structural_missing(
+    env: &mut CheckedLogicEnv,
+    edges: &[Edge],
+    terms: &[Term],
+    depth: usize,
+) -> Result<(Vec<Term>, Vec<Term>)> {
+    let first = &terms[0];
     let parts = match first {
         Term::App { .. } => terms
             .iter()
@@ -114,7 +174,7 @@ fn missing_capture(edges: &[Edge], terms: &[Term], depth: usize) -> Result<(Vec<
     };
     for index in 0..parts[0].len() {
         let terms = parts.iter().map(|p| p[index].0.clone()).collect::<Vec<_>>();
-        if let Ok(found) = missing_capture(edges, &terms, parts[0][index].1) {
+        if let Ok(found) = missing_capture(env, edges, &terms, parts[0][index].1) {
             return Ok(found);
         }
     }
@@ -144,7 +204,7 @@ fn recover(
         if pending.iter().any(|p| p == terms) {
             return Err("proof join: cyclic historical model dependency".into());
         }
-        let (values, domains) = missing_capture(&joined.edges, terms, 0)?;
+        let (values, domains) = missing_capture(env, &joined.edges, terms, 0)?;
         pending.push(terms.to_vec());
         let domain = recover(env, joined, &domains, pending);
         pending.pop();

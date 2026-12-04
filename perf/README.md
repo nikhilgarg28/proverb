@@ -360,3 +360,13 @@ account for omitted functions with errors. The earlier implementation checkpoint
 is in `generic-proof-exports-initial.json`; retaining the existing evaluator for
 pure logical blocks removes its 5.6% overhead on the join workload. These measure
 compiler work, not generated runtime performance.
+
+
+`generic-proof-compounds.json` compares twelve identical accepted workloads with
+frozen bf6c9f8. Elaboration instructions change -0.070% to +0.361%; the seven-loop
+stress workload changes -0.005%. The before samples are retained from the prior
+artifact on the same machine, with exact source and binary hashes verified.
+`generic-proof-compounds-initial.json` retains the checkpoint before normalizing
+inferred models. The added source regression accepts on both revisions; new
+captures with different expression shapes are covered by fixed Lean/Rust helper
+tests. These measurements concern compiler work, not generated runtime speed.

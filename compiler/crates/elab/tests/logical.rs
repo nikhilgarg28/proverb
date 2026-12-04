@@ -2739,3 +2739,14 @@ fn generic_proof_exports_reach_checked_core() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 }
+
+#[test]
+fn compound_historical_captures_reach_checked_source_and_keep_known_conjuncts() {
+    let source = include_str!("generic-compound-captures.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) =
+        elaborate(&source.replace("        evidence = learned(old, version);", ""));
+    assert!(!diagnostics.is_empty(), "missing named updates must reject");
+}

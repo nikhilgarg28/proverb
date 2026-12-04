@@ -391,6 +391,107 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
         mixed.point.source.facts[0].ty,
         named_equal(c("Nat"), b(1), nat(7))
     );
+    let plus = |n: Term| super::app(super::app(c("Nat.add"), n), nat(1));
+    let mut compound = points[0].clone();
+    compound.state.binders[1].domain = named_equal(c("Nat"), plus(b(0)), nat(7));
+    compound.state.domains[1] = compound.state.binders[1].domain.clone();
+    compound.source.facts[0].ty = named_equal(c("Nat"), plus(b(1)), nat(7));
+    let mut literal = points[1].clone();
+    literal.state.binders.clear();
+    literal.state.domains.clear();
+    literal.source.facts[0].ty = named_equal(c("Nat"), nat(7), nat(7));
+    literal.source.facts[0].proof = named_refl(nat(7));
+    let compounds = merge_named(&mut env, &[compound.clone(), literal.clone()]).unwrap();
+    let retained = &compounds.point.source.facts[0];
+    assert_eq!(retained.ty, named_equal(c("Nat"), b(1), nat(7)));
+    assert_eq!(compounds.point.state.locals["x"].value, Some(nat(0)));
+    let lemma = SourceLemma {
+        domains: compounds.point.state.domains.clone(),
+        goal: retained.ty.clone(),
+        proof: retained.proof.clone(),
+    };
+    let edges = compounds
+        .edges
+        .iter()
+        .map(|edge| Predecessor {
+            domains: edge.domains.clone(),
+            arguments: edge.arguments.clone(),
+            goal: substitute(&edge.arguments, &retained.ty).unwrap(),
+        })
+        .collect::<Vec<_>>();
+    instantiate(&mut env, &lemma, &edges).unwrap();
+    assert!(
+        instantiate(
+            &mut env,
+            &SourceLemma {
+                goal: named_equal(c("Nat"), nat(0), nat(7)),
+                ..lemma
+            },
+            &edges
+        )
+        .is_err()
+    );
+    compound.source.facts[0].proof = c("True.intro");
+    assert!(merge_named(&mut env, &[compound, literal]).is_err());
+    let not_bool = |value: Term| {
+        [
+            lam(c("Bool"), c("Bool")),
+            c("Bool.true"),
+            c("Bool.false"),
+            value,
+        ]
+        .into_iter()
+        .fold(
+            Term::Constant {
+                name: "Bool.rec".into(),
+                levels: vec![1],
+            },
+            super::app,
+        )
+    };
+    let mut boolean = points[0].clone();
+    boolean.state.domains = vec![
+        c("Bool"),
+        named_equal(c("Bool"), not_bool(b(0)), c("Bool.false")),
+    ];
+    for (binder, domain) in boolean.state.binders.iter_mut().zip(&boolean.state.domains) {
+        binder.domain = domain.clone();
+    }
+    boolean.source.facts[0].ty = named_equal(c("Bool"), not_bool(b(1)), c("Bool.false"));
+    let mut literal = points[1].clone();
+    literal.state.domains.clear();
+    literal.state.binders.clear();
+    literal.source.facts[0].ty = named_equal(c("Bool"), c("Bool.false"), c("Bool.false"));
+    literal.source.facts[0].proof = [c("Bool"), c("Bool.false")].into_iter().fold(
+        Term::Constant {
+            name: "Eq.refl".into(),
+            levels: vec![1],
+        },
+        super::app,
+    );
+    env.check_in_context(
+        boolean.state.domains.iter(),
+        &boolean.source.facts[0].ty,
+        &Term::Sort { level: 0 },
+    )
+    .expect("Boolean type");
+    env.check_in_context(
+        boolean.state.domains.iter(),
+        &boolean.source.facts[0].proof,
+        &boolean.source.facts[0].ty,
+    )
+    .expect("Boolean proof");
+    env.check_in_context(
+        literal.state.domains.iter(),
+        &literal.source.facts[0].proof,
+        &literal.source.facts[0].ty,
+    )
+    .expect("literal proof");
+    let booleans = merge_named(&mut env, &[boolean, literal]).unwrap();
+    assert_eq!(
+        booleans.point.source.facts[0].ty,
+        named_equal(c("Bool"), b(1), c("Bool.false"))
+    );
     let mut generic = points.clone();
     for point in &mut generic {
         point.state.domains = vec![Term::Sort { level: 1 }, b(0)];
