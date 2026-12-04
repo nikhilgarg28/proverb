@@ -123,11 +123,29 @@ pub struct Macro {
     pub tail: Tail,
 }
 
+/// A macro whose body is ordinary code: it runs in the compile-time
+/// evaluator, and what it gives is a template for the use.
+#[derive(Clone)]
+pub struct CodeMacro {
+    pub name: String,
+    pub name_span: Span,
+    pub result_ty: Option<Template>,
+    pub result: Category,
+    pub params: Vec<Param>,
+    /// where it is declared: the item
+    pub span: Span,
+    /// the names of its module, which its templates mean
+    pub names: Names,
+    /// what is said where it is declared when ordinary code cannot run
+    pub not_yet: Vec<Diagnostic>,
+}
+
 /// A macro this compiler can run, or the reason it cannot. A macro it
 /// cannot run has been reported where it is declared; its uses are not
 /// reported again.
 pub enum Def {
     Runs(Macro),
+    Code(Box<CodeMacro>),
     Reported,
 }
 
@@ -149,6 +167,8 @@ struct Reader<'a> {
     generics: HashSet<String>,
     names: &'a Names,
     diags: Vec<Diagnostic>,
+    /// how many diagnostics there were before the body was read
+    before_body: Option<usize>,
 }
 
 pub fn read(node: Node, text: &str, names: &Names) -> Read {
@@ -166,8 +186,19 @@ pub fn read(node: Node, text: &str, names: &Names) -> Read {
         generics: HashSet::new(),
         names,
         diags: Vec::new(),
+        before_body: None,
     };
     let def = r.macro_fn(node, name_span);
+    if (def.is_none() || !r.diags.is_empty())
+        && let Some(code) = r.code_macro(node, name_span)
+    {
+        return Read {
+            name,
+            name_span,
+            def: Def::Code(Box::new(code)),
+            diags: Vec::new(),
+        };
+    }
     // what a macro needs that is not built yet is said once
     let mut said = false;
     r.diags.retain(|d| {
@@ -264,6 +295,7 @@ impl Reader<'_> {
             ));
             return None;
         };
+        self.before_body = Some(self.diags.len());
         let (lets, tail) = self.body(body, &params, result?)?;
         let result_ty = node
             .child(Kind::Ret)
@@ -282,6 +314,49 @@ impl Reader<'_> {
             params,
             lets,
             tail,
+        })
+    }
+
+    /// A macro whose signature this step runs and whose body is ordinary
+    /// code: what is wrong with its body is only that it is not templates.
+    fn code_macro(&mut self, node: Node, name_span: Span) -> Option<CodeMacro> {
+        let before = self.before_body?;
+        if before > 0
+            || !self.generics.is_empty()
+            || self.diags[before..]
+                .iter()
+                .any(|d| d.code != codes::NOT_YET)
+        {
+            return None;
+        }
+        // read again, now that the body is known to be ordinary code
+        let mut params = Vec::new();
+        let ps = node.child(Kind::Params)?;
+        for p in ps.children().filter(|c| !c.is_token()) {
+            params.push(self.param(p)?);
+        }
+        if params
+            .iter()
+            .any(|p| matches!(p.kind, ParamKind::Lit(Lit::Str)))
+        {
+            return None;
+        }
+        let result = self.result(node, name_span)?;
+        let result_ty = node
+            .child(Kind::Ret)
+            .and_then(|r| r.children().find(|c| !c.is_token()))
+            .and_then(|ty| head(ty, self.text))
+            .and_then(|(_, arg)| arg)
+            .map(|arg| self.type_text(arg));
+        Some(CodeMacro {
+            name: self.name.clone(),
+            name_span,
+            result_ty,
+            result,
+            params,
+            span: node.span(),
+            names: self.names.clone(),
+            not_yet: std::mem::take(&mut self.diags),
         })
     }
 
@@ -646,16 +721,29 @@ impl Reader<'_> {
         cat: Category,
         known: &HashMap<String, Option<Category>>,
     ) -> Option<Template> {
-        let name = self.name.clone();
         let tok = node.child(Kind::Template).unwrap_or(node);
         let all = tok.text(self.text);
         let base = tok.span().start + 1;
         let content = &all[1..all.len().saturating_sub(1)];
+        self.template_text(content, base, tok.span(), cat, known)
+    }
+
+    /// A template from its text, which starts at `base` of the file.
+    fn template_text(
+        &mut self,
+        content: &str,
+        base: u32,
+        span: Span,
+        cat: Category,
+        known: &HashMap<String, Option<Category>>,
+    ) -> Option<Template> {
+        let name = self.name.clone();
+        let tok_span = span;
         if content.contains("macro fn") {
             self.diags.push(Diagnostic::new(
                 codes::BAD_TEMPLATE,
                 "a template cannot declare a macro",
-                tok.span(),
+                tok_span,
                 "a macro is declared only as an item of a module",
             ));
             return None;
@@ -738,7 +826,7 @@ impl Reader<'_> {
                 Diagnostic::new(
                     codes::BAD_TEMPLATE,
                     format!("expected {} in this template", cat.noun()),
-                    tok.span(),
+                    tok_span,
                     format!("not {}", cat.noun()),
                 )
                 .note(format!(
@@ -837,7 +925,7 @@ impl Reader<'_> {
         }
         Some(Template {
             segs,
-            span: tok.span(),
+            span: tok_span,
         })
     }
 }
@@ -848,4 +936,89 @@ pub fn walk<'t>(node: Node<'t>, visit: &mut impl FnMut(Node<'t>)) {
     for c in node.children() {
         walk(c, visit);
     }
+}
+
+/// Read a template of a macro whose body is ordinary code, once its
+/// evaluation has given the template's text: `$x` places the parameter or
+/// variable `x`. `vars` are the variables it places, each with the name
+/// `Var::new` gave it.
+pub fn code_template(
+    m: &CodeMacro,
+    text: &str,
+    vars: &[(String, String)],
+    span: Span,
+) -> Result<Macro, Vec<Diagnostic>> {
+    let mut r = Reader {
+        text: "",
+        name: m.name.clone(),
+        generics: HashSet::new(),
+        names: &m.names,
+        diags: Vec::new(),
+        before_body: None,
+    };
+    let mut known: HashMap<String, Option<Category>> = m
+        .params
+        .iter()
+        .map(|p| {
+            let c = match &p.kind {
+                ParamKind::Code(c, _) => Some(*c),
+                ParamKind::Lit(_) => None,
+            };
+            (p.name.clone(), c)
+        })
+        .collect();
+    for (v, _) in vars {
+        known.insert(v.clone(), None);
+    }
+    let t = r.template_text(text, span.start, span, m.result, &known);
+    match t {
+        Some(t) if r.diags.is_empty() => Ok(Macro {
+            name: m.name.clone(),
+            name_span: m.name_span,
+            generics: Vec::new(),
+            result_ty: m.result_ty.clone(),
+            result: m.result,
+            params: m.params.clone(),
+            lets: vars
+                .iter()
+                .map(|(v, n)| Let {
+                    name: v.clone(),
+                    init: Init::NewVar(Source::Written(n.clone())),
+                })
+                .collect(),
+            tail: Tail::Template(t),
+        }),
+        _ => Err(r.diags),
+    }
+}
+
+/// The splices of a template's text: where each starts and ends, and what
+/// it places (`x` for `$x`, `e` for `$( e )`). A splice that is not closed
+/// ends at the end of the text.
+pub fn splices(content: &str) -> Vec<(usize, usize, String)> {
+    let bytes = content.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'$' {
+            i += 1;
+            continue;
+        }
+        let (inner, next) = if bytes.get(i + 1) == Some(&b'(') {
+            match proverb_syntax::lex::splice_end(bytes, i + 1) {
+                Ok(end) => (content[i + 2..end - 1].trim(), end),
+                Err(end) => (&content[i + 2..end], end),
+            }
+        } else {
+            let len: usize = content[i + 1..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .map(char::len_utf8)
+                .sum();
+            (&content[i + 1..i + 1 + len], i + 1 + len)
+        };
+        out.push((i, next, inner.to_string()));
+        i = next;
+    }
+    out
 }

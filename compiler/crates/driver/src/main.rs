@@ -280,7 +280,7 @@ fn resolve(args: &[String]) -> ExitCode {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let resolved = proverb_resolve::resolve(sources);
+    let resolved = proverb_comptime::resolve(sources);
     if names {
         print!("{}", resolved.dump());
     }
@@ -296,7 +296,7 @@ fn expand(args: &[String]) -> ExitCode {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let resolved = proverb_resolve::resolve(sources);
+    let resolved = proverb_comptime::resolve(sources);
     for f in &resolved.world.files {
         if f.shown.is_some() {
             println!("// {}\n{}", f.path, f.text);
@@ -319,7 +319,7 @@ fn check(args: &[String]) -> ExitCode {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let resolved = proverb_resolve::resolve(sources);
+    let resolved = proverb_comptime::resolve(sources);
     let checked = if types {
         proverb_types::check_for_target(&resolved, 0, true, target)
     } else {
@@ -346,7 +346,7 @@ fn elab(args: &[String]) -> ExitCode {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let resolved = proverb_resolve::resolve(sources);
+    let resolved = proverb_comptime::resolve(sources);
     let checked = proverb_types::check_for_target(&resolved, 0, true, target);
     eprint!("{}", resolved.render());
     eprint!("{}", checked.render(&resolved));

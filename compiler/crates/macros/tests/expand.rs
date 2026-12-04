@@ -1,8 +1,9 @@
 //! Macro uses, expanded and then checked by every stage after: against
 //! packages written for it in `tests/ui`.
 
+use proverb_comptime::resolve;
 use proverb_elab::{check_core, elaborate};
-use proverb_resolve::{PackageSource, resolve};
+use proverb_resolve::PackageSource;
 use proverb_types::check_with_locals;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -184,7 +185,10 @@ fn package_cases_as_recorded() {
                 codes.is_empty()
             } else {
                 // the cases' reasons are written without code quotes
-                let want = json["error"]["contains"].as_str().unwrap_or("").replace('`', "");
+                let want = json["error"]["contains"]
+                    .as_str()
+                    .unwrap_or("")
+                    .replace('`', "");
                 !codes.is_empty() && said(&out).contains(&want)
             };
             if pass {

@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 proverb-macros = { path = "../macros" }
+proverb-comptime = { path = "../comptime" }
 proverb-target = { path = "../target_config" }
 proverb-codegen = { path = "../codegen" }
 proverb-backend-cranelift = { path = "../backend_cranelift" }

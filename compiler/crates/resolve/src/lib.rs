@@ -123,12 +123,28 @@ fn std_parsed() -> &'static [Parsed] {
 
 /// Resolve packages whose files `parse_all` has parsed.
 pub fn resolve_parsed(
+    sources: Vec<PackageSource>,
+    parsed: Vec<Parsed>,
+    threads: usize,
+) -> Resolved {
+    resolve_parsed_with(
+        sources,
+        parsed,
+        threads,
+        &mut proverb_macros::code::NoRunner,
+    )
+}
+
+/// Resolve packages whose files `parse_all` has parsed; `runner` runs the
+/// ordinary code of their macros.
+pub fn resolve_parsed_with(
     mut sources: Vec<PackageSource>,
     mut parsed: Vec<Parsed>,
     threads: usize,
+    runner: &mut dyn proverb_macros::code::Runner,
 ) -> Resolved {
     let started = std::time::Instant::now();
-    let expanded = expand(&mut sources, &mut parsed);
+    let expanded = expand(&mut sources, &mut parsed, runner);
     let expansion_time = started.elapsed();
     let mut world = World::new(sources, parsed);
     let mut failed: Vec<Vec<proverb_syntax::Span>> = Vec::new();
@@ -201,6 +217,7 @@ pub fn resolve_parsed(
 fn expand(
     sources: &mut [PackageSource],
     parsed: &mut [Parsed],
+    runner: &mut dyn proverb_macros::code::Runner,
 ) -> Vec<Option<(proverb_macros::FileOut, Vec<String>)>> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -217,7 +234,7 @@ fn expand(
             .zip(&parsed[at..at + n])
             .map(|((path, text), parsed)| proverb_macros::FileIn { path, text, parsed })
             .collect();
-        let expanded = proverb_macros::expand_package(&p.name, &files);
+        let expanded = proverb_macros::expand_package_with(&p.name, &files, runner);
         for (i, f) in expanded.files.into_iter().enumerate() {
             match f {
                 Some(mut f) => {
@@ -274,9 +291,18 @@ pub fn with_std_for_target(
 /// Parse and resolve packages, with the standard library, on every thread
 /// the machine has.
 pub fn resolve(sources: Vec<PackageSource>) -> Resolved {
+    resolve_with(sources, &mut proverb_macros::code::NoRunner)
+}
+
+/// Resolve packages, with `runner` running the ordinary code of their
+/// macros.
+pub fn resolve_with(
+    sources: Vec<PackageSource>,
+    runner: &mut dyn proverb_macros::code::Runner,
+) -> Resolved {
     let sources = with_std(sources);
     let parsed = parse_all(&sources, 0);
-    resolve_parsed(sources, parsed, 0)
+    resolve_parsed_with(sources, parsed, 0, runner)
 }
 
 impl Resolved {

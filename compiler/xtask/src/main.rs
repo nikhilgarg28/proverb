@@ -471,7 +471,7 @@ fn check(root: &Path) -> bool {
             };
             let syntax = codes_of(&proverb_syntax::parse(code).diags);
             let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(code));
+                proverb_comptime::resolve(proverb_resolve::PackageSource::from_example(code));
             let checked = proverb_types::check_with_locals(&resolved, 1);
             let mut all: Vec<proverb_syntax::Diagnostic> = resolved
                 .files

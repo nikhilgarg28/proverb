@@ -165,9 +165,32 @@ pub struct Run {
     pub reads: BTreeSet<String>,
 }
 
+/// Functions the evaluator's user supplies: the `macros` values' operations,
+/// for one. A call of a function the host claims never runs its body.
+pub trait Host {
+    /// Whether the host supplies `function`.
+    fn claims(&self, function: &str) -> bool;
+    /// The result of a call of a function the host claims, at `types`
+    /// (empty for a function that is not generic), with arguments by value.
+    fn call(&mut self, function: &str, types: &[Ty], args: &[Val]) -> Result<Val, String>;
+}
+
+/// The host that supplies nothing.
+pub struct NoHost;
+
+impl Host for NoHost {
+    fn claims(&self, _: &str) -> bool {
+        false
+    }
+    fn call(&mut self, f: &str, _: &[Ty], _: &[Val]) -> Result<Val, String> {
+        Err(format!("{f} is not supplied"))
+    }
+}
+
 /// Run `main` of a program, as the model's `runMain`.
 pub fn run_main(program: &Program, limits: Limits) -> Run {
-    let mut m = Machine::new(program, limits);
+    let mut host = NoHost;
+    let mut m = Machine::new(program, limits, &mut host);
     let outcome = match m.main() {
         Ok(v) => Outcome::Returned(v),
         Err(f) => f.outcome(),
@@ -176,8 +199,14 @@ pub fn run_main(program: &Program, limits: Limits) -> Run {
 }
 
 /// Call a function of the program with values for its by-value parameters.
-pub fn call(program: &Program, function: &str, args: Vec<Val>, limits: Limits) -> Run {
-    let mut m = Machine::new(program, limits);
+pub fn call(
+    program: &Program,
+    function: &str,
+    args: Vec<Val>,
+    limits: Limits,
+    host: &mut dyn Host,
+) -> Run {
+    let mut m = Machine::new(program, limits, host);
     let outcome = match m.call_values(function, args) {
         Ok(v) => Outcome::Returned(v),
         Err(f) => f.outcome(),
@@ -313,7 +342,8 @@ fn put(target: &mut Val, steps: &[Step], v: Val) -> Result<u64, String> {
     }
 }
 
-struct Machine<'p> {
+struct Machine<'p, 'h> {
+    host: &'h mut dyn Host,
     fns: HashMap<&'p str, &'p FnDecl>,
     env: Environment<'p>,
     instances: Vec<(CallTarget, Rc<FnDecl>)>,
@@ -330,8 +360,8 @@ struct Machine<'p> {
     reads: RefCell<BTreeSet<String>>,
 }
 
-impl<'p> Machine<'p> {
-    fn new(program: &'p Program, limits: Limits) -> Machine<'p> {
+impl<'p, 'h> Machine<'p, 'h> {
+    fn new(program: &'p Program, limits: Limits, host: &'h mut dyn Host) -> Machine<'p, 'h> {
         let mut fns = HashMap::new();
         for f in &program.fns {
             fns.entry(f.name.as_str()).or_insert(f);
@@ -343,6 +373,7 @@ impl<'p> Machine<'p> {
             .collect();
         let live = statics.iter().map(|(_, v)| v.cells()).sum();
         Machine {
+            host,
             fns,
             env: Environment::new(program),
             instances: Vec::new(),
@@ -995,8 +1026,23 @@ impl<'p> Machine<'p> {
         }
     }
 
+    /// A call the host supplies, if it does.
+    fn hosted(&mut self, f: &str, types: &[Ty], args: &[Arg]) -> Option<R<Val>> {
+        if !self.host.claims(f) {
+            return None;
+        }
+        let vals = match self.arg_vals(args) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
+        Some(self.host.call(f, types, &vals).map_err(Fail::Stuck))
+    }
+
     fn call_fn(&mut self, f: &str, args: &[Arg]) -> R<Val> {
         self.note(f);
+        if let Some(r) = self.hosted(f, &[], args) {
+            return r;
+        }
         let Some(d) = self.fns.get(f).copied() else {
             return stuck(format!("call of unknown function {f}"));
         };
@@ -1013,6 +1059,12 @@ impl<'p> Machine<'p> {
     }
 
     fn call_instance(&mut self, target: &CallTarget, args: &[Arg]) -> R<Val> {
+        if let CallTarget::Function(f, types, _) = target
+            && let Some(r) = self.hosted(f, types, args)
+        {
+            self.note(f);
+            return r;
+        }
         let d = match self.instances.iter().find(|(t, _)| t == target) {
             Some((_, d)) => d.clone(),
             None => {

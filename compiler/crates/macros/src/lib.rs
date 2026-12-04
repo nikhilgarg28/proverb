@@ -16,8 +16,9 @@
 //! a template uses that is declared in the macro's module or imported by its
 //! file is written as a path from its package.
 
+pub mod code;
 pub mod codes;
-mod def;
+pub mod def;
 mod names;
 
 use def::{Category, Def, Init, Lit, Macro, ParamKind, Seg, Source, Tail, Template};
@@ -108,7 +109,7 @@ fn has_macro_syntax(parsed: &Parsed, text: &str) -> bool {
         .any(|i| is_macros_import(i, text))
 }
 
-fn is_macros_import(item: Node, text: &str) -> bool {
+pub(crate) fn is_macros_import(item: Node, text: &str) -> bool {
     item.kind() == Kind::UseItem
         && item
             .children()
@@ -116,8 +117,19 @@ fn is_macros_import(item: Node, text: &str) -> bool {
             .is_some_and(|c| c.text(text) == "macros")
 }
 
-/// Expand the uses of macros in the files of one package.
+/// Expand the uses of macros in the files of one package, reporting a
+/// macro with ordinary code as not runnable.
 pub fn expand_package(package: &str, files: &[FileIn]) -> PackageOut {
+    expand_package_with(package, files, &mut code::NoRunner)
+}
+
+/// Expand the uses of macros in the files of one package; `runner` runs
+/// the macros whose body is ordinary code.
+pub fn expand_package_with(
+    package: &str,
+    files: &[FileIn],
+    runner: &mut dyn code::Runner,
+) -> PackageOut {
     let touched: Vec<bool> = files
         .iter()
         .map(|f| has_macro_syntax(f.parsed, f.text))
@@ -203,6 +215,42 @@ pub fn expand_package(package: &str, files: &[FileIn]) -> PackageOut {
             ));
         }
     }
+    // macros with ordinary code: the code package, checked once
+    let mut package_code: Option<code::CodePackage> = None;
+    let mut ready = false;
+    if macros.values().any(|(d, _, _)| matches!(d, Def::Code(_))) {
+        if runner.runs() {
+            let pkg = code::package(package, files, &macros);
+            let found = runner.prepare(package, &pkg.files);
+            ready = found.is_empty();
+            for (fi, mut d) in found {
+                // only what is said inside a macro: the rest of the
+                // package is checked, and reported, as written
+                let Some(span) = pkg.written(fi, d.primary.span) else {
+                    continue;
+                };
+                let inside = macros.values().any(|(def, file, _)| {
+                    matches!(def, Def::Code(m) if *file == fi
+                        && m.span.start <= span.start && span.end <= m.span.end)
+                });
+                if inside {
+                    d.primary.span = span;
+                    for l in &mut d.secondary {
+                        l.span = pkg.written(fi, l.span).unwrap_or(span);
+                    }
+                    diags[fi].push(d);
+                }
+            }
+            package_code = Some(pkg);
+        } else {
+            for (def, file, _) in macros.values_mut() {
+                if let Def::Code(m) = def {
+                    diags[*file].extend(std::mem::take(&mut m.not_yet));
+                    *def = Def::Reported;
+                }
+            }
+        }
+    }
     let mut out = Vec::new();
     for (i, f) in files.iter().enumerate() {
         if !touched[i] {
@@ -216,11 +264,17 @@ pub fn expand_package(package: &str, files: &[FileIn]) -> PackageOut {
                 _ => None,
             })
             .collect();
+        let code = package_code.as_ref().map(|p| CodeCtx {
+            package: p,
+            runner: &mut *runner,
+            ready,
+        });
         out.push(Some(expand_file(
             f,
             &macros,
             &defs,
             std::mem::take(&mut diags[i]),
+            code,
         )));
     }
     PackageOut {
@@ -251,7 +305,7 @@ fn failed_text(p: Category) -> String {
 }
 
 /// Text of the same length with nothing in it but its line breaks.
-fn blank(text: &str) -> String {
+pub(crate) fn blank(text: &str) -> String {
     text.chars()
         .flat_map(|c| {
             let n = if c == '\n' { 0 } else { c.len_utf8() };
@@ -279,8 +333,17 @@ struct Edit {
     call: Option<(String, Vec<u32>)>,
 }
 
+/// What runs the macros with ordinary code, for one file.
+struct CodeCtx<'a> {
+    package: &'a code::CodePackage,
+    runner: &'a mut dyn code::Runner,
+    /// whether every stage accepts the code package
+    ready: bool,
+}
+
 struct State<'a> {
     macros: &'a HashMap<String, (Def, usize, Span)>,
+    code: Option<CodeCtx<'a>>,
     /// how many uses have been expanded in the file: each gives the
     /// variables of its templates names of their own
     uses: usize,
@@ -288,14 +351,16 @@ struct State<'a> {
     summaries: HashMap<String, Option<Vec<(String, bool)>>>,
 }
 
-fn expand_file(
+fn expand_file<'a>(
     f: &FileIn,
-    macros: &HashMap<String, (Def, usize, Span)>,
+    macros: &'a HashMap<String, (Def, usize, Span)>,
     defs: &[&Macro],
     mut diags: Vec<Diagnostic>,
+    code: Option<CodeCtx<'a>>,
 ) -> FileOut {
     let mut state = State {
         macros,
+        code,
         uses: 0,
         summaries: HashMap::new(),
     };
@@ -885,23 +950,25 @@ impl State<'_> {
                 .note("a macro is used in the package that declares it; uses from other packages are not built yet"),
             ));
         };
-        let Def::Runs(m) = def else {
+        let (result, params) = match def {
+            Def::Runs(m) => (m.result, &m.params),
+            Def::Code(m) => (m.result, &m.params),
             // reported where it is declared
-            return Err(None);
+            Def::Reported => return Err(None),
         };
-        if m.result != pos {
+        if result != pos {
             return Err(Some(
                 Diagnostic::new(
                     codes::WRONG_POSITION,
                     format!(
                         "`{name}` gives {} and is used as {}",
-                        m.result.noun(),
+                        result.noun(),
                         pos.noun()
                     ),
                     span,
                     format!("{} belongs here", pos.noun()),
                 )
-                .note(format!("the result of `{name}` is {}", m.result.noun())),
+                .note(format!("the result of `{name}` is {}", result.noun())),
             ));
         }
         let args: Vec<Node> = u
@@ -932,8 +999,8 @@ impl State<'_> {
                 ));
             }
         }
-        if args.len() != m.params.len() {
-            let n = m.params.len();
+        if args.len() != params.len() {
+            let n = params.len();
             return Err(Some(Diagnostic::new(
                 codes::BAD_ARGUMENTS,
                 format!(
@@ -946,17 +1013,31 @@ impl State<'_> {
                 format!("{n} expected"),
             )));
         }
+        // a macro with ordinary code runs, and gives a template for the use
+        let ran;
+        let m = match def {
+            Def::Runs(m) => m,
+            Def::Code(cm) => {
+                ran = self.run_code(cm, &args, text, span)?;
+                &ran
+            }
+            Def::Reported => return Err(None),
+        };
+        let cheap = matches!(def, Def::Runs(_));
         // the cheap path: the use is checked as a call of the template's
         // definition check, with the arguments in the order the template
         // places them; elaboration places each argument's code where the
         // template places it. An argument that names anything may touch the
         // caller's places, so it must be placed exactly once, evaluated
         // whenever the template is.
-        let summary = self
-            .summaries
-            .entry(name.to_string())
-            .or_insert_with(|| definition(m).2)
-            .clone();
+        let summary = if cheap {
+            self.summaries
+                .entry(name.to_string())
+                .or_insert_with(|| definition(m).2)
+                .clone()
+        } else {
+            None
+        };
         if let Some(placed) = summary {
             let names_something = |a: &Node| {
                 tokens(*a)
@@ -1125,6 +1206,77 @@ impl State<'_> {
             items: b.items,
             marks: Vec::new(),
             call: None,
+        })
+    }
+
+    /// Evaluate a macro with ordinary code for a use: the template it
+    /// gives, read as the template of a macro written as one.
+    #[allow(clippy::result_large_err)]
+    fn run_code(
+        &mut self,
+        m: &def::CodeMacro,
+        args: &[Node],
+        text: &str,
+        span: Span,
+    ) -> Result<Macro, Option<Diagnostic>> {
+        let Some(code) = &mut self.code else {
+            return Err(None);
+        };
+        if !code.ready {
+            // the code package's errors are reported
+            return Err(None);
+        }
+        let mut values = Vec::new();
+        for (i, (p, a)) in m.params.iter().zip(args).enumerate() {
+            values.push(match &p.kind {
+                ParamKind::Code(..) => code::Arg::Code(i),
+                ParamKind::Lit(l) => {
+                    let lit = literal(l, *a, text).and_then(|t| match l {
+                        Lit::Bool => Some(code::Arg::Bool(t == "true")),
+                        Lit::Int(ty) => int_value(&t, ty).map(code::Arg::Int),
+                        Lit::Str => None,
+                    });
+                    lit.ok_or_else(|| {
+                        Some(Diagnostic::new(
+                            codes::BAD_ARGUMENTS,
+                            format!(
+                                "the argument for `{}` must be a literal of its type",
+                                p.name
+                            ),
+                            a.span(),
+                            "not a literal of the parameter's type",
+                        ))
+                    })?
+                }
+            });
+        }
+        let made = code.runner.call(&m.name, &values).map_err(|f| {
+            let mut d = Diagnostic::new(codes::EVALUATION, f.message, span, f.label)
+                .also(m.name_span, "the macro");
+            for n in f.notes {
+                d = d.note(n);
+            }
+            Some(d)
+        })?;
+        let (body, vars) = code::flatten(&made, m, code.package).map_err(|why| {
+            Some(Diagnostic::new(
+                codes::EVALUATION,
+                format!(
+                    "evaluating `{}` gave code this compiler cannot place: {why}",
+                    m.name
+                ),
+                span,
+                "here",
+            ))
+        })?;
+        let at = match &made {
+            &code::Code::Template { id, .. } => code.package.templates[id].span,
+            _ => m.name_span,
+        };
+        def::code_template(m, &body, &vars, at).map_err(|mut ds| {
+            let mut d = ds.remove(0);
+            d = d.also(span, "the use evaluated");
+            Some(d)
         })
     }
 
@@ -1514,6 +1666,30 @@ fn tokens(n: Node) -> Vec<Node> {
         }
     });
     out
+}
+
+/// The decimal value of an integer literal of type `ty`, as `literal`
+/// gives it.
+fn int_value(t: &str, ty: &str) -> Option<String> {
+    let t = t.strip_suffix(ty).unwrap_or(t).replace('_', "");
+    let (minus, t) = match t.strip_prefix('-') {
+        Some(rest) => (true, rest.to_string()),
+        None => (false, t),
+    };
+    let n = if let Some(h) = t.strip_prefix("0x") {
+        u128::from_str_radix(h, 16).ok()?
+    } else if let Some(o) = t.strip_prefix("0o") {
+        u128::from_str_radix(o, 8).ok()?
+    } else if let Some(b) = t.strip_prefix("0b") {
+        u128::from_str_radix(b, 2).ok()?
+    } else {
+        t.parse().ok()?
+    };
+    Some(if minus {
+        format!("-{n}")
+    } else {
+        n.to_string()
+    })
 }
 
 /// The text a literal argument is placed as, if it is a literal of the

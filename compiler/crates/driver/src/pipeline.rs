@@ -235,7 +235,12 @@ pub fn load(
         proverb_resolve::parse_all(&sources, options.threads)
     });
     let resolved = timings.measure("resolve", || {
-        proverb_resolve::resolve_parsed(sources, parsed, options.threads)
+        proverb_resolve::resolve_parsed_with(
+            sources,
+            parsed,
+            options.threads,
+            &mut proverb_comptime::Comptime::default(),
+        )
     });
     timings.record("expand-macros (in resolve)", resolved.expansion_time);
     for (i, f) in resolved.files.iter().enumerate() {

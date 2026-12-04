@@ -1,4 +1,4 @@
-# 9 fails, 80 not yet, 19 passes, 20 unparsed
+# 12 fails, 76 not yet, 20 passes, 20 unparsed
 passes    argument-names-template-local.reject
 not yet   argument-returns.accept
 passes    argument-type.reject
@@ -7,7 +7,7 @@ not yet   array-operations.accept
 unparsed  assign-name.reject
 passes    assignment-in-braces.accept
 passes    assignment-needs-braces.reject
-not yet   assume-index.reject
+fails     assume-index.reject
 fails     attribute-twice.reject
 fails     attribute-unknown-type.reject
 not yet   attribute-value.accept
@@ -40,10 +40,10 @@ fails     escapes-scope.reject
 not yet   expected-type-flows.accept
 not yet   exposed-var.accept
 unparsed  expr-source.accept
-not yet   expr-structure.reject
+fails     expr-structure.reject
 not yet   failed-use-adds-nothing.reject
 not yet   field-of-other-type.reject
-not yet   forget-index.accept
+fails     forget-index.accept
 unparsed  forward-signature.accept
 not yet   fragment-from-helper.accept
 not yet   generated-names-distinct.accept
@@ -114,7 +114,7 @@ not yet   two-macros-one-name.reject
 not yet   type-as-expression.reject
 not yet   type-decides-member.reject
 not yet   typed-check.accept
-not yet   unbounded.reject
+passes    unbounded.reject
 not yet   unknown-option.reject
 not yet   unshared-name.reject
 passes    used-in-scope.accept

@@ -699,7 +699,7 @@ fn compare_target(
     // each case resolved once, by the compiler
     let resolved: Vec<Resolved> = cases
         .iter()
-        .map(|c| proverb_resolve::resolve(c.packages.clone()))
+        .map(|c| proverb_comptime::resolve(c.packages.clone()))
         .collect();
     // the reference reads what the compiler's resolution read: each file
     // after the uses of macros in it are expanded (RFC 0006), and the names

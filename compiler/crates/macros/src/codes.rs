@@ -16,6 +16,8 @@ pub const TEMPLATE_UNTYPED: Code = Code(409);
 
 pub const DECLARED_TWICE: Code = Code(410);
 pub const NOT_IN_MACROS: Code = Code(411);
+/// Evaluating a macro's ordinary code for a use failed.
+pub const EVALUATION: Code = Code(412);
 
 /// Every code of this crate's range that it reports.
 pub const ALL: &[Code] = &[
@@ -31,4 +33,5 @@ pub const ALL: &[Code] = &[
     TEMPLATE_UNTYPED,
     DECLARED_TWICE,
     NOT_IN_MACROS,
+    EVALUATION,
 ];

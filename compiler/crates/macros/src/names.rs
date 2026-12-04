@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 /// The names visible where a macro is declared that are not local, each
 /// with a path that names the same thing from anywhere.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Names {
     paths: HashMap<String, String>,
 }
