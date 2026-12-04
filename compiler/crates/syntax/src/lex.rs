@@ -95,7 +95,18 @@ fn decode_escape(rest: &str, byte: bool) -> (usize, Result<char, &'static str>) 
                 .get(..2)
                 .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
             else {
-                return (consumed, Err("`\\x` is followed by two hexadecimal digits"));
+                // Keep malformed digits in the literal, but leave its delimiter
+                // and any subsequent escape for the lexer.
+                let malformed: usize = tail
+                    .chars()
+                    .take(2)
+                    .take_while(|c| !matches!(c, '\'' | '"' | '\\' | '\r' | '\n'))
+                    .map(char::len_utf8)
+                    .sum();
+                return (
+                    consumed + malformed,
+                    Err("`\\x` is followed by two hexadecimal digits"),
+                );
             };
             let value = u8::from_str_radix(hex, 16).expect("two hexadecimal digits");
             return (
