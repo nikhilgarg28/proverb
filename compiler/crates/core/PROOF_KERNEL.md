@@ -257,8 +257,27 @@ stored named proofs, without searching for an omitted source update. A shared
 exit checks its source continuation once under fresh values and explicit kept
 evidence, then transports it to actual breaks; iteration-private facts remain
 hidden. Rust/Lean generic helper tests reconstruct certificates admitted by the
-ordinary whole-program checker. Automatic source traversal remains unfinished:
-these helper certificates are not end-to-end source loop support.
-Projected/mutable/resource effects, linear
-logical loop values and changing availability of carried places at a jump remain
-explicit representation gaps.
+ordinary whole-program checker. Source traversal invokes the shared head/exit
+helpers for represented loops, including nested control, kept-proof updates and
+mixed proof blocks; their generic fixtures execute in both profiles through C,
+Cranelift and LLVM. Projected/mutable/resource effects, linear logical loop values
+and changing availability of carried places at a jump remain representation gaps.
+
+Named proof joins preserve immutable historical captures even after their source
+places change or leave scope. Common proposition structure stays visible; missing
+values and dependent model types become explicit, erased join arguments checked
+on every predecessor. Compound expressions may meet literals or differently
+shaped expressions. Their types are inferred under the actual predecessor
+context, with beta/let structure normalized while preserving named definitions.
+Malformed unused domains and invalid witnesses reject. Different universe
+numerals reject without creating an increasing chain of inferred universes.
+Lean's independent helper obtains inferred types from its native kernel and
+re-encodes only the admitted vocabulary; the Rust helper uses its own kernel.
+Neither adapter adds an axiom or makes a certificate from unchecked inference.
+
+Mixed proof-valued blocks execute their runtime prefix before checking the final
+value. Only an explicitly exported proof survives the initializer's lexical
+scope; anonymous facts and rewrites do not. Pure logical blocks keep their own
+logical evaluator. Conditional proof values containing runtime code, proof-valued
+alias tails without frontend metadata and effectful condition expressions retain
+the gaps tracked in `issues/generic-proof-completion.md`.

@@ -907,3 +907,49 @@ exit codes and diagnostics. The initial checkpoint and its pure-block overhead
 remain in `generic-proof-exports-initial.json`; the final route removes that
 regression. No generated runtime speed claim is made. Repository checks retain
 547 rules, 362 examples, 108 issues, zero errors and two existing warnings.
+
+
+### 2026-12-04, P2 compound historical captures
+
+Named joins now recover compound historical values when incoming expressions
+have different shapes, such as a natural addition on one edge and a literal on
+another. Common proposition/family structure stays visible; every missing value
+and its dependent model become checked erased arguments. Current runtime places
+retain their own values. Native Lean type inference admits all definitions and
+encodes only the represented vocabulary; Rust independently infers the model.
+Beta/let normalization of inferred types preserves known Bool models rather than
+mistaking a recursor motive application for an unrelated abstract type. No trust
+or runtime state is added. Different universe numerals reject without an
+increasing universe-recovery chain.
+
+Independent model/core tests cover Nat and Bool compounds, literals, dependent
+models, under-binder captures, wrong models, forged witnesses, malformed unused
+domains/definitions and stale-current-value rejection. The source conjunction
+fixture reaches checked core and executes with both profiles through sanitized C,
+Cranelift and LLVM; omitted explicit updates reject. That source form already
+accepts on the preceding baseline. The new different-shape boundary is covered
+by the independent helper tests, not claimed from this source fixture alone.
+Mutation tests detect replacing an inferred Bool model with Nat and skipping an
+invalid unused definition during native inference. The original checks are
+restored. The new test exposed and now guards the inferred-type normalization
+bug before publication.
+
+Full Rust workspace tests (including docs), formatting and workspace clippy pass;
+this includes 159 logical tests, 23 generic execution tests and 32 core unit tests.
+The full Lean litmus/random suite and focused context/join/capture tests pass.
+Core comparison covers 665 litmus, 20,000 random programs, six 1,000-case
+certificate families and 20,000 search questions with zero disagreements.
+Actual-kernel comparison checks 6,500 terms/2,203 accepted plus 203 direct-context
+prefixes, loop comparison checks 1,200 requests/944 exact traces, and source-scope
+comparison checks 4,018 requests/2,011 accepted; all report zero disagreements.
+Repository checks retain 547 rules, 362 examples, 108 issues, zero errors and two
+existing warnings. Fixed helper coverage supplements the adapters' recorded
+omissions; no source-to-core preservation theorem is claimed.
+
+`perf/generic-proof-compounds.json` retains twelve identical accepted sources,
+frozen bf6c9f8/head binary hashes and same-machine raw measurements. Elaboration
+instructions change -0.070% to +0.361%; the seven-loop stress case changes -0.005%.
+The initial checkpoint before inferred-type normalization is retained separately.
+These are compiler measurements, not generated runtime speed. P2 still needs
+conditional runtime/proof values and further condition forms; P3–P9 and the
+parent reconciliation task remain open.

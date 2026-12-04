@@ -39,6 +39,54 @@ def main : IO Unit := do
     | throw (IO.userError "literal and historical variable could not share a capture")
   require "a literal on one arm can inhabit the other arm's capture model"
     (mixed.point.source.facts[0]!.type == eq (.bound 1) (.nat "7"))
+  let plus (n : ProofKernel.Term) := [n,.nat "1"].foldl ProofKernel.Term.app (c "Nat.add")
+  let compound := {points[0]! with
+    kernel := {points[0]!.kernel with telescope := [
+      {origin := points[0]!.kernel.telescope[0]!.origin,domain := c "Nat"},
+      {origin := points[0]!.kernel.telescope[1]!.origin,domain := eq (plus (.bound 0)) (.nat "7")}]}
+    source := {points[0]!.source with facts := [{
+      origin := .named 8,owner := 1,type := eq (plus (.bound 1)) (.nat "7"),proof := .bound 0}]}}
+  let .ok compoundJoin := mergeNamed env [] [compound,literal]
+    | throw (IO.userError "compound expression and literal did not share a historical capture")
+  require "compound captures retain the surrounding equality and its known right side"
+    (compoundJoin.point.source.facts[0]!.type == eq (.bound 1) (.nat "7") &&
+      (compoundJoin.point.kernel.capture "x").toOption == some (.nat "0"))
+  let compoundFact := compoundJoin.point.source.facts[0]!
+  let compoundLemma : SourceLemma := {
+    domains := compoundJoin.point.kernel.telescope.map (·.domain),
+    goal := compoundFact.type,proof := compoundFact.proof}
+  let compoundEdges ← compoundJoin.edges.mapM fun edge => do
+    let .ok goal := substitute edge.arguments compoundFact.type | throw (IO.userError "compound image missing")
+    pure ({domains := edge.domains,arguments := edge.arguments,goal} : Predecessor)
+  require "a compound named witness is checked on every predecessor"
+    (instantiate env [] compoundLemma compoundEdges).isOk
+  require "a compound old-value proof does not describe current runtime contents"
+    (!(instantiate env [] {compoundLemma with goal := eq (.nat "0") (.nat "7")} compoundEdges).isOk)
+  let forgedCompound := {compound with source := {compound.source with
+    facts := compound.source.facts.map fun f => {f with proof := c "True.intro"}}}
+  require "an invalid compound witness cannot enter the shared context"
+    (!(mergeNamed env [] [forgedCompound,literal]).isOk)
+  require "native inference checks unused malformed domains too"
+    (!(ProofKernel.infer env [] (.lam (.nat "1") (.nat "0"))).isOk)
+  require "different universe numerals reject without an increasing recovery chain"
+    (!(recoverImages env [] common [.sort 1,.sort 2]).isOk)
+  let boolEq (a b : ProofKernel.Term) := [c "Bool",a,b].foldl ProofKernel.Term.app (.constant "Eq" [1])
+  let notBool (b : ProofKernel.Term) := [.lam (c "Bool") (c "Bool"),c "Bool.true",c "Bool.false",b].foldl
+    ProofKernel.Term.app (.constant "Bool.rec" [1])
+  let boolCompound := {compound with
+    kernel := {compound.kernel with telescope := [
+      {origin := compound.kernel.telescope[0]!.origin,domain := c "Bool"},
+      {origin := compound.kernel.telescope[1]!.origin,domain := boolEq (notBool (.bound 0)) (c "Bool.false")}]}
+    source := {compound.source with facts := [{
+      origin := .named 8,owner := 1,
+      type := boolEq (notBool (.bound 1)) (c "Bool.false"),proof := .bound 0}]}}
+  let boolLiteral := {literal with source := {literal.source with facts := [{
+    origin := .named 8,owner := 1,type := boolEq (c "Bool.false") (c "Bool.false"),
+    proof := [c "Bool",c "Bool.false"].foldl ProofKernel.Term.app (.constant "Eq.refl" [1])}]}}
+  let .ok boolJoin := mergeNamed env [] [boolCompound,boolLiteral]
+    | throw (IO.userError "Boolean compound expression was assigned the wrong model")
+  require "compound inference preserves the actual Boolean model"
+    (boolJoin.point.source.facts[0]!.type == boolEq (.bound 1) (c "Bool.false"))
   let generic := points.map fun p => {p with
     kernel := {p.kernel with telescope := [
       {origin := p.kernel.telescope[0]!.origin,domain := .sort 1},

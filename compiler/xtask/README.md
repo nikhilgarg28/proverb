@@ -108,12 +108,23 @@ signatures and labeled jumps. Static core shape maps Rust block indices to
 Lean sequence paths; extra internal sequence nodes and duplicate equivalent
 block boundaries are canonicalized. Every actual source boundary in that shape
 must still agree. The matrix includes generic calls and primitive comparisons;
-source kept/exit replay remains a separate, unfinished frontend integration.
+source kept/exit replay has separate fixed model and source integration tests.
 
 Rust loop source/exit helpers have fixed tests against the independently written
 Lean source/exit suites. They cover checked invariant substitution, explicit
 current-version updates, lexical owners, dependent family binders, genuine
 backedges and one shared exit proof transported to different break contexts.
 Both sides admit the reconstructed generic certificates through ordinary core
-checking. These transitions are not yet serialized by `diff-proof-loop` and
-are not yet invoked by source traversal.
+checking. Source traversal invokes these helpers for represented source loops. Their
+transitions are not yet serialized by `diff-proof-loop`; actual source certificates
+are rechecked separately by `diff-proof`.
+
+
+Historical compound capture recovery has fixed independent Nat/Bool, dependent
+model and under-binder cases in `ProofCapturedTests.lean` and Rust join tests.
+They cover different expression shapes on incoming edges, wrong models, invalid
+witnesses and stale-current-value rejection. The source conjunction fixture is
+additional integration coverage; it also accepts at the preceding baseline and
+does not by itself test the new different-shape boundary. Native inferred types
+round-trip through the represented vocabulary in `ProofContextTests.lean`,
+including an opaque definition with dots in its name and invalid unused inputs.

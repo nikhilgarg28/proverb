@@ -75,13 +75,11 @@ private def kernelError {α : Type} : Except Kernel.Exception α → Except Stri
   | .ok a => .ok a
   | .error _ => .error "Lean kernel rejected the declaration, term, or type"
 
-/-- No axioms, unchecked declarations, metavariables, or elaborator tactics are
-introduced by the comparison adapter. The environment is the same declaration
-sequence supplied to the Rust checker, plus the fixed logical prelude. -/
-def check (initial : Environment) (r : Request) : Except String Unit := do
+private def admitted (initial : Environment) (definitions : List Definition) :
+    Except String (Environment × List String) := do
   let mut env := initial
   let mut known := []
-  for d in r.definitions do
+  for d in definitions do
     if known.contains d.name || primitives.contains d.name then
       throw s!"duplicate logical definition {d.name}"
     let ty ← expression known d.type
@@ -93,6 +91,40 @@ def check (initial : Environment) (r : Request) : Except String Unit := do
         hints := .regular 0, safety := .safe }
     env ← kernelError (env.addDeclCore 0 0 decl none)
     known := known ++ [d.name]
+  return (env,known)
+
+private def numeral (u : Level) : Except String Nat := do
+  let some n := u.normalize.toNat | throw "inferred universe is not a represented numeral"
+  return n
+
+private partial def represented (known : List String) : Expr → Except String Term
+  | .sort u => return .sort (← numeral u)
+  | .bvar i => return .bound i
+  | .const name levels => do
+    let name ← if let some n := known.find? (fun n => declName n == name) then pure n
+      else if let some n := primitives.find? (fun n => String.toName n == name) then pure n
+      else throw "inferred type names an unrepresented declaration"
+    return .constant name (← levels.mapM numeral)
+  | .app f a => return .app (← represented known f) (← represented known a)
+  | .lam _ a b _ => return .lam (← represented known a) (← represented known b)
+  | .forallE _ a b _ => return .pi (← represented known a) (← represented known b)
+  | .letE _ a v b _ => return .letE (← represented known a) (← represented known v) (← represented known b)
+  | .lit (.natVal n) => return .nat (toString n)
+  | .mdata _ e => represented known e
+  | _ => throw "inferred type has an unrepresented expression form"
+
+/-- Native-kernel type inference for a checked closed term. This constructs a
+candidate type, never an unchecked declaration or a new proof assumption. -/
+def infer (initial : Environment) (definitions : List Definition) (term : Term) : Except String Term := do
+  let (env,known) ← admitted initial definitions
+  let expression ← expression known term
+  represented known (← kernelError (Kernel.check env {} expression))
+
+/-- No axioms, unchecked declarations, metavariables, or elaborator tactics are
+introduced by the comparison adapter. The environment is the same declaration
+sequence supplied to the Rust checker, plus the fixed logical prelude. -/
+def check (initial : Environment) (r : Request) : Except String Unit := do
+  let (env,known) ← admitted initial r.definitions
   let term ← expression known r.term
   let ty ← expression known r.type
   let tyType ← kernelError (Kernel.check env {} ty)
