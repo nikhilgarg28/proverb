@@ -1,0 +1,50 @@
+use std::logical::ModelOf;
+#[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }
+#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }
+#[derive(Copy)] struct Pair { a:u32, b:u32 }
+logic fn number(x:ModelOf<Choice>)->Nat {
+    match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }
+}
+logic fn fallback<T:Copy>(x:ModelOf<Maybe<T>>,otherwise:ModelOf<T>)->ModelOf<T> {
+    match x { Maybe::Nothing=>otherwise, Maybe::Value(n)=>n }
+}
+logic fn second(x:ModelOf<Maybe<Pair>>)->Nat {
+    match x { Maybe::Nothing=>0, Maybe::Value(p)=>p.b }
+}
+logic fn positive(x:ModelOf<Choice>)->@(number(x) === number(x)) {
+    match x { Choice::Empty=>_, Choice::One(n)=>_, Choice::Other(n)=>_ }
+}
+fn read(x:Choice)->(r:u32) gives(@(number(x) === r)) {
+    rewrite number(x) => (match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }) using unfold!(number(x));
+    match x {
+    Choice::Empty=> { rewrite x => Choice::Empty using prove(x === Choice::Empty); 0 },
+    Choice::One(n)=> { rewrite x => Choice::One(n) using prove(x === Choice::One(n)); n },
+    Choice::Other(n)=> { rewrite x => Choice::Other(n) using prove(x === Choice::Other(n)); n }
+ }
+}
+logic fn value<T:Copy>(n:ModelOf<T>)->ModelOf<Maybe<T>> { Maybe<T>::Value(n) }
+logic fn value_law<T:Copy>(n:ModelOf<T>)->@(fallback<T>(value<T>(n),n) === n) {
+    rewrite value<T>(n) => Maybe<T>::Value(n) using unfold!(value<T>(n));
+    rewrite fallback<T>(Maybe<T>::Value(n),n) => (match Maybe<T>::Value(n) { Maybe::Nothing=>n, Maybe::Value(v)=>v }) using unfold!(fallback<T>(Maybe<T>::Value(n),n));
+    _
+}
+logic fn nested(x:ModelOf<Maybe<Pair>>,otherwise:ModelOf<Pair>)->Nat {
+    let p=match x { Maybe::Nothing=>otherwise, Maybe::Value(p)=>p };
+    p.a
+}
+logic fn need_model<T:Copy>()->Prop { let identity=|x:ModelOf<T>| x; 0 === 0 }
+logic fn forward_model<T:Copy>()->Prop { need_model<T>() }
+fn choose<T:Copy>(x:Maybe<T>,otherwise:T)->(r:T) gives(@(fallback<T>(x,otherwise) === r)) {
+    rewrite fallback<T>(x,otherwise) => (match x { Maybe::Nothing=>otherwise, Maybe::Value(n)=>n }) using unfold!(fallback<T>(x,otherwise));
+    match x {
+        Maybe::Nothing => { rewrite x => Maybe<T>::Nothing using prove(x === Maybe<T>::Nothing); otherwise },
+        Maybe::Value(n) => { rewrite x => Maybe<T>::Value(n) using prove(x === Maybe<T>::Value(n)); n }
+    }
+}
+fn main()->u32 {
+    let p=choose<Pair>(Maybe::Value(Pair { a:42,b:17 }),Pair { a:7,b:9 });
+    read(Choice::One(choose<u32>(Maybe::Nothing,p.a)))
+}
+
+enum Void {}
+logic fn eliminate_empty(x:ModelOf<Void>)->@(0 === 1) { match x {} }

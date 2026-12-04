@@ -313,6 +313,20 @@ impl Traits {
     fn concrete_model(&self, receiver: &Receiver) -> Option<Term> {
         self.model(receiver, &[])
     }
+
+    pub(super) fn enum_model(
+        &self,
+        receiver: &Receiver,
+        available: &[(Receiver, Term)],
+    ) -> Option<(proverb_core::runtime_model::EnumShape, Vec<Vec<Term>>)> {
+        let ty = runtime_type(receiver, &self.model_names, available)?;
+        let models = available
+            .iter()
+            .enumerate()
+            .map(|(i, (_, term))| (format!("$model{i}"), term.clone()))
+            .collect();
+        proverb_core::runtime_model::enum_model(&self.model_program, &models, &ty).ok()
+    }
 }
 impl Receiver {
     pub(super) fn from_type(
@@ -834,7 +848,7 @@ impl Traits {
             .ok_or_else(|| unsupported(n, "this logical witness receiver"))?;
         self.receiver_segment(cx, *last, token)
     }
-    fn receiver_segment(
+    pub(super) fn receiver_segment(
         &self,
         cx: &Context<'_>,
         segment: Node<'_>,

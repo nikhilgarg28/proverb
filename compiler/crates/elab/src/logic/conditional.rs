@@ -2,9 +2,9 @@
 //! neither its anonymous facts nor its rewrite directives escape the expression.
 use super::*;
 
-/// Remove the local guard binder from an inferred result type. A result type
-/// depending on that proof needs a declared dependent motive, not a guessed one.
-fn outer_type(term: &Term, depth: u32) -> Option<Term> {
+/// Remove an unused local binder from a term or inferred result type. An
+/// occurrence of the binder makes removal fail; all nested scopes are retained.
+pub(super) fn outer_type(term: &Term, depth: u32) -> Option<Term> {
     Some(match term {
         Term::Bound { index } if *index == depth => return None,
         Term::Bound { index } if *index > depth => Term::Bound { index: index - 1 },

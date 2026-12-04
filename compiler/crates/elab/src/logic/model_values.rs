@@ -3,6 +3,54 @@
 use super::*;
 
 impl Context<'_> {
+    /// A model annotation does not waive the source type's generic requirements.
+    /// Pure logical bodies bypass runtime expression typing, so check them here.
+    pub(super) fn model_requirements(&self, receiver: &Receiver, at: Node<'_>) -> Result<()> {
+        let (id, arguments) = match receiver {
+            Receiver::Item(id) => (*id, &[][..]),
+            Receiver::Applied(id, arguments) => (*id, arguments.as_slice()),
+            _ => return Ok(()),
+        };
+        let Some(declaration) = self.checked.sigs.adts.get(&id) else {
+            return Ok(());
+        };
+        if declaration.generics.len() != arguments.len() {
+            return Err(unsupported(
+                at,
+                "a model type without all declared type arguments",
+            ));
+        }
+        for (parameter, argument) in declaration.generics.iter().zip(arguments) {
+            if parameter.kind != proverb_types::GenericKind::Type
+                || logical_carrier(self.resolved, declaration.file, parameter)
+            {
+                return Err(unsupported(
+                    at,
+                    "this model type's logical or constant parameter",
+                ));
+            }
+            self.model_requirements(argument, at)?;
+            self.traits.classes(self, argument, parameter, at)?;
+        }
+        let substitutions = declaration
+            .generics
+            .iter()
+            .zip(arguments)
+            .map(|(p, a)| (p.decl, a.clone()))
+            .collect();
+        for bound in &declaration.bounds {
+            if !bound.arguments.is_empty() || !self.traits.interfaces.contains_key(&bound.interface)
+            {
+                return Err(unsupported(at, "this model type's trait requirement"));
+            }
+            let receiver = Receiver::from_type(self.checked, bound.receiver, &declaration.generics)
+                .ok_or_else(|| unsupported(at, "this model type's bound receiver"))?
+                .substitute(&substitutions);
+            self.traits.witness(self, &receiver, bound.interface, at)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn declared_model(&self, annotation: Node<'_>) -> Option<Receiver> {
         if annotation.kind() != K::PathType {
             return None;
@@ -84,10 +132,39 @@ impl Context<'_> {
         Some(receiver.substitute(&substitutions))
     }
 
+    pub(super) fn payload_receiver(
+        &self,
+        receiver: &Receiver,
+        variant: usize,
+        field: usize,
+    ) -> Option<Receiver> {
+        let (id, arguments) = match receiver {
+            Receiver::Item(id) => (*id, &[][..]),
+            Receiver::Applied(id, arguments) => (*id, arguments.as_slice()),
+            _ => return None,
+        };
+        let adt = self.checked.sigs.adts.get(&id)?;
+        if adt.generics.len() != arguments.len() {
+            return None;
+        }
+        let ty = *adt.variants.get(variant)?.payload.get(field)?;
+        let value = Receiver::from_type(self.checked, ty, &adt.generics)?;
+        let substitutions = adt
+            .generics
+            .iter()
+            .zip(arguments)
+            .map(|(parameter, argument)| (parameter.decl, argument.clone()))
+            .collect();
+        Some(value.substitute(&substitutions))
+    }
+
     pub(super) fn model_value_receiver(&self, expression: Node<'_>) -> Option<Receiver> {
         match expression.kind() {
             K::ParenExpr | K::ExprStmt => self.model_value_receiver(one(expression).ok()?),
             K::PathExpr => {
+                if let Some((receiver, _)) = self.variant_receiver(expression) {
+                    return Some(receiver);
+                }
                 let token = expression
                     .children()
                     .filter(|n| n.kind() == K::PathSeg)
@@ -124,6 +201,18 @@ impl Context<'_> {
                 let receiver = self.model_value_receiver(*yes)?;
                 (self.model_value_receiver(*no)? == receiver).then_some(receiver)
             }
+            K::MatchExpr => {
+                let mut arms = expression.children().filter(|n| n.kind() == K::MatchArm);
+                let first = self.model_value_receiver(*children(arms.next()?).last()?)?;
+                arms.all(|arm| {
+                    children(arm)
+                        .last()
+                        .and_then(|body| self.model_value_receiver(*body))
+                        .as_ref()
+                        == Some(&first)
+                })
+                .then_some(first)
+            }
             K::CallExpr => self.call_model_receiver(expression),
             _ => self.runtime_receiver(expression),
         }
@@ -133,6 +222,9 @@ impl Context<'_> {
         let target = children(call).into_iter().find(|n| n.kind() != K::Args)?;
         if target.kind() != K::PathExpr {
             return self.runtime_receiver(call);
+        }
+        if let Some((receiver, _)) = self.variant_receiver(target) {
+            return Some(receiver);
         }
         let segment = target
             .children()

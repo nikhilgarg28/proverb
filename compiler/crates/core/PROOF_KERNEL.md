@@ -195,9 +195,30 @@ transport uses the existing checked substitutions. A bare `===` contract on a
 whole generic or aggregate parameter, shared/value receiver or named result
 selects the typed path without extra proof syntax. The frontend identifies these
 captures by their resolved declarations. Explicit proof/logical-call selection
-is still available; neither route falls back after a failed typed check. Logical
-match expressions and automatic routing for contracts mentioning only calculated
-or projected aggregate values remain separate work.
+is still available; neither route falls back after a failed typed check.
+Automatic routing for contracts mentioning only calculated or projected
+aggregate values remains separate work.
+
+Logical Boolean and structural-enum expressions produce checked elimination
+terms, including generic payloads, dependent proof results and empty enums.
+Enum arms are exhaustive by resolved variant identity; explicit variants with
+simple payload bindings and a final wildcard are represented. Constructors
+preserve actual tags, payload models and nominal origin. Generic constructors
+require explicit enum type arguments and checked class evidence. Each arm has
+its own checked condition/constructor equation; branch facts and rewrite
+scopes end at the block. Explicitly returned proofs can escape. Runtime callers
+use ordinary unfolding equations and explicit rewrites to connect logical
+selection to actual runtime branches. Runtime type parameters enter pure logic
+through abstract model parameters, including transitive model requirements of
+logical helpers; this does not make a runtime value a logical value or waive
+Copy/Discard evidence.
+
+Logical matching does not yet handle guarded, overlapping or nested patterns,
+indexed/custom/recursive enum models, constructors with unrepresented trait bounds,
+or branch-dependent inferred result types. Proposition-valued conditions,
+quantifier expressions and changes to outer logical proof bindings also remain
+explicitly unsupported. The native elimination model and actual source-certificate
+comparisons validate emitted terms, not source-to-core preservation.
 
 Runtime certificates may request logical witnesses by full trait application.
 The generic scope quantifies witnesses only from its declared bounds, then

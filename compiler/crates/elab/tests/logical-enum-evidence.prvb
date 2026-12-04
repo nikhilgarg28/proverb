@@ -1,0 +1,8 @@
+use std::logical::ModelOf;
+#[derive(Copy)] enum E { None, Some(u32) }
+logic fn with_evidence(x:ModelOf<E>)->Nat {
+    match x {
+        E::None => { prove(x === E::None); 0 },
+        E::Some(n) => { let h=prove(x === E::Some(n)); n }
+    }
+}
