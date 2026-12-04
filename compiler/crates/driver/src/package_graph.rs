@@ -63,7 +63,7 @@ impl PackageGraph {
         }
 
         let mut edges = CrateEdges {
-            library: unit.library,
+            library: unit.library && !unit.test_build,
             aliases: BTreeMap::new(),
         };
         self.units.push(unit);

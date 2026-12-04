@@ -14,6 +14,7 @@ pub struct Selected {
     pub name: String,
     pub configuration: Configuration,
     pub library: bool,
+    pub test_build: bool,
     pub own_library: bool,
     pub dependencies: Vec<LocalDependency>,
 }
@@ -264,8 +265,8 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
     for key in manifest.keys() {
         match key.as_str() {
             "manifest-version" | "package" | "lib" | "bin" | "test" | "cfg" | "dependencies"
-            | "target" => {}
-            "dev-dependencies" | "workspace" | "features" | "patch" | "build" | "overrides" => {
+            | "target" | "dev-dependencies" => {}
+            "workspace" | "features" | "patch" | "build" | "overrides" => {
                 if !manifest[key].as_table().is_some_and(toml::Table::is_empty) {
                     return Err(bad(
                         &path,
@@ -338,13 +339,15 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
     } else {
         lib
     };
-    let dependencies = active_dependencies(&manifest, target, &configuration, &path)?;
+    let dependencies =
+        active_dependencies(&manifest, target, &configuration, &path, options.test_build)?;
     Ok(Some(Selected {
         manifest: path,
         root,
         name: crate_name,
         configuration,
         library,
+        test_build: options.test_build,
         own_library,
         dependencies,
     }))
@@ -500,6 +503,7 @@ fn active_dependencies(
     target: Option<&Table>,
     cfg: &Configuration,
     path: &Path,
+    testing: bool,
 ) -> Result<Vec<LocalDependency>> {
     let mut entries = Vec::new();
     let empty = Table::new();
@@ -518,21 +522,25 @@ fn active_dependencies(
             format!("dependency `{key}` occurs in both unconditional tables"),
         ));
     }
-    for owner in std::iter::once(manifest).chain(target) {
+    if let Some(dev) = table(manifest, "dev-dependencies", path)? {
+        entries.extend(dev.iter().map(|(k, v)| (k, v, testing, true)));
+    }
+    let mut target_only = cfg.clone();
+    for set in [&mut target_only.declared, &mut target_only.enabled] {
+        set.retain(|a| match a {
+            Atom::Flag(name) => name == "unix" || name == "windows",
+            Atom::Value(key, _) => key.starts_with("target_"),
+        });
+    }
+    for (owner, shared) in std::iter::once((manifest, true)).chain(target.map(|t| (t, false))) {
         if let Some(deps) = table(owner, "dependencies", path)? {
-            entries.extend(deps.iter().map(|(k, v)| (k, v, true)));
+            entries.extend(deps.iter().map(|(k, v)| (k, v, true, false)));
         }
         if let Some(platforms) = table(owner, "target", path)? {
             for (selector, data) in platforms {
                 let data = data
                     .as_table()
                     .ok_or_else(|| bad(path, "target selector needs a table"))?;
-                if data.keys().any(|k| k != "dependencies") {
-                    return Err(bad(
-                        path,
-                        "only normal target dependencies are supported here",
-                    ));
-                }
                 let Some(predicate) = selector
                     .strip_prefix("cfg(")
                     .and_then(|s| s.strip_suffix(')'))
@@ -543,21 +551,22 @@ fn active_dependencies(
                     ));
                 };
                 let predicate = parse_predicate(predicate).map_err(|e| bad(path, e))?;
-                let mut target_only = cfg.clone();
-                for set in [&mut target_only.declared, &mut target_only.enabled] {
-                    set.retain(|a| match a {
-                        Atom::Flag(name) => name == "unix" || name == "windows",
-                        Atom::Value(key, _) => key.starts_with("target_"),
-                    });
-                }
                 let active = target_only.evaluate(&predicate).map_err(|unknown| {
                     bad(
                         path,
                         format!("unsupported target predicate option {unknown:?}"),
                     )
                 })?;
-                if let Some(deps) = table(data, "dependencies", path)? {
-                    entries.extend(deps.iter().map(|(k, v)| (k, v, active)));
+                for key in data.keys() {
+                    let development = match key.as_str() {
+                        "dependencies" => false,
+                        "dev-dependencies" if shared => true,
+                        _ => return Err(bad(path, format!("unsupported platform table `{key}`"))),
+                    };
+                    if let Some(deps) = table(data, key, path)? {
+                        let selected = active && (!development || testing);
+                        entries.extend(deps.iter().map(|(k, v)| (k, v, selected, development)));
+                    }
                 }
             }
         }
@@ -567,7 +576,7 @@ fn active_dependencies(
     let mut families = std::collections::BTreeMap::new();
     let directory = path.parent().expect("absolute manifest has a parent");
     let mut output = Vec::new();
-    for (key, value, active) in entries {
+    for (key, value, active, development) in entries {
         let alias = named(key, path)?;
         if aliases
             .insert(alias.clone(), key)
@@ -595,7 +604,15 @@ fn active_dependencies(
                     .ok_or_else(|| bad(path, format!("dependency `{key}` needs Boolean `{name}`")))
             })
         };
-        if bool_field("optional", false)?
+        let optional = bool_field("optional", false)?;
+        let public = bool_field("public", false)?;
+        if development && (optional || public) {
+            return Err(bad(
+                path,
+                format!("development dependency `{key}` must be private and non-optional"),
+            ));
+        }
+        if optional
             || entry
                 .get("features")
                 .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
@@ -606,7 +623,6 @@ fn active_dependencies(
             ));
         }
         bool_field("default-features", true)?;
-        let public = bool_field("public", false)?;
         let source = string(entry, "path", path)?
             .ok_or_else(|| bad(path, "this build supports local path dependencies"))?;
         if Path::new(source).is_absolute() {

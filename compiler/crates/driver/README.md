@@ -129,7 +129,8 @@ explicit inline and file module declarations, path attributes, descendant
 module visibility with ancestor restrictions, exact cfg inputs, and cfg selection
 before name and proof
 checking. Use `--lib` or `--bin NAME` when a package has several targets.
-Active local path dependencies use direct aliases. Matching platform entries
+Active local path dependencies use direct aliases. Private development
+dependencies are selected for test crates only. Matching platform entries
 compose for one selected local instance. Disagreeing exact cfg selections fail.
 Library signatures naming a declaration from a private dependency are checked
 for a public path. Trait implementation ownership uses crate identities

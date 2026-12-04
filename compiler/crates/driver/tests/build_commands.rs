@@ -793,6 +793,54 @@ fn explicit_modules_and_cfg_are_checked_from_manifest_roots() {
 }
 
 #[test]
+fn dev_dependencies_are_private_and_available_only_in_test_crates() {
+    let w = Workspace::new();
+    for dir in ["app/src", "app/tests", "helper/src"] {
+        fs::create_dir_all(w.0.join(dir)).unwrap();
+    }
+    let manifest = "[package]\nname = \"app\"\n[dev-dependencies]\n";
+    w.write(
+        "app/Proverb.toml",
+        format!("{manifest}helper = {{path = \"../helper\"}}"),
+    );
+    w.write("helper/Proverb.toml", "[package]\nname = \"helper\"\n");
+    w.write(
+        "helper/src/lib.prvb",
+        "pub struct State {}
+         pub fn state() -> State { State {} }
+         #[cfg(test)] pub fn internal_only() {}",
+    );
+    w.write(
+        "app/src/lib.prvb",
+        "#[cfg(test)] pub fn mock() -> helper::State { helper::state() }
+         #[test] fn unit() { let s = mock(); }",
+    );
+    w.write(
+        "app/tests/integration.prvb",
+        "#[test] fn external() { let s = helper::state(); }",
+    );
+    success(w.run(&["check", "app"]));
+    let out = success(w.run(&["test", "--manifest-path", "app/Proverb.toml"]));
+    let report = String::from_utf8_lossy(&out.stdout);
+    assert!(report.contains("test unit ... ok"));
+    assert!(report.contains("test external ... ok"));
+
+    w.write(
+        "app/src/lib.prvb",
+        "fn invalid() { let s = helper::state(); }",
+    );
+    let invalid = w.run(&["check", "app"]);
+    assert!(!invalid.status.success() && text(&invalid).contains("helper"));
+
+    w.write(
+        "app/Proverb.toml",
+        format!("{manifest}helper = {{path = \"../helper\", public = true}}"),
+    );
+    let public = w.run(&["check", "app"]);
+    assert!(!public.status.success() && text(&public).contains("must be private and non-optional"));
+}
+
+#[test]
 fn impl_ownership_uses_crates_and_normalized_ordinary_heads() {
     let w = Workspace::new();
     for dir in ["app/src", "wire/src"] {
