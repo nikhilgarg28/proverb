@@ -388,3 +388,15 @@ kernel context processing is unchanged. The new compound-condition fixture costs
 770,460,553 instructions and 125.8 ms median, while the baseline rejects it.
 Raw samples, whole-source verdicts, exact sources and binary hashes are retained;
 rejection is not equivalent work and no generated-runtime timing is claimed.
+
+`generic-proof-overwrite.json` compares frozen d071ea5 with generic replacement
+and exact-type dictionary slot reuse. Five existing accepted elaboration inputs
+change -0.004% to +0.008% instructions; the unchanged mixed package changes
+-0.027% with identical diagnostics, and small-core checking changes +0.008%.
+Identical existing enum core changes -0.143% erasure instructions. New generic
+replacement and scalar self-assignment reject at baseline; the artifact records
+the changed verdicts and absolute head costs, not an equivalent-work speedup.
+Erasure excludes core admission. Exact core inputs are retained under
+`generic-overwrite-core/` as gzip files, with uncompressed SHA-256 hashes in the
+artifact. All raw samples, input/core content and binary hashes remain; concurrent validation and shared-host variation limit wall-time
+interpretation. Long-loop stress was not repeated and runtime speed is not measured.

@@ -20,13 +20,37 @@ This task does not reopen them or make pending proposals accepted.
 |---|---|---|
 | P1: proofs after runtime statements | Checked proof bindings, `prove`, `unfold!` and rewrites after ordinary locals and calls, with exact captures and callee evidence; no entry-prefix restriction for straight-line represented code | Complete |
 | P2: proof scope and control flow | Lexical proof/rewrite scopes through branches and early returns, joins, mutation and represented loops; earlier equations keep old snapshots, missing facts cannot cross paths, and unproved statements cannot be silently erased | In progress |
-| P3: logical models and identity | Aggregate, associated and indexed model arguments and equality transport; logical indices retain source identity and relationships while erasing at runtime | In progress |
-| P4: generic logical interfaces | Self-dependent interfaces, ordinary trait/member parameters, associated logical families, checked operations/laws/defaults and generic evidence composition | Open |
+| P3: logical models and identity | Explicit `snap!(x)` and `model!(x)`; aggregate, associated and indexed model arguments and equality transport; logical indices retain source identity and relationships while erasing at runtime | In progress |
+| P4: generic logical interfaces and propositions | User-defined `prop` declarations, proof construction and proof matching; Self-dependent interfaces, ordinary trait/member parameters, associated logical families, checked operations/laws/defaults and generic evidence composition | Open |
 | P5: frontend completeness | Ordinary transparent type-alias elaboration, parameterized/indexed/cross-module associated lookup, trait-import scope, complete represented requirements and exact source signature diagnostics | Open |
 | P6: ownership and resources | Generic mutable/resource contracts, lawful permission transfer, associated Copy/Discard rules, accessors/holds, memory operations, intrinsic binding identity and eligible function addresses across actual layouts | Open |
 | P7: termination and totality | Declared logical recursion/measure rules, default dependency checking, complete generic/bound-cycle diagnostics, and validation of the accepted size-change/finite-instantiation criteria without a depth-limit acceptance rule | In progress; direct self, mutual and helper-mediated default calls checked |
 | P8: independent references and adversarial coverage | Independent Lean coverage for added frontend/elaboration behavior, exact contract/proposition comparisons, accepted/rejected source boundaries and mutations that detect weakened checks | Open; accompanies each task |
 | P9: integration and release checks | Cross-package/re-export integration under accepted organization rules, body-dependency invalidation across two builds, full source-to-execution matrix, compile-time/runtime measurements and clean CI | Open; accompanies each task |
+
+The owner explicitly included these source features in the remaining milestone:
+
+- [ ] `snap!(x)`: explicit snapshot capture with snapshot-specific representation,
+  bounds, field visibility and permission erasure. It must not silently substitute
+  a potentially lossy model for the snapshot.
+- [ ] `model!(x)`: explicit model capture, including declared custom models and
+  supported generic/associated instances. Track the requested `!` spelling for
+  both operations; reconcile their specification syntax in the design stream
+  before treating the current call spelling as superseded. This build PR does
+  not edit normative rules.
+- [ ] User-defined `prop` declarations: check parameter/witness types, strict
+  positivity and the declared least-inductive meaning, with independent Lean
+  admission/reference coverage. Retain the accepted declaration visibility.
+- [ ] Construction of proofs using declared arms and checked condition proofs,
+  including inference of the expected proposition's parameters.
+- [ ] Matching/destructuring these proofs: exhaustiveness, scoped witnesses and
+  condition evidence, proof-only elimination, and rejection of witness escape.
+
+Each includes parsing, resolution, typing, elaboration, checked core/kernel
+integration, independent Lean tests and negative controls, and successful erasure
+and execution of containing runtime programs in both profiles/all backends.
+Existing built-in recursors, implicit captures and structural enum models do
+not complete these items. Const generics and derive generation stay excluded.
 
 Each task may have smaller implementation commits when that makes review safer.
 A task closes only when its required behavior, independent checking, rejection
@@ -1876,3 +1900,131 @@ Repository validation reports 547 rules, 362 examples and 109 issues, zero error
 and the two existing warnings. Core/plan/control/loop algorithms and their
 previously recorded comparison corpora are unchanged and were not re-compared
 for this declaration-graph increment. The completion task remains open.
+
+### 2026-12-04, correction to compilation-profile coverage claims
+
+While validating generic replacement, inspection found that many newer source
+proof tests called the testkit with an `optimized` Boolean but did not construct
+a `Specialized` program. Both iterations therefore compiled development
+dictionaries, at different backend optimization levels. Earlier explicit
+specialization tests and generic-core comparison cases remain valid, but the
+published claims of release-specialization coverage for those newer fixtures
+were too broad. Their test counts and successful dictionary executions are real;
+they do not establish the missing specialization runs. The PR description and
+owner status update now state this limitation. Correcting the matrix and fixing
+any revealed failures are part of the ongoing P8/P9 work; no passing corrected
+matrix is claimed in this entry.
+
+### 2026-12-04, explicit model/snapshot and inductive proposition audit
+
+The owner asked whether model/snapshot expressions and declared inductive
+propositions already work. Direct probes against published d071ea5 confirm
+that implicit models in represented generic contracts work, but `model(x)` and
+`snap(x)` still stop in elaboration. Their names resolve; that is not end-to-end
+support. The current grammar does not define `model!` or `snap!`.
+
+`prop` declarations and unambiguous constructor paths parse and resolve, but
+proposition elaboration, construction and proof matching remain unsupported.
+The source `prop IsZero(n: Nat) { Zero => { n === 0 } }` rejects with P0300.
+Constructing `IsZero::Zero @ _` additionally exposed an indexing panic in the
+structural enum constructor path, which must report the implementation gap
+instead. General user inductive admission, strict positivity, generated proof
+constructors and proof-only elimination are still absent from the kernel/source
+integration. Existing built-in recursors and structural enum models do not
+establish those features. Ordinary proposition declaration visibility is retained;
+no new implicit-public rule is accepted by this audit.
+
+These are explicit P3/P4/P8 completion obligations. The intended proof-only
+elimination and no-witness-escape rules remain `logic.prop.match.proof`; the
+separate proposition/type namespace ambiguity issue stays open. The probes and
+this record do not claim these gaps have been implemented or independently
+modelled. Owner-facing progress estimates must include this remaining work.
+
+### 2026-12-04, P2 generic replacement and compilation-profile repair
+
+Initialized whole locals of a generic type parameter may now be replaced when
+the declared class supplies Discard. Copy does not imply Discard, and generic
+Discard is not plain. Elaboration freezes the RHS before the old binding ends;
+cleanup drops an old whole value but does not drop it again if the RHS consumed
+it. Parameters borrowed mutably retain their binding and are restored. Old named
+proofs keep old captures and do not become proofs of the replacement. Ordinary
+scalar self-assignment also freezes its RHS before moving the old value out.
+
+Development dictionary lowering reuses a physical slot across nonoverlapping
+lifetimes only when the exact core type agrees. Different source type parameters
+remain distinct even if a particular instantiation has the same layout. The
+checker rejects overlapping declarations; different-type reuse retains an explicit
+unsupported error. No runtime ownership flags, proof storage, implicit clone or
+copy-back buffer is introduced.
+
+The independent native core tests cover all four Copy/Discard combinations,
+missing drops, self-assignment ordering, mutable-parameter restoration and sixteen
+replacement chains with stale-value controls. Source controls reject both an
+explicit old proof misused for a new value and an implicit stale equality. The
+fixture executes Copy and move-only structs, consumed RHS values and a real
+backedge through dictionary and specialized programs. Associated/projected
+replacement, general mutable/resource proof contracts and changing carried
+availability remain unfinished; `?Discard` replacement retains its prior gap.
+
+Thirty-three previously misleading test loops now explicitly construct and
+recheck a specialized program. The corrected generic execution suite passes all
+42 tests. A regression asserts the release case has no generic declarations;
+replacing it with the original dictionary program makes that test fail. This
+supersedes the pending correction above without rewriting its history. Separate
+mutations of the native Discard guard, source Discard evidence, RHS order and
+dictionary slot type equality also fail their regressions and pass after restore.
+The added mutable-parameter source/native/backend checks pass after the full-suite
+run started; they are validated separately rather than attributed to its earlier
+compiled fixture. Broader checks and paired measurements follow below.
+
+### 2026-12-04, owner explicitly includes snapshot/model expressions and props
+
+The owner requested that `snap!(x)`, `model!(x)`, `prop` declarations and
+construction/matching of user-defined proposition proofs all appear in the TODO
+list. Added them explicitly to P3/P4 and the acceptance checklist above, using
+the requested `!` spellings rather than recording only the currently recognized
+call names. Syntax/specification reconciliation remains separate from this build
+PR. No item is marked implemented; the preceding audit remains the current
+implementation status. Independent Lean coverage and rejection tests are required
+alongside full source integration. No implicit-public visibility change or new
+trusted inductive admission is authorized by this scope addition.
+
+Validation of the replacement/profile increment passes the full Rust workspace
+and docs (202 logical, 42 generic execution and 42 core unit tests), formatting
+and workspace clippy. The final mutable-parameter additions pass focused source,
+native and both-profile/all-backend execution tests. The full Lean litmus/random
+suite and native replacement suite pass. Core comparison covers 890 fixed and
+20,000 random programs, eleven 1,000-case certificate families and 20,000 search
+questions with zero disagreements. Actual-kernel comparison checks 6,761 terms,
+2,368 accepted terms and 336 direct contexts. Source scopes compare 4,046 requests
+with 2,025 accepted; loop obligations/traces compare 1,234 with 978 accepted.
+All agree. Unchanged plan/control adapters were not rerun. Repository validation
+retains 547 rules, 362 examples, 109 issues, zero errors and two existing warnings.
+The added TODO checklist changes no decided litmus outcome or normative rule.
+
+`perf/generic-proof-overwrite.json` retains exact inputs, frozen binary hashes,
+source/core verdicts, raw samples and identical losslessly compressed core JSON
+for dictionary erasure.
+Against d071ea5, five existing accepted elaboration inputs change -0.004% to
++0.008% instructions. The unchanged mixed package changes 445,457,441 to
+445,338,673 (-0.027%), with the same 7,481 expected errors; wall medians are
+163.9/189.9 ms and do not establish a precise regression. Small-core instructions
+change 13,912,270 to 13,913,353 (+0.008%). Existing enum dictionary erasure changes
+172,914,043 to 172,666,744 (-0.143%), with medians 33.75/31.84 ms.
+
+The new replacement fixture takes 21,454,083 elaboration instructions and
+9,439,220 erasure instructions (3.71/1.22 ms medians). Baseline source rejects,
+and baseline dictionary compilation of the identical valid core also rejects
+repeated local slots; neither is equivalent accepted work. The scalar
+self-assignment baseline fails core checking, so its shorter/longer elapsed time
+is not a correctness-preserving speed comparison either. Long-loop stress was
+not repeated. Concurrent validation and shared-host variability limit wall-time
+interpretation; these are compiler costs, not generated runtime measurements.
+
+An initial erasure instruction toggle used a mangled symbol and collected zero;
+that failed measurement was discarded. The corrected demangled entry counts
+only `proverb_erase::erase` and its calls, separately from core admission. An
+extra attempt to copy an already-frozen executable failed because it was running;
+SHA-256 checks confirm both frozen executables exactly match the completed
+release build. Neither operational attempt changes the validation results above.
+The completion and parent reconciliation tasks remain open.

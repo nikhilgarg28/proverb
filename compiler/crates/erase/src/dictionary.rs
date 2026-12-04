@@ -9,6 +9,9 @@ use c::generics::{
 use proverb_core as c;
 use std::collections::{BTreeMap, VecDeque};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone)]
 struct Operation {
     roots: Vec<usize>,
@@ -336,14 +339,22 @@ impl Plan {
         fn slots(program: &c::Program, p: &mut Plan, s: &c::Stmt) -> Result<()> {
             match s {
                 c::Stmt::Var(n, t) => {
-                    if p.slots.iter().any(|(old, _)| old == n) {
-                        return Err(err(
-                            "dictionary local shadowing needs distinct slot identities",
-                        ));
-                    }
                     if *t == c::Ty::Named("_".into()) {
                         return Err(err(
                             "dictionary inference slots require an inferred core type",
+                        ));
+                    }
+                    if let Some((_, previous)) = p.slots.iter().find(|(old, _)| old == n) {
+                        // Core admission forbids overlapping declarations and
+                        // checks every drop/access before End. Equal source
+                        // types can reuse the instance adapter's physical slot
+                        // across disjoint lifetimes, including loop iterations.
+                        // Equal layouts alone do not establish that identity.
+                        if previous == t {
+                            return Ok(());
+                        }
+                        return Err(err(
+                            "dictionary locals with different types need distinct slot identities",
                         ));
                     }
                     p.slots.push((n.clone(), t.clone()));

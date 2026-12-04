@@ -2,6 +2,21 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn generic_replacement_uses_discard_evidence_and_keeps_old_proofs() {
+    let source = include_str!("generic-overwrite.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) =
+        elaborate(&source.replace("prove(a === a) by old", "prove(x === a) by old"));
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+    let (_, diagnostics) = elaborate(&source.replace("prove(a === a) by old", "prove(x === a)"));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    let (_, diagnostics) = elaborate("fn bad<T:?Discard+Copy>(a:T,b:T)->T { let mut x=a; x=b; x }");
+    assert!(diagnostics.contains("P0300"), "{diagnostics}");
+}
+
+#[test]
 fn logical_helper_cycles_follow_imported_declarations_across_files() {
     let source = "// file: example/main.prvb
 use example::helpers::relay as forward;

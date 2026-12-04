@@ -1,0 +1,57 @@
+fn replace_copy<T: Copy>(a: T, b: T) -> (r: T) gives(@(r === b)) {
+    let mut x = a;
+    let old = prove(x === a);
+    x = b;
+    prove(a === a) by old;
+    prove(x === b);
+    x
+}
+fn replace_moved<T>(a: T, b: T) -> (r: T) gives(@(r === b)) {
+    let mut x = a;
+    x = b;
+    x
+}
+fn self_copy<T: Copy>(a: T) -> (r: T) gives(@(r === a)) {
+    let mut x = a;
+    x = x;
+    x
+}
+fn take_second<T>(a: T, b: T) -> (r: T) gives(@(r === b)) { b }
+fn replace_consumed<T>(a: T, b: T) -> (r: T) gives(@(r === b)) {
+    let mut x = a;
+    x = take_second<T>(x, b);
+    x
+}
+fn self_scalar(a: u32) -> (r: u32) gives(@(r === a)) {
+    let mut x = a;
+    x = x;
+    x
+}
+fn replace_loop<T: Copy>(a: T, b: T) -> (r: T) gives(@(r === b)) {
+    let mut x = a;
+    let mut again = false;
+    loop {
+        x = b;
+        if again { break; }
+        again = true;
+    }
+    x
+}
+struct Value { value: u32 }
+fn replace_borrowed<T>(x: &mut T, y: T) { x = y; }
+fn self_borrowed<T: Copy>(x: &mut T) { x = x; }
+#[derive(Copy)]
+struct CopyValue { value: u32 }
+fn main() -> u32 {
+    let copy = replace_copy<u32>(1, 8);
+    let moved = replace_moved<Value>(Value { value: 2 }, Value { value: 9 });
+    let same = self_copy<CopyValue>(CopyValue { value: 10 });
+    let consumed = replace_consumed<Value>(Value { value: 3 }, Value { value: 11 });
+    let mut borrowed = Value { value: 3 };
+    replace_borrowed<Value>(&mut borrowed, Value { value: 14 });
+    let mut same_borrowed = CopyValue { value: 15 };
+    self_borrowed<CopyValue>(&mut same_borrowed);
+    if copy == 8 && moved.value == 9 && same.value == 10
+        && consumed.value == 11 && self_scalar(12) == 12 && replace_loop<u32>(4, 13) == 13
+        && borrowed.value == 14 && same_borrowed.value == 15 { 42 } else { 0 }
+}

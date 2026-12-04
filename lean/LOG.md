@@ -1035,3 +1035,20 @@ parameter propagation fails the native regression, then passes after restoration
 Rust uses parameter-slot graph components rather than this interpreter. Matching
 source cases, imports and rendered diagnostics supplement the reference; no
 source parsing comparison or source-to-core preservation theorem is claimed.
+
+### 2026-12-04 — replacement of generic values
+
+`GenericOverwriteTests.lean` exercises the existing core ownership and equality
+rules before source support. The four Copy/Discard combinations accept replacement
+exactly when Discard is available. Omitting the explicit drop, reading the RHS
+after dropping its source, or promising the overwritten entry value rejects.
+Sixteen replacement chains and stale-value variants exercise repeated lifetimes.
+Mutable-parameter cases restore the whole borrowed value without ending its
+binding. Weakening the model's Discard guard makes the class matrix fail; the
+guard and passing native suite are restored.
+
+The source fixture covers old explicit proofs, Copy and move-only values,
+self-assignment, an RHS that consumes its destination, mutable parameters and a
+real loop backedge. Actual emitted certificates, source scopes and typed loop
+traces enter their independent comparison corpora. This does not constitute an
+independent Lean source assignment parser or a dictionary-lowering theorem.
