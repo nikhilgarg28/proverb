@@ -1,0 +1,197 @@
+{
+  "generics": {
+    "functions": [
+      {
+        "parameters": [
+          {
+            "name": "T",
+            "copy": false,
+            "discard": false
+          }
+        ],
+        "bounds": [],
+        "equalities": [],
+        "definition": {
+          "name": "moved",
+          "params": [
+            {
+              "name": "x",
+              "mode": "Val",
+              "ty": {
+                "Param": "T"
+              }
+            }
+          ],
+          "lparams": [],
+          "needs": [],
+          "needs_p": [],
+          "ret": {
+            "Param": "T"
+          },
+          "gives": [],
+          "gives_p": [],
+          "body": {
+            "Block": [
+              {
+                "Var": [
+                  "y",
+                  {
+                    "Param": "T"
+                  }
+                ]
+              },
+              {
+                "Assign": [
+                  {
+                    "Loc": "y"
+                  },
+                  {
+                    "Use": {
+                      "Move": {
+                        "Loc": "x"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "Ret": [
+                  {
+                    "Move": {
+                      "Loc": "y"
+                    }
+                  },
+                  []
+                ]
+              }
+            ]
+          },
+          "lresults": [],
+          "ret_mode": "Val"
+        },
+        "logical": false
+      }
+    ],
+    "structs": [],
+    "enums": [],
+    "traits": [],
+    "impls": []
+  },
+  "target": {
+    "pointer_width": "W64",
+    "endian": "Little"
+  },
+  "structs": [],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "too_many",
+      "params": [
+        {
+          "name": "x",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Loc": "x"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    },
+    {
+      "name": "temporary",
+      "params": [
+        {
+          "name": "x",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Loc": "x"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    },
+    {
+      "name": "uninitialized",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Var": [
+              "n",
+              {
+                "Int": 32
+              }
+            ]
+          },
+          {
+            "Ret": [
+              {
+                "Nat": 42
+              },
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    }
+  ],
+  "scopes": [],
+  "statics": []
+}

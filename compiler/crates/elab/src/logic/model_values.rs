@@ -220,6 +220,9 @@ impl Context<'_> {
 
     fn call_model_receiver(&self, call: Node<'_>) -> Option<Receiver> {
         let target = children(call).into_iter().find(|n| n.kind() != K::Args)?;
+        if capture_builtin(self.resolved, self.file, target) == Some("model") {
+            return self.model_value_receiver(model_argument(call, target).ok()?);
+        }
         if target.kind() != K::PathExpr {
             return self.runtime_receiver(call);
         }

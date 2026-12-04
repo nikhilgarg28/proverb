@@ -468,3 +468,18 @@ enough. Statements after the initializer still undergo type checking. Generic
 move-only returns are checked and executed in both compilation profiles through
 C, Cranelift and LLVM, with the corresponding source typing covered independently
 by the Lean frontend reference.
+
+### Explicit model capture
+
+The builtin `model(x)` and imports of that declaration select the same
+current model as an implicit read of `x`. Typed proof expressions and
+represented postconditions support locals, parameters, results and visible
+struct fields, including abstract generic models. Scalar arithmetic contracts
+also support explicit capture, including `model(final(x))` for their supported
+mutable parameters. A capture does not consume its place. Proofs keep the
+values they read, and a fresh capture requires a readable place.
+
+The compiler diagnoses extra arguments and a computed value in place of a
+binding. Other projections, standalone model bindings in runtime bodies,
+custom models, and explicit snapshots still require implementation. A user
+function named `model` follows ordinary call rules.

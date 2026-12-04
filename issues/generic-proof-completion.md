@@ -2147,3 +2147,51 @@ claim is made. Long-loop stress was not repeated.
 
 PR guards for this increment report 520 changed files, zero errors and zero
 expectation changes. No specification or design file is changed.
+
+### 2026-12-04, P3 explicit structural model reads
+
+The existing `model(x)` form now uses resolved builtin identity and the same
+current model as an implicit capture. Import aliases preserve the operation.
+An ordinary logical function named `model` still uses its own signature and
+body. Typed source contracts and proofs cover named values, projected visible
+fields and abstract models of generic parameters. The scalar arithmetic
+contract route also supports named places, including the entry and final reads
+in a mutable scalar contract. The Rust implementation does not add a new core
+operation. The independent Lean plan test checks the exact current read before
+and after writes, and rejects moved and uninitialized places.
+
+Source checks cover model captures without consuming a move-only argument,
+stale proof rejection, private fields, wrong arity and attempts to capture a
+computed expression. Removing the capture's place check makes the new rendered
+diagnostic regression fail. The guard is restored, and existing rendered
+snapshots are unchanged. Execution of the new fixture succeeds in both actual
+profiles through sanitized C, Cranelift and LLVM O0/O3.
+
+The requested `model!` spelling, custom and indexed models, standalone model
+bindings in mixed code, other place projections and explicit snapshots remain
+open. Typed contracts with mutable parameters and typed preconditions still
+need their own pipeline support. Independent Lean source capture extraction is
+also open. The P3 and P4 completion checklist entries remain unchecked.
+
+The full Rust workspace and doctests pass, with 205 logical tests and 44
+generic execution tests. Formatting and workspace clippy pass. The new fixture
+also passes focused source and execution checks with its final nontrivial
+return guarantee. The full Lean litmus/random suite passes, including 20,000
+random programs and eleven 1,000-case certificate families. Actual kernel
+comparison checks 6,780 terms, with 2,380 accepted terms rechecked by Lean and
+349 direct lambda/Pi contexts. Source fact scope compares 4,050 requests,
+including 2,027 accepts. Both comparisons report zero disagreements. The
+existing reference parse/type boundaries and unchanged core algorithms retain
+their earlier broader coverage. The repository check initially rejected two
+executable diagnostic examples because P0201/P0220 select the type-only stage;
+the rendered elab UI case checks them at the stage that reports them. The
+corrected repository check reports 547 rules, 362 examples, 109 issues, zero
+errors and two pre-existing warnings.
+
+`perf/generic-proof-explicit-model.json` pairs frozen 12fabf2 with this change.
+Existing accepted workloads change -0.0315% to +0.0089% elaboration instructions.
+The unchanged mixed package uses 445,538,734 to 447,479,703 (+0.436%) with the
+same 7,481 diagnostics. Small core uses 13,913,383 to 13,913,048 (-0.0024%). The
+new fixture costs 4,805,837 elaboration instructions at head and rejects at the
+baseline. Raw samples, sources, hashes and verdicts are retained. This measures
+compiler work. Long-loop stress and runtime speed were not measured.

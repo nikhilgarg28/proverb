@@ -1,0 +1,32 @@
+error[P0201]: `model` takes one place
+ --> example/main.prvb:1:47
+  |
+1 | fn too_many(x: u32) -> (r: u32) gives(@(r === model(x, x))) { x }
+  |                                               ^^^^^^^^^^^ 2 arguments supplied
+
+error[P0220]: `model` reads a place
+ --> example/main.prvb:2:54
+  |
+2 | fn temporary(x: u32) -> (r: u32) gives(@(r === model(x + 0))) { x }
+  |                                                      ^^^^^ this is not a place
+help: bind the value first, then capture the binding
+
+error[P0310]: `x` is used after its value is moved out
+ --> example/main.prvb:5:17
+  |
+4 |     let y = x;
+  |     ---------- moved out here
+5 |     prove(model(x) === model(y));
+  |                 ^ used here
+  |
+  = a place whose value is moved out holds nothing until it is given one again
+help: give `x` a value before this use, or copy the value if its type is `Copy`
+
+error[P0303]: `n` is read before it is assigned on every path
+  --> example/main.prvb:10:17
+   |
+10 |     prove(model(n) === model(n));
+   |                 ^ read here
+help: give it a value before it is read
+
+the core checker accepts the program

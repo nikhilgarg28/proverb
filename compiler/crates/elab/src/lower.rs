@@ -2940,12 +2940,9 @@ impl<'a> Lw<'a> {
 
     /// Whether a call is of `final`, of `std::logical`.
     fn is_final(&self, call: Node<'_>) -> bool {
-        first_expr(call)
-            .filter(|c| c.kind() == K::PathExpr)
-            .and_then(|c| segments(c).last().copied())
-            .and_then(|last| self.def(last))
-            .is_some_and(|d| {
-                matches!(d, Def::Builtin(i) if proverb_resolve::names::BUILTIN[i as usize].0 == "final")
+        call.kind() == K::CallExpr
+            && first_expr(call).is_some_and(|target| {
+                crate::logic::capture_builtin(self.resolved, self.file, target) == Some("final")
             })
     }
 
@@ -3128,12 +3125,30 @@ impl<'a> Lw<'a> {
                 }
                 Err(ny(e.span(), "here", "this method in a proposition"))
             }
+            K::CallExpr
+                if first_expr(e).is_some_and(|target| {
+                    crate::logic::capture_builtin(self.resolved, self.file, target) == Some("model")
+                }) =>
+            {
+                let target = first_expr(e).expect("checked in the match guard");
+                let argument = crate::logic::model_argument(e, target)?;
+                crate::logic::model_place(self.resolved, self.file, argument)?;
+                if argument.kind() != K::PathExpr && !self.is_final(argument) {
+                    return Err(ny(
+                        argument.span(),
+                        "captured here",
+                        "a projected model in an arithmetic contract",
+                    ));
+                }
+                self.term(argument)
+            }
             // `final(x)`: what the `&mut` parameter `x` holds at the end
             K::CallExpr if self.is_final(e) => {
-                let arg = e
-                    .child(K::Args)
-                    .and_then(first_expr)
-                    .ok_or_else(|| ny(e.span(), "here", "this `final`"))?;
+                let arguments = e.child(K::Args).map(exprs).unwrap_or_default();
+                let [arg] = arguments.as_slice() else {
+                    return Err(ny(e.span(), "here", "`final` without exactly one place"));
+                };
+                let arg = *arg;
                 let decl = self.local_of(arg).ok_or_else(|| {
                     ny(
                         arg.span(),

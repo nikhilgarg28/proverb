@@ -1,0 +1,30 @@
+use std::logical::model as capture;
+struct Box<T: ?Discard> { value: T }
+struct Payload { n: u32 }
+
+fn retained<T: ?Discard>(x: T) -> (r: T) gives(@(capture(r) === model(x))) {
+    let same: @(capture((x)) === x) = _;
+    prove(model(x) === model(x)) by same;
+    x
+}
+
+fn field<T: Copy>(b: &Box<T>) -> (r: T) gives(@(model(r) === capture(b.value))) {
+    b.value
+}
+
+fn history(mut n: u32) -> (r: u32) gives(@(model(r) === 42)) {
+    let before = n;
+    let old: @(model(n) === before) = _;
+    n = 42;
+    prove(model(n) === 42);
+    prove(capture(before) === before) by old;
+    n
+}
+
+fn ordinary(n: u32) -> (r: u32) needs(@(model(n) < 43)) gives(@(capture(r) === model(n))) { n }
+fn main() -> u32 {
+    let p = retained<Payload>(Payload { n: 42 });
+    let b = Box { value: p.n };
+    let value = field<u32>(&b);
+    if value == 42 && ordinary(8) == 8 { history(5) } else { 0 }
+}

@@ -1064,3 +1064,12 @@ nested levels, missing initialization and type errors after the terminal binding
 The native helper is built after `lake build reference` so its ReferenceMain
 imports use the changed checker. This is frontend type coverage; it adds no core
 logic rule or source-to-core preservation theorem.
+
+### 2026-12-04 — explicit model captures
+
+`ExplicitModelTests.lean` checks the independent core plan at the declaration,
+move and write boundaries. It distinguishes an uninitialized place and a moved
+place from the new owner of the value. A fresh read after a write observes the
+new value, and the saved read agrees with the immutable entry model. The source
+fixture enters the actual proof kernel and source fact scope comparisons. The
+Lean source reference does not parse or elaborate the explicit capture form.
