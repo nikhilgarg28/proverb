@@ -344,6 +344,9 @@ struct CodeCtx<'a> {
 struct State<'a> {
     macros: &'a HashMap<String, (Def, usize, Span)>,
     code: Option<CodeCtx<'a>>,
+    /// the template each macro with ordinary code gave, by its text: uses
+    /// whose evaluation gives the same code share one reading of it
+    made: HashMap<(String, String), Macro>,
     /// how many uses have been expanded in the file: each gives the
     /// variables of its templates names of their own
     uses: usize,
@@ -361,6 +364,7 @@ fn expand_file<'a>(
     let mut state = State {
         macros,
         code,
+        made: HashMap::new(),
         uses: 0,
         summaries: HashMap::new(),
     };
@@ -1273,11 +1277,17 @@ impl State<'_> {
             &code::Code::Template { id, .. } => code.package.templates[id].span,
             _ => m.name_span,
         };
-        def::code_template(m, &body, &vars, at).map_err(|mut ds| {
+        let key = (m.name.clone(), body);
+        if let Some(t) = self.made.get(&key) {
+            return Ok(t.clone());
+        }
+        let t = def::code_template(m, &key.1, &vars, at).map_err(|mut ds| {
             let mut d = ds.remove(0);
             d = d.also(span, "the use evaluated");
             Some(d)
-        })
+        })?;
+        self.made.insert(key, t.clone());
+        Ok(t)
     }
 
     fn var_name(&self, s: &Source, env: &HashMap<String, Value>) -> Option<String> {

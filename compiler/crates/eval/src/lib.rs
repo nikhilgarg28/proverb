@@ -190,7 +190,8 @@ impl Host for NoHost {
 /// Run `main` of a program, as the model's `runMain`.
 pub fn run_main(program: &Program, limits: Limits) -> Run {
     let mut host = NoHost;
-    let mut m = Machine::new(program, limits, &mut host);
+    let mut shared = Prepared::new(program);
+    let mut m = Machine::new(program, &mut shared, limits, &mut host);
     let outcome = match m.main() {
         Ok(v) => Outcome::Returned(v),
         Err(f) => f.outcome(),
@@ -206,12 +207,7 @@ pub fn call(
     limits: Limits,
     host: &mut dyn Host,
 ) -> Run {
-    let mut m = Machine::new(program, limits, host);
-    let outcome = match m.call_values(function, args) {
-        Ok(v) => Outcome::Returned(v),
-        Err(f) => f.outcome(),
-    };
-    m.finish(outcome)
+    Prepared::new(program).call(program, function, args, limits, host)
 }
 
 enum Fail {
@@ -342,11 +338,56 @@ fn put(target: &mut Val, steps: &[Step], v: Val) -> Result<u64, String> {
     }
 }
 
+/// What every run of a program shares: its functions by name, and the
+/// generic entries resolved so far. Keep one to run a program many times.
+pub struct Prepared {
+    fns: HashMap<String, usize>,
+    instances: Vec<(CallTarget, Rc<FnDecl>)>,
+    statics: Vec<(String, Val)>,
+}
+
+impl Prepared {
+    pub fn new(program: &Program) -> Prepared {
+        let mut fns = HashMap::new();
+        for (i, f) in program.fns.iter().enumerate() {
+            fns.entry(f.name.clone()).or_insert(i);
+        }
+        Prepared {
+            fns,
+            instances: Vec::new(),
+            statics: program
+                .statics
+                .iter()
+                .filter_map(|s| term_val(&s.init).map(|v| (s.name.clone(), v)))
+                .collect(),
+        }
+    }
+
+    /// Call a function of `program`, which this was prepared for, with
+    /// values for its by-value parameters.
+    pub fn call(
+        &mut self,
+        program: &Program,
+        function: &str,
+        args: Vec<Val>,
+        limits: Limits,
+        host: &mut dyn Host,
+    ) -> Run {
+        let mut m = Machine::new(program, self, limits, host);
+        let outcome = match m.call_values(function, args) {
+            Ok(v) => Outcome::Returned(v),
+            Err(f) => f.outcome(),
+        };
+        m.finish(outcome)
+    }
+}
+
 struct Machine<'p, 'h> {
     host: &'h mut dyn Host,
-    fns: HashMap<&'p str, &'p FnDecl>,
+    program: &'p Program,
+    fns: &'h HashMap<String, usize>,
     env: Environment<'p>,
-    instances: Vec<(CallTarget, Rc<FnDecl>)>,
+    instances: &'h mut Vec<(CallTarget, Rc<FnDecl>)>,
     stack: Vec<Frame>,
     /// the function of each frame but the first
     names: Vec<String>,
@@ -361,22 +402,25 @@ struct Machine<'p, 'h> {
 }
 
 impl<'p, 'h> Machine<'p, 'h> {
-    fn new(program: &'p Program, limits: Limits, host: &'h mut dyn Host) -> Machine<'p, 'h> {
-        let mut fns = HashMap::new();
-        for f in &program.fns {
-            fns.entry(f.name.as_str()).or_insert(f);
-        }
-        let statics: Vec<(String, Val)> = program
-            .statics
-            .iter()
-            .filter_map(|s| term_val(&s.init).map(|v| (s.name.clone(), v)))
-            .collect();
+    fn new(
+        program: &'p Program,
+        shared: &'h mut Prepared,
+        limits: Limits,
+        host: &'h mut dyn Host,
+    ) -> Machine<'p, 'h> {
+        let Prepared {
+            fns,
+            instances,
+            statics,
+        } = shared;
+        let statics = statics.clone();
         let live = statics.iter().map(|(_, v)| v.cells()).sum();
         Machine {
             host,
+            program,
             fns,
             env: Environment::new(program),
-            instances: Vec::new(),
+            instances,
             stack: vec![Vec::new()],
             names: Vec::new(),
             heap: Vec::new(),
@@ -387,6 +431,10 @@ impl<'p, 'h> Machine<'p, 'h> {
             max_cells: limits.memory / std::mem::size_of::<Val>() as u64,
             reads: RefCell::default(),
         }
+    }
+
+    fn function(&self, name: &str) -> Option<&'p FnDecl> {
+        self.fns.get(name).map(|&i| &self.program.fns[i])
     }
 
     fn finish(self, outcome: Outcome) -> Run {
@@ -404,7 +452,7 @@ impl<'p, 'h> Machine<'p, 'h> {
     }
 
     fn main(&mut self) -> R<Val> {
-        let Some(d) = self.fns.get("main").copied() else {
+        let Some(d) = self.function("main") else {
             return stuck("no main");
         };
         let Some(body) = &d.body else {
@@ -417,7 +465,7 @@ impl<'p, 'h> Machine<'p, 'h> {
     }
 
     fn call_values(&mut self, f: &str, args: Vec<Val>) -> R<Val> {
-        let Some(d) = self.fns.get(f).copied() else {
+        let Some(d) = self.function(f) else {
             return stuck(format!("call of unknown function {f}"));
         };
         let Some(body) = &d.body else {
@@ -923,7 +971,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 self.bind(x, Slot::Ref(fi, q))?;
                 Ok(Sig::Next)
             }
-            Stmt::HoldCall(x, f, args, _, _) => match self.fns.get(f.as_str()) {
+            Stmt::HoldCall(x, f, args, _, _) => match self.function(f) {
                 Some(d) if d.body.is_none() => {
                     let (fi, q) = self.access(f, args)?;
                     self.bind(x, Slot::Ref(fi, q))?;
@@ -1043,7 +1091,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         if let Some(r) = self.hosted(f, &[], args) {
             return r;
         }
-        let Some(d) = self.fns.get(f).copied() else {
+        let Some(d) = self.function(f) else {
             return stuck(format!("call of unknown function {f}"));
         };
         match &d.body {

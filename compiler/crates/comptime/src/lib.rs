@@ -11,23 +11,59 @@
 
 use proverb_core::{Program, Ty};
 use proverb_eval::int::Int;
-use proverb_eval::{Host, Limit, Limits, Outcome, Val};
+use proverb_eval::{Host, Limit, Limits, Outcome, Prepared, Val};
 use proverb_macros::code::{Arg, Code, Failure, Hole, Runner};
 use proverb_macros::def::Category;
 use proverb_resolve::{PackageSource, Resolved};
-use proverb_syntax::Diagnostic;
 use proverb_syntax::shown::GENERATED;
+use proverb_syntax::{Diagnostic, Parsed};
 
 /// Resolve packages, running the ordinary code of their macros.
 pub fn resolve(sources: Vec<PackageSource>) -> Resolved {
-    proverb_resolve::resolve_with(sources, &mut Comptime::default())
+    deep(move || proverb_resolve::resolve_with(sources, &mut Comptime::new()))
 }
 
-/// The runner of macros' ordinary code.
-#[derive(Default)]
+/// Resolve packages whose files `proverb_resolve::parse_all` has parsed,
+/// running the ordinary code of their macros.
+pub fn resolve_parsed(
+    sources: Vec<PackageSource>,
+    parsed: Vec<Parsed>,
+    threads: usize,
+) -> Resolved {
+    deep(move || {
+        proverb_resolve::resolve_parsed_with(sources, parsed, threads, &mut Comptime::new())
+    })
+}
+
+/// Run `f` on a thread whose stack is deep enough for the evaluator, which
+/// recurses with the evaluated program's calls (512 at most). Evaluation
+/// then runs where expansion asks for it, with no handing over between
+/// threads for each use.
+fn deep<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn_scoped(scope, f)
+            .expect("a thread for expansion")
+            .join()
+            .unwrap_or_else(|p| std::panic::resume_unwind(p))
+    })
+}
+
+/// The runner of macros' ordinary code. It evaluates on the thread that
+/// expands, so it is made only on a thread [`deep`] made.
 pub struct Comptime {
-    program: Option<Program>,
-    pub limits: Limits,
+    checked: Option<(Program, Prepared)>,
+    limits: Limits,
+}
+
+impl Comptime {
+    fn new() -> Comptime {
+        Comptime {
+            checked: None,
+            limits: Limits::default(),
+        }
+    }
 }
 
 impl Runner for Comptime {
@@ -36,7 +72,7 @@ impl Runner for Comptime {
     }
 
     fn prepare(&mut self, package: &str, files: &[(String, String)]) -> Vec<(usize, Diagnostic)> {
-        self.program = None;
+        self.checked = None;
         let resolved = proverb_resolve::resolve(vec![PackageSource {
             name: package.to_string(),
             standard: false,
@@ -77,12 +113,13 @@ impl Runner for Comptime {
             }
             return found;
         }
-        self.program = Some(elaborated.program);
+        let prepared = Prepared::new(&elaborated.program);
+        self.checked = Some((elaborated.program, prepared));
         found
     }
 
     fn call(&mut self, function: &str, args: &[Arg]) -> Result<Code, Failure> {
-        let Some(program) = &self.program else {
+        let Some((program, prepared)) = &mut self.checked else {
             return Err(failure(format!(
                 "`{function}` cannot run: its code is not checked"
             )));
@@ -97,18 +134,7 @@ impl Runner for Comptime {
             })
             .collect();
         let limits = self.limits;
-        // the evaluator recurses with the program's calls: a deep stack
-        let (run, host) = std::thread::scope(|scope| {
-            std::thread::Builder::new()
-                .stack_size(256 << 20)
-                .spawn_scoped(scope, move || {
-                    let run = proverb_eval::call(program, function, vals, limits, &mut host);
-                    (run, host)
-                })
-                .expect("a thread for the evaluator")
-                .join()
-                .expect("the evaluator does not panic")
-        });
+        let run = prepared.call(program, function, vals, limits, &mut host);
         let chain = || {
             let mut calls = run.calls.clone();
             calls.dedup();

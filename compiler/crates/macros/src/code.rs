@@ -165,17 +165,30 @@ pub fn package(
     // item out too; that only leaves less for macros' code to call.
     let mut out_items: Vec<Vec<bool>> = Vec::new();
     let mut dropped: std::collections::HashSet<String> = Default::default();
-    let idents = |item: Node, text: &str| -> Vec<String> {
+    fn idents<'t>(item: Node<'t>, text: &'t str) -> Vec<&'t str> {
         let mut v = Vec::new();
-        def::walk(item, &mut |n: Node| {
+        def::walk(item, &mut |n: Node<'t>| {
             if n.kind() == Kind::Ident {
-                v.push(n.text(text).to_string());
+                v.push(n.text(text));
             }
         });
+        v.sort_unstable();
+        v.dedup();
         v
-    };
+    }
+    // the identifiers of each item, for the fixed point
+    let mut item_idents: Vec<Vec<Vec<&str>>> = Vec::new();
     for (i, f) in files.iter().enumerate() {
         let mut flags = Vec::new();
+        let mut idents_here = Vec::new();
+        // where the uses of macros start, in order
+        let uses: Vec<u32> = f
+            .parsed
+            .tree
+            .all()
+            .filter(|n| is_use(*n))
+            .map(|n| n.span().start)
+            .collect();
         for item in f.parsed.tree.root().children() {
             let span = item.span();
             let is_code = item.kind() == Kind::MacroFnItem
@@ -186,15 +199,23 @@ pub fn package(
                 && (item.kind() == Kind::MacroFnItem
                     || is_macros_import(item, f.text)
                     || item.has_error()
-                    || f.parsed.tree.all().any(|n| {
-                        is_use(n) && span.start <= n.span().start && n.span().end <= span.end
-                    }));
+                    || {
+                        let k = uses.partition_point(|&u| u < span.start);
+                        uses.get(k).is_some_and(|&u| u < span.end)
+                    });
             if out && let Some(n) = crate::names::item_name(item, f.text) {
                 dropped.insert(n.to_string());
             }
+            // only an item still in can be taken out by what it names
+            idents_here.push(if out || is_code {
+                Vec::new()
+            } else {
+                idents(item, f.text)
+            });
             flags.push(out);
         }
         out_items.push(flags);
+        item_idents.push(idents_here);
     }
     loop {
         let mut more = false;
@@ -204,9 +225,9 @@ pub fn package(
                     continue;
                 }
                 let own = crate::names::item_name(item, f.text);
-                if idents(item, f.text)
+                if item_idents[i][k]
                     .iter()
-                    .any(|x| dropped.contains(x) && Some(x.as_str()) != own)
+                    .any(|x| dropped.contains(*x) && Some(*x) != own)
                 {
                     out_items[i][k] = true;
                     if let Some(n) = own {
