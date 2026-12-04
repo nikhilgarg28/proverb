@@ -22,6 +22,11 @@ structure Configuration where
   enabled : List Atom
   deriving Repr, Lean.FromJson, Lean.ToJson
 
+/-- Derive target family flags from the selected target's families. -/
+def targetFamilyOptions (families : List String) : List Atom :=
+  families.flatMap fun name =>
+    .value "target_family" name :: if name == "unix" || name == "windows" then [.flag name] else []
+
 inductive SelectionError where
   | unknown (option : Atom)
   | badPlacement
@@ -99,6 +104,11 @@ def selectAttributes (c : Configuration) (pos : Position) (attrs : List Attribut
     | _ => pure true
   return ⟨attrs, flags.all id⟩
 
+/-- In a separated list the enclosing grammar owns its delimiters, not the
+individual elements. A required slot cannot be left empty after selection. -/
+def selectSlot (optional : Bool) (included : Bool) : Except SelectionError Bool :=
+  if included || optional then .ok included else .error .badPlacement
+
 /-- The nominal Termination check is an input from the type checker. The test
 marker implies cfg(test) before this judgment; private tests are discoverable. -/
 def discoverTest (pos : Position) (shape : FunctionShape) (selected : Selection) :
@@ -171,6 +181,12 @@ inductive OutcomeFrame where
   | malformed
   | report (result : TestReport)
   deriving BEq, Repr
+
+/-- The checked scalar bridge to the launcher carries an independent failure
+tag. In particular, an error with code zero is still a failure. -/
+def packNumericReport : Option UInt32 → UInt64
+  | none => 0
+  | some code => 4294967296 + code.toUInt64
 
 /-- Numeric failures are encoded with one tag and four little-endian bytes. -/
 def decodeTestFrame : List UInt8 → OutcomeFrame
