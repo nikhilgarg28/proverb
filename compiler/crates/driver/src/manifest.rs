@@ -1,0 +1,395 @@
+//! Manifest command roots, source targets and declared cfg inputs.
+
+use crate::build_options::Options;
+use crate::pipeline::{Failure, Result};
+use proverb_syntax::configuration::{Atom, Configuration, Predicate, parse_predicate};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use toml::{Table, Value};
+
+pub struct Selected {
+    pub manifest: PathBuf,
+    pub root: PathBuf,
+    pub name: String,
+    pub configuration: Configuration,
+}
+
+fn bad(path: &Path, message: impl Into<String>) -> Failure {
+    let mut failure = Failure::new(
+        903,
+        message,
+        "Check the package manifest and selected target.",
+    );
+    failure.file = Some(path.into());
+    failure
+}
+
+fn table<'a>(manifest: &'a Table, name: &str, path: &Path) -> Result<Option<&'a Table>> {
+    manifest
+        .get(name)
+        .map(|v| {
+            v.as_table()
+                .ok_or_else(|| bad(path, format!("`{name}` must be a table")))
+        })
+        .transpose()
+}
+
+fn string<'a>(entry: &'a Table, name: &str, path: &Path) -> Result<Option<&'a str>> {
+    entry
+        .get(name)
+        .map(|v| {
+            v.as_str()
+                .ok_or_else(|| bad(path, format!("`{name}` must be a string")))
+        })
+        .transpose()
+}
+
+fn boolean(entry: &Table, name: &str, path: &Path) -> Result<bool> {
+    entry.get(name).map_or(Ok(true), |v| {
+        v.as_bool()
+            .ok_or_else(|| bad(path, format!("`{name}` must be Boolean")))
+    })
+}
+
+/// Follow the exact explicit manifest or the first ancestor candidate.
+/// Errors reading the nearer manifest cannot select an outer package.
+fn discover(options: &Options) -> Result<Option<PathBuf>> {
+    if let Some(path) = &options.manifest {
+        if path.file_name().and_then(|s| s.to_str()) != Some("Proverb.toml") {
+            return Err(bad(path, "--manifest-path must name Proverb.toml"));
+        }
+        return Ok(Some(path.clone()));
+    }
+    if options.paths.len() != 1 || !options.paths[0].is_dir() {
+        return Ok(None);
+    }
+    let directory = options.paths[0]
+        .canonicalize()
+        .map_err(|e| Failure::io(&options.paths[0], e))?;
+    for ancestor in directory.ancestors() {
+        let path = ancestor.join("Proverb.toml");
+        match path.symlink_metadata() {
+            Ok(_) => return Ok(Some(path)),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(Failure::io(&path, e)),
+        }
+    }
+    Ok(None)
+}
+
+fn named(name: &str, path: &Path) -> Result<String> {
+    let normalized = name.replace('-', "_");
+    let lexed = proverb_syntax::lex::lex(&normalized);
+    if name.is_empty()
+        || !lexed.diags.is_empty()
+        || lexed.toks.len() != 2
+        || lexed.toks[0].kind != proverb_syntax::Kind::Ident
+        || lexed.toks[0].end as usize != normalized.len()
+        || matches!(
+            normalized.as_str(),
+            "std" | "crate" | "self" | "super" | "mod"
+        )
+    {
+        return Err(bad(
+            path,
+            format!("{name:?} needs a valid source target name"),
+        ));
+    }
+    Ok(normalized)
+}
+
+fn append_words(value: &Value, name: &str, path: &Path) -> Result<Vec<String>> {
+    value
+        .as_array()
+        .and_then(|a| a.iter().map(|v| v.as_str().map(str::to_owned)).collect())
+        .ok_or_else(|| bad(path, format!("`{name}` must be an array of strings")))
+}
+
+fn build_cfg(manifest: &Table, options: &Options, path: &Path) -> Result<Configuration> {
+    let mut configuration = Configuration::default();
+    let reserved_flags = ["test", "debug_assertions", "proc_macro", "unix", "windows"];
+    let reserved_keys = [
+        "feature",
+        "target_arch",
+        "target_os",
+        "target_family",
+        "target_env",
+        "target_abi",
+        "target_vendor",
+        "target_endian",
+        "target_pointer_width",
+        "target_feature",
+        "target_has_atomic",
+        "panic",
+    ];
+    for flag in reserved_flags {
+        configuration.declared.insert(Atom::Flag(flag.into()));
+    }
+    for (flag, active) in [
+        ("debug_assertions", !options.release),
+        ("unix", cfg!(unix)),
+        ("windows", cfg!(windows)),
+    ] {
+        if active {
+            configuration.enabled.insert(Atom::Flag(flag.into()));
+        }
+    }
+    let pointer = options.target.pointer_width.bits().to_string();
+    let endian = match options.target.endian {
+        proverb_target::Endian::Little => "little",
+        proverb_target::Endian::Big => "big",
+    };
+    for (key, value, allowed) in [
+        ("panic", "abort", &["abort", "unwind"][..]),
+        ("target_endian", endian, &["little", "big"][..]),
+        ("target_pointer_width", pointer.as_str(), &["32", "64"][..]),
+        (
+            "target_arch",
+            std::env::consts::ARCH,
+            &["x86", "x86_64", "arm", "aarch64", "riscv64", "wasm32"][..],
+        ),
+        (
+            "target_os",
+            std::env::consts::OS,
+            &[
+                "linux", "macos", "windows", "freebsd", "android", "ios", "none",
+            ][..],
+        ),
+        (
+            "target_family",
+            std::env::consts::FAMILY,
+            &["unix", "windows", "wasm"][..],
+        ),
+    ] {
+        let active = Atom::Value(key.into(), value.into());
+        configuration.declared.insert(active.clone());
+        configuration.enabled.insert(active);
+        configuration
+            .declared
+            .extend(allowed.iter().map(|v| Atom::Value(key.into(), (*v).into())));
+    }
+
+    let mut user = std::collections::BTreeSet::new();
+    if let Some(cfg) = table(manifest, "cfg", path)? {
+        for key in cfg.keys() {
+            if !matches!(key.as_str(), "flags" | "values") {
+                return Err(bad(path, format!("unknown cfg definition `{key}`")));
+            }
+        }
+        if let Some(flags) = cfg.get("flags") {
+            for flag in append_words(flags, "cfg.flags", path)? {
+                if reserved_flags.contains(&flag.as_str()) || reserved_keys.contains(&flag.as_str())
+                {
+                    return Err(bad(path, format!("reserved configuration name `{flag}`")));
+                }
+                user.insert(Atom::Flag(flag));
+            }
+        }
+        if let Some(values) = table(cfg, "values", path)? {
+            for (key, values) in values {
+                if reserved_flags.contains(&key.as_str()) || reserved_keys.contains(&key.as_str()) {
+                    return Err(bad(path, format!("reserved configuration name `{key}`")));
+                }
+                for value in append_words(values, key, path)? {
+                    user.insert(Atom::Value(key.clone(), value));
+                }
+            }
+        }
+    }
+    for option in &options.cfg {
+        let parsed = parse_predicate(option).map_err(|e| bad(path, e))?;
+        let Predicate::Atom(a) = parsed else {
+            return Err(bad(
+                path,
+                "--cfg takes one declared flag or key/value setting",
+            ));
+        };
+        if !user.contains(&a) {
+            return Err(bad(
+                path,
+                format!("configuration request `{option}` is not a declared user option"),
+            ));
+        }
+        configuration.enabled.insert(a);
+    }
+    configuration.declared.extend(user);
+    Ok(configuration)
+}
+
+pub fn select(options: &Options) -> Result<Option<Selected>> {
+    let Some(path) = discover(options)? else {
+        if options.lib || options.bin.is_some() || !options.cfg.is_empty() {
+            return Err(bad(
+                Path::new("Proverb.toml"),
+                "package options need a manifest",
+            ));
+        }
+        return Ok(None);
+    };
+    let path = path.canonicalize().map_err(|e| Failure::io(&path, e))?;
+    let text = fs::read_to_string(&path).map_err(|e| Failure::io(&path, e))?;
+    let manifest = text
+        .parse::<Table>()
+        .map_err(|e| bad(&path, e.to_string()))?;
+    if manifest
+        .get("manifest-version")
+        .is_some_and(|v| v.as_integer() != Some(1))
+    {
+        return Err(bad(&path, "manifest-version must be 1"));
+    }
+    let package = table(&manifest, "package", &path)?
+        .ok_or_else(|| bad(&path, "select a package manifest containing [package]"))?;
+    let name =
+        string(package, "name", &path)?.ok_or_else(|| bad(&path, "package.name is required"))?;
+    let version = string(package, "version", &path)?;
+    if let Some(version) = version {
+        semver::Version::parse(version)
+            .map_err(|e| bad(&path, format!("invalid package version: {e}")))?;
+    }
+    if string(package, "identity", &path)?.is_some() && version.is_none() {
+        return Err(bad(&path, "a distributed package identity needs a version"));
+    }
+    for key in manifest.keys() {
+        match key.as_str() {
+            "manifest-version" | "package" | "lib" | "bin" | "cfg" => {}
+            "dependencies" | "dev-dependencies" | "target" | "workspace" | "features" | "test"
+            | "patch" | "build" | "overrides" => {
+                if !manifest[key].as_table().is_some_and(toml::Table::is_empty) {
+                    return Err(bad(
+                        &path,
+                        format!("the package compiler does not support `{key}` yet"),
+                    ));
+                }
+            }
+            _ => eprintln!("warning: {}: unused manifest key `{key}`", path.display()),
+        }
+    }
+    let dir = path.parent().expect("absolute manifest has a parent");
+    let lib = table(&manifest, "lib", &path)?;
+    let main_exists = boolean(package, "autobins", &path)? && dir.join("src/main.prvb").is_file();
+    let lib_exists =
+        lib.is_some() || boolean(package, "autolib", &path)? && dir.join("src/lib.prvb").is_file();
+    let bins = manifest
+        .get("bin")
+        .map(|v| {
+            v.as_array()
+                .ok_or_else(|| bad(&path, "`bin` must be a list of target tables"))
+        })
+        .transpose()?;
+    let mut binaries = std::collections::BTreeMap::new();
+    if main_exists {
+        binaries.insert(name.to_owned(), PathBuf::from("src/main.prvb"));
+    }
+    if boolean(package, "autobins", &path)? {
+        let bin_dir = dir.join("src/bin");
+        if bin_dir.try_exists().map_err(|e| Failure::io(&bin_dir, e))? {
+            for entry in fs::read_dir(&bin_dir).map_err(|e| Failure::io(&bin_dir, e))? {
+                let entry = entry.map_err(|e| Failure::io(&bin_dir, e))?;
+                let file = entry.path();
+                let root = if file.is_dir() && file.join("main.prvb").is_file() {
+                    Some((file.file_name(), file.join("main.prvb")))
+                } else if file.extension().is_some_and(|s| s == "prvb") && file.is_file() {
+                    Some((file.file_stem(), file.clone()))
+                } else {
+                    None
+                };
+                if let Some((Some(target), root)) = root {
+                    let target = target
+                        .to_str()
+                        .ok_or_else(|| bad(&path, "binary name must be Unicode"))?;
+                    let relative = root
+                        .strip_prefix(dir)
+                        .expect("discovered root is in package");
+                    if binaries
+                        .insert(target.to_owned(), relative.into())
+                        .is_some()
+                    {
+                        return Err(bad(
+                            &path,
+                            format!("duplicate inferred binary target `{target}`"),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let mut explicit = std::collections::BTreeSet::new();
+    for bin in bins.into_iter().flatten() {
+        let bin = bin
+            .as_table()
+            .ok_or_else(|| bad(&path, "expected a binary target table"))?;
+        unsupported_target_fields(bin, &path)?;
+        let target =
+            string(bin, "name", &path)?.ok_or_else(|| bad(&path, "binary target needs a name"))?;
+        if !explicit.insert(target) {
+            return Err(bad(&path, format!("duplicate binary target `{target}`")));
+        }
+        let root = string(bin, "path", &path)?
+            .map(PathBuf::from)
+            .or_else(|| binaries.get(target).cloned())
+            .ok_or_else(|| bad(&path, format!("binary target `{target}` needs a path")))?;
+        binaries.retain(|other, candidate| other == target || *candidate != root);
+        binaries.insert(target.to_owned(), root);
+    }
+    let chosen_bin = options.bin.as_deref().or_else(|| {
+        if options.lib || binaries.is_empty() {
+            None
+        } else if options.needs_entry() && binaries.contains_key(name) {
+            Some(name)
+        } else if binaries.len() == 1 && (!lib_exists || options.needs_entry()) {
+            binaries.keys().map(String::as_str).next()
+        } else {
+            None
+        }
+    });
+    let (root, crate_name) = if let Some(bin) = chosen_bin {
+        if lib_exists {
+            return Err(bad(
+                &path,
+                "binary builds with an automatic library dependency are not supported yet",
+            ));
+        }
+        (
+            binaries
+                .get(bin)
+                .cloned()
+                .ok_or_else(|| bad(&path, format!("no binary target `{bin}`")))?,
+            named(bin, &path)?,
+        )
+    } else {
+        if !lib_exists || !options.lib && !binaries.is_empty() {
+            return Err(bad(
+                &path,
+                "select one package target with --lib or --bin NAME",
+            ));
+        }
+        let empty = Table::new();
+        let lib = lib.unwrap_or(&empty);
+        unsupported_target_fields(lib, &path)?;
+        (
+            PathBuf::from(string(lib, "path", &path)?.unwrap_or("src/lib.prvb")),
+            named(string(lib, "name", &path)?.unwrap_or(name), &path)?,
+        )
+    };
+    if root.is_absolute() {
+        return Err(bad(&path, "target path must be relative to its package"));
+    }
+    let configuration = build_cfg(&manifest, options, &path)?;
+    Ok(Some(Selected {
+        manifest: path,
+        root,
+        name: crate_name,
+        configuration,
+    }))
+}
+
+fn unsupported_target_fields(entry: &Table, path: &Path) -> Result<()> {
+    if let Some(key) = entry
+        .keys()
+        .find(|key| !matches!(key.as_str(), "name" | "path"))
+    {
+        return Err(bad(path, format!("unsupported target field `{key}`")));
+    }
+    Ok(())
+}

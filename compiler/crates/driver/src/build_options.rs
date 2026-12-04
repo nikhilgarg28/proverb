@@ -89,6 +89,10 @@ pub struct Options {
     pub target: proverb_target::Target,
     pub target_given: bool,
     pub paths: Vec<PathBuf>,
+    pub manifest: Option<PathBuf>,
+    pub lib: bool,
+    pub bin: Option<String>,
+    pub cfg: Vec<String>,
     pub release: bool,
     pub backend: Backend,
     pub emit: Emit,
@@ -120,6 +124,10 @@ impl Options {
             target: proverb_target::Target::host(),
             target_given: false,
             paths: vec![],
+            manifest: None,
+            lib: false,
+            bin: None,
+            cfg: vec![],
             release: false,
             backend: Backend::C,
             emit: Emit::Exe,
@@ -199,6 +207,10 @@ impl Options {
                 }
                 "-o" | "--output" => result.output = Some(value()?.into()),
                 "--std" => result.standard = Some(value()?.into()),
+                "--manifest-path" => result.manifest = Some(value()?.into()),
+                "--lib" => result.lib = true,
+                "--bin" => result.bin = Some(value()?.into()),
+                "--cfg" => result.cfg.push(value()?.into()),
                 "--threads" => {
                     result.threads = value()?
                         .parse()
@@ -222,6 +234,20 @@ impl Options {
                 _ => result.paths.push(a.into()),
             }
             i += 1;
+        }
+        if result.lib && result.bin.is_some() {
+            return Err("select --lib or --bin, not both".into());
+        }
+        if result.manifest.is_some() && !result.paths.is_empty() {
+            return Err("--manifest-path cannot be combined with loose source paths".into());
+        }
+        if result.core
+            && (result.manifest.is_some()
+                || result.lib
+                || result.bin.is_some()
+                || !result.cfg.is_empty())
+        {
+            return Err("package options cannot be combined with --core".into());
         }
         if result.paths.is_empty() {
             if result.core {

@@ -195,46 +195,89 @@ pub fn load(
             inputs: vec![path.clone()],
         });
     }
-    let sources = timings.measure("read-input", || -> Result<_> {
-        let mut sources = Vec::new();
-        let mut read = |path: &Path| -> Result<proverb_resolve::PackageSource> {
-            let p = proverb_resolve::PackageSource::read(path).map_err(|e| Failure::io(path, e))?;
-            protected.extend(
+    let selected = timings.measure("manifest", || crate::manifest::select(options))?;
+    let (resolved, inputs) = if let Some(selected) = selected {
+        if options.standard.is_some() {
+            return Err(Failure::new(
+                903,
+                "--std is not supported in manifest builds",
+                "Use the compiler's standard library or select loose source inputs.",
+            ));
+        }
+        let dir = selected
+            .manifest
+            .parent()
+            .expect("absolute manifest has a parent");
+        let crate_input = timings
+            .measure("load-modules", || {
+                proverb_resolve::organization::read_crate(
+                    dir,
+                    &selected.root,
+                    &selected.name,
+                    &selected.configuration,
+                )
+            })
+            .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
+        let inputs: Vec<PathBuf> = std::iter::once(selected.manifest)
+            .chain(crate_input.modules.iter().map(|m| m.physical_path.clone()))
+            .collect();
+        protected.extend(inputs.iter().cloned());
+        let mut organization: Vec<_> = crate_input.modules.into_iter().map(Some).collect();
+        let sources =
+            proverb_resolve::with_std_for_target(vec![crate_input.source], options.target);
+        let mut parsed = crate_input.parsed;
+        for std_source in sources.iter().skip(1) {
+            organization.extend((0..std_source.files.len()).map(|_| None));
+        }
+        parsed.extend(proverb_resolve::parse_all(&sources[1..], options.threads));
+        let resolved = timings.measure("resolve", || {
+            proverb_resolve::resolve_organized(sources, parsed, organization, options.threads)
+        });
+        (resolved, inputs)
+    } else {
+        let sources = timings.measure("read-input", || -> Result<_> {
+            let mut sources = Vec::new();
+            let mut read = |path: &Path| -> Result<proverb_resolve::PackageSource> {
+                let p =
+                    proverb_resolve::PackageSource::read(path).map_err(|e| Failure::io(path, e))?;
+                protected.extend(
+                    p.files
+                        .iter()
+                        .map(|(f, _)| PathBuf::from(&p.shown_under).join(f)),
+                );
+                Ok(p)
+            };
+            for path in &options.paths {
+                sources.push(read(path)?);
+            }
+            if let Some(path) = &options.standard {
+                let mut standard = read(path)?;
+                standard.name = "std".into();
+                standard.standard = true;
+                sources.push(standard);
+            }
+            Ok(proverb_resolve::with_std_for_target(
+                sources,
+                options.target,
+            ))
+        })?;
+        let inputs = sources
+            .iter()
+            .filter(|p| !p.standard || options.standard.is_some())
+            .flat_map(|p| {
                 p.files
                     .iter()
-                    .map(|(f, _)| PathBuf::from(&p.shown_under).join(f)),
-            );
-            Ok(p)
-        };
-        for path in &options.paths {
-            sources.push(read(path)?);
-        }
-        if let Some(path) = &options.standard {
-            let mut standard = read(path)?;
-            standard.name = "std".into();
-            standard.standard = true;
-            sources.push(standard);
-        }
-        Ok(proverb_resolve::with_std_for_target(
-            sources,
-            options.target,
-        ))
-    })?;
-    let inputs = sources
-        .iter()
-        .filter(|p| !p.standard || options.standard.is_some())
-        .flat_map(|p| {
-            p.files
-                .iter()
-                .map(|(f, _)| PathBuf::from(&p.shown_under).join(f))
-        })
-        .collect();
-    let parsed = timings.measure("parse", || {
-        proverb_resolve::parse_all(&sources, options.threads)
-    });
-    let resolved = timings.measure("resolve", || {
-        proverb_resolve::resolve_parsed(sources, parsed, options.threads)
-    });
+                    .map(|(f, _)| PathBuf::from(&p.shown_under).join(f))
+            })
+            .collect();
+        let parsed = timings.measure("parse", || {
+            proverb_resolve::parse_all(&sources, options.threads)
+        });
+        let resolved = timings.measure("resolve", || {
+            proverb_resolve::resolve_parsed(sources, parsed, options.threads)
+        });
+        (resolved, inputs)
+    };
     for (i, f) in resolved.files.iter().enumerate() {
         for d in &f.diags {
             report_source(&resolved, i, d, options.json);

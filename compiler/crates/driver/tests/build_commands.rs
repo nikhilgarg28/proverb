@@ -728,3 +728,82 @@ fn source_fact_scopes_are_checked_before_every_build_profile() {
     w.write("main.prvb","fn keep(n:u32)->(r:u32) gives(@(r === n)) { n } fn main() { let x=keep(7); { prove(x === 7); }; prove(x === 7); }");
     success(w.run(&["check", "main.prvb"]));
 }
+
+#[test]
+fn explicit_modules_and_cfg_are_checked_from_manifest_roots() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("src/codec")).unwrap();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"demo\"\n[cfg]\nflags = [\"extra\"]\n",
+    );
+    w.write(
+        "src/lib.prvb",
+        "mod codec;\n#[cfg(false)] mod absent;\n#[cfg(extra)] mod missing;\n\
+         pub fn value() -> u32 { codec::value() }\n\
+         struct S { #[cfg(false)] omitted: Missing, value: u32 }\n\
+         fn cfg_value() -> bool {\n\
+            #[cfg(false)] missing();\n\
+            let s = S { #[cfg(false)] omitted: missing(), value: 1u32 };\n\
+            cfg!(all(not(extra), true))\n\
+         }\n",
+    );
+    w.write(
+        "src/codec.prvb",
+        "mod child;\nfn private() -> u32 { 1u32 }\n\
+         pub(crate) fn value() -> u32 { child::value() }\n",
+    );
+    w.write(
+        "src/codec/child.prvb",
+        "pub(crate) fn value() -> u32 { super::private() }\n",
+    );
+    w.write("src/undeclared.prvb", "deliberately invalid source!");
+    success(w.run(&["check"]));
+    success(w.run(&["check", "src/codec"]));
+    let missing = w.run(&["check", "--cfg", "extra"]);
+    assert!(!missing.status.success() && text(&missing).contains("module `missing` has no source"));
+    let undeclared = w.run(&["check", "--cfg", "typo"]);
+    assert!(
+        !undeclared.status.success() && text(&undeclared).contains("not a declared user option")
+    );
+
+    w.write(
+        "src/lib.prvb",
+        "mod codec;\nfn forbidden() -> u32 { codec::private() }\n",
+    );
+    let private = w.run(&["check"]);
+    assert!(!private.status.success() && text(&private).contains("private"));
+}
+
+#[test]
+fn inline_modules_and_path_attributes_use_logical_identities() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("src/inline")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"paths\"\n");
+    w.write(
+        "src/lib.prvb",
+        "#[cfg_attr(true, path = \"chosen.prvb\")]\nmod source;\n\
+         mod inline {\n\
+            mod child;\n\
+            fn helper() -> u32 { crate::source::value() }\n\
+            pub(crate) fn value() -> u32 { child::value() }\n\
+         }\n\
+         pub fn value() -> u32 { inline::value() }\n",
+    );
+    w.write("src/chosen.prvb", "pub(crate) fn value() -> u32 { 2u32 }\n");
+    w.write(
+        "src/inline/child.prvb",
+        "pub(crate) fn value() -> u32 { super::helper() }\n",
+    );
+    success(w.run(&["check", "--manifest-path", "Proverb.toml"]));
+
+    fs::create_dir(w.0.join("src/vendor")).unwrap();
+    w.write("src/vendor/Proverb.toml", "[package]\nname = \"vendor\"\n");
+    w.write("src/vendor/file.prvb", "pub fn f() {}\n");
+    w.write(
+        "src/lib.prvb",
+        "#[path = \"vendor/file.prvb\"] mod hidden;\n",
+    );
+    let boundary = w.run(&["check"]);
+    assert!(!boundary.status.success() && text(&boundary).contains("crosses a nested package"));
+}
