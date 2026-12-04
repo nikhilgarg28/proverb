@@ -13,6 +13,18 @@ who holds its proof `h` specializes it by writing `h(i, j, bounds)`. Here
 case, so this form assumes the comparison is reflexive. Use `i < j` if that
 extra guarantee is unnecessary or the relation is strict.
 
+For example, the sorted result can be named `s` and its guarantee can be
+named `pairs` in the signature.
+
+```proverb
+gives(pairs: @(forall |i: Nat, j: Nat|
+    (i <= j && j < s.len()) ==> s[i] <= s[j]))
+```
+
+At the call, `let s # pairs = sort(input);` binds the returned sequence and
+the proof. With suitable bounds, `pairs(i, j, bounds)` is a proof of the
+comparison for those indices. This uses a proof value as a function.
+
 A named `Sorted` is useful when many signatures talk about the same invariant,
 when an API needs to carry the invariant between calls, or when a library
 wants to expose selected ways to use it. One possible library spelling follows.
@@ -105,3 +117,14 @@ The owner asked how unfolding proposition arms could support generically
 reusable library predicates, and suggested exposing the sorted quantifier
 directly. Recorded both interfaces and the more general arm-view options.
 No new syntax, visibility rule or trust requirement is accepted by this sketch.
+
+
+### 2026-12-04, one-layer reference lemma
+
+`lean/Proverb/PropositionFixedPoint.lean` verifies the inductive one-layer
+equivalence constructively. Given evidence that the layer maps proofs of a
+family to proofs of another family, its least closed family can be introduced
+from one layer or observed as one layer. The recursive positions in the
+observed condition keep the same family. The indexed example checks both
+the step and the retained recursive premise. Compiler admission still needs a
+strict positivity check and a translation that constructs the required map.

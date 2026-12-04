@@ -2290,3 +2290,14 @@ change +0.028% to +0.261% with rounding. The mixed package changes +1.79%
 with 40 fewer elaboration diagnostics. Small core changes +0.0139%.
 Many used constructors still materialize separate telescopes. Long-loop
 stress and generated-runtime speed were not measured.
+
+### 2026-12-04, P4 constructive recursive arm view
+
+The independent Lean reference proves that a least closed predicate family is
+equivalent to one layer of its arms, using constructive proof-map evidence.
+Indexed reachability checks the example and retains the same predicate in
+recursive premises. Negative controls reject extracting an existential
+witness and show why placing recursion in an implication hypothesis does not
+supply the required map. This guides recursive source lowering. The compiler
+still needs positivity and proof-map generation, and the syntax and access
+decision for automatic arm views remains open.

@@ -1112,3 +1112,16 @@ witnesses and opaque generic interfaces with identical conditions and distinct
 predicates. Native tests check construction, exhaustive proof elimination and
 forbidden witness extraction. Real emitted certificates reach the actual Lean
 kernel separately from these proofs and the source resolver comparison.
+
+### 2026-12-04 — a constructive one-layer view of recursive propositions
+
+PropositionFixedPoint defines the least family closed under a layer and
+proves introduction and observation in both directions. The argument needs
+only a proof that the layer carries a transformation between predicate
+families. For the indexed reachability example, the observation keeps the
+recursive proof at the middle and final indices. Lean rejects an attempt to
+extract the existential witness and proves that an implication hypothesis
+gives a negative layer with no such map. Changing that negative control to a
+positive occurrence makes its rejection proof fail. This establishes the
+logical reference for one-layer equivalence. Source admission still needs a
+strict positivity check and generation of the map.
