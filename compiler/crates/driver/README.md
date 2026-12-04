@@ -129,8 +129,11 @@ explicit inline and file module declarations, path attributes, descendant
 module visibility with ancestor restrictions, exact cfg inputs, and cfg selection
 before name and proof checking. Imports support nested use trees, aliases,
 dependency anchors, globs and re-exports at module and block scope. Trait
-method lookup uses the traits available in the calling scope. Use `--lib` or
-`--bin NAME` when a package has several targets.
+method lookup uses the traits available in the calling scope. Short qualified
+calls such as `Trait::method(&value)` use explicit argument modes and infer
+the implementing type from the receiver. Type arguments for generic traits
+are written on the qualifier. Use `--lib` or `--bin NAME` when a package has
+several targets.
 Selected workspace members can inherit package metadata and same-key
 dependency definitions. Inherited dependency paths are workspace-relative.
 Active local path dependencies use direct aliases. Private development

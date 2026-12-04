@@ -2424,9 +2424,20 @@ impl<'a> Lw<'a> {
             .children()
             .filter(|n| n.kind() == K::PathSeg)
             .collect();
+        let checked_call = self.body.calls.get(&e.index());
+        let trait_owner = checked_call
+            .and_then(|call| self.checked.sigs.fns[call.function.0 as usize].trait_owner);
         if path_segments.iter().enumerate().any(|(i, n)| {
-            n.child(K::GenericArgs).is_some()
-                && (i + 1 != path_segments.len() || !self.body.calls.contains_key(&e.index()))
+            if n.child(K::GenericArgs).is_none() {
+                return false;
+            }
+            let member = i + 1 == path_segments.len();
+            let trait_prefix = i + 2 == path_segments.len()
+                && trait_owner.is_some_and(|id| {
+                    n.child(K::Ident)
+                        .is_some_and(|name| self.def(name) == Some(Def::Item(id)))
+                });
+            checked_call.is_none() || !(member || trait_prefix)
         }) {
             return Err(ny(
                 callee.span(),
