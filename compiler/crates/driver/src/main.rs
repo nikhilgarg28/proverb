@@ -1,5 +1,6 @@
 mod build;
 mod build_options;
+mod manifest;
 mod pipeline;
 mod timings;
 
