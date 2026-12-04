@@ -51,6 +51,22 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard capturePrefix 2 [65, 66] == ([65, 66], false)
 #guard capturePrefix 2 [65, 66, 67] == ([65, 66], true)
 #guard capturePrefix 2 [68] == ([68], false)
+#guard packNumericReport none == 0
+#guard packNumericReport (some 0) == 4294967296
+#guard packNumericReport (some 4294967295) == 8589934591
+#guard targetFamilyOptions ["unix", "wasm"] ==
+  [.value "target_family" "unix", .flag "unix", .value "target_family" "wasm"]
+#guard targetFamilyOptions ["windows"] == [.value "target_family" "windows", .flag "windows"]
+#guard selectSlot true false matches .ok false
+#guard selectSlot false false matches .error .badPlacement
+#guard selectSlot false true matches .ok true
+private def coreCheckRevision : CoreCheckRevision :=
+  ⟨⟨"target", "compiler", [.flag "test"]⟩, "declarations", "body"⟩
+#guard reusableCoreCheck coreCheckRevision coreCheckRevision
+#guard !reusableCoreCheck coreCheckRevision { coreCheckRevision with functionRevision := "edit" }
+#guard !reusableCoreCheck coreCheckRevision { coreCheckRevision with declarationRevision := "impl" }
+#guard !reusableCoreCheck coreCheckRevision {
+  coreCheckRevision with context := { coreCheckRevision.context with options := [] } }
 
 #guard resolveBuiltin ["assert_eq"] == some .assertEq
 #guard resolveBuiltin ["abort"] == some .abort
