@@ -145,3 +145,22 @@ A name a use generates, for an item or for a function of a type's inherent imple
 Readiness (`macro.ready`): when the code package reports a name that is not declared inside a macro, the macro waits, and so does an item outside macros that names one, with the macros that call it. The code package is checked again without them; the macros that can run are run on their uses, and what they generate is put after the file it belongs to, in its scope, for the next try. This repeats until nothing waits or nothing new is generated; a macro still waiting is P0416, naming what it needs, and its uses add nothing. A package whose macros need nothing generated is checked once, as before. `needs-generated-name`'s scenario runs (in `tests/ui/needs-generated-name.reject`, with `needs-own-output`'s). Package cases: 35 pass, 42 not yet, 44 fail, 7 await syntax.
 
 `#[attr(v)]` (`macro.attr`): expansion reads every file with attributes, and reports (P0417) an attribute whose type is not declared, a second value of one type on a part, and a macro written on a field or variant. The code package blanks attributes and derive items, which mean nothing to the code that runs macros. Package cases: 38 pass.
+
+### 2026-12-04, requirements (`macro.require`)
+
+`t.require(X)` and `t.require(X, m)` in macro code record that the type `t` must implement `X`. After the use is expanded, each requirement becomes a pair of generated functions placed after the use: one with the bound `T: X`, and one that calls it with a value of the type. The type is copied from where the field writes it, so the type checker reports a missing implementation at that field (P0225). The message is said as a note: "`m` requires `T: X`: message". For a part of a declaration the macro generated, the type has no place in a file, so the use is shown instead. A requirement that holds generates checks that pass.
+
+P0225 for a generated check has no function name and no signature to show. `Var::receiver()` and `Var::exposed(n)` are variables named `self` and `n`.
+
+Along the way:
+- The subject's type parameter in a template (`S` of `Struct<S>`) is now the type of the subject value given to the macro, not the item of the use. A macro called from another macro with a generated declaration (`same(b)` in `mirror`) now implements the trait for `b`.
+- Declaration values are copied, as `macro.value.array` asks of the values of macro code.
+- In macro code, `TraitImpl<S, X>` is `Impl<S>`, so `add_impl` takes either.
+- The code package keeps an implementation only for a type it keeps, so a user's `impl Same for u32` no longer stops `same`.
+- The runner finds the macro's function by its path in the package. Before this, a package whose files are in a module (any `tests/ui` case run through the driver) failed every code macro.
+- A macro whose code uses a part of the `macros` library this compiler does not declare yet (`Generics`, `Literal`, `Error`, `Fn`, ..) is P0400 naming it, not P0416.
+
+Package cases: 41 pass, 41 not yet, 39 fail, 7 await syntax. Not done:
+- `requirement-message` needs `Expr.ty`, the type of an argument expression, which expansion does not know: an open question for the owner.
+- `requirement-met`, `macro-on-generated` and `shared-var` pass a `&P` parameter as `a.same(b)`, which the language's argument modes reject (P0202): the cases, not macros.
+- A field whose type lacks the trait also gets the error from the generated method body (P0203) beside the requirement's.

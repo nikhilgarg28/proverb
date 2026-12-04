@@ -14,7 +14,7 @@ mod eligible;
 use proverb_core::{Program, Ty};
 use proverb_eval::int::Int;
 use proverb_eval::{Host, Limit, Limits, Outcome, Prepared, Val};
-use proverb_macros::code::{Arg, Code, CodePackage, Failure, Hole, Runner};
+use proverb_macros::code::{Arg, Code, CodePackage, Failure, Hole, Ran, Requirement, Runner};
 use proverb_macros::decl::{Decl, Part};
 use proverb_macros::def::Category;
 use proverb_resolve::{PackageSource, Resolved};
@@ -156,7 +156,7 @@ impl Runner for Comptime {
         }
     }
 
-    fn call(&mut self, function: &str, generics: usize, args: &[Arg]) -> Result<Code, Failure> {
+    fn call(&mut self, function: &str, generics: usize, args: &[Arg]) -> Result<Ran, Failure> {
         let Some((program, prepared)) = &mut self.checked else {
             return Err(failure(format!(
                 "`{function}` cannot run: its code is not checked"
@@ -168,6 +168,29 @@ impl Runner for Comptime {
             ..Values::default()
         };
         let vals: Vec<Val> = args.iter().map(|a| host.arg(a)).collect();
+        // the program names a function by its path in the package: the
+        // macro's, whose module the caller does not say
+        let names = program.fns.iter().map(|f| &f.name).chain(
+            program
+                .generics
+                .functions
+                .iter()
+                .map(|f| &f.definition.name),
+        );
+        let tail = format!("::{function}");
+        let mut matching: Vec<&String> = names
+            .filter(|n| *n == function || n.ends_with(&tail))
+            .collect();
+        matching.dedup();
+        let function: &str = match matching.as_slice() {
+            [one] => one.as_str(),
+            [] => function,
+            _ => {
+                return Err(failure(format!(
+                    "`{function}` names more than one macro of the package; this compiler cannot tell them apart yet"
+                )));
+            }
+        };
         let limits = self.limits;
         let run = if generics == 0 {
             prepared.call(program, function, vals, limits, &mut host)
@@ -188,9 +211,15 @@ impl Runner for Comptime {
             format!("the calls when it stopped: {}", calls.join(" → "))
         };
         match &run.outcome {
-            Outcome::Returned(v) => host
-                .code(v)
-                .ok_or_else(|| failure(format!("`{function}` gave a value that is not code"))),
+            Outcome::Returned(v) => match host.code(v) {
+                Some(code) => Ok(Ran {
+                    code,
+                    requires: std::mem::take(&mut host.requires),
+                }),
+                None => Err(failure(format!(
+                    "`{function}` gave a value that is not code"
+                ))),
+            },
             Outcome::Aborted => {
                 let mut f = failure(format!("evaluating `{function}` panicked"));
                 f.notes.push(chain());
@@ -239,14 +268,17 @@ struct Values {
     /// the program's text literals, by the name of their statics
     texts: std::collections::HashMap<String, String>,
     package: Option<std::rc::Rc<CodePackage>>,
+    /// what the run required (`macro.require`)
+    requires: Vec<Requirement>,
 }
 
 enum Entry {
     Code(Code),
     /// a `ConstArray`'s elements
     Array(Vec<Val>),
-    /// a type, as written
+    /// a type, as written, and where, when it is a part's
     Text(String),
+    Type(String, Option<proverb_syntax::Span>),
     /// a name: an identifier where a name is expected, a string elsewhere
     Name(String),
     /// the `#[attr(v)]` values of a part: each type and value as written
@@ -322,7 +354,14 @@ impl Values {
             .children()
             .find_map(|item| proverb_macros::decl::of_item(item, &text))
             .ok_or("a template of a declaration that declares no struct or enum")?;
+        let start = self.table.len();
         let v = self.decl(&d);
+        // its parts are written in the generated text, not in a file
+        for e in &mut self.table[start..] {
+            if let Entry::Type(_, at) = e {
+                *at = None;
+            }
+        }
         self.table.push(Entry::Generated(code, Vec::new()));
         let h = (self.table.len() - 1) as i128;
         let Val::Struct(mut fs) = v else {
@@ -348,7 +387,7 @@ impl Values {
                 ("attrs".into(), attrs),
             ])
         } else {
-            let ty = self.push(Entry::Text(p.ty.clone()));
+            let ty = self.push(Entry::Type(p.ty.clone(), Some(p.ty_span)));
             Val::Struct(vec![
                 ("name".into(), name),
                 ("ty".into(), ty),
@@ -366,7 +405,7 @@ impl Values {
     /// type as written, or a part or declaration by its name.
     fn text(&self, v: &Val) -> Option<String> {
         match self.entry(v) {
-            Some(Entry::Text(t) | Entry::Name(t)) => return Some(t.clone()),
+            Some(Entry::Text(t) | Entry::Name(t) | Entry::Type(t, _)) => return Some(t.clone()),
             Some(_) => return None,
             None => {}
         }
@@ -441,10 +480,18 @@ fn literal(ty: &Ty, v: &Val) -> Option<String> {
 impl Host for Values {
     fn claims(&self, f: &str) -> bool {
         method(f).is_some()
-            || f.strip_prefix(GENERATED).is_some_and(|rest| {
+            || last(f).strip_prefix(GENERATED).is_some_and(|rest| {
                 matches!(
                     rest,
-                    "var" | "len" | "get" | "append" | "strlit" | "concat" | "streq"
+                    "var"
+                        | "len"
+                        | "get"
+                        | "append"
+                        | "strlit"
+                        | "concat"
+                        | "streq"
+                        | "require"
+                        | "named"
                 ) || rest
                     .strip_prefix('t')
                     .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
@@ -455,7 +502,7 @@ impl Host for Values {
         if let Some(m) = method(f) {
             return self.method(m, types, args);
         }
-        let op = f.strip_prefix(GENERATED).unwrap_or(f);
+        let op = last(f).strip_prefix(GENERATED).unwrap_or(f);
         match (op, args) {
             ("len", [a]) => {
                 return match self.entry(a) {
@@ -488,6 +535,30 @@ impl Host for Values {
             }
             ("streq", [a, b]) => {
                 return Ok(Val::Bool(self.text(a) == self.text(b)));
+            }
+            ("named", [n]) => {
+                let name = self.text(n).ok_or("a variable named by what is not text")?;
+                return Ok(self.handle(Code::Named(name)));
+            }
+            ("require", [t, Val::Int(Int::S(id)), m]) => {
+                let tr = self
+                    .package
+                    .as_ref()
+                    .and_then(|p| p.traits.get(*id as usize).cloned())
+                    .ok_or("a requirement of no trait")?;
+                let (ty, at) = match self.entry(t) {
+                    Some(Entry::Type(t, at)) => (t.clone(), *at),
+                    Some(Entry::Text(t)) => (t.clone(), None),
+                    _ => return Err("a requirement on what is not a type".into()),
+                };
+                let message = self.text(m).filter(|m| !m.is_empty());
+                self.requires.push(Requirement {
+                    ty,
+                    at,
+                    tr,
+                    message,
+                });
+                return Ok(Val::Unit);
             }
             ("append", [a, b]) => {
                 let (Some(x), Some(y)) = (self.code(a), self.code(b)) else {

@@ -171,7 +171,8 @@ fn said(out: &str) -> String {
         let end = i + "nothing named ".len() + j + " is in scope".len();
         text.replace_range(i..end, &format!("{name} is not in scope"));
     }
-    text
+    // the cases say a type "does not implement" a trait it lacks
+    text.replace(" does not satisfy ", " does not implement ")
 }
 
 /// The RFC's package cases, `litmus-packages/macros`, run through every

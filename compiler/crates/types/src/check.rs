@@ -1094,7 +1094,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 } else {
                     format!("{name}<{}>", args.join(", "))
                 };
-                (format!("`{ty}` does not satisfy `{bound}` required by `{}`",callee.name),
+                // a check that a macro generated has no name to show
+                let by = if callee.name.starts_with('ꞏ') {
+                    String::new()
+                } else {
+                    format!(" required by `{}`", callee.name)
+                };
+                (format!("`{ty}` does not satisfy `{bound}`{by}"),
                     format!("missing `{ty}: {bound}`"), format!("the signature requires `{ty}: {bound}`"),
                     "provide an applicable implementation, or declare the required bound on the caller's type parameter".into(),
                     callee.name_span)
@@ -1119,7 +1125,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         };
         let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
-        let d = self.point(d, callee.file, declaration, note).help(help);
+        // a check a macro generated has no signature to point at: its use
+        // says what it requires
+        let d = if callee.name.starts_with('ꞏ') {
+            d
+        } else {
+            self.point(d, callee.file, declaration, note)
+        };
+        let d = d.help(help);
         self.report(d);
     }
 

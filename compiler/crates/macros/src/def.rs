@@ -417,22 +417,6 @@ impl Reader<'_> {
         {
             return None;
         }
-        // what ordinary code may do that this step does not run
-        if let Some(body) = node.child(Kind::Block) {
-            let mut require = None;
-            walk(body, &mut |n: Node| {
-                if n.kind() == Kind::Ident && n.text(self.text) == "require" && require.is_none() {
-                    require = Some(n.span());
-                }
-            });
-            if let Some(at) = require {
-                let name = self.name.clone();
-                self.diags.truncate(before);
-                self.diags
-                    .push(not_yet(at, &name, "it states a requirement (`require`)"));
-                return None;
-            }
-        }
         // read again, now that the body is known to be ordinary code
         let mut params = Vec::new();
         let ps = node.child(Kind::Params)?;

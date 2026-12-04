@@ -26,6 +26,9 @@ pub enum Code {
     Arg(usize),
     /// a variable `Var::new` made, by the index of its call
     Var(usize),
+    /// a variable placed by the name it is written with: the receiver
+    /// (`self`), or one argument code may name (`Var::exposed`)
+    Named(String),
     /// pieces of a fragment, one after another
     Seq(Vec<Code>),
     /// a template, by its index, of a category, with a value for each splice
@@ -60,6 +63,25 @@ pub enum Arg {
     Decl(crate::decl::Decl),
 }
 
+/// What a use's evaluation stated must hold where the code it gave is
+/// placed (`macro.require`): a type, as written, implements a trait.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Requirement {
+    /// the type as written, and where, when it is a part of the item
+    pub ty: String,
+    pub at: Option<Span>,
+    /// the trait, as written in the macro
+    pub tr: String,
+    pub message: Option<String>,
+}
+
+/// What evaluating a use gave.
+#[derive(Clone, Debug)]
+pub struct Ran {
+    pub code: Code,
+    pub requires: Vec<Requirement>,
+}
+
 /// Why evaluating a use gave no code.
 #[derive(Clone, Debug)]
 pub struct Failure {
@@ -82,7 +104,7 @@ pub trait Runner {
     /// Run a macro's function with the arguments of a use. A macro with
     /// `generics` type parameters runs at types that are none of the
     /// program's: no type decides what a macro generates.
-    fn call(&mut self, function: &str, generics: usize, args: &[Arg]) -> Result<Code, Failure>;
+    fn call(&mut self, function: &str, generics: usize, args: &[Arg]) -> Result<Ran, Failure>;
 }
 
 /// The runner of a front end that does not run ordinary code: a macro
@@ -99,7 +121,7 @@ impl Runner for NoRunner {
     fn eligible(&mut self, _: &str) -> Result<(), Failure> {
         Ok(())
     }
-    fn call(&mut self, _: &str, _: usize, _: &[Arg]) -> Result<Code, Failure> {
+    fn call(&mut self, _: &str, _: usize, _: &[Arg]) -> Result<Ran, Failure> {
         Err(Failure {
             message: "ordinary code does not run here".into(),
             label: String::new(),
@@ -134,6 +156,8 @@ pub struct CodePackage {
     pub vars: Vec<String>,
     /// how many `for` loops were rewritten, for their names
     loops: usize,
+    /// the trait each `require` names, as written
+    pub traits: Vec<String>,
     /// what is wrong in the templates of macros with ordinary code that can
     /// be seen where they are written: (file, error)
     pub diags: Vec<(usize, Diagnostic)>,
@@ -182,6 +206,7 @@ pub fn package(
         templates: Vec::new(),
         vars: Vec::new(),
         loops: 0,
+        traits: Vec::new(),
         diags: Vec::new(),
         found: Vec::new(),
     };
@@ -344,6 +369,22 @@ pub fn package(
                 }
                 let hit = match crate::names::item_name(item, f.text) {
                     Some(n) => reach.contains(n),
+                    // an implementation is kept for a type that is
+                    None if item.kind() == Kind::ImplItem => {
+                        let tys: Vec<Node> = item
+                            .children()
+                            .filter(|c| c.kind() == Kind::PathType)
+                            .collect();
+                        let self_ty = if item.child(Kind::For).is_some() {
+                            tys.get(1)
+                        } else {
+                            tys.first()
+                        };
+                        self_ty.is_some_and(|t| {
+                            let name = t.text(f.text).split('<').next().unwrap_or("").trim();
+                            reach.contains(name)
+                        })
+                    }
                     None => item_idents[i][k].iter().any(|x| reach.contains(x)),
                 };
                 if hit {
@@ -417,7 +458,7 @@ pub fn package(
 fn rewrite(
     item: Node,
     text: &str,
-    _m: &CodeMacro,
+    m: &CodeMacro,
     out: &mut CodePackage,
     edits: &mut Vec<(u32, u32, String)>,
     most: &mut usize,
@@ -503,14 +544,17 @@ fn rewrite(
             continue;
         }
         // `TraitImpl<S, X>`: a trait is no type argument in the language,
-        // so the code package keeps the subject's alone
+        // so the code package keeps the subject's alone; and to macro code
+        // it is an implementation like any other, `Impl<S>`, which
+        // `add_impl` takes
         if n.kind() == Kind::PathSeg
-            && n.child(Kind::Ident)
-                .is_some_and(|id| id.text(text) == "TraitImpl")
+            && let Some(id) = n.child(Kind::Ident)
+            && id.text(text) == "TraitImpl"
             && let Some(args) = n.child(Kind::GenericArgs)
         {
             let parts: Vec<Node> = args.children().filter(|c| !c.is_token()).collect();
             if let [first, _, ..] = parts.as_slice() {
+                edits.push((id.span().start, id.span().end, "Impl".into()));
                 edits.push((first.span().end, args.span().end - 1, String::new()));
                 skip_until = n.end_index();
                 continue;
@@ -520,6 +564,17 @@ fn rewrite(
             skip_until = n.end_index();
             let all = n.text(text);
             let content = &all[1..all.len().saturating_sub(1)];
+            // the subject's type parameter is the type of the subject value
+            // the macro was given, which need not be the item of the use
+            let subject_ty = m.subject.as_ref().and_then(|s| {
+                let p = s.ty_param.as_ref()?;
+                Some(crate::replace_word(
+                    content,
+                    p,
+                    &format!("$({}.ty)", s.name),
+                ))
+            });
+            let content = subject_ty.as_deref().unwrap_or(content);
             let mut pieces = Vec::new();
             let mut args = Vec::new();
             let mut at = 0;
@@ -639,6 +694,38 @@ fn rewrite(
                 format!("{l} = {GENERATED}append({l}, ("),
             ));
             edits.push((rhs.span().end, rhs.span().end, "))".into()));
+        } else if n.kind() == Kind::MethodCall
+            && n.children()
+                .filter(|c| c.kind() == Kind::Ident)
+                .last()
+                .is_some_and(|i| i.text(text) == "require")
+            && let Some(recv) = n.children().find(|c| !c.is_token())
+            && let Some(args) = n.child(Kind::Args)
+            && let [tr, rest @ ..] = args
+                .children()
+                .filter(|c| !c.is_token())
+                .collect::<Vec<_>>()
+                .as_slice()
+        {
+            // `t.require(X)` and `t.require(X, m)`: the trait is no value,
+            // so it is passed by its number
+            let id = out.traits.len();
+            out.traits.push(tr.text(text).trim().to_string());
+            edits.push((
+                n.span().start,
+                recv.span().start,
+                format!("{GENERATED}require(&"),
+            ));
+            let message = match rest {
+                [m] => m.text(text).to_string(),
+                _ => "\"\"".to_string(),
+            };
+            edits.push((
+                recv.span().end,
+                n.span().end,
+                format!(", {id}u32, {message})"),
+            ));
+            skip_until = n.end_index();
         } else if n.kind() == Kind::CallExpr
             && let Some(callee) = n.child(Kind::PathExpr)
         {
@@ -651,7 +738,24 @@ fn rewrite(
                 .child(Kind::Args)
                 .map(|a| a.children().filter(|c| !c.is_token()).collect())
                 .unwrap_or_default();
-            if path == "Var::new"
+            if path == "Var::receiver" && args.is_empty() {
+                skip_until = n.end_index();
+                edits.push((
+                    n.span().start,
+                    n.span().end,
+                    format!("{GENERATED}named(\"self\")"),
+                ));
+            } else if path == "Var::exposed" && args.len() == 1 {
+                // the name is a `str` of macro code; it reaches the host
+                // as one
+                skip_until = n.end_index();
+                edits.push((
+                    n.span().start,
+                    args[0].span().start,
+                    format!("{GENERATED}named("),
+                ));
+                edits.push((args[0].span().end, n.span().end, ")".into()));
+            } else if path == "Var::new"
                 && let [a] = args.as_slice()
                 && a.kind() == Kind::Lit
                 && a.child(Kind::Str).is_some()
@@ -752,6 +856,42 @@ fn is_pattern(k: Kind) -> bool {
     )
 }
 
+/// The names the `macros` library declares (`macro.value`), whether or
+/// not the code package's prelude declares them yet.
+pub const LIBRARY: &[&str] = &[
+    "Decl",
+    "Struct",
+    "Enum",
+    "Fn",
+    "Field",
+    "Variant",
+    "Param",
+    "Trait",
+    "TraitImpl",
+    "Impl",
+    "Static",
+    "Generics",
+    "Sig",
+    "Expr",
+    "Pat",
+    "Type",
+    "Prop",
+    "Var",
+    "Error",
+    "ConstArray",
+    "Literal",
+    "Stmts",
+    "Items",
+    "Fields",
+    "Inits",
+    "Variants",
+    "Params",
+    "Args",
+    "Arms",
+    "Elems",
+    "Attrs",
+];
+
 /// The `macros` declarations of the code package: each value a handle,
 /// and a function for each number of splices up to `most`.
 fn prelude(most: usize) -> String {
@@ -781,13 +921,15 @@ fn prelude(most: usize) -> String {
          pub(mod) fn {GENERATED}strlit(file: u32, number: u32) -> str {{ loop {{}} }}\n\
          pub(mod) fn {GENERATED}concat(a: str, b: str) -> str {{ loop {{}} }}\n\
          pub(mod) fn {GENERATED}streq(a: str, b: str) -> bool {{ loop {{}} }}\n\
+         pub(mod) fn {GENERATED}require(t: &Type, id: u32, message: str) {{ loop {{}} }}\n\
+         pub(mod) fn {GENERATED}named<T>(name: str) -> Var<T> {{ loop {{}} }}\n\
          #[derive(Copy)]\npub(mod) struct Attrs {{ {GENERATED}h: u64 }}\n"
     ));
     s.push_str(
-        "pub(mod) struct Field<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) attrs: Attrs }\n\
-         pub(mod) struct Variant<S> { pub(mod) name: str, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs }\n\
-         pub(mod) struct Struct<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs, pub(mod) \u{A78F}h: u64 }\n\
-         pub(mod) struct Enum<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) variants: ConstArray<Variant<S>>, pub(mod) attrs: Attrs, pub(mod) \u{A78F}h: u64 }\n\
+        "#[derive(Copy)] pub(mod) struct Field<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) attrs: Attrs }\n\
+         #[derive(Copy)] pub(mod) struct Variant<S> { pub(mod) name: str, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs }\n\
+         #[derive(Copy)] pub(mod) struct Struct<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs, pub(mod) \u{A78F}h: u64 }\n\
+         #[derive(Copy)] pub(mod) struct Enum<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) variants: ConstArray<Variant<S>>, pub(mod) attrs: Attrs, pub(mod) \u{A78F}h: u64 }\n\
          impl<S> Struct<S> { pub(mod) fn add_impl(&mut self, i: Impl<S>) { loop {} } }\n\
          impl<S> Enum<S> { pub(mod) fn add_impl(&mut self, i: Impl<S>) { loop {} } }\n",
     );
@@ -808,7 +950,7 @@ fn prelude(most: usize) -> String {
     }
     s.push_str(&format!(
         "#[derive(Copy)]\npub(mod) struct ConstArray<T> {{ {GENERATED}h: u64 }}\n\
-         pub(mod) struct {GENERATED}Any {{}}\n\
+         #[derive(Copy)] pub(mod) struct {GENERATED}Any {{}}\n\
          pub(mod) fn {GENERATED}len<T>(a: &ConstArray<T>) -> usize {{ loop {{}} }}\n\
          pub(mod) fn {GENERATED}get<T>(a: &ConstArray<T>, i: usize) -> T {{ loop {{}} }}\n\
          pub(mod) fn {GENERATED}append<F>(a: F, b: F) -> F {{ loop {{}} }}\n"
@@ -922,6 +1064,7 @@ fn write(
                 write(c, m, package, text, vars, names, outer)?;
             }
         }
+        Code::Named(name) => text.push_str(name),
         Code::Var(k) => {
             let v = format!("{GENERATED}v{k}");
             if !vars.iter().any(|(x, _)| *x == v) {

@@ -1,4 +1,4 @@
-# 41 fails, 42 not yet, 38 passes, 7 unparsed
+# 39 fails, 41 not yet, 41 passes, 7 unparsed
 passes    argument-names-template-local.reject
 not yet   argument-returns.accept
 passes    argument-type.reject
@@ -12,14 +12,14 @@ passes    attribute-twice.reject
 passes    attribute-unknown-type.reject
 fails     attribute-value.accept
 fails     bind-variant.accept
-fails     body-in-other-fn.reject
+not yet   body-in-other-fn.reject
 not yet   bound-missing.reject
 passes    bound-once.accept
 not yet   bound-written.accept
 fails     builder.accept
 fails     collides-with-written.reject
 not yet   composed-error-propagated.reject
-not yet   composed-requirement-unmet.reject
+passes    composed-requirement-unmet.reject
 not yet   conditional-member.accept
 passes    constant-as-literal.accept
 passes    definition-site-name.accept
@@ -32,7 +32,7 @@ passes    derive-macro-wrong-result.reject
 fails     derive-through-shape.accept
 passes    derive-wrong-subject.reject
 fails     empty-sequence.accept
-fails     err-without-result.reject
+not yet   err-without-result.reject
 not yet   error-at-field.reject
 not yet   error-not-returned.accept
 not yet   error-returned.reject
@@ -62,12 +62,12 @@ passes    local-does-not-capture.accept
 passes    macro-as-value.reject
 unparsed  macro-in-template.reject
 passes    macro-on-field.reject
-not yet   macro-on-generated.accept
+fails     macro-on-generated.accept
 passes    members-collide.reject
 not yet   mixed-element-types.reject
 fails     name-not-identifier.reject
 fails     names-from-attributes.accept
-fails     names-from-body.reject
+not yet   names-from-body.reject
 passes    needs-each-other.reject
 fails     needs-generated-name.accept
 unparsed  needs-missing.reject
@@ -80,7 +80,7 @@ not yet   options-after-variadic.accept
 not yet   options-with-code.reject
 not yet   options.accept
 fails     order-of-items.accept
-fails     param-mode.accept
+not yet   param-mode.accept
 not yet   pattern-argument.accept
 fails     placed-twice.reject
 not yet   plain-fn-in-template.accept
@@ -89,16 +89,16 @@ fails     prop-argument.accept
 not yet   prop-postcondition-unproved.reject
 fails     prop-precondition-unmet.reject
 not yet   read-declaration.accept
-not yet   requirement-as-test.reject
-not yet   requirement-message.reject
-not yet   requirement-met.accept
-not yet   requirement-unmet.reject
+passes    requirement-as-test.reject
+fails     requirement-message.reject
+fails     requirement-met.accept
+passes    requirement-unmet.reject
 passes    result-type-unnamed.reject
 not yet   same-package.accept
 fails     sequence-in-wrong-position.reject
-not yet   shared-var.accept
-fails     shorthand-is-identifier-only.accept
-fails     signature-as-expression.reject
+fails     shared-var.accept
+not yet   shorthand-is-identifier-only.accept
+not yet   signature-as-expression.reject
 fails     size-in-body.accept
 fails     size-of-open-type.reject
 passes    skipped-member-absent.reject

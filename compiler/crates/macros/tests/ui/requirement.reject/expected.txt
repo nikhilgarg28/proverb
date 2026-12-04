@@ -1,0 +1,69 @@
+== expanded app/main.prvb
+// A macro requires a trait of each field's type (`macro.require`); the
+// requirement is checked where the code is placed, and its message is
+// shown with the type that lacks the trait. `Var::receiver()` is the
+// method's receiver (`macro.value.var`).
+
+
+trait Same { fn same(&self, other: &Self) -> bool; }
+impl Same for u32 { fn same(&self, other: &Self) -> bool { true } }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+struct Opaque { raw: u64 }
+
+
+struct Q { x: u32, y: u32 }
+impl Sameꞏd254710 for Qꞏd849243 { fn same(&self, otherꞏ1: &Self) -> bool { if !self.x.same(&otherꞏ1.x) { return false; }if !self.y.same(&otherꞏ1.y) { return false; } true } }
+fn ꞏneeds1x0<T: Sameꞏd254710>(x: &T) {}
+fn ꞏcheck1x0(x: &u32) { ꞏneeds1x0(&x) }
+
+fn ꞏneeds1x1<T: Sameꞏd254710>(x: &T) {}
+fn ꞏcheck1x1(x: &u32) { ꞏneeds1x1(&x) }
+
+
+
+struct P { x: u32, tag: Opaque }
+impl Sameꞏd254710 for Pꞏd221032 { fn same(&self, otherꞏ2: &Self) -> bool { if !self.x.same(&otherꞏ2.x) { return false; }if !self.tag.same(&otherꞏ2.tag) { return false; } true } }
+fn ꞏneeds2x0<T: Sameꞏd254710>(x: &T) {}
+fn ꞏcheck2x0(x: &u32) { ꞏneeds2x0(&x) }
+
+fn ꞏneeds2x1<T: Sameꞏd254710>(x: &T) {}
+fn ꞏcheck2x1(x: &Opaque) { ꞏneeds2x1(&x) }
+
+
+fn f(a: &Q, b: &Q) -> bool { a.same(&b) }
+
+use app::Same as Sameꞏd254710;
+use app::Q as Qꞏd849243;
+use app::P as Pꞏd221032;
+== reported
+error[P0203]: `Opaque` has no method `same`
+  --> app/main.prvb:28:1
+   |
+28 | #[derive(Same)]
+   | ^^^^^^^^^^^^^^^ not found
+   |
+   = this is in the code that `same!` generates for this use
+   = no matching `impl` block of `Opaque` declares an applicable function
+
+error[P0225]: `Opaque` does not satisfy `Same`
+  --> app/main.prvb:29:25
+   |
+29 | struct P { x: u32, tag: Opaque }
+   |                         ^^^^^^ missing `Opaque: Same`
+   |
+   = `same` requires `Opaque: Same`: each field is compared
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+

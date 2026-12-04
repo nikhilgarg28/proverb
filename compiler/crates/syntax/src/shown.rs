@@ -122,9 +122,13 @@ impl Shown {
         let (primary, by) = self.span(d.primary.span);
         d.primary.span = primary;
         if let Some(name) = by {
-            let note = match name.strip_prefix('@') {
-                Some(m) => format!("in the template of `{m}`, checked where the macro is declared"),
-                None => format!("this is in the code that `{name}!` generates for this use"),
+            let note = if let Some(m) = name.strip_prefix('@') {
+                format!("in the template of `{m}`, checked where the macro is declared")
+            } else if let Some(said) = name.strip_prefix('!') {
+                // a part of generated code with a note of its own
+                said.to_string()
+            } else {
+                format!("this is in the code that `{name}!` generates for this use")
             };
             d.notes.insert(0, note);
         }

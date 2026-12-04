@@ -368,7 +368,9 @@ pub fn expand_package_with(
                         continue;
                     }
                 }
-                Some((Def::Reported, _, _)) => continue,
+                // reported where it is declared: derives of the trait go
+                // with no more said
+                Some((Def::Reported, _, _)) => {}
                 _ => {
                     error(
                         format!("`{m_name}` is not a macro of this package that runs on an item"),
@@ -530,6 +532,21 @@ pub fn expand_package_with(
             for (n, needs) in &waiting {
                 if let Some((def, file, _)) = macros.get_mut(n) {
                     if let Def::Code(m) = def {
+                        // a name of the `macros` library this compiler does
+                        // not declare yet is a gap, not a wait
+                        let unbuilt: Vec<&String> = needs
+                            .iter()
+                            .filter(|x| code::LIBRARY.contains(&x.as_str()))
+                            .collect();
+                        if let Some(x) = unbuilt.first() {
+                            diags[*file].push(not_built(
+                                m.name_span,
+                                n,
+                                &format!("its code uses `{x}` of the `macros` library"),
+                            ));
+                            *def = Def::Reported;
+                            continue;
+                        }
                         diags[*file].push(
                             Diagnostic::new(
                                 codes::NOT_READY,
@@ -696,6 +713,9 @@ struct Edit {
     items: Vec<String>,
     /// parts of `text` that come from a template: (from, to, the template)
     marks: Vec<(usize, usize, Span)>,
+    /// parts of the code shown elsewhere with a note of their own: (start
+    /// and end in `text`, where it is shown, the note)
+    notes: Vec<(usize, usize, Span, String)>,
     /// for a use checked as a call: the function, and the arguments in the
     /// order of its parameters, by their nodes, each an expression
     call: Option<(String, Vec<u32>)>,
@@ -725,6 +745,11 @@ struct State<'a> {
     written: &'a Written,
     /// what the uses of this file generated so far
     generated: Written,
+    /// what the last use evaluated required (`macro.require`)
+    requires: Vec<code::Requirement>,
+    /// the checks of those requirements: where each is in the code, where
+    /// it is shown, and what is said
+    marks: Vec<(usize, usize, Span, String)>,
     code: Option<CodeCtx<'a>>,
     /// the template each macro with ordinary code gave, by its text: uses
     /// whose evaluation gives the same code share one reading of it
@@ -753,6 +778,8 @@ fn expand_file<'a>(
         macros,
         written: written.unwrap_or_else(|| EMPTY.get_or_init(Written::default)),
         generated: Written::default(),
+        requires: Vec::new(),
+        marks: Vec::new(),
         code,
         made: HashMap::new(),
         uses: 0,
@@ -784,6 +811,7 @@ fn expand_file<'a>(
                     blanked: true,
                     items: Vec::new(),
                     marks: Vec::new(),
+                    notes: Vec::new(),
                     call: None,
                 });
             }
@@ -801,6 +829,7 @@ fn expand_file<'a>(
                     blanked: false,
                     items: Vec::new(),
                     marks,
+                    notes: Vec::new(),
                     call: None,
                 });
             }
@@ -895,6 +924,7 @@ fn expand_file<'a>(
                         blanked: true,
                         items: Vec::new(),
                         marks: Vec::new(),
+                        notes: Vec::new(),
                         call: None,
                     });
                 }
@@ -919,6 +949,7 @@ fn expand_file<'a>(
                     blanked: false,
                     items: Vec::new(),
                     marks: Vec::new(),
+                    notes: Vec::new(),
                     call: None,
                 }
             };
@@ -985,6 +1016,7 @@ fn expand_file<'a>(
                 blanked: false,
                 items: Vec::new(),
                 marks: Vec::new(),
+                notes: Vec::new(),
                 call: None,
             });
             // shown at the use that needed it
@@ -1067,6 +1099,14 @@ fn expand_file<'a>(
                         from: *from,
                         exact: true,
                         generated_by: None,
+                    });
+                }
+                for (a, z, from, note) in &e.notes {
+                    pieces.push(Piece {
+                        at: Span::new((start + a) as u32, (start + z) as u32),
+                        from: *from,
+                        exact: false,
+                        generated_by: Some(note.clone()),
                     });
                 }
             }
@@ -1572,6 +1612,7 @@ impl State<'_> {
                     blanked: false,
                     items: Vec::new(),
                     marks: Vec::new(),
+                    notes: Vec::new(),
                     call,
                 });
             }
@@ -1678,6 +1719,7 @@ impl State<'_> {
             blanked: false,
             items: b.items,
             marks: Vec::new(),
+            notes: Vec::new(),
             call: None,
         })
     }
@@ -1766,6 +1808,33 @@ impl State<'_> {
         if let Tail::Template(t) = &made.tail {
             generated.append(&instantiate(t, &env, n));
         }
+        // each requirement, checked where the code is placed: a call that
+        // needs the trait of a value of the type, shown at the type
+        let mut checks = Built::default();
+        for (k, r) in std::mem::take(&mut self.requires).into_iter().enumerate() {
+            let needs = format!("{GENERATED}needs{n}x{k}");
+            checks.push(&format!("\nfn {needs}<T: "));
+            match m.names.path_of(&r.tr) {
+                Some(path) => self::item(&mut checks, &path),
+                None => checks.push(&r.tr),
+            }
+            checks.push(&format!(">(x: &T) {{}}\nfn {GENERATED}check{n}x{k}(x: &"));
+            match r.at {
+                Some(at) => checks.copy(&r.ty, at),
+                None => checks.push(&r.ty),
+            }
+            checks.push(") { ");
+            let from = checks.text.len();
+            checks.push(&format!("{needs}(&x)"));
+            let to = checks.text.len();
+            checks.push(" }\n");
+            let mut label = format!("`{}` requires `{}: {}`", m.name, r.ty, r.tr);
+            if let Some(msg) = &r.message {
+                label.push_str(&format!(": {msg}"));
+            }
+            self.marks
+                .push((from, to, r.at.unwrap_or(attr), format!("!{label}")));
+        }
         // a name generated is not declared, nor generated, already
         let (items, members) = decl::names_of(&generated.text);
         let mut seen: Written = Written::default();
@@ -1809,6 +1878,12 @@ impl State<'_> {
         );
         b.push("\n");
         b.append(&generated);
+        let base = b.text.len();
+        b.append(&checks);
+        let notes = std::mem::take(&mut self.marks)
+            .into_iter()
+            .map(|(a, z, from, label)| (base + a, base + z, from, label))
+            .collect();
         Ok(Edit {
             span,
             text: b.text,
@@ -1819,6 +1894,7 @@ impl State<'_> {
             items: b.items,
             marks: Vec::new(),
             call: None,
+            notes,
         })
     }
 
@@ -1853,7 +1929,6 @@ impl State<'_> {
         // leave; the use's template has a parameter for each argument
         let rest = (args.len() + 1).saturating_sub(m.params.len());
         let mut values = Vec::new();
-        let subject_name = subject.as_ref().map(|d| d.name.clone());
         if let Some(d) = subject {
             values.push(code::Arg::Decl(d));
         }
@@ -1900,7 +1975,10 @@ impl State<'_> {
             });
         }
         let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
-        let made = code
+        let code::Ran {
+            code: made,
+            requires,
+        } = code
             .runner
             .call(&m.name, m.generics.len(), &values)
             .map_err(|f| {
@@ -1911,29 +1989,22 @@ impl State<'_> {
                 }
                 Some(d)
             })?;
-        let (mut body, vars) =
-            code::flatten(&made, &names, code.package, m.result).map_err(|why| {
-                Some(Diagnostic::new(
-                    codes::EVALUATION,
-                    format!(
-                        "evaluating `{}` gave code this compiler cannot place: {why}",
-                        m.name
-                    ),
-                    span,
-                    "here",
-                ))
-            })?;
-        // in a template, the subject's type parameter is the subject's type
-        if let (Some(p), Some(n)) = (
-            m.subject.as_ref().and_then(|s| s.ty_param.as_ref()),
-            &subject_name,
-        ) {
-            body = replace_word(&body, p, n);
-        }
+        let (body, vars) = code::flatten(&made, &names, code.package, m.result).map_err(|why| {
+            Some(Diagnostic::new(
+                codes::EVALUATION,
+                format!(
+                    "evaluating `{}` gave code this compiler cannot place: {why}",
+                    m.name
+                ),
+                span,
+                "here",
+            ))
+        })?;
         let at = match &made {
             &code::Code::Template { id, .. } => code.package.templates[id].span,
             _ => m.name_span,
         };
+        self.requires = requires;
         let key = (m.name.clone(), body);
         if let Some(t) = self.made.get(&key) {
             return Ok(t.clone());
@@ -2373,7 +2444,7 @@ fn missing_name(d: &Diagnostic) -> Option<String> {
 }
 
 /// `text` with each whole word `word` replaced by `by`.
-fn replace_word(text: &str, word: &str, by: &str) -> String {
+pub(crate) fn replace_word(text: &str, word: &str, by: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     let ident = |c: char| c.is_alphanumeric() || c == '_';

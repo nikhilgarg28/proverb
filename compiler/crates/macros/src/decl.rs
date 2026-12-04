@@ -25,6 +25,8 @@ pub struct Part {
     pub name: String,
     /// a field's type as written; empty for a variant
     pub ty: String,
+    /// where the type is written
+    pub ty_span: Span,
     pub attrs: Vec<Attr>,
     /// a variant's fields, named `"0"`, `"1"`, ..
     pub parts: Vec<Part>,
@@ -65,6 +67,7 @@ pub fn of_item(item: Node, text: &str) -> Option<Decl> {
                     fields.push(Part {
                         name: k.to_string(),
                         ty: ty.text(text).to_string(),
+                        ty_span: ty.span(),
                         attrs: Vec::new(),
                         parts: Vec::new(),
                         span: ty.span(),
@@ -74,6 +77,7 @@ pub fn of_item(item: Node, text: &str) -> Option<Decl> {
             parts.push(Part {
                 name: v.child(Kind::Ident)?.text(text).to_string(),
                 ty: String::new(),
+                ty_span: v.span(),
                 attrs: attrs(v, text),
                 parts: fields,
                 span: v.span(),
@@ -98,6 +102,7 @@ fn field(f: Node, text: &str) -> Option<Part> {
     Some(Part {
         name: f.child(Kind::Ident)?.text(text).to_string(),
         ty: ty.text(text).to_string(),
+        ty_span: ty.span(),
         attrs: attrs(f, text),
         parts: Vec::new(),
         span: f.span(),
