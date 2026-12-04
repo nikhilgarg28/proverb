@@ -112,6 +112,30 @@ impl P<'_> {
         ]) || (self.at(Logic) && self.nth(1) == Fn)
     }
 
+    /// An explicit-module visibility modifier, shared by declarations and fields.
+    fn module_visibility(&mut self) {
+        let v = self.open();
+        self.bump();
+        if self.eat(LParen) {
+            if self.eat(In) {
+                if self.at_word(0, "crate") || self.at_word(0, "super") || self.at(SelfLower) {
+                    self.bump();
+                    while self.eat(ColonColon) {
+                        self.expect(Ident, "a module in the visibility path");
+                    }
+                } else {
+                    self.expected("`crate`, `self` or `super`");
+                }
+            } else if self.at_word(0, "crate") || self.at_word(0, "super") || self.at(SelfLower) {
+                self.bump();
+            } else {
+                self.expected("`crate`, `self`, `super` or `in` and an ancestor module path");
+            }
+            self.expect(RParen, "`)`");
+        }
+        self.close(v, Vis);
+    }
+
     /// One declaration, with the current token one that starts one.
     pub(crate) fn item(&mut self) {
         let m = self.open();
@@ -136,14 +160,14 @@ impl P<'_> {
             }
         }
         let vis = self.at(Pub);
-        if vis {
+        if vis && self.explicit_modules {
+            self.module_visibility();
+        } else if vis {
             let v = self.open();
             self.bump();
             if self.at(LParen) {
                 self.bump();
-                if self.explicit_modules && (self.at_word(0, "crate") || self.at(SelfLower)) {
-                    self.bump();
-                } else if self.at_word(0, "mod") || self.at_word(0, "pkg") {
+                if self.at_word(0, "mod") || self.at_word(0, "pkg") {
                     self.bump();
                 } else if self.at_any(&[Ident, SelfLower, In]) && self.nth(1) == RParen {
                     self.report(|p| {
@@ -697,7 +721,9 @@ impl P<'_> {
                 while p.at(Hash) {
                     p.attr();
                 }
-                if p.at(Pub) {
+                if p.at(Pub) && p.explicit_modules {
+                    p.module_visibility();
+                } else if p.at(Pub) {
                     let v = p.open();
                     p.bump();
                     if p.eat(LParen) {

@@ -24,6 +24,7 @@ pub struct ItemId(pub u32);
 pub enum Vis {
     File,
     Module,
+    Ancestor(usize),
     Package,
     Public,
 }
@@ -34,6 +35,7 @@ impl Vis {
         match self {
             Vis::File => "no keyword",
             Vis::Module => "`pub(mod)`",
+            Vis::Ancestor(_) => "`pub(in ...)`",
             Vis::Package => "`pub(pkg)`",
             Vis::Public => "`pub`",
         }
@@ -44,6 +46,7 @@ impl Vis {
         match self {
             Vis::File => "its file",
             Vis::Module => "its module",
+            Vis::Ancestor(_) => "its specified ancestor module",
             Vis::Package => "its package",
             Vis::Public => "every package",
         }
@@ -60,6 +63,46 @@ impl Vis {
                 _ => Vis::Public,
             },
         }
+    }
+
+    /// Resolve a modifier in an explicit crate. The path excludes the crate name.
+    pub(crate) fn in_module(modifier: Node<'_>, text: &str, path: &[String]) -> Option<Self> {
+        if modifier.child(Kind::LParen).is_none() {
+            return Some(Self::Public);
+        }
+
+        let mut names = modifier
+            .children()
+            .filter(|n| matches!(n.kind(), Kind::Ident | Kind::SelfLower))
+            .map(|n| n.text(text))
+            .peekable();
+        let base = match names.next()? {
+            "crate" => 0,
+            "self" => path.len(),
+            "super" => {
+                let mut levels = 1;
+                while names.next_if_eq(&"super").is_some() {
+                    levels += 1;
+                }
+                path.len().checked_sub(levels)?
+            }
+            _ => return None,
+        };
+        let mut depth = base;
+        for name in names {
+            if path.get(depth).is_none_or(|segment| segment != name) {
+                return None;
+            }
+            depth += 1;
+        }
+
+        Some(if depth == 0 {
+            Self::Package
+        } else if depth == path.len() {
+            Self::File
+        } else {
+            Self::Ancestor(path.len() - depth)
+        })
     }
 }
 
@@ -307,7 +350,7 @@ impl PackageSource {
 pub struct World {
     pub crate_edges: Vec<crate::CrateEdges>,
     /// Organized module declarations carry visibility at their parent binding.
-    pub organized_modules: HashMap<ModuleId, (bool, bool)>,
+    pub organized_modules: HashMap<ModuleId, Vis>,
     pub packages: Vec<Package>,
     pub modules: Vec<Module>,
     pub files: Vec<File>,
@@ -445,9 +488,7 @@ impl World {
                     let logical: Vec<&str> =
                         input.logical_path.iter().map(String::as_str).collect();
                     let module = world.module_at(package, &logical);
-                    world
-                        .organized_modules
-                        .insert(module, (input.public, input.crate_visible));
+                    world.organized_modules.insert(module, input.visibility);
                     module
                 } else {
                     world.module_at(package, &dirs)
@@ -591,7 +632,7 @@ impl World {
             let item = Item {
                 name: name.text(&file.text).to_string(),
                 kind,
-                vis: Vis::of(n, &file.text),
+                vis: self.visibility_of(id, n),
                 module,
                 file: id,
                 node,
@@ -630,29 +671,83 @@ impl World {
     }
 
     pub fn module_visible(&self, id: ModuleId, from: ModuleId) -> bool {
-        let Some(&(public, crate_visible)) = self.organized_modules.get(&id) else {
+        let Some(&visibility) = self.organized_modules.get(&id) else {
             return true;
         };
-        public
-            || (crate_visible && self.module(id).package == self.module(from).package)
-            || self
-                .parent_module(id)
-                .is_some_and(|parent| self.is_descendant(parent, from))
+        self.parent_module(id)
+            .is_none_or(|parent| self.module_scope_permits(visibility, parent, from))
+    }
+
+    pub fn visibility_of(&self, file: FileId, item: Node<'_>) -> Vis {
+        let f = self.file(file);
+        if self.organized_modules.contains_key(&f.module) {
+            item.child(Kind::Vis)
+                .and_then(|modifier| {
+                    Vis::in_module(modifier, &f.text, &self.module(f.module).path[1..])
+                })
+                .unwrap_or(Vis::File)
+        } else {
+            Vis::of(item, &f.text)
+        }
+    }
+
+    fn module_scope_permits(&self, vis: Vis, declared: ModuleId, from: ModuleId) -> bool {
+        let owner = self.module(declared);
+        let caller = self.module(from);
+        match vis {
+            Vis::Public => true,
+            Vis::Package => owner.package == caller.package,
+            Vis::Ancestor(levels) => {
+                owner.package == caller.package
+                    && caller
+                        .path
+                        .starts_with(&owner.path[..owner.path.len() - levels])
+            }
+            Vis::File | Vis::Module => self.is_descendant(declared, from),
+        }
     }
 
     /// Whether a visibility declared in one source scope permits another.
     pub fn visibility_permits(&self, visibility: Vis, declared: FileId, from: FileId) -> bool {
         let here = self.file(from).module;
         let there = self.file(declared).module;
+        if self.organized_modules.contains_key(&there) {
+            return self.module_scope_permits(visibility, there, here);
+        }
+
         declared == from
             || match visibility {
-                Vis::File => {
-                    self.organized_modules.contains_key(&there) && self.is_descendant(there, here)
-                }
+                Vis::File => false,
                 Vis::Module => there == here,
                 Vis::Package => self.module(there).package == self.module(here).package,
                 Vis::Public => true,
+                Vis::Ancestor(_) => unreachable!("ancestor visibility requires an explicit module"),
             }
+    }
+
+    /// Whether the referenced declaration admits all callers of the signature.
+    pub fn visibility_covers(&self, referenced: &Item, signature: Vis, file: FileId) -> bool {
+        let declaring = self.file(file).module;
+        let other = self.organized_modules.contains_key(&referenced.module);
+        if !self.organized_modules.contains_key(&declaring) || !other {
+            return referenced.vis >= signature;
+        }
+
+        let mut path = self.module(declaring).path.as_slice();
+        match signature {
+            Vis::Public => return referenced.vis == Vis::Public,
+            Vis::Package => path = &path[..1],
+            Vis::Ancestor(levels) => path = &path[..path.len() - levels],
+            Vis::Module | Vis::File => {}
+        }
+        let caller = self.module_at_path(self.module(declaring).package, &path[1..]);
+        self.module_scope_permits(referenced.vis, referenced.module, caller)
+    }
+
+    fn module_at_path(&self, package: PackageId, path: &[String]) -> ModuleId {
+        let root = self.packages[package.0 as usize].root;
+        path.iter()
+            .fold(root, |parent, name| self.module(parent).children[name])
     }
 
     pub fn exported_module(&self, mut id: ModuleId) -> bool {
@@ -660,7 +755,7 @@ impl World {
             if self
                 .organized_modules
                 .get(&id)
-                .is_some_and(|&(public, _)| !public)
+                .is_some_and(|&vis| vis != Vis::Public)
             {
                 return false;
             }

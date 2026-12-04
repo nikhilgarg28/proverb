@@ -126,7 +126,8 @@ proof/build cache is implemented. Any future cache must key them too.
 
 Manifest builds support conventional or declared library and binary roots,
 explicit inline and file module declarations, path attributes, descendant
-module visibility, exact cfg inputs, and cfg selection before name and proof
+module visibility with ancestor restrictions, exact cfg inputs, and cfg selection
+before name and proof
 checking. Use `--lib` or `--bin NAME` when a package has several targets.
 Active local path dependencies use direct aliases. Matching platform entries
 compose for one selected local instance. Disagreeing exact cfg selections fail.

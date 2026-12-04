@@ -1,6 +1,6 @@
 //! Explicit module file discovery, before constructing the resolver world.
 
-use crate::PackageSource;
+use crate::{PackageSource, Vis};
 use proverb_syntax::configuration::{Configuration, decode_string, select};
 use proverb_syntax::{Kind, Node, Parsed, parse_module};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 pub struct ModuleInput {
     pub logical_path: Vec<String>,
     pub physical_path: PathBuf,
-    pub public: bool,
-    pub crate_visible: bool,
+    pub visibility: Vis,
 }
 
 pub struct OrganizedCrate {
@@ -61,8 +60,7 @@ impl Loader<'_> {
         file: &Path,
         child_dir: &Path,
         logical: Vec<String>,
-        public: bool,
-        crate_visible: bool,
+        visibility: Vis,
     ) -> io::Result<()> {
         let canonical = self.canonical_file(file)?;
         if self.ancestors.contains(&canonical) {
@@ -88,8 +86,7 @@ impl Loader<'_> {
             file,
             child_dir,
             logical,
-            public,
-            crate_visible,
+            visibility,
             true,
         );
         self.ancestors.pop();
@@ -105,8 +102,7 @@ impl Loader<'_> {
         file: &Path,
         child_dir: &Path,
         logical: Vec<String>,
-        public: bool,
-        crate_visible: bool,
+        visibility: Vis,
         include_diagnostics: bool,
     ) -> io::Result<()> {
         if logical.len() >= 256 {
@@ -122,8 +118,14 @@ impl Loader<'_> {
             .source
             .files
             .push((file.display().to_string(), text.into()));
+        let tree = parsed.tree.module_items(items);
+        if parsed.diags.is_empty() {
+            for modifier in tree.all().filter(|n| n.kind() == Kind::Vis) {
+                module_visibility(modifier, text, &logical, file)?;
+            }
+        }
         self.out.parsed.push(Parsed {
-            tree: parsed.tree.module_items(items),
+            tree,
             diags: if include_diagnostics {
                 parsed.diags.clone()
             } else {
@@ -134,8 +136,7 @@ impl Loader<'_> {
         self.out.modules.push(ModuleInput {
             logical_path: logical.clone(),
             physical_path: file.to_path_buf(),
-            public,
-            crate_visible,
+            visibility,
         });
         if !parsed.diags.is_empty() {
             return Ok(());
@@ -151,12 +152,11 @@ impl Loader<'_> {
             let name = name.text(text);
             let mut child = logical.clone();
             child.push(name.into());
-            let vis = declaration.child(Kind::Vis);
-            let public = vis.is_some_and(|v| v.child(Kind::LParen).is_none());
-            let crate_visible = vis.is_some_and(|v| {
-                v.child(Kind::Ident)
-                    .is_some_and(|n| n.text(text) == "crate")
-            });
+            let visibility = declaration
+                .child(Kind::Vis)
+                .map(|modifier| module_visibility(modifier, text, &logical, file))
+                .transpose()?
+                .unwrap_or(Vis::File);
             let path = path_attribute(declaration, text)?;
             if let Some(body) = declaration.child(Kind::ItemList) {
                 let dir = match path {
@@ -170,17 +170,7 @@ impl Loader<'_> {
                     }
                     None => child_dir.join(name),
                 };
-                self.items(
-                    text,
-                    parsed,
-                    body,
-                    file,
-                    &dir,
-                    child,
-                    public,
-                    crate_visible,
-                    false,
-                )?;
+                self.items(text, parsed, body, file, &dir, child, visibility, false)?;
             } else if let Some(path) = path {
                 let dir = if items.kind() == Kind::File {
                     file.parent().expect("module file has a parent")
@@ -192,8 +182,7 @@ impl Loader<'_> {
                     &source,
                     source.parent().expect("module file has a parent"),
                     child,
-                    public,
-                    crate_visible,
+                    visibility,
                 )?;
             } else {
                 let flat = child_dir.join(format!("{name}.prvb"));
@@ -217,11 +206,26 @@ impl Loader<'_> {
                         )));
                     }
                 };
-                self.file(&source, &dir, child, public, crate_visible)?;
+                self.file(&source, &dir, child, visibility)?;
             }
         }
         Ok(())
     }
+}
+
+fn module_visibility(
+    modifier: Node<'_>,
+    text: &str,
+    logical: &[String],
+    file: &Path,
+) -> io::Result<Vis> {
+    Vis::in_module(modifier, text, logical).ok_or_else(|| {
+        invalid(format!(
+            "{}: visibility restriction must name an ancestor: {}",
+            file.display(),
+            modifier.text(text)
+        ))
+    })
 }
 
 fn path_attribute(item: Node<'_>, text: &str) -> io::Result<Option<PathBuf>> {
@@ -276,8 +280,7 @@ pub fn read_crate(
         root.parent()
             .ok_or_else(|| invalid("crate root has no parent"))?,
         vec![],
-        true,
-        true,
+        Vis::Public,
     )?;
     Ok(loader.out)
 }
