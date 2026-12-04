@@ -1,0 +1,17 @@
+== expanded app/main.prvb
+
+
+
+
+
+enum E { A }
+== reported
+error[P0404]: `unit` is used on an `Enum`, and takes a `Struct`
+ --> app/main.prvb:5:1
+  |
+3 | macro fn unit<S>(s: Struct<S>) -> Impl<S> { let k = 1u32; `impl S { fn unit() -> u32 { $k } }` }
+  |          ---- the macro
+...
+5 | #[unit]
+  | ^^^^^^^ on an `Enum`
+

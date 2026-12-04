@@ -41,6 +41,9 @@ pub enum Hole {
     Code(Code),
     /// a constant, as the literal that builds it
     Lit(String),
+    /// a name: an identifier where a name is expected, and a string
+    /// literal where an expression is (`macro.template.splice`)
+    Name(String),
 }
 
 /// An argument of a use, as the macro's function receives it.
@@ -53,6 +56,8 @@ pub enum Arg {
     Bool(bool),
     /// the arguments of a variadic parameter
     Array(Vec<Arg>),
+    /// the item a macro is used on
+    Decl(crate::decl::Decl),
 }
 
 /// Why evaluating a use gave no code.
@@ -187,16 +192,28 @@ pub fn package(
     // item out too; that only leaves less for macros' code to call.
     let mut out_items: Vec<Vec<bool>> = Vec::new();
     let mut dropped: std::collections::HashSet<String> = Default::default();
+    /// The names an item refers to: the first segment of each path, less
+    /// what the item binds itself (parameters, locals, type parameters).
     fn idents<'t>(item: Node<'t>, text: &'t str) -> Vec<&'t str> {
-        let mut v = Vec::new();
-        def::walk(item, &mut |n: Node<'t>| {
-            if n.kind() == Kind::Ident {
-                v.push(n.text(text));
+        let mut used = Vec::new();
+        let mut bound = Vec::new();
+        def::walk(item, &mut |n: Node<'t>| match n.kind() {
+            Kind::PathExpr | Kind::PathType => {
+                if let Some(id) = n.child(Kind::PathSeg).and_then(|s| s.child(Kind::Ident)) {
+                    used.push(id.text(text));
+                }
             }
+            Kind::IdentPat | Kind::Param | Kind::GenericParam => {
+                if let Some(id) = n.child(Kind::Ident) {
+                    bound.push(id.text(text));
+                }
+            }
+            _ => {}
         });
-        v.sort_unstable();
-        v.dedup();
-        v
+        used.retain(|u| !bound.contains(u));
+        used.sort_unstable();
+        used.dedup();
+        used
     }
     // the identifiers of each item, for the fixed point
     let mut item_idents: Vec<Vec<Vec<&str>>> = Vec::new();
@@ -263,6 +280,79 @@ pub fn package(
             break;
         }
     }
+    // Of the ready items, the code package keeps those macros' code
+    // reaches: the items it names, and the items those name, to a fixed
+    // point; an implementation is kept when it names a kept item. An error
+    // in an item no macro needs then stops no macro.
+    let mut reach: std::collections::HashSet<&str> = Default::default();
+    let mut spliced: Vec<String> = Vec::new();
+    let mut spliced_bound: Vec<String> = Vec::new();
+    for (i, f) in files.iter().enumerate() {
+        for item in f.parsed.tree.root().children() {
+            let span = item.span();
+            let is_code = item.kind() == Kind::MacroFnItem
+                && macros
+                    .values()
+                    .any(|(d, file, _)| matches!(d, Def::Code(m) if *file == i && m.span == span));
+            if is_code {
+                reach.extend(idents(item, f.text));
+                // and what the splices of its templates name, less what the
+                // macro binds
+                let mut bound = Vec::new();
+                def::walk(item, &mut |n: Node| match n.kind() {
+                    Kind::Template => {
+                        let t = n.text(f.text);
+                        for (_, _, inner) in def::splices(&t[1..t.len().saturating_sub(1)]) {
+                            spliced.push(inner);
+                        }
+                    }
+                    Kind::IdentPat | Kind::Param | Kind::GenericParam => {
+                        if let Some(id) = n.child(Kind::Ident) {
+                            bound.push(id.text(f.text).to_string());
+                        }
+                    }
+                    _ => {}
+                });
+                spliced_bound.extend(bound);
+            }
+        }
+    }
+    let spliced_words: Vec<String> = spliced
+        .iter()
+        .flat_map(|inner| {
+            let text = format!("fn {GENERATED}() {{ {inner} }}");
+            let parsed = proverb_syntax::parse(&text);
+            idents(parsed.tree.root(), &text)
+                .into_iter()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .filter(|w| !spliced_bound.contains(w))
+        .collect();
+    reach.extend(spliced_words.iter().map(String::as_str));
+    let mut keep: Vec<Vec<bool>> = out_items.iter().map(|v| vec![false; v.len()]).collect();
+    loop {
+        let mut more = false;
+        for (i, f) in files.iter().enumerate() {
+            for (k, item) in f.parsed.tree.root().children().enumerate() {
+                if out_items[i][k] || keep[i][k] || item.kind() == Kind::MacroFnItem {
+                    continue;
+                }
+                let hit = match crate::names::item_name(item, f.text) {
+                    Some(n) => reach.contains(n),
+                    None => item_idents[i][k].iter().any(|x| reach.contains(x)),
+                };
+                if hit {
+                    keep[i][k] = true;
+                    reach.extend(item_idents[i][k].iter().copied());
+                    more = true;
+                }
+            }
+        }
+        if !more {
+            break;
+        }
+    }
     for (i, f) in files.iter().enumerate() {
         let mut edits: Vec<(u32, u32, String)> = Vec::new();
         for (k, item) in f.parsed.tree.root().children().enumerate() {
@@ -284,7 +374,7 @@ pub fn package(
                 for d in std::mem::take(&mut out.found) {
                     out.diags.push((i, d));
                 }
-            } else if out_items[i][k] {
+            } else if out_items[i][k] || !keep[i][k] {
                 edits.push((span.start, span.end, crate::blank(item.text(f.text))));
             }
         }
@@ -547,6 +637,14 @@ fn check_fragment(fragment: &str, pieces: &[String], span: Span) -> Option<Diagn
         body.push_str(p);
     }
     let parsed = proverb_syntax::parse(&format!("{before}{body}{after}"));
+    // declarations may also be the members of an implementation
+    if fragment == "Items"
+        && proverb_syntax::parse(&format!("impl {GENERATED} {{{body}}}"))
+            .diags
+            .is_empty()
+    {
+        return None;
+    }
     let first = parsed.diags.first()?;
     Some(
         Diagnostic::new(
@@ -613,6 +711,38 @@ fn prelude(most: usize) -> String {
     s.push_str(&format!(
         "pub(mod) fn {GENERATED}var<T>(id: u32) -> Var<T> {{ loop {{}} }}\n"
     ));
+    // declaration values: plain structs whose fields macro code reads
+    // a `str` of macro code is a value the evaluator holds: elaboration
+    // makes this struct the core's type of `str`, and these functions its
+    // literals, `+` and `==`
+    s.push_str(&format!(
+        "#[derive(Copy)]\npub(mod) struct {GENERATED}Str {{ {GENERATED}h: u64 }}\n\
+         pub(mod) fn {GENERATED}strlit(file: u32, number: u32) -> str {{ loop {{}} }}\n\
+         pub(mod) fn {GENERATED}concat(a: str, b: str) -> str {{ loop {{}} }}\n\
+         pub(mod) fn {GENERATED}streq(a: str, b: str) -> bool {{ loop {{}} }}\n\
+         #[derive(Copy)]\npub(mod) struct Attrs {{ {GENERATED}h: u64 }}\n"
+    ));
+    s.push_str(
+        "pub(mod) struct Field<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) attrs: Attrs }\n\
+         pub(mod) struct Variant<S> { pub(mod) name: str, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs }\n\
+         pub(mod) struct Struct<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs }\n\
+         pub(mod) struct Enum<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) variants: ConstArray<Variant<S>>, pub(mod) attrs: Attrs }\n",
+    );
+    s.push_str(
+        "impl Attrs {\n\
+         pub(mod) fn has<A>(&self) -> bool { loop {} }\n\
+         pub(mod) fn get<A>(&self) -> A { loop {} }\n\
+         }\n\
+         impl<T> ConstArray<T> {\n\
+         pub(mod) fn len(&self) -> usize { loop {} }\n\
+         pub(mod) fn is_empty(&self) -> bool { loop {} }\n\
+         }\n",
+    );
+    for t in ["Impl<S>", "TraitImpl<S, X>", "Decl<S>"] {
+        s.push_str(&format!(
+            "#[derive(Copy)]\npub(mod) struct {t} {{ {GENERATED}h: u64 }}\n"
+        ));
+    }
     s.push_str(&format!(
         "#[derive(Copy)]\npub(mod) struct ConstArray<T> {{ {GENERATED}h: u64 }}\n\
          pub(mod) struct {GENERATED}Any {{}}\n\
@@ -639,11 +769,74 @@ pub fn flatten(
     code: &Code,
     params: &[String],
     package: &CodePackage,
+    category: Category,
 ) -> Result<(String, Vec<(String, String)>), String> {
     let mut text = String::new();
     let mut vars: Vec<(String, String)> = Vec::new();
-    write(code, params, package, &mut text, &mut vars, true)?;
-    Ok((text, vars))
+    let mut names = Vec::new();
+    write(
+        code, params, package, &mut text, &mut vars, &mut names, true,
+    )?;
+    Ok((place_names(&text, &names, category), vars))
+}
+
+/// Each name placed in `text`, marked `ꞏn<k>ꞏ`, as an identifier where a
+/// name is expected and as a string literal where an expression is: where
+/// it alone is a path used as a value, and not called.
+fn place_names(text: &str, names: &[String], category: Category) -> String {
+    if names.is_empty() {
+        return text.to_string();
+    }
+    // the marks, as identifiers the parser reads
+    let mut marked = text.to_string();
+    for k in 0..names.len() {
+        marked = marked.replace(
+            &format!("{GENERATED}n{k}{GENERATED}"),
+            &format!("{GENERATED}n{k}x"),
+        );
+    }
+    let (before, after) = match category {
+        Category::Expr | Category::Prop => (format!("fn {GENERATED}() {{ ("), ") }"),
+        Category::Type => (format!("type {GENERATED} = "), ";"),
+        Category::Pat => (format!("fn {GENERATED}() {{ match () {{ "), " => () } }"),
+        Category::Item => (String::new(), ""),
+    };
+    let wrapped = format!("{before}{marked}{after}");
+    let parsed = proverb_syntax::parse(&wrapped);
+    let mut values: Vec<usize> = Vec::new();
+    let mut callees: Vec<u32> = Vec::new();
+    for n in parsed.tree.all() {
+        if n.kind() == Kind::CallExpr
+            && let Some(c) = n.children().find(|c| !c.is_token())
+        {
+            callees.push(c.span().start);
+        }
+    }
+    for n in parsed.tree.all() {
+        if n.kind() == Kind::PathExpr && !callees.contains(&n.span().start) {
+            let segs: Vec<Node> = n.children().filter(|c| c.kind() == Kind::PathSeg).collect();
+            if let [seg] = segs.as_slice()
+                && let Some(id) = seg.child(Kind::Ident)
+                && let Some(k) = id
+                    .text(&wrapped)
+                    .strip_prefix(&format!("{GENERATED}n"))
+                    .and_then(|r| r.strip_suffix('x'))
+                    .and_then(|r| r.parse::<usize>().ok())
+            {
+                values.push(k);
+            }
+        }
+    }
+    let mut out = text.to_string();
+    for (k, n) in names.iter().enumerate() {
+        let with = if values.contains(&k) {
+            format!("{n:?}")
+        } else {
+            n.clone()
+        };
+        out = out.replace(&format!("{GENERATED}n{k}{GENERATED}"), &with);
+    }
+    out
 }
 
 fn write(
@@ -652,6 +845,7 @@ fn write(
     package: &CodePackage,
     text: &mut String,
     vars: &mut Vec<(String, String)>,
+    names: &mut Vec<String>,
     outer: bool,
 ) -> Result<(), String> {
     match code {
@@ -662,7 +856,7 @@ fn write(
         }
         Code::Seq(parts) => {
             for c in parts {
-                write(c, m, package, text, vars, outer)?;
+                write(c, m, package, text, vars, names, outer)?;
             }
         }
         Code::Var(k) => {
@@ -693,8 +887,12 @@ fn write(
             for (k, piece) in t.pieces.iter().enumerate() {
                 text.push_str(piece);
                 match holes.get(k) {
-                    Some(Hole::Code(c)) => write(c, m, package, text, vars, false)?,
+                    Some(Hole::Code(c)) => write(c, m, package, text, vars, names, false)?,
                     Some(Hole::Lit(l)) => text.push_str(l),
+                    Some(Hole::Name(n)) => {
+                        text.push_str(&format!("{GENERATED}n{}{GENERATED}", names.len()));
+                        names.push(n.clone());
+                    }
                     None => {}
                 }
             }

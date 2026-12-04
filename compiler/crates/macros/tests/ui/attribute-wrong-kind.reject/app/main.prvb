@@ -1,0 +1,6 @@
+use macros::{Struct, Impl};
+
+macro fn unit<S>(s: Struct<S>) -> Impl<S> { let k = 1u32; `impl S { fn unit() -> u32 { $k } }` }
+
+#[unit]
+enum E { A }

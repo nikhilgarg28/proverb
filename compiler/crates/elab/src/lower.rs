@@ -102,7 +102,10 @@ impl Types<'_> {
                 CTy::Int(t.bits(self.sigs.target))
             }),
             Kind::Bool => Some(CTy::Bool),
-            Kind::Str => Some(CTy::Str),
+            Kind::Str => Some(match &self.names.macro_str {
+                Some(m) => CTy::Named(m.ty.clone()),
+                None => CTy::Str,
+            }),
             Kind::Array(elem, Some(len)) if len <= u64::from(u32::MAX) => {
                 Some(CTy::Array(Box::new(self.core_ty(elem)?), len))
             }
@@ -177,6 +180,9 @@ impl Types<'_> {
     fn copy(&self, t: Ty) -> bool {
         match self.kind(t) {
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Never => true,
+            // in macro code a `str` is a value of the evaluator's, held by a
+            // handle: a `Literal` with value semantics (`macro.literal`)
+            Kind::Str => self.names.macro_str.is_some(),
             Kind::Tuple(l) => self.list_empty(l),
             Kind::Array(elem, _) => self.copy(elem),
             Kind::Param(i) => self.parameters.get(i as usize).is_some_and(|p| p.copy),
@@ -198,6 +204,7 @@ impl Types<'_> {
     pub fn plain(&self, t: Ty) -> bool {
         match self.kind(t) {
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Never | Kind::Float(_) => true,
+            Kind::Str => self.names.macro_str.is_some(),
             Kind::Tuple(l) => self.list_empty(l),
             Kind::Array(elem, _) => self.plain(elem),
             Kind::Adt(id, _) => self.sigs.adts.get(&id).is_some_and(|a| {
@@ -1358,6 +1365,30 @@ impl<'a> Lw<'a> {
         match tok.kind() {
             K::True => Ok(Operand::Bool(true)),
             K::False => Ok(Operand::Bool(false)),
+            K::Str if self.tys.names.macro_str.is_some() => {
+                // in macro code, a literal is a value the evaluator holds,
+                // made from the literal's static by its number
+                let m = self.tys.names.macro_str.clone().expect("macro code");
+                let Place::Stat(name) = self.text_place(tok)? else {
+                    return Err(ny(tok.span(), "here", "this text literal"));
+                };
+                let number = name.rsplit(':').next().unwrap_or("0").to_string();
+                let file = self.file.0;
+                let t = self.temp(CTy::Named(m.ty));
+                self.emit(Stmt::Assign(
+                    Place::Loc(t.clone()),
+                    RVal::Call(
+                        m.literal,
+                        vec![
+                            Arg::Val(Operand::Nat(u64::from(file))),
+                            Arg::Val(Operand::Nat(number.parse().unwrap_or(0))),
+                        ],
+                        Vec::new(),
+                        Vec::new(),
+                    ),
+                ));
+                Ok(Operand::Move(Place::Loc(t)))
+            }
             K::Char => {
                 let text = tok.text(self.text);
                 let scalar = proverb_syntax::lex::character_value(text).ok_or_else(|| {
@@ -1674,6 +1705,31 @@ impl<'a> Lw<'a> {
             return Ok(RVal::Use(Operand::Move(Place::Loc(t))));
         }
         let ty = self.ty_of(l)?;
+        if let (Kind::Str, Some(m)) = (self.tys.kind(ty), self.tys.names.macro_str.clone())
+            && matches!(op.as_str(), "+" | "==" | "!=")
+        {
+            // in macro code, `+` and `==` on `str` are the evaluator's
+            let a = self.operand(l)?;
+            let b = self.operand(r)?;
+            let (f, ty) = if op == "+" {
+                (m.concat, CTy::Named(m.ty))
+            } else {
+                (m.equal, CTy::Bool)
+            };
+            let t = self.temp(ty);
+            self.emit(Stmt::Assign(
+                Place::Loc(t.clone()),
+                RVal::Call(f, vec![Arg::Val(a), Arg::Val(b)], Vec::new(), Vec::new()),
+            ));
+            if op == "!=" {
+                return Ok(RVal::Prim(
+                    "eq".into(),
+                    Operand::Move(Place::Loc(t)),
+                    Operand::Bool(false),
+                ));
+            }
+            return Ok(RVal::Use(Operand::Move(Place::Loc(t))));
+        }
         if !matches!(self.tys.kind(ty), Kind::Int(_) | Kind::Bool | Kind::Char) {
             return Err(ny(
                 e.span(),

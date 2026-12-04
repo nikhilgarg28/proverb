@@ -125,12 +125,37 @@ pub struct Macro {
     pub tail: Tail,
 }
 
+/// The declaration types (`macro.value.decl`).
+pub const DECLS: &[&str] = &[
+    "Struct",
+    "Enum",
+    "Fn",
+    "Trait",
+    "Impl",
+    "TraitImpl",
+    "Static",
+    "Decl",
+];
+
+/// The parameter of a macro used on an item, which is that item.
+#[derive(Clone, Debug)]
+pub struct Subject {
+    pub name: String,
+    /// `Struct`, `Enum`, ..
+    pub kind: String,
+    /// `S` of `Struct<S>`: in templates, the item's type
+    pub ty_param: Option<String>,
+    pub mutable: bool,
+}
+
 /// A macro whose body is ordinary code: it runs in the compile-time
 /// evaluator, and what it gives is a template for the use.
 #[derive(Clone)]
 pub struct CodeMacro {
     pub name: String,
     pub name_span: Span,
+    /// the item it is used on, for a macro used as an attribute
+    pub subject: Option<Subject>,
     /// its type parameters, in order
     pub generics: Vec<String>,
     pub result_ty: Option<Template>,
@@ -173,6 +198,8 @@ struct Reader<'a> {
     diags: Vec<Diagnostic>,
     /// how many diagnostics there were before the body was read
     before_body: Option<usize>,
+    /// the subject parameter, of a macro used on an item
+    subject: Option<Subject>,
 }
 
 pub fn read(node: Node, text: &str, names: &Names) -> Read {
@@ -191,6 +218,7 @@ pub fn read(node: Node, text: &str, names: &Names) -> Read {
         names,
         diags: Vec::new(),
         before_body: None,
+        subject: None,
     };
     let def = r.macro_fn(node, name_span);
     if (def.is_none() || !r.diags.is_empty())
@@ -228,7 +256,7 @@ fn not_yet(span: Span, name: &str, what: &str) -> Diagnostic {
         span,
         "not yet built",
     )
-    .note("RFC 0006 is being built in steps; this step runs macros whose body is `let`s of variables and templates and whose parameters are code or literals")
+    .note("RFC 0006 is being built in steps; see `proverb explain P0400` for the macros this compiler runs")
 }
 
 /// The first child that is a node, after the `:` of a parameter or a `let`.
@@ -282,7 +310,14 @@ impl Reader<'_> {
         }
         let mut params = Vec::new();
         if let Some(ps) = node.child(Kind::Params) {
-            for p in ps.children().filter(|c| !c.is_token()) {
+            for (i, p) in ps.children().filter(|c| !c.is_token()).enumerate() {
+                // a first parameter of a declaration type is the subject
+                if i == 0
+                    && let Some(subject) = self.subject(p)
+                {
+                    self.subject = Some(subject);
+                    continue;
+                }
                 if let Some(param) = self.param(p) {
                     params.push(param);
                 }
@@ -323,6 +358,14 @@ impl Reader<'_> {
             return None;
         };
         self.before_body = Some(self.diags.len());
+        if self.subject.is_some() || result == Some(Category::Item) {
+            // only ordinary code reads a declaration or gives one
+            self.diags.push(not_yet(
+                name_span,
+                &name,
+                "it takes or gives a declaration and its body is templates alone",
+            ));
+        }
         if let Some(p) = params.iter().find(|p| p.variadic) {
             // only ordinary code takes the arguments apart
             self.diags.push(not_yet(
@@ -389,7 +432,10 @@ impl Reader<'_> {
         // read again, now that the body is known to be ordinary code
         let mut params = Vec::new();
         let ps = node.child(Kind::Params)?;
-        for p in ps.children().filter(|c| !c.is_token()) {
+        for (i, p) in ps.children().filter(|c| !c.is_token()).enumerate() {
+            if i == 0 && self.subject.is_some() {
+                continue;
+            }
             params.push(self.param(p)?);
         }
         if params
@@ -420,6 +466,7 @@ impl Reader<'_> {
         Some(CodeMacro {
             name: self.name.clone(),
             name_span,
+            subject: self.subject.clone(),
             generics,
             result_ty,
             result,
@@ -427,6 +474,21 @@ impl Reader<'_> {
             span: node.span(),
             names: self.names.clone(),
             not_yet: std::mem::take(&mut self.diags),
+        })
+    }
+
+    /// A parameter of a declaration type: the item a macro is used on.
+    fn subject(&mut self, p: Node) -> Option<Subject> {
+        let ty = type_after_colon(p)?;
+        let (head, arg) = head(ty, self.text)?;
+        let kind = DECLS.iter().find(|d| **d == head)?;
+        let mutable = p.children().any(|c| c.kind() == Kind::Mut)
+            || ty.text(self.text).trim_start().starts_with("&mut");
+        Some(Subject {
+            name: p.child(Kind::Ident)?.text(self.text).to_string(),
+            kind: kind.to_string(),
+            ty_param: arg.map(|a| a.text(self.text).trim().to_string()),
+            mutable,
         })
     }
 
@@ -571,21 +633,16 @@ impl Reader<'_> {
                 }
                 ("Pat", _) => Some(Category::Pat),
                 ("Type", _) => Some(Category::Type),
+                (d, _) if DECLS.contains(&d) || d == "Items" => Some(Category::Item),
                 _ => {
-                    self.diags.push(not_yet(
-                        ty.span(),
-                        &name,
-                        "it gives a declaration or a `Result`",
-                    ));
+                    self.diags
+                        .push(not_yet(ty.span(), &name, "it gives a `Result`"));
                     None
                 }
             },
             None => {
-                self.diags.push(not_yet(
-                    ty.span(),
-                    &name,
-                    "it gives a declaration or a `Result`",
-                ));
+                self.diags
+                    .push(not_yet(ty.span(), &name, "it gives a `Result`"));
                 None
             }
         }
@@ -1038,6 +1095,7 @@ pub fn code_template(
         names: &m.names,
         diags: Vec::new(),
         before_body: None,
+        subject: None,
     };
     let mut known: HashMap<String, Option<Category>> = params
         .iter()

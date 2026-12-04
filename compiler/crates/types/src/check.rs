@@ -3778,7 +3778,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.check(r, Some(&exp));
         let (defined, what) = match base {
             "+" | "-" | "*" | "/" | "%" => (
-                self.numeric(lt, false),
+                self.numeric(lt, false)
+                    // `+` joins two `str`s, in code evaluated as the program
+                    // is compiled (`macro.fn.code`); elaboration of code that
+                    // runs rejects it
+                    || (base == "+" && matches!(self.kind(lt), Kind::Str)),
                 "the arithmetic operators are defined on integers and floats of one type",
             ),
             "&" | "|" | "^" => (

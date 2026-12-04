@@ -18,6 +18,7 @@
 
 pub mod code;
 pub mod codes;
+pub mod decl;
 pub mod def;
 mod names;
 
@@ -218,6 +219,7 @@ pub fn expand_package_with(
     // macros with ordinary code: the code package, checked once
     let mut package_code: Option<code::CodePackage> = None;
     let mut ready = false;
+    let mut blocked: Option<String> = None;
     if macros.values().any(|(d, _, _)| matches!(d, Def::Code(_))) {
         if runner.runs() {
             let pkg = code::package(package, files, &macros);
@@ -226,6 +228,22 @@ pub fn expand_package_with(
             }
             let found = runner.prepare(package, &pkg.files);
             ready = found.is_empty();
+            // what stops macro code that is not in a macro: reported as
+            // written by the stages after expansion, and named at uses
+            blocked = found.iter().find_map(|(fi, d)| {
+                let span = pkg.written(*fi, d.primary.span)?;
+                let inside = macros.values().any(|(def, file, _)| {
+                    matches!(def, Def::Code(m) if *file == *fi
+                        && m.span.start <= span.start && span.end <= m.span.end)
+                });
+                (!inside).then(|| {
+                    let line = files[*fi].text[..span.start as usize]
+                        .lines()
+                        .count()
+                        .max(1);
+                    format!("{} ({}:{line})", d.message, files[*fi].path)
+                })
+            });
             for (fi, mut d) in found {
                 // only what is said inside a macro: the rest of the
                 // package is checked, and reported, as written
@@ -285,6 +303,7 @@ pub fn expand_package_with(
             package: p,
             runner: &mut *runner,
             ready,
+            blocked: blocked.clone(),
         });
         out.push(Some(expand_file(
             f,
@@ -356,6 +375,8 @@ struct CodeCtx<'a> {
     runner: &'a mut dyn code::Runner,
     /// whether every stage accepts the code package
     ready: bool,
+    /// the first error in code macros need that is not in a macro
+    blocked: Option<String>,
 }
 
 struct State<'a> {
@@ -450,6 +471,45 @@ fn expand_file<'a>(
             }
             v
         };
+        // macros used as attributes, one attribute of an item a round, once
+        // the uses inside the item are expanded
+        let is_attribute_macro = |n: &str| matches!(state.macros.get(n), Some((Def::Code(m), _, _)) if m.subject.is_some());
+        for item in parsed.tree.root().children() {
+            if item.kind() == Kind::MacroFnItem {
+                continue;
+            }
+            let attrs = decl::macro_attrs(item, &text, &is_attribute_macro);
+            let Some((name, attr)) = attrs.first() else {
+                continue;
+            };
+            let span = item.span();
+            if uses
+                .iter()
+                .any(|u| span.start <= u.span().start && u.span().end <= span.end)
+            {
+                continue;
+            }
+            match state.expand_attribute(item, name, *attr, &text) {
+                Ok(e) => edits.push(e),
+                Err(d) => {
+                    // a use that fails has no effect but its error
+                    if let Some(d) = d {
+                        diags.push(d);
+                    }
+                    edits.push(Edit {
+                        span: *attr,
+                        text: blank(&text[attr.start as usize..attr.end as usize]),
+                        copies: vec![(0, *attr)],
+                        by: None,
+                        failed: false,
+                        blanked: true,
+                        items: Vec::new(),
+                        marks: Vec::new(),
+                        call: None,
+                    });
+                }
+            }
+        }
         if uses.is_empty() && edits.is_empty() {
             break;
         }
@@ -1041,7 +1101,7 @@ impl State<'_> {
         let m = match def {
             Def::Runs(m) => m,
             Def::Code(cm) => {
-                ran = self.run_code(cm, &args, text, span)?;
+                ran = self.run_code(cm, None, &args, text, span)?;
                 &ran
             }
             Def::Reported => return Err(None),
@@ -1232,12 +1292,101 @@ impl State<'_> {
         })
     }
 
+    /// A macro used as an attribute of an item (`macro.use.attribute`): the
+    /// item without that attribute, then the declarations the macro gives.
+    #[allow(clippy::result_large_err)]
+    fn expand_attribute(
+        &mut self,
+        item: Node,
+        name: &str,
+        attr: Span,
+        text: &str,
+    ) -> Result<Edit, Option<Diagnostic>> {
+        let Some((Def::Code(m), _, _)) = self.macros.get(name) else {
+            return Err(None);
+        };
+        let subject = m.subject.as_ref().expect("a macro used on an item");
+        let Some(d) = decl::of_item(item, text) else {
+            return Err(Some(
+                Diagnostic::new(
+                    codes::WRONG_POSITION,
+                    format!("`{name}` is used on an item it cannot read"),
+                    attr,
+                    "not on a struct or an enum",
+                )
+                .note("this step reads structs and enums"),
+            ));
+        };
+        if subject.kind != d.kind && subject.kind != "Decl" {
+            return Err(Some(
+                Diagnostic::new(
+                    codes::WRONG_POSITION,
+                    format!(
+                        "`{name}` is used on {} `{}`, and takes {} `{}`",
+                        article(&d.kind),
+                        d.kind,
+                        article(&subject.kind),
+                        subject.kind
+                    ),
+                    attr,
+                    format!("on {} `{}`", article(&d.kind), d.kind),
+                )
+                .also(m.name_span, "the macro"),
+            ));
+        }
+        if !m.params.is_empty() {
+            return Err(Some(not_built(
+                attr,
+                name,
+                "it is used as an attribute and takes arguments",
+            )));
+        }
+        let made = self.run_code(m, Some(d), &[], text, attr)?;
+        self.uses += 1;
+        let n = self.uses;
+        let mut generated = Built::default();
+        let mut env: HashMap<String, Value> = HashMap::new();
+        for l in &made.lets {
+            if let Init::NewVar(Source::Written(base)) = &l.init {
+                env.insert(l.name.clone(), Value::Var(format!("{base}{GENERATED}{n}")));
+            }
+        }
+        if let Tail::Template(t) = &made.tail {
+            generated.append(&instantiate(t, &env, n));
+        }
+        let span = item.span();
+        let mut b = Built::default();
+        b.copy(
+            &text[span.start as usize..attr.start as usize],
+            Span::new(span.start, attr.start),
+        );
+        b.push(&blank(&text[attr.start as usize..attr.end as usize]));
+        b.copy(
+            &text[attr.end as usize..span.end as usize],
+            Span::new(attr.end, span.end),
+        );
+        b.push("\n");
+        b.append(&generated);
+        Ok(Edit {
+            span,
+            text: b.text,
+            copies: b.copies,
+            by: Some(name.to_string()),
+            failed: false,
+            blanked: false,
+            items: b.items,
+            marks: Vec::new(),
+            call: None,
+        })
+    }
+
     /// Evaluate a macro with ordinary code for a use: the template it
     /// gives, read as the template of a macro written as one.
     #[allow(clippy::result_large_err)]
     fn run_code(
         &mut self,
         m: &def::CodeMacro,
+        subject: Option<decl::Decl>,
         args: &[Node],
         text: &str,
         span: Span,
@@ -1246,13 +1395,26 @@ impl State<'_> {
             return Err(None);
         };
         if !code.ready {
-            // the code package's errors are reported
-            return Err(None);
+            // the errors in macros are reported where they are written; an
+            // error elsewhere in the code macros need is named here
+            return Err(code.blocked.as_ref().map(|why| {
+                Diagnostic::new(
+                    codes::EVALUATION,
+                    format!("`{}` cannot run: the code it needs has an error", m.name),
+                    span,
+                    "not evaluated",
+                )
+                .note(format!("the error: {why}"))
+            }));
         }
         // each parameter's arguments: a variadic one takes those the others
         // leave; the use's template has a parameter for each argument
-        let rest = args.len() + 1 - m.params.len();
+        let rest = (args.len() + 1).saturating_sub(m.params.len());
         let mut values = Vec::new();
+        let subject_name = subject.as_ref().map(|d| d.name.clone());
+        if let Some(d) = subject {
+            values.push(code::Arg::Decl(d));
+        }
         let mut params: Vec<def::Param> = Vec::new();
         let mut at = 0;
         for p in &m.params {
@@ -1307,17 +1469,25 @@ impl State<'_> {
                 }
                 Some(d)
             })?;
-        let (body, vars) = code::flatten(&made, &names, code.package).map_err(|why| {
-            Some(Diagnostic::new(
-                codes::EVALUATION,
-                format!(
-                    "evaluating `{}` gave code this compiler cannot place: {why}",
-                    m.name
-                ),
-                span,
-                "here",
-            ))
-        })?;
+        let (mut body, vars) =
+            code::flatten(&made, &names, code.package, m.result).map_err(|why| {
+                Some(Diagnostic::new(
+                    codes::EVALUATION,
+                    format!(
+                        "evaluating `{}` gave code this compiler cannot place: {why}",
+                        m.name
+                    ),
+                    span,
+                    "here",
+                ))
+            })?;
+        // in a template, the subject's type parameter is the subject's type
+        if let (Some(p), Some(n)) = (
+            m.subject.as_ref().and_then(|s| s.ty_param.as_ref()),
+            &subject_name,
+        ) {
+            body = replace_word(&body, p, n);
+        }
         let at = match &made {
             &code::Code::Template { id, .. } => code.package.templates[id].span,
             _ => m.name_span,
@@ -1720,6 +1890,43 @@ fn tokens(n: Node) -> Vec<Node> {
             out.push(x);
         }
     });
+    out
+}
+
+fn article(kind: &str) -> &'static str {
+    if kind.starts_with(['A', 'E', 'I', 'O', 'U']) {
+        "an"
+    } else {
+        "a"
+    }
+}
+
+fn not_built(span: Span, name: &str, what: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::NOT_YET,
+        format!("this compiler cannot run `{name}` yet: {what}"),
+        span,
+        "not yet built",
+    )
+}
+
+/// `text` with each whole word `word` replaced by `by`.
+fn replace_word(text: &str, word: &str, by: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    while let Some(i) = rest.find(word) {
+        let before = rest[..i].chars().next_back();
+        let after = rest[i + word.len()..].chars().next();
+        out.push_str(&rest[..i]);
+        if before.is_some_and(ident) || after.is_some_and(ident) || before == Some('$') {
+            out.push_str(word);
+        } else {
+            out.push_str(by);
+        }
+        rest = &rest[i + word.len()..];
+    }
+    out.push_str(rest);
     out
 }
 

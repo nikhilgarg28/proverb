@@ -62,6 +62,26 @@ impl Elaborated {
 pub(crate) struct Names {
     items: HashMap<ItemId, String>,
     fns: HashMap<FnId, String>,
+    /// in macro code: the core names of the struct that holds a `str`, and
+    /// of the functions that make one from a literal, join two and compare
+    /// two, which the compile-time evaluator supplies
+    pub(crate) macro_str: Option<MacroStr>,
+}
+
+#[derive(Clone)]
+pub(crate) struct MacroStr {
+    pub(crate) ty: String,
+    pub(crate) literal: String,
+    pub(crate) concat: String,
+    pub(crate) equal: String,
+}
+
+/// Elaborate the code of macros (`macro.fn.code`): as `elaborate`, with a
+/// `str` a value the compile-time evaluator holds. The program declares a
+/// struct `ꞏStr`, which is the core's type of `str`, and functions
+/// `ꞏstrlit`, `ꞏconcat` and `ꞏstreq`, which are a literal, `+` and `==`.
+pub fn elaborate_macro_code(resolved: &Resolved, checked: &Checked, threads: usize) -> Elaborated {
+    elaborate_with(resolved, checked, threads, true)
 }
 
 /// The core name of a declaration; `modules` holds each module's path,
@@ -182,11 +202,21 @@ fn generic_parameters(ps: &[proverb_types::Generic]) -> Vec<proverb_core::syntax
 /// `checked` kept, on `threads` threads (0: as many as the machine has).
 /// `checked` must come from `check_with_locals`.
 pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elaborated {
+    elaborate_with(resolved, checked, threads, false)
+}
+
+fn elaborate_with(
+    resolved: &Resolved,
+    checked: &Checked,
+    threads: usize,
+    macro_code: bool,
+) -> Elaborated {
     let sigs = &checked.sigs;
     let mut diags = Vec::new();
     let mut names = Names {
         items: HashMap::default(),
         fns: HashMap::default(),
+        macro_str: None,
     };
     let modules: Vec<String> = resolved.world.modules.iter().map(|m| m.shown()).collect();
     // the standard library is declared, and translated only where it is
@@ -240,6 +270,36 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         names.fns.insert(FnId(i as u32), name);
     }
 
+    if macro_code {
+        let item = |n: &str| {
+            names
+                .items
+                .iter()
+                .find(|(id, _)| resolved.world.item(**id).name == n)
+                .map(|(_, core)| core.clone())
+        };
+        let function = |n: &str| {
+            names
+                .fns
+                .iter()
+                .find(|(id, _)| sigs.fns[id.0 as usize].name == n)
+                .map(|(_, core)| core.clone())
+        };
+        let g = proverb_syntax::shown::GENERATED;
+        if let (Some(ty), Some(literal), Some(concat), Some(equal)) = (
+            item(&format!("{g}Str")),
+            function(&format!("{g}strlit")),
+            function(&format!("{g}concat")),
+            function(&format!("{g}streq")),
+        ) {
+            names.macro_str = Some(MacroStr {
+                ty,
+                literal,
+                concat,
+                equal,
+            });
+        }
+    }
     let mut program = Program {
         logical_definitions: Vec::new(),
         generics: Default::default(),

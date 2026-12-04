@@ -15,6 +15,7 @@ use proverb_core::{Program, Ty};
 use proverb_eval::int::Int;
 use proverb_eval::{Host, Limit, Limits, Outcome, Prepared, Val};
 use proverb_macros::code::{Arg, Code, Failure, Hole, Runner};
+use proverb_macros::decl::{Decl, Part};
 use proverb_macros::def::Category;
 use proverb_resolve::{PackageSource, Resolved};
 use proverb_syntax::shown::GENERATED;
@@ -56,6 +57,8 @@ fn deep<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 /// expands, so it is made only on a thread [`deep`] made.
 pub struct Comptime {
     checked: Option<(Program, Prepared)>,
+    /// the text of each literal of the code package, by its static
+    texts: std::collections::HashMap<String, String>,
     limits: Limits,
 }
 
@@ -63,6 +66,7 @@ impl Comptime {
     fn new() -> Comptime {
         Comptime {
             checked: None,
+            texts: Default::default(),
             limits: Limits::default(),
         }
     }
@@ -100,7 +104,7 @@ impl Runner for Comptime {
         if !found.is_empty() {
             return found;
         }
-        let elaborated = proverb_elab::elaborate(&resolved, &checked, 0);
+        let elaborated = proverb_elab::elaborate_macro_code(&resolved, &checked, 0);
         for (file, d) in &elaborated.diags {
             if let Some(i) = index(&resolved.world.file(*file).path) {
                 found.push((i, d.clone()));
@@ -115,6 +119,15 @@ impl Runner for Comptime {
             }
             return found;
         }
+        self.texts = elaborated
+            .program
+            .statics
+            .iter()
+            .filter_map(|s| match &s.init {
+                proverb_core::Term::Bytes(t) => Some((s.name.clone(), t.clone())),
+                _ => None,
+            })
+            .collect();
         let mut prepared = Prepared::new(&elaborated.program);
         prepared.trusted = false;
         self.checked = Some((elaborated.program, prepared));
@@ -144,7 +157,10 @@ impl Runner for Comptime {
                 "`{function}` cannot run: its code is not checked"
             )));
         };
-        let mut host = Values::default();
+        let mut host = Values {
+            texts: self.texts.clone(),
+            ..Values::default()
+        };
         let vals: Vec<Val> = args.iter().map(|a| host.arg(a)).collect();
         let limits = self.limits;
         let run = if generics == 0 {
@@ -214,12 +230,20 @@ fn failure(message: String) -> Failure {
 #[derive(Default)]
 struct Values {
     table: Vec<Entry>,
+    /// the program's text literals, by the name of their statics
+    texts: std::collections::HashMap<String, String>,
 }
 
 enum Entry {
     Code(Code),
     /// a `ConstArray`'s elements
     Array(Vec<Val>),
+    /// a type, as written
+    Text(String),
+    /// a name: an identifier where a name is expected, a string elsewhere
+    Name(String),
+    /// the `#[attr(v)]` values of a part: each type and value as written
+    Attrs(Vec<(String, String)>),
 }
 
 const HANDLE: &str = "\u{A78F}h";
@@ -245,6 +269,75 @@ impl Values {
                 let vs = xs.iter().map(|x| self.arg(x)).collect();
                 self.push(Entry::Array(vs))
             }
+            Arg::Decl(d) => self.decl(d),
+        }
+    }
+
+    /// A declaration value, as the code package's `macros` declares it:
+    /// a struct of names, types, attributes and arrays of parts.
+    fn decl(&mut self, d: &Decl) -> Val {
+        let name = self.push(Entry::Name(d.name.clone()));
+        let ty = self.push(Entry::Text(d.name.clone()));
+        let attrs = self.attrs(&d.attrs);
+        let parts: Vec<Val> = d
+            .parts
+            .iter()
+            .map(|p| self.part(p, d.kind == "Enum"))
+            .collect();
+        let parts = self.push(Entry::Array(parts));
+        let list = if d.kind == "Enum" {
+            "variants"
+        } else {
+            "fields"
+        };
+        Val::Struct(vec![
+            ("name".into(), name),
+            ("ty".into(), ty),
+            (list.into(), parts),
+            ("attrs".into(), attrs),
+        ])
+    }
+
+    fn part(&mut self, p: &Part, variant: bool) -> Val {
+        let name = self.push(Entry::Name(p.name.clone()));
+        let attrs = self.attrs(&p.attrs);
+        if variant {
+            let fields: Vec<Val> = p.parts.iter().map(|f| self.part(f, false)).collect();
+            let fields = self.push(Entry::Array(fields));
+            Val::Struct(vec![
+                ("name".into(), name),
+                ("fields".into(), fields),
+                ("attrs".into(), attrs),
+            ])
+        } else {
+            let ty = self.push(Entry::Text(p.ty.clone()));
+            Val::Struct(vec![
+                ("name".into(), name),
+                ("ty".into(), ty),
+                ("attrs".into(), attrs),
+            ])
+        }
+    }
+
+    fn attrs(&mut self, a: &[proverb_macros::decl::Attr]) -> Val {
+        let list = a.iter().map(|a| (a.ty.clone(), a.value.clone())).collect();
+        self.push(Entry::Attrs(list))
+    }
+
+    /// The text a value is placed as, when it is not code: a name or a
+    /// type as written, or a part or declaration by its name.
+    fn text(&self, v: &Val) -> Option<String> {
+        match self.entry(v) {
+            Some(Entry::Text(t) | Entry::Name(t)) => return Some(t.clone()),
+            Some(_) => return None,
+            None => {}
+        }
+        match v {
+            Val::Struct(fs) => fs
+                .iter()
+                .find(|(f, _)| f == "name")
+                .and_then(|(_, n)| self.text(n)),
+            _ => None,
         }
     }
 
@@ -261,7 +354,7 @@ impl Values {
     fn code(&self, v: &Val) -> Option<Code> {
         match self.entry(v)? {
             Entry::Code(c) => Some(c.clone()),
-            Entry::Array(_) => None,
+            _ => None,
         }
     }
 }
@@ -283,7 +376,8 @@ fn category(ty: &Ty) -> Option<Category> {
         "Type" => Category::Type,
         "Prop" => Category::Prop,
         "Var" | "Stmts" | "Items" | "Fields" | "Inits" | "Variants" | "Arms" | "Elems"
-        | "Params" | "Args" => Category::Item,
+        | "Params" | "Args" | "Impl" | "TraitImpl" | "Struct" | "Enum" | "Fn" | "Trait"
+        | "Static" | "Decl" => Category::Item,
         _ => return None,
     })
 }
@@ -303,15 +397,21 @@ fn literal(ty: &Ty, v: &Val) -> Option<String> {
 
 impl Host for Values {
     fn claims(&self, f: &str) -> bool {
-        f.strip_prefix(GENERATED).is_some_and(|rest| {
-            matches!(rest, "var" | "len" | "get" | "append")
-                || rest
+        method(f).is_some()
+            || f.strip_prefix(GENERATED).is_some_and(|rest| {
+                matches!(
+                    rest,
+                    "var" | "len" | "get" | "append" | "strlit" | "concat" | "streq"
+                ) || rest
                     .strip_prefix('t')
                     .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        })
+            })
     }
 
     fn call(&mut self, f: &str, types: &[Ty], args: &[Val]) -> Result<Val, String> {
+        if let Some(m) = method(f) {
+            return self.method(m, types, args);
+        }
         let op = f.strip_prefix(GENERATED).unwrap_or(f);
         match (op, args) {
             ("len", [a]) => {
@@ -328,6 +428,23 @@ impl Host for Values {
                         .ok_or_else(|| "an index outside a ConstArray".into()),
                     _ => Err("an element of a value that is not a ConstArray".into()),
                 };
+            }
+            ("strlit", [Val::Int(Int::S(file)), Val::Int(Int::S(number))]) => {
+                let text = self
+                    .texts
+                    .get(&format!("#text:{file}:{number}"))
+                    .cloned()
+                    .ok_or("a text literal the program does not hold")?;
+                return Ok(self.push(Entry::Name(text)));
+            }
+            ("concat", [a, b]) => {
+                let (Some(x), Some(y)) = (self.text(a), self.text(b)) else {
+                    return Err("joining what is not text".into());
+                };
+                return Ok(self.push(Entry::Name(x + &y)));
+            }
+            ("streq", [a, b]) => {
+                return Ok(Val::Bool(self.text(a) == self.text(b)));
             }
             ("append", [a, b]) => {
                 let (Some(x), Some(y)) = (self.code(a), self.code(b)) else {
@@ -357,8 +474,14 @@ impl Host for Values {
             .ok_or_else(|| "a template whose type is not code".to_string())?;
         let mut holes = Vec::new();
         for (ty, v) in types.iter().skip(1).zip(&args[1..]) {
-            holes.push(if category_of_value(ty) {
-                Hole::Code(self.code(v).ok_or("a code value without a handle")?)
+            holes.push(if let Some(c) = self.code(v) {
+                Hole::Code(c)
+            } else if let Some(Entry::Name(n)) = self.entry(v) {
+                Hole::Name(n.clone())
+            } else if let Some(t) = self.text(v) {
+                Hole::Lit(t)
+            } else if category_of_value(ty) {
+                return Err("a code value without a handle".into());
             } else {
                 Hole::Lit(literal(ty, v).ok_or_else(|| {
                     format!("a value of type {ty:?} cannot be placed in a template")
@@ -371,6 +494,80 @@ impl Host for Values {
             holes,
         }))
     }
+}
+
+/// The methods of the `macros` declarations the host supplies, by the
+/// core name of the method: its type and name.
+const METHODS: &[&str] = &[
+    "Attrs::has",
+    "Attrs::get",
+    "ConstArray::len",
+    "ConstArray::is_empty",
+];
+
+fn method(f: &str) -> Option<&'static str> {
+    METHODS
+        .iter()
+        .find(|m| f == **m || f.ends_with(&format!("::{m}")))
+        .copied()
+}
+
+impl Values {
+    fn method(&mut self, m: &str, types: &[Ty], args: &[Val]) -> Result<Val, String> {
+        let this = args.first().and_then(|a| self.entry(a));
+        match (m, this) {
+            ("ConstArray::len", Some(Entry::Array(vs))) => Ok(Val::Int(Int::S(vs.len() as i128))),
+            ("ConstArray::is_empty", Some(Entry::Array(vs))) => Ok(Val::Bool(vs.is_empty())),
+            ("Attrs::has" | "Attrs::get", Some(Entry::Attrs(list))) => {
+                let want = match types.first() {
+                    Some(Ty::Named(n) | Ty::Apply(n, ..)) => last(n).to_string(),
+                    _ => return Err(format!("{m}: the attribute's type is not a declared type")),
+                };
+                let found = list.iter().find(|(ty, _)| last(ty) == want);
+                if m == "Attrs::has" {
+                    return Ok(Val::Bool(found.is_some()));
+                }
+                let Some((_, value)) = found else {
+                    return Err(format!("no attribute of type {want}"));
+                };
+                attr_value(value).ok_or_else(|| {
+                    format!("the attribute `{value}` is not a literal this compiler reads yet")
+                })
+            }
+            _ => Err(format!("{m} of a value that is not one")),
+        }
+    }
+}
+
+/// The value of an attribute as written: a struct with no fields, or with
+/// fields given integer or `bool` literals.
+fn attr_value(text: &str) -> Option<Val> {
+    let (head, rest) = match text.find('{') {
+        Some(i) => (&text[..i], Some(&text[i + 1..])),
+        None => (text, None),
+    };
+    let _ = head;
+    let mut fields = Vec::new();
+    if let Some(rest) = rest {
+        let inner = rest.trim_end().strip_suffix('}')?;
+        for f in inner.split(',').map(str::trim).filter(|f| !f.is_empty()) {
+            let (name, value) = f.split_once(':')?;
+            let value = value.trim();
+            let v = match value {
+                "true" => Val::Bool(true),
+                "false" => Val::Bool(false),
+                _ => {
+                    let digits: String = value
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit() || *c == '-')
+                        .collect();
+                    Val::Int(Int::parse(&digits)?)
+                }
+            };
+            fields.push((name.trim().to_string(), v));
+        }
+    }
+    Some(Val::Struct(fields))
 }
 
 fn category_of_value(ty: &Ty) -> bool {
