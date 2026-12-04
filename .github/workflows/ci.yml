@@ -103,6 +103,9 @@ jobs:
           cargo xtask lean-compare configuration
           cargo xtask lean-compare resolve
           cargo xtask lean-compare types
+      - name: Compare manifest module rules and dependency exposure with Lean
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: cargo test -p proverb-driver --test organization -- --ignored
       - name: Install LLVM runtime
         run: sudo apt-get update && sudo apt-get install -y libllvm19
       - name: C (sanitized), Cranelift and LLVM execution against the model

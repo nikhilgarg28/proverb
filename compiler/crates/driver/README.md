@@ -126,6 +126,23 @@ still use their original loose inputs so their decisions and diagnostic
 locations remain executable until the design migration lands. Manifest tests
 exercise the corresponding explicit module cases independently.
 
+### Differential tests
+
+From `compiler/`, `cargo test -p proverb-driver --test organization`
+compares the manifest-backed compiler with `rustc` on visibility,
+module files, re-exports, and small cyclic glob graphs. Where lookup
+succeeds, distinct return types identify the function selected. The same
+test target checks Proverb's dependency exposure through signatures,
+associated items, contracts, and C layouts.
+
+Build the Lean reference with `cd lean && lake build reference` from the
+repository root. Then run
+`cargo test -p proverb-driver --test organization -- --ignored` from
+`compiler/` to check the generated visibility, glob, and exposure cases
+against Lean as well. CI runs both commands. On disagreement, the suite
+prints the case and retains the generated inputs under the temporary
+directory for reproduction.
+
 ## RFC 0006 implementation progress
 
 Manifest builds support conventional or declared library and binary roots,
