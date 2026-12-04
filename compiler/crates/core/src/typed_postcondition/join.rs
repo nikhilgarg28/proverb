@@ -1040,6 +1040,98 @@ pub struct FlowState {
     pub predecessors: Vec<SourcePoint>,
 }
 impl FlowState {
+    /// Enter an actual source arm after a previous join. Only its model-derived
+    /// control guard is introduced; lexical scope events remain explicit.
+    pub fn enter_branch(self, env: &mut CheckedLogicEnv, next: Vec<SourcePoint>) -> Result<Self> {
+        if next.is_empty()
+            || next.len() != self.predecessors.len()
+            || next.len() != self.joined.edges.len()
+        {
+            return Err("proof join: branch changes its incoming predecessor count".into());
+        }
+        let first = &next[0];
+        if next.iter().any(|p| {
+            p.id != first.id
+                || p.boundary != first.boundary
+                || p.source.scopes != self.joined.point.source.scopes
+        }) {
+            return Err("proof join: branch source scopes disagree".into());
+        }
+        let mut edges = vec![];
+        let mut guards = vec![];
+        for ((previous, following), edge) in
+            self.predecessors.iter().zip(&next).zip(&self.joined.edges)
+        {
+            let old = &previous.state.binders;
+            if !following.state.binders.starts_with(old)
+                || following.state.binders.len() != old.len() + 1
+                || edge.domains != previous.state.domains
+            {
+                return Err(
+                    "proof join: branch must extend its exact predecessor by one guard".into(),
+                );
+            }
+            let guard = following.state.binders.last().unwrap();
+            if !matches!(guard.origin, Origin::BranchGuard(_)) {
+                return Err("proof join: branch premise is not a model-derived guard".into());
+            }
+            guards.push(guard);
+            edges.push(Edge {
+                domains: following.state.domains.clone(),
+                arguments: edge
+                    .arguments
+                    .iter()
+                    .map(|t| shift(t, 0))
+                    .collect::<Result<_>>()?,
+            });
+        }
+        let guard = guards[0];
+        if guards
+            .iter()
+            .any(|g| g.path != guard.path || g.origin != guard.origin)
+        {
+            return Err("proof join: branch guards have different origins".into());
+        }
+        let domain = abstract_images(
+            &edges,
+            &guards
+                .iter()
+                .map(|g| shift(&g.domain, 0))
+                .collect::<Result<Vec<_>>>()?,
+        )?;
+        let mut joined = self.joined;
+        joined.edges = edges;
+        joined.point.id = first.id;
+        joined.point.boundary = first.boundary.clone();
+        joined.extend(
+            env,
+            Binder {
+                path: guard.path.clone(),
+                origin: guard.origin.clone(),
+                domain: domain.clone(),
+            },
+            next.iter().map(|_| b(0)).collect(),
+        )?;
+        for (name, value) in &mut joined.point.state.locals {
+            value.readable &= next
+                .iter()
+                .all(|p| p.state.locals.get(name).is_some_and(|v| v.readable));
+        }
+        joined.point.source.facts.push(control::Fact {
+            origin: control::FactOrigin::Runtime {
+                path: guard.path.clone(),
+                origin: guard.origin.clone(),
+            },
+            owner: *joined.point.source.scopes.last().unwrap(),
+            ty: shift(&domain, 0)?,
+            proof: b(0),
+        });
+        Ok(Self {
+            joined,
+            predecessors: next,
+        })
+    }
+
     pub fn advance_straight(
         self,
         env: &mut CheckedLogicEnv,
@@ -1288,5 +1380,86 @@ pub fn with_persistent_events(
     Ok(JoinedPlan {
         kernel: raw.kernel,
         points: output,
+    })
+}
+
+/// Merge arm source contexts and compose their checked transports to actual
+/// runtime predecessors. Every real continuing edge occurs exactly once.
+pub fn join_continuations(
+    env: &mut CheckedLogicEnv,
+    arms: &[FlowState],
+    order: Vec<SourcePoint>,
+) -> Result<FlowState> {
+    if arms.is_empty() {
+        return Err("proof join: there is no continuing source arm".into());
+    }
+    let mut source = merge_conditional(
+        env,
+        &arms
+            .iter()
+            .map(|a| a.joined.point.clone())
+            .collect::<Vec<_>>(),
+    )?;
+    let mut flattened = vec![];
+    for (arm, transport) in arms.iter().zip(&source.edges) {
+        if transport.domains != arm.joined.point.state.domains
+            || arm.joined.edges.len() != arm.predecessors.len()
+        {
+            return Err("proof join: arm substitution does not target its source context".into());
+        }
+        for (predecessor, edge) in arm.predecessors.iter().zip(&arm.joined.edges) {
+            if edge.domains != predecessor.state.domains {
+                return Err(
+                    "proof join: composed edge does not target its actual predecessor".into(),
+                );
+            }
+            let arguments = transport
+                .arguments
+                .iter()
+                .map(|t| substitute(&edge.arguments, t))
+                .collect::<Result<Vec<_>>>()?;
+            let domains = &source.point.state.domains;
+            if arguments.len() != domains.len() {
+                return Err("proof join: composed edge has the wrong arity".into());
+            }
+            for (i, domain) in domains.iter().enumerate() {
+                check_at(
+                    env,
+                    &edge.domains,
+                    arguments[i].clone(),
+                    substitute(&arguments[..i], domain)?,
+                )?;
+            }
+            flattened.push((
+                predecessor,
+                Edge {
+                    domains: edge.domains.clone(),
+                    arguments,
+                },
+            ));
+        }
+    }
+    if order.len() != flattened.len() {
+        return Err("proof join: continuing predecessor coverage differs".into());
+    }
+    let mut edges = vec![];
+    for predecessor in &order {
+        let matching = flattened
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (p, _))| (*p == predecessor).then_some(i))
+            .collect::<Vec<_>>();
+        let [index] = matching.as_slice() else {
+            return Err("proof join: continuing predecessor is missing or duplicated".into());
+        };
+        edges.push(flattened.remove(*index).1);
+    }
+    if !flattened.is_empty() {
+        return Err("proof join: an arm predecessor was omitted".into());
+    }
+    source.edges = edges;
+    Ok(FlowState {
+        joined: source,
+        predecessors: order,
     })
 }

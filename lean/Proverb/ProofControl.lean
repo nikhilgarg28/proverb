@@ -79,34 +79,38 @@ private def comparisonValue : LTerm → Option LTerm
   | .app (.app (.constant "And" []) (.pi premise _)) _ => guardedValue premise
   | _ => none
 
+private def joinedValue : LTerm → Option LTerm
+  | .app (.app (.app (.constant "Eq" [1]) _) value) _ => some value
+  | _ => none
+
 /-- Control facts survive a lexical block: a dominating guard and the exact
-primitive comparison relations needed to interpret its captured Bool result.
-The finite dependency closure uses only model-origin comparison facts; ordinary
-callee guarantees and source-proved facts are never promoted this way. -/
+primitive comparison relations and checked conditional-value equations needed
+to interpret its captured Bool result. The finite dependency closure uses only
+these model-origin facts; ordinary callee guarantees and source-proved facts
+are never promoted this way. -/
 private def SourceView.controlFacts (view : SourceView) : List FactOrigin := Id.run do
   let mut values := view.facts.filterMap fun f => match f.origin with
     | .runtime (.branchGuard ..) => guardedValue f.type
     | _ => none
-  let comparisons := view.facts.filter fun f => match f.origin with
-    | .runtime (.comparisonFacts _) => true
-    | _ => false
+  let dependencies := view.facts.filterMap fun f => match f.origin with
+    | .runtime (.comparisonFacts _) => (comparisonValue f.type).map fun value => (f,value)
+    | .joinValue _ _ => (joinedValue f.type).map fun value => (f,value)
+    | _ => none
   let mut selected := view.facts.filterMap fun f => match f.origin with
     | .runtime (.branchGuard ..) => some f.origin
     | _ => none
-  -- This is saturation of a finite set of at most comparisons.length nodes,
+  -- This is saturation of a finite set of at most dependencies.length nodes,
   -- not a recursion-depth acceptance limit.
-  for _ in List.range comparisons.length do
-    for fact in comparisons do
+  for _ in List.range dependencies.length do
+    for (fact,value) in dependencies do
       if selected.contains fact.origin then continue
-      let some value := comparisonValue fact.type | continue
       unless values.contains value do continue
       selected := selected ++ [fact.origin]
-      for dependency in comparisons do
-        let some value := comparisonValue dependency.type | continue
+      for (_,value) in dependencies do
         if contains value fact.type && !values.contains value then values := values ++ [value]
   return selected
 
-private def SourceView.enterBinder (view : SourceView) (binder : PlanBinder) : SourceView :=
+def SourceView.enterBinder (view : SourceView) (binder : PlanBinder) : SourceView :=
   let facts := view.facts.map fun f => {f with type := shift 1 f.type,proof := shift 1 f.proof}
   let rewrites := view.rewrites.map fun r => {r with
     model := shift 1 r.model,left := shift 1 r.left,right := shift 1 r.right,proof := shift 1 r.proof}
@@ -155,14 +159,16 @@ structure ControlPlan where
   points : List SourcePoint
 
 private def kernelAt (env : Lean.Environment) (definitions : List ProofKernel.Definition)
-    (state : PointState) (proof type : LTerm) : Except String Unit :=
+    (domains : List LTerm) (proof type : LTerm) : Except String Unit :=
   ProofKernel.check env {
     definitions
-    term := state.telescope.foldr (fun b body => .lam b.domain body) proof
-    type := state.telescope.foldr (fun b body => .pi b.domain body) type}
+    term := domains.foldr ProofKernel.Term.lam proof
+    type := domains.foldr ProofKernel.Term.pi type}
 
-private def SourceView.event (env : Lean.Environment) (definitions : List ProofKernel.Definition)
-    (state : PointState) (view : SourceView) (event : EventKind) : Except String SourceView := do
+/-- Replay a source event in its exact kernel telescope. Loop trace contexts
+use this domain-only interface without inventing ordinary binder provenance. -/
+def SourceView.eventAt (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (domains : List LTerm) (view : SourceView) (event : EventKind) : Except String SourceView := do
   match event with
   | .enter parent child =>
     unless parent == view.owner do throw "proof-control metadata: lexical parent is not current"
@@ -184,14 +190,14 @@ private def SourceView.event (env : Lean.Environment) (definitions : List ProofK
     let named := match event with | .boundProof .. => true | _ => false
     let origin := if named then FactOrigin.named id else .anonymous id
     if view.facts.any (·.origin == origin) then throw "proof-control metadata: duplicate visible proof binding"
-    kernelAt env definitions state proof type
-    kernelAt env definitions state type (.sort 0)
+    kernelAt env definitions domains proof type
+    kernelAt env definitions domains type (.sort 0)
     return {view with facts := view.facts ++ [{origin,owner := view.owner,type,proof}]}
   | .exportProof target id type proof =>
     unless target != view.owner && view.scopes.contains target do
       throw "proof-control metadata: an explicit proof export needs an active outer scope"
-    kernelAt env definitions state proof type
-    kernelAt env definitions state type (.sort 0)
+    kernelAt env definitions domains proof type
+    kernelAt env definitions domains type (.sort 0)
     let origin := FactOrigin.named id
     if view.facts.any (fun f => f.origin == origin && f.owner == target) then
       throw "proof-control metadata: kept proof assignments are not represented"
@@ -199,7 +205,7 @@ private def SourceView.event (env : Lean.Environment) (definitions : List ProofK
   | .rewrite id model left right proof =>
     if view.rewrites.any (·.id == id) then throw "proof-control metadata: duplicate active rewrite"
     if contains left right then throw "proof-control metadata: a rewrite source occurs in its replacement"
-    kernelAt env definitions state proof (equal model left right)
+    kernelAt env definitions domains proof (equal model left right)
     return {view with rewrites := view.rewrites ++ [{id,owner := view.owner,model,left,right,proof}]}
 
 private partial def collect (env : Lean.Environment) (definitions : List ProofKernel.Definition)
@@ -214,7 +220,7 @@ private partial def collect (env : Lean.Environment) (definitions : List ProofKe
     let mut view := view
     let mut points := []
     for event in events.filter (·.boundary == boundary) do
-      view ← view.event env definitions state event.kind
+      view ← view.eventAt env definitions (state.telescope.map (·.domain)) event.kind
       if let .proofSite id := event.kind then
         points := points ++ [{id,boundary,kernel := state,source := view}]
     return points ++ (← collect env definitions events view next)
@@ -224,7 +230,7 @@ source context. Persistent joins use this instead of replaying source proof
 search under each predecessor's private telescope. -/
 def SourcePoint.applyEvent (point : SourcePoint) (env : Lean.Environment)
     (definitions : List ProofKernel.Definition) (event : EventKind) : Except String SourcePoint := do
-  return {point with source := ← point.source.event env definitions point.kernel event}
+  return {point with source := ← point.source.eventAt env definitions (point.kernel.telescope.map (·.domain)) event}
 
 /-- Derive runtime binders from actual core and replay only metadata for source
 scope. Missing, duplicated, unreachable, and continuing-join events fail closed;

@@ -448,6 +448,14 @@ impl Context<'_> {
         goal: &Term,
         include_join: bool,
     ) -> Option<(Term, Vec<(Rewrite, Term)>)> {
+        self.rewrite_steps_selected(goal, true, include_join)
+    }
+    fn rewrite_steps_selected(
+        &mut self,
+        goal: &Term,
+        include_source: bool,
+        include_join: bool,
+    ) -> Option<(Term, Vec<(Rewrite, Term)>)> {
         let mut rewritten = self.comparison_form(goal)?;
         let mut steps = vec![];
         // logic.rewrite.compare: apply each active exact-term rule once, in
@@ -455,6 +463,7 @@ impl Context<'_> {
         for rewrite in self
             .rewrites
             .iter()
+            .filter(|_| include_source)
             .chain(self.join_rewrites.iter().filter(|_| include_join))
         {
             let rewrite = rewrite.lift(self.parameters.len());
@@ -465,6 +474,33 @@ impl Context<'_> {
             }
         }
         Some((self.comparison_form(&rewritten)?, steps))
+    }
+    /// Transport an existing fact through checked generated value equations.
+    /// This exposes the meaning of a control guard after Boolean case analysis;
+    /// it never adds a fact or opens an opaque source body.
+    pub(super) fn join_fact(&mut self, value: Term, ty: Term) -> Option<(Term, Term)> {
+        // This fallback interprets Boolean control premises. Ordinary source
+        // facts and comparison implications keep their captured vocabulary.
+        let (head, args) = spine(&ty);
+        if self.join_rewrites.is_empty()
+            || head != &cu("Eq", vec![1])
+            || !args.first().is_some_and(|model| model == &c("Bool"))
+        {
+            return Some((value, ty));
+        }
+        let (changed, steps) = self.rewrite_steps_selected(&ty, false, true)?;
+        if steps.is_empty() {
+            return Some((value, ty));
+        }
+        let Term::Sort { level } = self.inferred(ty)? else {
+            return None;
+        };
+        let mut value = value;
+        for (rule, original) in steps {
+            value = rule.rewrite(&original, value, level);
+        }
+        self.check(value.clone(), changed.clone())
+            .then_some((value, changed))
     }
     pub(super) fn proof_rewritten(&mut self, goal: &Term) -> Option<Term> {
         // Source rewrite order is observable. Try it alone first; compiler

@@ -981,3 +981,6 @@ pub(crate) fn discharge_evidence(
         proof,
     })
 }
+
+#[cfg(test)]
+mod join_tests;

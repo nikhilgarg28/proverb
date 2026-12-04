@@ -2282,3 +2282,54 @@ fn generic_implementation_cannot_change_the_contract_or_return_an_unproved_value
         assert_eq!(core.diags[0].1.code, code, "{diagnostics}");
     }
 }
+
+#[test]
+fn repeated_and_nested_joins_keep_one_source_context_per_arm() {
+    for body in [
+        "let x = if a { 7u32 } else { 9u32 }; let old = x; let h: @(old === x) = _; let y = if b { prove(old === x) by h; 13 } else { prove(old === x) by h; 17 }; prove(old === x) by h; prove(y === y); y",
+        "let x = if a { let y = if b { 7u32 } else { 9u32 }; prove(y === y); y } else { 13 }; prove(x === x); x",
+        "let x = if a { 7u32 } else { 9u32 }; let h: @(x === x) = _; if b { prove(x === x) by h; return x; } prove(b === false); prove(x === x) by h; x",
+        "let x = if a { 7u32 } else { 9u32 }; let h: @(x === x) = _; if b { if a { return x; } else { return x; } } prove(x === x) by h; x",
+        "let x = if a { 7u32 } else { 9u32 }; let y = if b { let z = if a { 13 } else { 17 }; prove(z === z); z } else { 19 }; prove(x === x); prove(y === y); y",
+        "let x = if a { 7u32 } else { 9u32 }; let h: @(x === x) = _; let b = !b; if b && a { prove(x === x) by h; x } else { prove(x === x) by h; x }",
+    ] {
+        let source = format!("fn f(a:bool,b:bool)->u32 {{ let proof_mode: @(a===a) = _; {body} }}");
+        let (core, diagnostics) = elaborate(&source);
+        assert!(core.diags.is_empty(), "{source}\n{diagnostics}");
+        assert!(
+            core.program
+                .fns
+                .iter()
+                .find(|f| f.name == "f")
+                .unwrap()
+                .typed_postcondition
+                .is_some(),
+            "the regression must exercise typed source control"
+        );
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn repeated_joins_do_not_reveal_private_guarantees_or_retarget_proofs() {
+    let prelude = "logic fn known(n:Nat)->Prop{n===n} fn learn(n:u32) gives(@(known(n))) {rewrite known(n)=>(n===n) using unfold!(known(n));}";
+    for body in [
+        "let x = if a { 7u32 } else { 9u32 }; if b { learn(x); } else { learn(x); } prove(known(x)); x",
+        "let mut x = if a { 7u32 } else { 9u32 }; let old = x; let h: @(old === x) = _; if b { x = 13; } else { x = 17; } prove(old === x) by h; x",
+        "let x = if a { if b { learn(n); 7u32 } else { learn(n); 9u32 } } else { learn(n); 13 }; prove(known(n)); x",
+        "let x = if a { 7u32 } else { 9u32 }; if b { return x; } prove(b === true); x",
+    ] {
+        let source = format!(
+            "{prelude} fn f(n:u32,a:bool,b:bool)->u32{{ let proof_mode: @(a===a) = _; {body} }}"
+        );
+        let (core, diagnostics) = elaborate(&source);
+        assert_eq!(core.diags.len(), 1, "{source}\n{diagnostics}");
+        assert!(
+            matches!(
+                core.diags[0].1.code,
+                proverb_elab::codes::PROOF_NOT_FOUND | proverb_types::codes::MISMATCH
+            ),
+            "{source}\n{diagnostics}"
+        );
+    }
+}

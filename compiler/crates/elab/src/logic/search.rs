@@ -243,7 +243,37 @@ impl Context<'_> {
             .iter()
             .filter_map(|term| self.fact_type(term).map(|ty| (term.clone(), ty)))
             .collect::<Vec<_>>();
-        let mut at = 0;
+        if let Some(proof) = self.proof_closure(goal, &mut facts, 0) {
+            return Some(proof);
+        }
+        if self.join_rewrites.is_empty() {
+            return None;
+        }
+        // Only after ordinary fact search fails, add checked alternative views.
+        // Originals retain their vocabulary for projection and implication.
+        let original_count = facts.len();
+        for index in 0..original_count {
+            let (value, ty) = facts[index].clone();
+            if let Some((value, changed)) = self.join_fact(value, ty.clone())
+                && changed != ty
+            {
+                if let Some(proof) = self.convert(value.clone(), goal) {
+                    return Some(proof);
+                }
+                facts.push((value, changed));
+            }
+        }
+        if facts.len() == original_count {
+            return None;
+        }
+        self.proof_closure(goal, &mut facts, original_count)
+    }
+    fn proof_closure(
+        &mut self,
+        goal: &Term,
+        facts: &mut Vec<(Term, Term)>,
+        mut at: usize,
+    ) -> Option<Term> {
         // Each projection removes one And constructor from a finite fact type.
         while at < facts.len() {
             let (proof, ty) = facts[at].clone();
@@ -276,7 +306,7 @@ impl Context<'_> {
             .iter()
             .map(|(_, ty)| self.rewrite_steps(ty).map(|r| r.0))
             .collect::<Vec<_>>();
-        for (function, ty) in &facts {
+        for (function, ty) in facts.iter() {
             if let Term::Pi { domain, body } = ty {
                 if !uses_binder(body, 0) {
                     let result = traits::instantiate(body, &[c("True.intro")], 0);
@@ -315,7 +345,7 @@ impl Context<'_> {
             }
         }
         let mut equations = vec![];
-        for (proof, ty) in &facts {
+        for (proof, ty) in facts.iter() {
             if let Some(answer) = self.weaken_order_fact(proof.clone(), ty, goal, &goal_key) {
                 return Some(answer);
             }

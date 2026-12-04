@@ -284,3 +284,54 @@ kept typed loops. Existing signed runtime logical-model support and assignment
 that discards an old generic Copy value remain gaps for the following model and
 ownership tasks; fixtures annotate numeric types and do not claim those paths
 work. P3–P9 and the parent task remain open. No decided litmus outcome changed.
+
+### 2026-12-04, P2 subsequent and nested branches implemented
+
+Source proof replay now preserves its checked context through later and nested
+Boolean branches, short-circuit conditions and early returns. Each shared source
+statement is checked once, then transported to every actual predecessor. Exact
+predecessor telescope/domain equality is checked before composing substitutions;
+missing, duplicated, wrong-guard and forged-domain transports reject. Actual
+control guards retain only their required generated comparison/join dependencies.
+Private call guarantees and unrelated equations still expire at block exits.
+Original fact vocabulary remains available alongside checked Boolean guard
+normalization, preserving conjunction projections over old captures.
+
+The full Rust workspace passes before the final proof-search optimization; after
+that optimization all 142 logical tests and both separate adversarial suites
+pass, as do workspace clippy and formatting. The 16-test generic execution suite
+passes with the lazy search change. The final narrower Boolean-only search
+passes the source fixtures and actual-kernel rechecking; the generic nested-join
+fixture returns 42 through sanitized C, Cranelift and LLVM in both profiles.
+Independent review covers 13 additional branch/control/private-fact cases. Rust
+and Lean mutations removing predecessor-domain equality or retained control
+dependencies fail their regressions; the checks are restored.
+
+Independent checks: 5,009 typed-control requests / 2,959 exact accepted contexts;
+4,004 lexical-scope requests / 2,004 accepted; 6,417 actual-kernel terms / 2,153
+Rust-accepted terms rechecked by Lean, all with zero disagreements. The final
+Boolean-only search reruns 417 kernel terms / 265 accepted and four source-scope
+requests / two accepted, also with zero disagreements. Whole source-produced
+generic join programs are admitted by Lean before their ordinary main overlays;
+forged certificates reject. The typed-control randomized comparison does not
+exercise composed later-fork helpers: separate Rust/Lean helper tests, emitted
+certificate rechecking and whole-program admission cover those additions. None
+of these checks is a source-to-core preservation theorem. Core comparison also
+passes 372 fixtures, 20,000 random programs, six 1,000-case certificate generators
+and 20,000 search questions. Repository checks remain 547 rules, 362 examples,
+104 issues, zero errors and two existing warnings. No decided verdict changes.
+
+Paired instruction measurements against 3bf8f5f are in
+perf/generic-proof-forks.json, including exact sources, frozen hashes and all
+intermediate results. Existing sparse/dense sequences change by -0.01%/+0.02%.
+Generic-join elaboration changes from 100,975,520 to 104,347,600 instructions
+(+3.34%); shared-maximum changes from 385,250,601 to 466,197,088 (+21.01%), down
+from the initial 539,788,751 and an unsuccessful 681,111,691 search experiment.
+New nested-branch and surviving-guard cases cost 466,484,045 and 832,811,314
+instructions; the baseline rejects them, so there is no equivalent-work ratio.
+Standard small-core records are also retained. The remaining compile cost stays
+explicit under compile-time-change; no full-build or runtime speed claim.
+
+P2 remains open for mixed runtime/proof exports and integrated kept typed loops.
+The independent loop model is separate unpublished work; this increment grants
+no loop acceptance. P3–P9 and the parent task remain open.

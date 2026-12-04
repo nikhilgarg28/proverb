@@ -628,6 +628,8 @@ def joinContinuations (env : Lean.Environment) (definitions : List ProofKernel.D
         arm.joined.edges.length == arm.predecessors.length do
       throw "proof join: arm substitution does not target its source context"
     for (predecessor,edge) in arm.predecessors.zip arm.joined.edges do
+      unless edge.domains == predecessor.kernel.telescope.map (·.domain) do
+        throw "proof join: arm edge changed the actual predecessor telescope"
       let arguments ← transport.arguments.mapM (substitute edge.arguments)
       let domains := source.point.kernel.telescope.map (·.domain)
       unless arguments.length == domains.length do throw "proof join: composed edge has the wrong arity"

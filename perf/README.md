@@ -246,3 +246,15 @@ unchanged instruction cost within 0.03%. The generic join and shared maximum
 are new accepted workloads; the preceding compiler rejects them. Their absolute
 cost, all wall samples, CLI stage reports, exact sources and frozen binary hashes
 are retained rather than comparing rejected input as equivalent work.
+
+
+`generic-proof-forks.json` compares later/nested branch support with the
+published continuation compiler (3bf8f5f), using frozen binaries on one machine.
+The final checkpoint limits generated-equation normalization to Boolean guard
+premises and retains original facts. Existing sparse/dense sequences remain
+within 0.03%; generic-join/shared-maximum instruction costs rise 3.34%/21.01%.
+The initial and unsuccessful intermediate search checkpoints remain visible.
+New nested-fork and surviving-guard sources reject at baseline; their final
+absolute costs are reported without an equivalent-work comparison. Stage/wall
+samples, exact sources and hashes are retained. These are elaboration costs,
+not generated runtime or complete-build measurements.
