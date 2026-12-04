@@ -1776,7 +1776,8 @@ fn warm_signature_edits_recheck_callers_without_rechecking_unrelated_bodies() {
     w.write("Proverb.toml", "[package]\nname = \"replay\"\n");
     w.write(
         "src/lib.prvb",
-        "mod dependency; mod independent; pub fn caller() -> u32 { dependency::value(1u32) }",
+        "mod dependency; mod independent; pub fn caller() -> u32 { dependency::value(1u32) }\n\
+         pub fn outer() -> u32 { caller() }",
     );
     w.write("src/independent.prvb", "pub fn other() -> u32 { 7u32 }");
     let write_signature = |excluded: u32| {
@@ -1792,7 +1793,7 @@ fn warm_signature_edits_recheck_callers_without_rechecking_unrelated_bodies() {
     write_signature(2);
     let revised = success(check());
     assert!(
-        text(&revised).contains("core-check                 1 reused, 2 recomputed"),
+        text(&revised).contains("core-check                 2 reused, 2 recomputed"),
         "{}",
         text(&revised)
     );
@@ -1809,7 +1810,7 @@ fn warm_signature_edits_recheck_callers_without_rechecking_unrelated_bodies() {
     write_signature(2);
     let restored = success(check());
     assert!(
-        text(&restored).contains("core-check                 3 reused, 0 recomputed"),
+        text(&restored).contains("core-check                 4 reused, 0 recomputed"),
         "{}",
         text(&restored)
     );
