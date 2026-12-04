@@ -116,9 +116,22 @@ def foreignCrate : ModuleId := ⟨"bin", ["a"]⟩
   matches .error .foreignHead
 #guard orphanCheck "app" "wire" (.nominal "app") [.parameter "T"] matches .ok ()
 
+def traitMethod : MethodCandidate := ⟨"extension", some "T", true⟩
+def inherentMethod : MethodCandidate := ⟨"inherent", none, true⟩
+
+#guard selectMethods [] [] [traitMethod] == []
+#guard selectMethods ["T"] [] [traitMethod] == [traitMethod]
+#guard selectMethods [] ["T"] [traitMethod] == [traitMethod]
+#guard selectMethods ["T"] [] [traitMethod, inherentMethod] == [inherentMethod]
+#guard selectMethods ["T"] [] [traitMethod, {inherentMethod with accessible := false}] == [traitMethod]
+
 #guard lookupLexical [[], ["inner", "inner"], ["outer"]] == ["inner"]
 #guard lookupLexical [["first", "second"], ["outer"]] == ["first", "second"]
 #guard lookupLexical [[], ["outer"]] == ["outer"]
+
+#guard importRoot false (some "child") (some "dependency") == some "child"
+#guard importRoot true (some "child") (some "dependency") == some "dependency"
+#guard importRoot true (some "child") none == none
 
 #guard flattenImports [] (.group ["crate", "a"]
   [.leaf .selfName (some "alias"), .group ["b"] [.leaf (.name ["Y"]) (some "Z")],
