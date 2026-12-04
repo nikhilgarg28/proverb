@@ -920,3 +920,26 @@ Exact loop comparison additionally exposed an early return before recording the
 match's own entry point. The ordinary obligation was identical on both sides;
 the optional trace omitted only that boundary. The trace now retains it, and a
 native regression checks its telescope is still outside the payload scope.
+
+### Checked current values after enum joins
+
+An enum continuation now has a single mathematical current-value binder for
+each changed readable place. Every predecessor supplies its actual value and
+checks the same model type; this does not require an inhabitant for an arm that
+was not taken. Reconstructing a constructor can retain a shared equation to the
+original scrutinee. Each edge proves it from actual constructor evidence using
+Eq elimination, without adding a kernel constant or trust.
+
+Only actual enum control facts supply implicit reconstruction equations.
+Ordinary callee facts and source-learned facts are not promoted this way; named
+proofs keep using explicit checked transport. A mutation permitting callee facts
+fails the native and Rust regressions. Changed variants/payloads lose the claimed
+reconstruction equality, duplicate predecessors and differing scopes reject,
+and payload locals do not reappear after cleanup. Arm-local rewrites still end
+at their source block.
+
+Source coverage includes three-way joins, generic models, non-Copy payload
+transfer, arbitrary scalar results, return-match expressions and matches inside
+and after loops. Logical match expressions remain a separate implementation
+step. The fixed independent join tests and exact adapter/source-certificate
+comparisons do not establish source-to-core preservation.

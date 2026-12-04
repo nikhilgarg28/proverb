@@ -4,6 +4,7 @@ use super::control::{self, Binder, Origin, PointState, SourcePoint};
 use super::*;
 use std::collections::BTreeMap;
 mod captured;
+mod enum_join;
 
 fn shifted(term: &Term, count: usize) -> Result<Term> {
     (0..count).try_fold(term.clone(), |term, _| shift(&term, 0))
@@ -501,6 +502,17 @@ fn guarded_select() -> Term {
         ),
     )
 }
+/// Recognize the checked Boolean selection form; other generated join equations
+/// can describe a direct common capture and need no Boolean case split.
+pub fn conditional_value_test(term: &Term) -> Option<&Term> {
+    let mut head = term;
+    let mut args = Vec::new();
+    while let Term::App { r#fn, arg } = head {
+        args.push(&**arg);
+        head = r#fn;
+    }
+    (args.len() == 4 && head == &guarded_select()).then(|| args[2])
+}
 fn selected_value(model: Term, condition: Term, yes: Term, no: Term) -> Term {
     apply(guarded_select(), [model, condition, yes, no])
 }
@@ -770,6 +782,24 @@ impl Choice<'_> {
 pub fn merge_conditional(env: &mut CheckedLogicEnv, points: &[SourcePoint]) -> Result<JoinedPoint> {
     if let Ok(common) = merge_common(env, points) {
         return Ok(common);
+    }
+    let first = points
+        .first()
+        .ok_or("proof join: missing source predecessor")?;
+    let shared_all = points.iter().fold(first.state.binders.len(), |shared, p| {
+        first.state.binders[..shared]
+            .iter()
+            .zip(&p.state.binders)
+            .take_while(|(a, b)| a == b)
+            .count()
+    });
+    if first
+        .state
+        .binders
+        .get(shared_all)
+        .is_some_and(|b| matches!(b.origin, Origin::EnumPayload { .. } | Origin::EnumGuard(_)))
+    {
+        return enum_join::merge(env, points, shared_all);
     }
     let [left, right] = points else {
         return Err("proof join: nested conditional source captures are not represented".into());

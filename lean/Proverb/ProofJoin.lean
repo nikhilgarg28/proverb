@@ -368,6 +368,89 @@ private def choice (env : Lean.Environment) (definitions : List ProofKernel.Defi
     {origin := .sourceJoinChoice joined.point.id name tag,domain} arguments
   return (extended,.bound 0)
 
+/-- Enum continuations retain a checked current value without inventing a
+payload for an arm which was not taken. A constructor reconstruction can also
+retain its equality to the common scrutinee, proved by the actual arm premise.
+No ordinary callee or source-learned fact is promoted into such an equation. -/
+def mergeEnum (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (points : List ProofControl.SourcePoint) : Except String JoinedPoint := do
+  let first :: _ := points | throw "proof enum join: missing predecessor"
+  let shared := points.foldl (fun out p => sharedPrefix out p.kernel.telescope) first.kernel.telescope
+  let mut origin := none
+  let mut tags : List String := []
+  for point in points do
+    let suffix := point.kernel.telescope.drop shared.length
+    let payloads := suffix.takeWhile fun b => match b.origin with
+      | .enumPayload .. => true
+      | _ => false
+    let some guard := suffix[payloads.length]? | throw "proof enum join: missing constructor premise"
+    let .enumGuard path tag := guard.origin | throw "proof enum join: divergence is not an enum arm"
+    if tags.contains tag then throw "proof enum join: repeated variant predecessor"
+    if let some old := origin then
+      unless old == path do throw "proof enum join: predecessors name different matches"
+    origin := some path
+    tags := tags ++ [tag]
+    unless payloads.all (fun b => match b.origin with
+      | .enumPayload p t _ _ => p == path && t == tag
+      | _ => false) do throw "proof enum join: payload origins differ from the guard"
+  let mut changed : List (String × Ty) := []
+  for binding in first.kernel.locals do
+    let bindings := points.filterMap fun p => p.kernel.locals.find? (·.name == binding.name)
+    if bindings.length != points.length then continue
+    unless bindings.all (·.ty == binding.ty) do throw "proof enum join: place types disagree"
+    unless (points.all fun p => p.kernel.readable.contains binding.name) && bindings.all (·.value.isSome) do continue
+    let values := (points.zip bindings).map fun (p,b) =>
+      (lower (p.kernel.telescope.length - shared.length) b.value.get!).toOption
+    unless values.head!.isSome && values.all (· == values.head!) do
+      changed := changed ++ [(binding.name,binding.ty)]
+  let names := changed.map Prod.fst
+  let skeleton := points.map fun p => {p with kernel := {p.kernel with
+    locals := p.kernel.locals.map fun l => if names.contains l.name then {l with value := none} else l
+    readable := p.kernel.readable.filter (!names.contains ·)}}
+  let mut joined ← mergeCommon env definitions skeleton
+  for (name,ty) in changed do
+    let actualValues ← points.mapM fun p => p.kernel.capture name
+    let model ← runtimeModel env definitions first.kernel ty (some actualValues.head!)
+    let model ← lower (first.kernel.telescope.length - shared.length) model
+    let model := shift (joined.point.kernel.telescope.length - shared.length) model
+    joined ← joined.extend env definitions {origin := .sourceJoinValue first.id name,domain := model} actualValues
+    joined := {joined with point := {joined.point with kernel := {joined.point.kernel with
+      locals := joined.point.kernel.locals.map fun l => if l.name == name then {l with value := some (.bound 0)} else l
+      readable := joined.point.kernel.readable ++ [name]}}}
+    let mut anchors : List Term := []
+    for fact in first.source.facts do
+      let .runtime (.enumGuard ..) := fact.origin | continue
+      let .app (.app (.app (.constant "Eq" [1]) _) a) b := fact.type | continue
+      for candidate in [a,b] do
+        if let .ok anchor := lower (first.kernel.telescope.length - shared.length) candidate then
+          if !anchors.contains anchor then anchors := anchors ++ [anchor]
+    for anchor in anchors do
+      let extra := joined.point.kernel.telescope.length - shared.length
+      let model := shift 1 model
+      let equation := equal model (.bound 0) (shift extra anchor)
+      let mut witnesses : List Term := []
+      for (point,edge) in points.zip joined.edges do
+        let target ← substitute edge.arguments equation
+        let mut found := none
+        for fact in point.source.facts do
+          let .runtime (.enumGuard ..) := fact.origin | continue
+          let .app (.app (.app (.constant "Eq" [1]) m) a) b := fact.type | continue
+          let motive := .lam m (.lam (equal (shift 1 m) (shift 1 a) (.bound 0))
+            (equal (shift 2 m) (.bound 1) (shift 2 a)))
+          let reversed := apply (.constant "Eq.rec" [0,1])
+            [m,a,motive,apply (.constant "Eq.refl" [1]) [m,a],b,fact.proof]
+          for proof in [fact.proof,reversed] do
+            if (checkAt env definitions edge.domains proof target).isOk then found := some proof
+        if let some proof := found then witnesses := witnesses ++ [proof]
+      if witnesses.length != points.length then continue
+      joined ← joined.extend env definitions
+        {origin := .sourceJoinFact first.id (joined.point.kernel.telescope.length - shared.length),domain := equation} witnesses
+      joined := {joined with point := {joined.point with source := {joined.point.source with
+        facts := joined.point.source.facts ++ [{
+          origin := .joinValue first.id name,owner := joined.point.source.scopes.getLast?.getD 0,type := shift 1 equation,proof := .bound 0}]}}}
+      break
+  return joined
+
 /-- A binary source join with changed current values. The source proof sees a
 single fresh value and its conditional equality, never either private branch
 context. Unknown branch results are guarded functions, so an unexecuted call
@@ -379,6 +462,12 @@ would lose earlier logical captures and is not an implementation of source flow.
 def mergeConditional (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (points : List ProofControl.SourcePoint) : Except String JoinedPoint := do
   if let .ok common := mergeCommon env definitions points then return common
+  let sharedAll := points.foldl (fun out p => sharedPrefix out p.kernel.telescope)
+    (points.head?.map (·.kernel.telescope) |>.getD [])
+  if points.head?.bind (·.kernel.telescope[sharedAll.length]?) |>.any (fun b => match b.origin with
+      | .enumPayload .. | .enumGuard .. => true
+      | _ => false) then
+    return ← mergeEnum env definitions points
   let [left,right] := points | throw "proof join: nested conditional source captures are not represented"
   let shared := sharedPrefix left.kernel.telescope right.kernel.telescope
   let some lb := left.kernel.telescope[shared.length]? | throw "proof join: missing first branch guard"

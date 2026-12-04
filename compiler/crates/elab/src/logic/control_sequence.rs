@@ -764,14 +764,9 @@ impl Replay<'_, '_> {
                     "a malformed conditional value equation",
                 ));
             };
-            let (_, selection) = spine(right);
-            let [_, condition, _, _] = selection.as_slice() else {
-                return Err(unsupported(
-                    self.block,
-                    "a malformed conditional value selection",
-                ));
-            };
-            if !conditions.contains(condition) {
+            if let Some(condition) = join::conditional_value_test(right)
+                && !conditions.contains(condition)
+            {
                 conditions.push(condition.clone());
             }
             equations.push(opening::Rewrite {

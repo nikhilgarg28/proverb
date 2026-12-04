@@ -557,7 +557,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
         let mut output = BufReader::new(child.0.stdout.take().unwrap());
         let mut requests = (0..count).map(generated).collect::<Vec<_>>();
         // Compare actual enum payload/guard contexts on terminal source arms.
-        // Shared continuations have their separate source join/certificate tests.
+        // Continuing constructor matches also compare their checked shared context.
         let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(
             include_str!("../../crates/elab/tests/generic-enum-matches.prvb"),
         ));
@@ -617,6 +617,8 @@ pub fn compare(root: &Path, count: usize) -> bool {
             returns(body, &mut vec![], &mut events);
             if events.len() > 1 {
                 requests.push((json!({"program":elaborated.program,"function":function,"parameters":parameters,"bounds":bounds,"events":events}),true));
+            } else if events.len() == 1 {
+                requests.push((json!({"program":elaborated.program,"function":function,"parameters":parameters,"bounds":bounds,"events":events,"join_mode":"persistent"}),true));
             }
         }
         requests.extend((0..3).map(generic));
@@ -701,7 +703,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
     match result {
         Ok((total, accepted)) => {
             println!(
-                "proof control: {total} requests, {accepted} exact contexts compared, 0 disagreements; lexical scopes, terminal Boolean/enum branches, binary conditional joins and persistent straight continuations; later forks and loops explicitly unsupported"
+                "proof control: {total} requests, {accepted} exact contexts compared, 0 disagreements; lexical scopes, terminal Boolean/enum branches, Boolean/enum value joins and persistent straight continuations; later forks and loops explicitly unsupported"
             );
             true
         }

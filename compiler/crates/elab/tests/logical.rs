@@ -2,6 +2,30 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn enum_shared_join_rejects_changed_reconstruction_and_private_rewrites() {
+    let original = include_str!("generic-enum-joins.prvb");
+    for invalid in [
+        original.replace("let y=Choice::One(n);", "let y=Choice::Other(n);"),
+        original.replace("let y=Choice::One(n);", "let y=Choice::One(7);"),
+        // The return is after the arm blocks: their rewrite directives ended.
+        original.replace(
+            "fn rebuild(x:Choice)->(r:Choice) gives(@(x === r))",
+            "fn rebuild(x:Choice)->(r:Choice) gives(@(same<ModelOf<Choice>>(x,r)))",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(&invalid);
+        assert!(!diagnostics.is_empty(), "invalid enum join accepted");
+    }
+}
+
+#[test]
+fn enum_shared_values_continue_inside_and_after_loops() {
+    let (core, diagnostics) = elaborate(include_str!("generic-enum-joins.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
 fn enum_matches_carry_payload_evidence_through_loops() {
     let (core, diagnostics) = elaborate(include_str!("generic-enum-loops.prvb"));
     assert!(diagnostics.is_empty(), "{diagnostics}");
