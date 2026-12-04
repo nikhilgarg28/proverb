@@ -38,6 +38,7 @@ pub enum Ty {
     /// Resolved usize/isize: fixed width and retained source identity.
     TargetInt(u32, bool),
     Char,
+    Float(u32),
     Bool,
     Unit,
     Ptr(Box<Ty>),
@@ -199,6 +200,8 @@ pub enum LArg {
 pub enum UnaryOp {
     CharCode,
     CharFrom,
+    FloatFromBits,
+    FloatToBits,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

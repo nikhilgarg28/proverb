@@ -474,6 +474,7 @@ impl<'p> Decls<'p> {
             | TyNode::TargetInt(..)
             | TyNode::Bool
             | TyNode::Char
+            | TyNode::Float(_)
             | TyNode::Unit
             | TyNode::Ptr(_)
             | TyNode::FnPtr(..)
@@ -495,6 +496,7 @@ impl<'p> Decls<'p> {
             | TyNode::TargetInt(..)
             | TyNode::Bool
             | TyNode::Char
+            | TyNode::Float(_)
             | TyNode::Unit
             | TyNode::Ptr(_)
             | TyNode::FnPtr(..)

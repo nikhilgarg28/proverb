@@ -138,6 +138,7 @@ fn scalar(t: &c::Ty) -> bool {
             | c::Ty::TargetInt(..)
             | c::Ty::Bool
             | c::Ty::Char
+            | c::Ty::Float(_)
             | c::Ty::Unit
     )
 }
@@ -1027,6 +1028,7 @@ impl Runtime<'_> {
             },
             c::Ty::Bool => Type::Bool,
             c::Ty::Char => Type::Char,
+            c::Ty::Float(w) => Type::Float(*w),
             c::Ty::Unit => Type::Unit,
             _ => return Err(err("a shared scalar operation depends on a generic layout")),
         }))

@@ -322,6 +322,20 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 }
                 for f in adt.fields.iter().filter(|f| !f.logical) {
                     match lw.core_ty(f.ty) {
+                        // Every named field type in an extern layout must itself
+                        // opt in. Check the float at its declaring field once,
+                        // regardless of how many outer interfaces use the struct.
+                        Some(proverb_core::Ty::Float(_)) if adt.foreign => {
+                            diags.push((
+                                adt.file,
+                                codes::not_yet(
+                                    f.span,
+                                    "this field uses a float in an extern layout",
+                                    "the floating-point C ABI",
+                                ),
+                            ));
+                            ok = false;
+                        }
                         Some(t) => fields.push((f.name.clone(), t)),
                         None => {
                             diags.push((
@@ -444,6 +458,17 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 parameters: &[],
             };
             match lw.core_ty(*ty) {
+                Some(proverb_core::Ty::Float(_)) => {
+                    diags.push((
+                        item.file,
+                        codes::not_yet(
+                            item.name_span,
+                            "this extern alias names a float",
+                            "the floating-point C ABI",
+                        ),
+                    ));
+                    continue;
+                }
                 Some(target) => {
                     if item.vis == proverb_resolve::Vis::Public {
                         program.type_exports.push((item.name.clone(), target));

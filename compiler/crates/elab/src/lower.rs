@@ -188,6 +188,7 @@ impl Types<'_> {
             }
             Kind::Slice(elem) => Some(CTy::Slice(Box::new(self.core_ty(elem)?))),
             Kind::Char => Some(CTy::Char),
+            Kind::Float(w) => Some(CTy::Float(u32::from(w))),
             Kind::Tuple(l) if self.list_empty(l) => Some(CTy::Unit),
             Kind::Never => Some(CTy::Unit),
             Kind::Param(i) => self
@@ -255,7 +256,7 @@ impl Types<'_> {
     /// Whether a value of the type is used by value any number of times.
     fn copy(&self, t: Ty) -> bool {
         match self.kind(t) {
-            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Never => true,
+            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Never => true,
             Kind::Tuple(l) => self.list_empty(l),
             Kind::Array(elem, _) => self.copy(elem),
             Kind::Param(i) => self.parameters.get(i as usize).is_some_and(|p| p.copy),
@@ -635,6 +636,17 @@ pub(crate) fn function(
         proof_origins: Vec::new(),
         discard_evidence: HashMap::default(),
     };
+    if decl.child(K::Extern).is_some()
+        && std::iter::once(f.ret)
+            .chain(f.params.iter().map(|p| p.ty))
+            .any(|ty| matches!(lw.tys.kind(ty), Kind::Float(_)))
+    {
+        return Err(ny(
+            f.name_span,
+            "extern signature",
+            "the floating-point C ABI",
+        ));
+    }
     let mut params = Vec::new();
     let core_mode = |m: Mode| match m {
         Mode::Val => proverb_core::Mode::Val,
@@ -1430,7 +1442,10 @@ impl<'a> Lw<'a> {
 
     /// The value of an expression, as an operand.
     fn operand(&mut self, e: Node<'a>) -> R<Operand> {
-        if e.kind() == K::PrefixExpr && e.child(K::Minus).is_some() {
+        if e.kind() == K::PrefixExpr
+            && e.child(K::Minus).is_some()
+            && !matches!(self.tys.kind(self.ty_of(e)?), Kind::Float(_))
+        {
             let inner = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this negation"))?;
             if inner.kind() != K::Lit {
                 let core = self.core_ty(self.ty_of(e)?, e.span())?;
@@ -1469,7 +1484,7 @@ impl<'a> Lw<'a> {
                 if n == 0 { "0".into() } else { format!("-{n}") },
             ));
         }
-        if e.kind() == K::Lit {
+        if e.kind() == K::Lit && !matches!(self.tys.kind(self.ty_of(e)?), Kind::Float(_)) {
             return self.literal(e);
         }
         if e.kind() == K::TupleExpr && first_expr(e).is_none() {
@@ -1619,11 +1634,17 @@ impl<'a> Lw<'a> {
             K::MethodCall => self.method_call(e),
             K::StructExpr => self.struct_expr(e),
             K::PathExpr if !self.is_place(e) => self.unit_variant(e),
+            K::Lit if matches!(self.tys.kind(self.ty_of(e)?), Kind::Float(_)) => {
+                self.float_literal(e, false)
+            }
             K::Lit => Ok(RVal::Use(self.operand(e)?)),
             K::TupleExpr if first_expr(e).is_none() => Ok(RVal::Use(Operand::Unit)),
             K::PrefixExpr if e.child(K::Minus).is_some() => {
                 let inner = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this negation"))?;
                 if inner.kind() == K::Lit {
+                    if matches!(self.tys.kind(self.ty_of(e)?), Kind::Float(_)) {
+                        return self.float_literal(inner, true);
+                    }
                     return Ok(RVal::Use(self.operand(e)?));
                 }
                 let ty = self.ty_of(e)?;
@@ -1691,6 +1712,31 @@ impl<'a> Lw<'a> {
             ));
         }
         Ok(RVal::ArrayRepeat(self.operand(value)?, n))
+    }
+
+    fn float_literal(&self, e: Node<'_>, negative: bool) -> R<RVal> {
+        let Kind::Float(width) = self.tys.kind(self.ty_of(e)?) else {
+            return Err(ny(e.span(), "here", "this float literal"));
+        };
+        let tok = e
+            .child(K::Float)
+            .ok_or_else(|| ny(e.span(), "here", "this float literal"))?;
+        let text = tok
+            .text(self.text)
+            .trim_end_matches(if width == 32 { "f32" } else { "f64" })
+            .replace('_', "");
+        let text = if negative { format!("-{text}") } else { text };
+        let raw = match width {
+            32 => text.parse::<f32>().map(|n| u64::from(n.to_bits())),
+            64 => text.parse::<f64>().map(f64::to_bits),
+            _ => return Err(ny(e.span(), "here", "this float width")),
+        }
+        .map_err(|_| ny(e.span(), "here", "this float literal"))?;
+        let operand = self.integer_operand(
+            if width == 32 { IntTy::U32 } else { IntTy::U64 },
+            raw.to_string(),
+        );
+        Ok(RVal::Unary(proverb_core::UnaryOp::FloatFromBits, operand))
     }
 
     fn integer_operand(&self, ty: IntTy, value: String) -> Operand {
@@ -2009,6 +2055,24 @@ impl<'a> Lw<'a> {
                 self.operand(*code)?,
             ));
         }
+        if callee.kind() == K::PathExpr
+            && let [base, method] = segments(callee).as_slice()
+            && let Some(Def::Builtin(id)) = self.def(*base)
+            && matches!(
+                proverb_resolve::names::BUILTIN[id as usize].0,
+                "f32" | "f64"
+            )
+            && method.text(self.text) == "from_bits"
+        {
+            let args = e.child(K::Args).map(exprs).unwrap_or_default();
+            let [bits] = args.as_slice() else {
+                return Err(ny(e.span(), "here", "this bit conversion"));
+            };
+            return Ok(RVal::Unary(
+                proverb_core::UnaryOp::FloatFromBits,
+                self.operand(*bits)?,
+            ));
+        }
         // a variant with a payload
         if callee.kind() == K::PathExpr
             && let Some(last) = segments(callee).last().copied()
@@ -2179,6 +2243,16 @@ impl<'a> Lw<'a> {
                 self.whole(x, recv.span())?;
             }
             return Ok(RVal::Len(place));
+        }
+        if name_tok.text(self.text) == "to_bits"
+            && matches!(self.tys.kind(self.ty_of(recv)?), Kind::Float(_))
+            && e.child(K::Args)
+                .is_some_and(|args| first_expr(args).is_none())
+        {
+            return Ok(RVal::Unary(
+                proverb_core::UnaryOp::FloatToBits,
+                self.operand(recv)?,
+            ));
         }
         let sigs = &self.checked.sigs;
         let found = self

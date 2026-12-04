@@ -1386,7 +1386,21 @@ def charTests : List Test := [
     prog := prog .unit [letv "c" .char (.unary .charFrom (.nat 0xD800)), retU] }
 ]
 
-def tests : List Test := charTests ++ textTests ++ previousTests ++ decisionTests ++ stateTests ++ linearTests ++ naturalTests ++ booleanTests
+def floatTests : List Test := [
+  { name := "a float preserves a NaN payload in a bit round trip", rule := "ops.float.bits", accept := true,
+    run := some (.returned "2143363909"), prog := prog u32 [
+      letv "x" (.float 32) (.unary .floatFromBits (.nat 0x7FC12345)),
+      letv "bits" u32 (.unary .floatToBits (mv "x")),
+      prove (eq (tv "bits") (.nat 0x7FC12345)),
+      .ret (mv "bits") [] ] },
+  { name := "a float is not an integer arithmetic operand", rule := "types.float.opaque", accept := false,
+    prog := prog .unit [
+      letv "x" (.float 32) (.unary .floatFromBits (.nat 0)),
+      letv "wrong" u32 (.prim "add" (cp "x") (cp "x")),
+      retU ] }
+]
+
+def tests : List Test := floatTests ++ charTests ++ textTests ++ previousTests ++ decisionTests ++ stateTests ++ linearTests ++ naturalTests ++ booleanTests
 
 structure Report where
   test : Test

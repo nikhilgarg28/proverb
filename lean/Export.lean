@@ -62,6 +62,7 @@ partial def ty : Ty → String
   | .targetInt b sign => con "TargetInt" [toString b,jbool sign]
   | .bool => jstr "Bool"
   | .char => jstr "Char"
+  | .float w => con "Float" [toString w]
   | .unit => jstr "Unit"
   | .ptr t => con "Ptr" [ty t]
   | .named n => con "Named" [jstr n]
@@ -123,6 +124,8 @@ def strs (xs : List String) : String := jarr (xs.map jstr)
 def unary : UnaryOp → String
   | .charCode => jstr "CharCode"
   | .charFrom => jstr "CharFrom"
+  | .floatFromBits => jstr "FloatFromBits"
+  | .floatToBits => jstr "FloatToBits"
 
 def rval : RVal → String
   | .unary op o => con "Unary" [unary op, operand o]
