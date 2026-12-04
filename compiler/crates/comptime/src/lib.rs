@@ -14,7 +14,7 @@ mod eligible;
 use proverb_core::{Program, Ty};
 use proverb_eval::int::Int;
 use proverb_eval::{Host, Limit, Limits, Outcome, Prepared, Val};
-use proverb_macros::code::{Arg, Code, Failure, Hole, Runner};
+use proverb_macros::code::{Arg, Code, CodePackage, Failure, Hole, Runner};
 use proverb_macros::decl::{Decl, Part};
 use proverb_macros::def::Category;
 use proverb_resolve::{PackageSource, Resolved};
@@ -57,6 +57,8 @@ fn deep<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 /// expands, so it is made only on a thread [`deep`] made.
 pub struct Comptime {
     checked: Option<(Program, Prepared)>,
+    /// the code package, whose templates a generated declaration is read from
+    package: Option<std::rc::Rc<CodePackage>>,
     /// the text of each literal of the code package, by its static
     texts: std::collections::HashMap<String, String>,
     limits: Limits,
@@ -66,6 +68,7 @@ impl Comptime {
     fn new() -> Comptime {
         Comptime {
             checked: None,
+            package: None,
             texts: Default::default(),
             limits: Limits::default(),
         }
@@ -77,7 +80,9 @@ impl Runner for Comptime {
         true
     }
 
-    fn prepare(&mut self, package: &str, files: &[(String, String)]) -> Vec<(usize, Diagnostic)> {
+    fn prepare(&mut self, package: &str, code: &CodePackage) -> Vec<(usize, Diagnostic)> {
+        self.package = Some(std::rc::Rc::new(code.clone()));
+        let files = &code.files;
         self.checked = None;
         let resolved = proverb_resolve::resolve(vec![PackageSource {
             name: package.to_string(),
@@ -159,6 +164,7 @@ impl Runner for Comptime {
         };
         let mut host = Values {
             texts: self.texts.clone(),
+            package: self.package.clone(),
             ..Values::default()
         };
         let vals: Vec<Val> = args.iter().map(|a| host.arg(a)).collect();
@@ -232,6 +238,7 @@ struct Values {
     table: Vec<Entry>,
     /// the program's text literals, by the name of their statics
     texts: std::collections::HashMap<String, String>,
+    package: Option<std::rc::Rc<CodePackage>>,
 }
 
 enum Entry {
@@ -244,6 +251,9 @@ enum Entry {
     Name(String),
     /// the `#[attr(v)]` values of a part: each type and value as written
     Attrs(Vec<(String, String)>),
+    /// a declaration a template made, with the implementations attached
+    /// to it (`macro.value.generated`)
+    Generated(Code, Vec<Code>),
 }
 
 const HANDLE: &str = "\u{A78F}h";
@@ -295,7 +305,35 @@ impl Values {
             ("ty".into(), ty),
             (list.into(), parts),
             ("attrs".into(), attrs),
+            (HANDLE.into(), Val::Int(Int::S(i128::from(u64::MAX)))),
         ])
+    }
+
+    /// The declaration value of a template that declares an item: read
+    /// from its text, holding the code by a handle.
+    fn generated(&mut self, code: Code) -> Result<Val, String> {
+        let package = self.package.clone().ok_or("no code package")?;
+        let params: Vec<String> = (0..64).map(|i| format!("{GENERATED}a{i}")).collect();
+        let (text, _) = proverb_macros::code::flatten(&code, &params, &package, Category::Item)?;
+        let parsed = proverb_syntax::parse(&text);
+        let d = parsed
+            .tree
+            .root()
+            .children()
+            .find_map(|item| proverb_macros::decl::of_item(item, &text))
+            .ok_or("a template of a declaration that declares no struct or enum")?;
+        let v = self.decl(&d);
+        self.table.push(Entry::Generated(code, Vec::new()));
+        let h = (self.table.len() - 1) as i128;
+        let Val::Struct(mut fs) = v else {
+            unreachable!("a declaration value is a struct")
+        };
+        for (f, x) in &mut fs {
+            if f == HANDLE {
+                *x = Val::Int(Int::S(h));
+            }
+        }
+        Ok(Val::Struct(fs))
     }
 
     fn part(&mut self, p: &Part, variant: bool) -> Val {
@@ -354,6 +392,11 @@ impl Values {
     fn code(&self, v: &Val) -> Option<Code> {
         match self.entry(v)? {
             Entry::Code(c) => Some(c.clone()),
+            Entry::Generated(c, impls) => {
+                let mut all = vec![c.clone()];
+                all.extend(impls.iter().cloned());
+                Some(Code::Seq(all))
+            }
             _ => None,
         }
     }
@@ -488,11 +531,17 @@ impl Host for Values {
                 })?)
             });
         }
-        Ok(self.handle(Code::Template {
+        let made = Code::Template {
             id,
             category,
             holes,
-        }))
+        };
+        if let Some(Ty::Apply(n, ..) | Ty::Named(n)) = types.first()
+            && matches!(last(n), "Struct" | "Enum")
+        {
+            return self.generated(made);
+        }
+        Ok(self.handle(made))
     }
 }
 
@@ -503,6 +552,8 @@ const METHODS: &[&str] = &[
     "Attrs::get",
     "ConstArray::len",
     "ConstArray::is_empty",
+    "Struct::add_impl",
+    "Enum::add_impl",
 ];
 
 fn method(f: &str) -> Option<&'static str> {
@@ -516,6 +567,26 @@ impl Values {
     fn method(&mut self, m: &str, types: &[Ty], args: &[Val]) -> Result<Val, String> {
         let this = args.first().and_then(|a| self.entry(a));
         match (m, this) {
+            ("Struct::add_impl" | "Enum::add_impl", _) => {
+                let i = args
+                    .get(1)
+                    .and_then(|i| self.code(i))
+                    .ok_or("attaching what is not code")?;
+                let h = match &args[0] {
+                    Val::Struct(fs) => match fs.iter().find(|(f, _)| f == HANDLE) {
+                        Some((_, Val::Int(Int::S(h)))) => *h as usize,
+                        _ => usize::MAX,
+                    },
+                    _ => usize::MAX,
+                };
+                match self.table.get_mut(h) {
+                    Some(Entry::Generated(_, impls)) => {
+                        impls.push(i);
+                        Ok(Val::Unit)
+                    }
+                    _ => Err("`add_impl` on a declaration the macro did not generate".into()),
+                }
+            }
             ("ConstArray::len", Some(Entry::Array(vs))) => Ok(Val::Int(Int::S(vs.len() as i128))),
             ("ConstArray::is_empty", Some(Entry::Array(vs))) => Ok(Val::Bool(vs.is_empty())),
             ("Attrs::has" | "Attrs::get", Some(Entry::Attrs(list))) => {

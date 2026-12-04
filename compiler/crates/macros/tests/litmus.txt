@@ -42,7 +42,7 @@ not yet   exposed-var.accept
 unparsed  expr-source.accept
 fails     expr-structure.reject
 not yet   failed-use-adds-nothing.reject
-fails     field-of-other-type.reject
+not yet   field-of-other-type.reject
 fails     forget-index.accept
 unparsed  forward-signature.accept
 fails     fragment-from-helper.accept
@@ -110,7 +110,7 @@ passes    template-with-type.accept
 passes    template-without-type.reject
 unparsed  trusted-call.reject
 unparsed  two-derive-macros.reject
-not yet   two-macros-one-name.reject
+fails     two-macros-one-name.reject
 fails     type-as-expression.reject
 fails     type-decides-member.reject
 not yet   typed-check.accept

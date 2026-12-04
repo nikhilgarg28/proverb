@@ -226,7 +226,7 @@ pub fn expand_package_with(
             for (fi, d) in &pkg.diags {
                 diags[*fi].push(d.clone());
             }
-            let found = runner.prepare(package, &pkg.files);
+            let found = runner.prepare(package, &pkg);
             ready = found.is_empty();
             // what stops macro code that is not in a macro: reported as
             // written by the stages after expansion, and named at uses

@@ -74,7 +74,7 @@ pub trait Runner {
     fn runs(&self) -> bool;
     /// Check the code package. Its diagnostics, each with the index of the
     /// package file it is in; empty when every stage accepts it.
-    fn prepare(&mut self, package: &str, files: &[(String, String)]) -> Vec<(usize, Diagnostic)>;
+    fn prepare(&mut self, package: &str, code: &CodePackage) -> Vec<(usize, Diagnostic)>;
     /// Whether a macro's function may run at all: what it calls, however
     /// deep, is not `trusted` or foreign, takes or gives no permission and
     /// reads no mutable static (`macro.fn.code`).
@@ -93,7 +93,7 @@ impl Runner for NoRunner {
     fn runs(&self) -> bool {
         false
     }
-    fn prepare(&mut self, _: &str, _: &[(String, String)]) -> Vec<(usize, Diagnostic)> {
+    fn prepare(&mut self, _: &str, _: &CodePackage) -> Vec<(usize, Diagnostic)> {
         Vec::new()
     }
     fn eligible(&mut self, _: &str) -> Result<(), Failure> {
@@ -121,6 +121,7 @@ pub struct CodeTemplate {
 }
 
 /// The code package, and how to read what is said about it.
+#[derive(Clone)]
 pub struct CodePackage {
     /// for each file of the package, its text in the code package, then the
     /// files of `macros` declarations
@@ -474,6 +475,22 @@ fn rewrite(
         if n.index() < skip_until {
             continue;
         }
+        // `Expr` is `Expr<Any>`, and so for the other indexed values of
+        // `macros` (`macro.value.any`): the parameter has no default in
+        // the language yet, so the code package writes it
+        if n.kind() == Kind::PathType
+            && let [seg] = n
+                .children()
+                .filter(|c| c.kind() == Kind::PathSeg)
+                .collect::<Vec<_>>()
+                .as_slice()
+            && seg.child(Kind::GenericArgs).is_none()
+            && let Some(id) = seg.child(Kind::Ident)
+            && INDEXED.contains(&id.text(text))
+        {
+            edits.push((id.span().end, id.span().end, format!("<{GENERATED}Any>")));
+            continue;
+        }
         if n.kind() == Kind::Template {
             skip_until = n.end_index();
             let all = n.text(text);
@@ -672,6 +689,11 @@ fn is_place(t: &str) -> bool {
         && crate::names::is_identifier(t.split('.').next().unwrap_or("").trim())
 }
 
+/// The values of `macros` with an index that defaults to `Any`.
+const INDEXED: &[&str] = &[
+    "Expr", "Pat", "Var", "Struct", "Enum", "Field", "Variant", "Impl", "Decl",
+];
+
 /// The types of fragments: a repeated position of the grammar.
 const FRAGMENTS: &[&str] = &[
     "Stmts", "Items", "Fields", "Inits", "Variants", "Arms", "Elems", "Params", "Args",
@@ -725,8 +747,10 @@ fn prelude(most: usize) -> String {
     s.push_str(
         "pub(mod) struct Field<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) attrs: Attrs }\n\
          pub(mod) struct Variant<S> { pub(mod) name: str, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs }\n\
-         pub(mod) struct Struct<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs }\n\
-         pub(mod) struct Enum<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) variants: ConstArray<Variant<S>>, pub(mod) attrs: Attrs }\n",
+         pub(mod) struct Struct<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs, pub(mod) \u{A78F}h: u64 }\n\
+         pub(mod) struct Enum<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) variants: ConstArray<Variant<S>>, pub(mod) attrs: Attrs, pub(mod) \u{A78F}h: u64 }\n\
+         impl<S> Struct<S> { pub(mod) fn add_impl(&mut self, i: Impl<S>) { loop {} } }\n\
+         impl<S> Enum<S> { pub(mod) fn add_impl(&mut self, i: Impl<S>) { loop {} } }\n",
     );
     s.push_str(
         "impl Attrs {\n\
