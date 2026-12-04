@@ -53,6 +53,29 @@ def visibilityAt (owner : ModuleId) : VisibilitySyntax → Option Visibility
 def Visibility.intersect (a b : Visibility) : Option Visibility :=
   if a.covers b then some b else if b.covers a then some a else none
 
+inductive OrdinaryHead where
+  | nominal (declaredBy : String)
+  | parameter (name : String)
+  | other
+  deriving BEq, Repr
+
+inductive OwnershipError where
+  | foreignHead
+  | uncoveredParameter (name : String)
+  deriving BEq, Repr
+
+/-- Heads have resolved type aliases. Ordinary constructors, including foreign
+constructors, cover their arguments without giving the argument's owner an anchor. -/
+def orphanCheck (implCrate traitCrate : String) (receiver : OrdinaryHead)
+    (arguments : List OrdinaryHead) : Except OwnershipError Unit :=
+  if implCrate == traitCrate then .ok ()
+  else
+    let preceding := (receiver :: arguments).takeWhile (· != .nominal implCrate)
+    if preceding.length == arguments.length + 1 then .error .foreignHead
+    else match preceding.findSome? (fun | .parameter name => some name | _ => none) with
+      | some name => .error (.uncoveredParameter name)
+      | none => .ok ()
+
 inductive Namespace where
   | type | value
   deriving BEq, Repr

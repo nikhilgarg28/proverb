@@ -32,6 +32,16 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard selectForm testing true (.form .function "wrongReturn" [.test] {} [])
   matches .error .invalidTest
 
+#guard selectForm testing true (.form .function "unsatisfied" [.test]
+    { needsHarnessInput := true, terminates := true } []) matches .error .invalidTest
+#guard childOutcome .success (.report .passed) == .passed
+#guard childOutcome .success (.report (.failed "custom")) == .failed "custom"
+#guard childOutcome .success .absent == .failed "missing or malformed test outcome"
+#guard childOutcome .success .malformed == .failed "missing or malformed test outcome"
+#guard childOutcome .signaled (.report .passed) == .failed "abnormal child exit"
+#guard childOutcome .timedOut (.report .passed) == .failed "timeout"
+#guard childOutcome .spawnFailed .absent == .infrastructureFailure
+
 def app : ModuleId := ⟨"app", []⟩
 def a : ModuleId := ⟨"app", ["a"]⟩
 def child : ModuleId := ⟨"app", ["a", "child"]⟩
@@ -52,6 +62,17 @@ def foreignCrate : ModuleId := ⟨"bin", ["a"]⟩
 #guard visibilityAt child (.restricted none ["b"]) == none
 #guard visibilityAt a (.restricted (some 0) ["child"]) == none
 #guard (Visibility.within a).intersect (.within child) == some (.within child)
+
+#guard orphanCheck "app" "app" .other [] matches .ok ()
+#guard orphanCheck "app" "wire" (.nominal "app") [] matches .ok ()
+#guard orphanCheck "app" "wire" (.nominal "wire") [.nominal "app"] matches .ok ()
+#guard orphanCheck "app" "wire" (.nominal "wire") [.nominal "wire", .nominal "app"]
+  matches .ok ()
+#guard orphanCheck "app" "wire" (.nominal "wire") [.parameter "T", .nominal "app"]
+  matches .error (.uncoveredParameter "T")
+#guard orphanCheck "app" "wire" (.nominal "sibling") [.nominal "wire"]
+  matches .error .foreignHead
+#guard orphanCheck "app" "wire" (.nominal "app") [.parameter "T"] matches .ok ()
 
 def x : Binding := ⟨a, "x", .value, "real-x", .everywhere⟩
 def hidden : Binding := ⟨a, "hidden", .value, "hidden", .within a⟩
