@@ -206,6 +206,7 @@ struct R<'w> {
     w: &'w World,
     id: FileId,
     f: &'w File,
+    organized: bool,
     imports: Vec<Imported<'w>>,
     blocks: Vec<BlockImports>,
     block_traits: Vec<(Span, HashSet<ItemId>)>,
@@ -458,15 +459,18 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
 
 impl<'w> R<'w> {
     fn new(w: &'w World, id: FileId) -> Self {
-        let module = w.file(id).module;
-        let record_signatures = w.organized_modules.contains_key(&module)
+        let f = w.file(id);
+        let module = f.module;
+        let organized = w.organized_modules.contains_key(&module);
+        let record_signatures = organized
             && w.crate_edges
                 .get(w.module(module).package.0 as usize)
                 .is_some();
         Self {
             w,
             id,
-            f: w.file(id),
+            f,
+            organized,
             imports: Vec::new(),
             blocks: Vec::new(),
             block_traits: Vec::new(),
@@ -677,7 +681,7 @@ impl<'w> R<'w> {
                     .map(|i| i.def)
             })
             .or_else(|| {
-                if !self.w.organized_modules.contains_key(&self.f.module) {
+                if !self.organized {
                     return None;
                 }
                 match self
@@ -751,7 +755,7 @@ impl<'w> R<'w> {
 
     /// `import a::b::c;`, `.. as x;`, `..::{A, B};` (`mod.use`).
     fn import(&mut self, n: Node<'w>) {
-        if n.has_error() || self.w.organized_modules.contains_key(&self.f.module) {
+        if n.has_error() || self.organized {
             return;
         }
         let mut path: Vec<Node<'w>> = Vec::new();
@@ -950,7 +954,7 @@ impl<'w> R<'w> {
 
     /// `name` as a declaration of `module`, used from this file.
     fn member_of_module(&mut self, module: ModuleId, name: Node<'w>) -> Def {
-        if self.w.organized_modules.contains_key(&self.f.module)
+        if self.organized
             && let Some(def) = self.indexed_name(module, name)
         {
             self.used(name, def);
@@ -1119,7 +1123,7 @@ impl<'w> R<'w> {
 
     /// Outside the locals: imports, the module, built-in and standard names.
     fn lookup_outer(&mut self, name: Node<'w>) -> Option<Def> {
-        if self.w.organized_modules.contains_key(&self.f.module)
+        if self.organized
             && let Some(def) = self.indexed_name(self.f.module, name)
         {
             return Some(def);
@@ -1459,7 +1463,7 @@ impl<'w> R<'w> {
                         Def::Unresolved
                     }),
             )
-        } else if names.len() > 1 && self.w.organized_modules.contains_key(&self.f.module) {
+        } else if names.len() > 1 && self.organized {
             let root = self.w.packages[self.w.module(self.f.module).package.0 as usize].root;
             match self.text(first) {
                 "crate" => Some(Def::Module(root)),
@@ -2008,7 +2012,7 @@ impl<'w> R<'w> {
                     let from = self.locals.len();
                     for field in c.children().filter(|f| f.kind() == Kind::Field) {
                         let field_vis = self.w.visibility_of(self.id, field);
-                        if !self.w.organized_modules.contains_key(&self.f.module)
+                        if !self.organized
                             && field_vis > vis
                             && let Some(written) = field.child(Kind::Vis)
                         {
@@ -2326,7 +2330,7 @@ impl<'w> R<'w> {
                     self.type_namespace = false;
                     types.push((c, def));
                     if let [(iface, i), (ty, t)] = types[..]
-                        && !self.w.organized_modules.contains_key(&self.f.module)
+                        && !self.organized
                     {
                         self.coherence(iface, i, ty, t);
                     }
@@ -2490,7 +2494,7 @@ impl<'w> R<'w> {
                 self.type_namespace = false;
             }
         }
-        let explicit = self.w.organized_modules.contains_key(&self.f.module);
+        let explicit = self.organized;
         if explicit {
             let (imports, names) = BlockImports::resolve(
                 self.w,
