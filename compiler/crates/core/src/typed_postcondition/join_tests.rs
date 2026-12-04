@@ -421,6 +421,176 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
         nested.point.source.facts[0].ty,
         pi(c("Nat"), named_equal(c("Nat"), b(2), b(2)))
     );
+    // A loop exit uses the original outer context and fresh current values,
+    // rather than sharing iteration-local premises between break paths.
+    let mut outer = make(vec![]);
+    outer.id = 1;
+    outer.state.binders.clear();
+    outer.state.domains.clear();
+    outer.state.locals.get_mut("x").unwrap().value = Some(nat(7));
+    outer.source.facts[0].ty = named_equal(c("Nat"), nat(7), nat(7));
+    outer.source.facts[0].proof = named_refl(nat(7));
+    let readonly = super::plan::Capture {
+        ty: Ty::Int(32),
+        value: Some(nat(5)),
+        readable: true,
+        unavailable_at: None,
+    };
+    outer
+        .state
+        .locals
+        .insert("readonly".into(), readonly.clone());
+    outer.state.local_order.push("readonly".into());
+    let mut exits = points.clone();
+    for point in &mut exits {
+        point
+            .state
+            .locals
+            .insert("readonly".into(), readonly.clone());
+        point.state.local_order.push("readonly".into());
+        point.source.facts.push(Fact {
+            origin: FactOrigin::Anonymous(70),
+            owner: 1,
+            ty: named_equal(c("Nat"), nat(0), nat(0)),
+            proof: named_refl(nat(0)),
+        });
+    }
+    let shared = super::loops::shared_exit::derive(
+        &mut env,
+        &outer,
+        exits.clone(),
+        vec![vec![], vec![]],
+        &["x".into()],
+        &[8],
+    )
+    .unwrap();
+    let joined = &shared.joined;
+    assert_eq!(joined.point.state.domains.len(), 3);
+    assert_eq!(joined.point.state.locals["x"].value, Some(b(2)));
+    assert_eq!(joined.point.state.locals["readonly"].value, Some(nat(5)));
+    assert_eq!(joined.point.source.facts.len(), 1);
+    assert_eq!(
+        joined.point.source.facts[0].ty,
+        named_equal(c("Nat"), b(1), nat(7))
+    );
+    let source = SourceLemma {
+        domains: joined.point.state.domains.clone(),
+        goal: joined.point.source.facts[0].ty.clone(),
+        proof: joined.point.source.facts[0].proof.clone(),
+    };
+    let edges = joined
+        .edges
+        .iter()
+        .map(|edge| Predecessor {
+            domains: edge.domains.clone(),
+            arguments: edge.arguments.clone(),
+            goal: substitute(&edge.arguments, &source.goal).unwrap(),
+        })
+        .collect::<Vec<_>>();
+    instantiate(&mut env, &source, &edges).unwrap();
+    assert!(
+        instantiate(
+            &mut env,
+            &SourceLemma {
+                goal: named_equal(c("Nat"), b(2), nat(0)),
+                proof: named_refl(nat(0)),
+                ..source.clone()
+            },
+            &edges
+        )
+        .is_err()
+    );
+    assert!(
+        instantiate(
+            &mut env,
+            &SourceLemma {
+                goal: named_equal(c("Nat"), b(2), nat(7)),
+                ..source
+            },
+            &edges
+        )
+        .is_err()
+    );
+    assert!(
+        super::loops::shared_exit::derive(
+            &mut env,
+            &outer,
+            exits.clone(),
+            vec![vec![], vec![]],
+            &[],
+            &[8]
+        )
+        .is_err()
+    );
+    assert!(
+        super::loops::shared_exit::derive(
+            &mut env,
+            &outer,
+            exits.clone(),
+            vec![vec![], vec![]],
+            &["x".into()],
+            &[]
+        )
+        .is_err()
+    );
+    let mut changed_readonly = exits.clone();
+    changed_readonly[1]
+        .state
+        .locals
+        .get_mut("readonly")
+        .unwrap()
+        .value = Some(nat(6));
+    assert!(
+        super::loops::shared_exit::derive(
+            &mut env,
+            &outer,
+            changed_readonly,
+            vec![vec![], vec![]],
+            &["x".into()],
+            &[8]
+        )
+        .is_err()
+    );
+    let mut missing_proof = exits.clone();
+    missing_proof[1]
+        .source
+        .facts
+        .retain(|f| f.origin != FactOrigin::Named(8));
+    assert!(
+        super::loops::shared_exit::derive(
+            &mut env,
+            &outer,
+            missing_proof,
+            vec![vec![], vec![]],
+            &["x".into()],
+            &[8]
+        )
+        .is_err()
+    );
+    let mut inner_scope = exits.clone();
+    inner_scope[1].source.scopes.push(2);
+    assert!(
+        super::loops::shared_exit::derive(
+            &mut env,
+            &outer,
+            inner_scope,
+            vec![vec![], vec![]],
+            &["x".into()],
+            &[8]
+        )
+        .is_err()
+    );
+    assert!(
+        super::loops::shared_exit::derive(
+            &mut env,
+            &outer,
+            exits,
+            vec![vec![]],
+            &["x".into()],
+            &[8]
+        )
+        .is_err()
+    );
     let mut forged = points.clone();
     forged[1].source.facts[0].proof = c("True.intro");
     assert!(merge_named(&mut env, &forged).is_err());

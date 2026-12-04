@@ -1301,7 +1301,36 @@ impl FlowState {
 /// runtime substitutions. A changed proposition must have one shared image;
 /// private arm proof search cannot manufacture that image or its witnesses.
 pub fn merge_named(env: &mut CheckedLogicEnv, points: &[SourcePoint]) -> Result<JoinedPoint> {
-    let mut joined = merge_conditional(env, points)?;
+    let joined = merge_conditional(env, points)?;
+    merge_named_into(env, joined, points)
+}
+
+/// Recover named witnesses over an explicitly checked source cutpoint. This
+/// also serves loop exits, whose source context excludes iteration premises.
+pub fn merge_named_into(
+    env: &mut CheckedLogicEnv,
+    mut joined: JoinedPoint,
+    points: &[SourcePoint],
+) -> Result<JoinedPoint> {
+    if points.is_empty() || points.len() != joined.edges.len() {
+        return Err(
+            "proof join: named predecessors differ from the supplied source context".into(),
+        );
+    }
+    if points
+        .iter()
+        .zip(&joined.edges)
+        .any(|(p, e)| p.state.domains != e.domains)
+    {
+        return Err("proof join: named predecessor telescope differs".into());
+    }
+    if points.iter().any(|p| {
+        p.id != joined.point.id
+            || p.boundary != joined.point.boundary
+            || p.source.scopes != joined.point.source.scopes
+    }) {
+        return Err("proof join: named predecessor source site or scopes differ".into());
+    }
     let first = points
         .first()
         .ok_or("proof join: missing named predecessor")?;
@@ -1512,13 +1541,27 @@ pub fn join_continuations(
     if arms.is_empty() {
         return Err("proof join: there is no continuing source arm".into());
     }
-    let mut source = merge_named(
+    let source = merge_named(
         env,
         &arms
             .iter()
             .map(|a| a.joined.point.clone())
             .collect::<Vec<_>>(),
     )?;
+    compose_continuations(env, source, arms, order)
+}
+
+/// Compose a separately checked source cutpoint with all arm transports. Loop
+/// exits use this without reintroducing an ordinary branch's private facts.
+pub fn compose_continuations(
+    env: &mut CheckedLogicEnv,
+    mut source: JoinedPoint,
+    arms: &[FlowState],
+    order: Vec<SourcePoint>,
+) -> Result<FlowState> {
+    if arms.is_empty() || source.edges.len() != arms.len() {
+        return Err("proof join: source cutpoint omitted an arm".into());
+    }
     let mut flattened = vec![];
     for (arm, transport) in arms.iter().zip(&source.edges) {
         if transport.domains != arm.joined.point.state.domains

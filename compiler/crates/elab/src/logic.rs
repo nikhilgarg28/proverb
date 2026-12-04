@@ -1691,23 +1691,61 @@ fn postcondition(
             .iter()
             .map(|(at, _)| at.clone())
             .collect::<Vec<_>>();
-        let plan = proverb_core::typed_postcondition::control::derive(
-            program, core, &post, generic, bounds, &points,
-        )
-        .map_err(|_| unsupported(decl, "this runtime control flow around proof statements"))?;
-        if plan.goal != goal {
-            return Err(Box::new(codes::core_rejected(
-                decl.span(),
-                "source proof plan disagrees with the independently derived obligation",
-            )));
+        if core
+            .body
+            .as_ref()
+            .is_some_and(proverb_core::typed_postcondition::loops::contains_loop)
+        {
+            let points = points
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            let plan = proverb_core::typed_postcondition::loops::trace::derive(
+                program,
+                core,
+                &post,
+                generic,
+                bounds,
+                Some(&points),
+            )
+            .map_err(|e| Box::new(codes::core_rejected(decl.span(), &e)))?;
+            if plan
+                .erased()
+                .map_err(|e| Box::new(codes::core_rejected(decl.span(), &e)))?
+                != goal
+            {
+                return Err(Box::new(codes::core_rejected(
+                    decl.span(),
+                    "loop proof plan differs from the independently derived obligation",
+                )));
+            }
+            control_sequence::prove_loops(
+                cx,
+                &plan,
+                sites,
+                gives,
+                decl.child(K::Block).unwrap_or(decl),
+            )?
+        } else {
+            let plan = proverb_core::typed_postcondition::control::derive(
+                program, core, &post, generic, bounds, &points,
+            )
+            .map_err(|_| unsupported(decl, "this runtime control flow around proof statements"))?;
+            if plan.goal != goal {
+                return Err(Box::new(codes::core_rejected(
+                    decl.span(),
+                    "source proof plan disagrees with the independently derived obligation",
+                )));
+            }
+            control_sequence::prove(
+                cx,
+                &plan,
+                sites,
+                gives,
+                decl.child(K::Block).unwrap_or(decl),
+            )?
         }
-        control_sequence::prove(
-            cx,
-            &plan,
-            sites,
-            gives,
-            decl.child(K::Block).unwrap_or(decl),
-        )?
     } else {
         let mut body_goal = &goal;
         for _ in &cx.parameters {

@@ -184,7 +184,11 @@ impl Markers {
                                     ProofEvent::Statement(_)
                                     | ProofEvent::Fork(_)
                                     | ProofEvent::Arm(..)
-                                    | ProofEvent::Join(_) => {
+                                    | ProofEvent::Join(_)
+                                    | ProofEvent::LoopEntry { .. }
+                                    | ProofEvent::LoopHead(_)
+                                    | ProofEvent::LoopExit(_)
+                                    | ProofEvent::LoopJump { .. } => {
                                         return Err(
                                             "typed proof code reached the arithmetic scope bridge"
                                                 .into(),

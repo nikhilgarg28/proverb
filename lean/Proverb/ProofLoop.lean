@@ -91,9 +91,13 @@ private inductive EffectExit where
   | normal | returned | break_ (label : String) | continue_ (label : String)
   deriving BEq
 
-private structure Effects where
-  changed : List String := []
-  exits : List EffectExit := [.normal]
+private abbrev Effects := List (EffectExit × List String)
+
+private def mergeEffects (left right : Effects) : Effects :=
+  right.foldl (fun paths (exit,names) =>
+    if paths.any (fun (e,_) => e == exit) then
+      paths.map fun (e,old) => (e,if e == exit then (old ++ names).eraseDups else old)
+    else paths ++ [(exit,names)]) left
 
 private def consumed : Operand → Except String (List String)
   | .move (.loc name) => pure [name]
@@ -113,37 +117,43 @@ private def valueEffects : RVal → Except String (List String)
 
 mutual
 private def effects : Stmt → Except String Effects
-  | .skip | .var _ _ => pure {}
-  | .assign (.loc name) value => return {changed := name :: (← valueEffects value)}
-  | .drop (.loc name) | .end_ name => pure {changed := [name]}
-  | .ret _ _ => pure {exits := [.returned]}
-  | .brk label => pure {exits := [.break_ label]}
-  | .cont label => pure {exits := [.continue_ label]}
+  | .skip | .var _ _ => pure [(.normal,[])]
+  | .assign (.loc name) value => return [(.normal,name :: (← valueEffects value))]
+  | .drop (.loc name) | .end_ name => pure [(.normal,[name])]
+  | .ret _ _ => pure [(.returned,[])]
+  | .brk label => pure [(.break_ label,[])]
+  | .cont label => pure [(.continue_ label,[])]
   | .seq first second => do
     let first ← effects first
-    unless first.exits.contains .normal do return first
+    unless first.any (fun (exit,_) => exit == .normal) do return first
     let second ← effects second
-    return {
-      changed := (first.changed ++ second.changed).eraseDups
-      exits := (first.exits.filter (· != .normal) ++ second.exits).eraseDups}
+    let mut paths := first.filter (fun (exit,_) => exit != .normal)
+    for (exit,names) in first do
+      if exit == .normal then
+        paths := mergeEffects paths (second.map fun (e,more) => (e,(names ++ more).eraseDups))
+    return paths
   | .caseE operand arms => do
     let branches ← armEffects arms
-    return {branches with changed := ((← consumed operand) ++ branches.changed).eraseDups}
+    let used ← consumed operand
+    return branches.map fun (exit,names) => (exit,(used ++ names).eraseDups)
   | .loop label body => do
     let inner ← effects body
-    let exits := inner.exits.filterMap fun exit => match exit with
-      | .break_ target => some (if target == label then .normal else exit)
-      | .continue_ target => if target == label then none else some exit
-      | .normal => none
-      | .returned => some exit
-    return {inner with exits := exits.eraseDups}
+    let repeated := (inner.filterMap fun (exit,names) =>
+      if exit == .continue_ label then some names else none).flatten
+    let mut paths := []
+    for (exit,names) in inner do
+      match exit with
+      | .normal => pure ()
+      | .continue_ target =>
+        if target != label then paths := mergeEffects paths [(exit,(repeated ++ names).eraseDups)]
+      | .break_ target =>
+        paths := mergeEffects paths [(if target == label then .normal else exit,(repeated ++ names).eraseDups)]
+      | .returned => paths := mergeEffects paths [(exit,(repeated ++ names).eraseDups)]
+    return paths
   | _ => throw "proof loop: statement effects are not represented"
 private def armEffects : Arms → Except String Effects
-  | .nil => pure {exits := []}
-  | .cons _ [] body rest => do
-    let first ← effects body
-    let other ← armEffects rest
-    return {changed := (first.changed ++ other.changed).eraseDups,exits := (first.exits ++ other.exits).eraseDups}
+  | .nil => pure []
+  | .cons _ [] body rest => return mergeEffects (← effects body) (← armEffects rest)
   | _ => throw "proof loop: pattern-bound effects are not represented"
 end
 
@@ -153,7 +163,7 @@ suffixes from creating fictitious writes. A terminal return consumes no place
 in a later loop state. Untouched unavailable places remain unavailable; this
 analysis never invents a model value or a default inhabitant. -/
 def carriedPlaces (state : State) (body : Stmt) : Except String (List (String × Ty)) := do
-  let changed := (← effects body).changed
+  let changed := ((← effects body).filterMap fun (exit,names) => if exit == .returned then none else some names).flatten
   pure (state.types.filter fun (name,_) => changed.contains name)
 
 def State.freshen (state : State) (carried : List (String × Ty)) (contents : List Term) : State :=
@@ -202,6 +212,13 @@ private def instantiate (replacement term : Term) : Term :=
     | .letE d v b => .letE (go depth d) (go depth v) (go (depth+1) b)
     | t => t
   go 0 term
+
+/-- Beta-reduce only explicit template lambdas; source definitions remain
+opaque. Callers check the projected witness against this result. -/
+def applyFamily (family : Term) (values : List Term) : Term :=
+  values.foldl (fun f value => match f with
+    | .lam _ body => instantiate value body
+    | _ => .app f value) family
 
 private def checkAt (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (domains : List Term) (term type : Term) : Except String Unit :=

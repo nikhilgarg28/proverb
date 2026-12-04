@@ -289,7 +289,7 @@ implementations retain the public trait condition while separately applying the
 implementation's private certificate models and bounds. Value and shared receivers bind their
 entry model before the ordinary parameters, including calls through a trait bound.
 Unsupported conditional entries, mutable/resource contracts,
-requirements, loops and other bodies report P0300. An unproved represented
+requirements and other unrepresented bodies report P0300. An unproved represented
 postcondition reports P0312 at its guarantee. Failed typed checking never falls
 back to legacy search. The remaining runtime contracts and proof statements
 still use the legacy path. Parameterized/associated logical interfaces,
@@ -371,11 +371,28 @@ Unused model binders are removed only after checking their complete remaining
 predicate, or both certificate and derived obligation. Aggregate model values,
 mutable/resource receivers and indexed evidence still require further work.
 Later-call equality transport uses the proof-site bridge described above.
-Typed source loops and richer runtime models remain separate work. The core's
-loop trace, checked kept-proof specialization and shared-exit transport helpers
-are implemented, but source traversal does not yet invoke them. The trace also
-retains a structured certificate recipe with actual loop heads and jump
-continuations; erasure must reproduce the ordinary obligation exactly.
+Typed source `loop` and `while` bodies use the actual core loop trace. Source
+checking selects explicit mutable proof templates, checks their stored witnesses
+on entry and every backedge, and projects them at a shared loop head. A shared
+exit retains the outer context, fresh current runtime values and explicitly
+carried named evidence; historical captures stay distinct from current values.
+The complete certificate checks against the ordinary independently derived loop
+obligation. Proofs and source bookkeeping erase before runtime lowering.
+
+Nested and sequential loops, prior Boolean joins, multiple breaks, continues
+and early returns are represented for whole unsigned scalar, Boolean, Unit and
+abstract generic values. Effect summaries distinguish returning paths from
+continuing paths, so return cleanup cannot change a later loop-head signature.
+The core trace and ordinary obligation traverse straight-line statements without
+one host-stack frame per statement. Explicit template projection reduces its
+own lambdas without opening named source definitions.
+
+Richer runtime models, mutable-call/projected effects and mixed runtime/proof
+exports remain incomplete. The typed shared-exit bridge does not yet export a
+`while` condition's negation when every exit is the failed condition. Historical
+named joins still require matching proposition structure; differing compound
+capture expressions need further representation. These are P2/P3/P6 follow-ups,
+not full source-to-core preservation claims.
 
 ### Basic integer operations
 

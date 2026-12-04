@@ -3,9 +3,11 @@
 //! This module grants no source visibility and assumes no callee body facts.
 use super::*;
 pub mod exit;
+pub mod head;
+pub mod shared_exit;
 pub mod source;
 pub mod trace;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub fn contains_loop(code: &Stmt) -> bool {
     match code {
@@ -46,10 +48,11 @@ enum Exit {
     Break(String),
     Continue(String),
 }
-#[derive(Default)]
-struct Effects {
-    writes: BTreeSet<String>,
-    exits: BTreeSet<Exit>,
+type Effects = BTreeMap<Exit, BTreeSet<String>>;
+fn merge_effects(left: &mut Effects, right: Effects) {
+    for (exit, writes) in right {
+        left.entry(exit).or_default().extend(writes);
+    }
 }
 fn consumed(operand: &Operand, writes: &mut BTreeSet<String>) -> Result<()> {
     match operand {
@@ -62,24 +65,21 @@ fn consumed(operand: &Operand, writes: &mut BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 fn effects(code: &Stmt) -> Result<Effects> {
-    let mut result = Effects {
-        exits: BTreeSet::from([Exit::Next]),
-        ..Default::default()
-    };
+    let mut writes = BTreeSet::new();
     match code {
         Stmt::Skip | Stmt::Var(..) => {}
         Stmt::Assign(Place::Loc(name), value) => {
-            result.writes.insert(name.clone());
+            writes.insert(name.clone());
             match value {
-                crate::RVal::Use(o) => consumed(o, &mut result.writes)?,
+                crate::RVal::Use(o) => consumed(o, &mut writes)?,
                 crate::RVal::Prim(_, a, b) => {
-                    consumed(a, &mut result.writes)?;
-                    consumed(b, &mut result.writes)?;
+                    consumed(a, &mut writes)?;
+                    consumed(b, &mut writes)?;
                 }
                 crate::RVal::Call(_, args, _, _) | crate::RVal::Instance(_, args, _, _) => {
                     for arg in args {
                         match arg {
-                            crate::Arg::Val(o) => consumed(o, &mut result.writes)?,
+                            crate::Arg::Val(o) => consumed(o, &mut writes)?,
                             crate::Arg::Shr(_) => {}
                             crate::Arg::Mut(_) => {
                                 return Err(
@@ -93,64 +93,79 @@ fn effects(code: &Stmt) -> Result<Effects> {
             }
         }
         Stmt::Drop(Place::Loc(name)) | Stmt::End(name) => {
-            result.writes.insert(name.clone());
+            writes.insert(name.clone());
         }
-        Stmt::Ret(..) => result.exits = BTreeSet::from([Exit::Return]),
-        Stmt::Brk(label) => result.exits = BTreeSet::from([Exit::Break(label.clone())]),
-        Stmt::Cont(label) => result.exits = BTreeSet::from([Exit::Continue(label.clone())]),
+        Stmt::Ret(..) => return Ok(BTreeMap::from([(Exit::Return, writes)])),
+        Stmt::Brk(label) => return Ok(BTreeMap::from([(Exit::Break(label.clone()), writes)])),
+        Stmt::Cont(label) => return Ok(BTreeMap::from([(Exit::Continue(label.clone()), writes)])),
         Stmt::Block(code) => {
+            let mut paths = BTreeMap::from([(Exit::Next, writes)]);
             for statement in code {
-                if !result.exits.remove(&Exit::Next) {
+                let Some(prefix) = paths.remove(&Exit::Next) else {
                     break;
+                };
+                let mut next = effects(statement)?;
+                for writes in next.values_mut() {
+                    writes.extend(prefix.iter().cloned());
                 }
-                let next = effects(statement)?;
-                result.writes.extend(next.writes);
-                result.exits.extend(next.exits);
+                merge_effects(&mut paths, next);
             }
+            return Ok(paths);
         }
         Stmt::Ite(test, yes, no) => {
-            consumed(test, &mut result.writes)?;
-            result.exits.clear();
-            for arm in [&**yes, &**no] {
-                let next = effects(arm)?;
-                result.writes.extend(next.writes);
-                result.exits.extend(next.exits);
+            consumed(test, &mut writes)?;
+            let mut paths = effects(yes)?;
+            merge_effects(&mut paths, effects(no)?);
+            for changed in paths.values_mut() {
+                changed.extend(writes.iter().cloned());
             }
+            return Ok(paths);
         }
         Stmt::CaseE(test, arms) => {
-            consumed(test, &mut result.writes)?;
-            result.exits.clear();
+            consumed(test, &mut writes)?;
+            let mut paths = Effects::new();
             for arm in arms {
                 if !arm.binds.is_empty() {
                     return Err("typed loop: payload effects are not represented".into());
                 }
-                let next = effects(&arm.body)?;
-                result.writes.extend(next.writes);
-                result.exits.extend(next.exits);
+                merge_effects(&mut paths, effects(&arm.body)?);
             }
+            for changed in paths.values_mut() {
+                changed.extend(writes.iter().cloned());
+            }
+            return Ok(paths);
         }
         Stmt::Loop(label, body) => {
-            result = effects(body)?;
-            result.exits = result
-                .exits
-                .into_iter()
-                .filter_map(|exit| match exit {
-                    Exit::Next => None,
-                    Exit::Continue(ref target) if target == label => None,
-                    Exit::Break(ref target) if target == label => Some(Exit::Next),
-                    other => Some(other),
-                })
-                .collect();
+            let mut inner = effects(body)?;
+            let repeated = inner
+                .remove(&Exit::Continue(label.clone()))
+                .unwrap_or_default();
+            inner.remove(&Exit::Next);
+            let mut paths = Effects::new();
+            for (exit, mut writes) in inner {
+                writes.extend(repeated.iter().cloned());
+                let exit = if exit == Exit::Break(label.clone()) {
+                    Exit::Next
+                } else {
+                    exit
+                };
+                paths.entry(exit).or_default().extend(writes);
+            }
+            return Ok(paths);
         }
         _ => return Err("typed loop: statement effects are not represented".into()),
     }
-    Ok(result)
+    Ok(BTreeMap::from([(Exit::Next, writes)]))
 }
 
 /// Preserve declaration order. Read-only captures are not replaced by arbitrary
 /// head values. Unsupported projected/mutable effects reject rather than vanish.
 pub fn carried_places(types: &[(String, Ty)], body: &Stmt) -> Result<Vec<(String, Ty)>> {
-    let changed = effects(body)?.writes;
+    let changed = effects(body)?
+        .into_iter()
+        .filter(|(exit, _)| *exit != Exit::Return)
+        .flat_map(|(_, writes)| writes)
+        .collect::<BTreeSet<_>>();
     Ok(types
         .iter()
         .filter(|(name, _)| changed.contains(name))
@@ -272,129 +287,80 @@ fn walk<'a>(
     frames: &[Frame<'a>],
     code: &[&'a Stmt],
 ) -> Result<Term> {
-    let Some((statement, rest)) = code.split_first() else {
-        return Err("typed loop: a path must return or jump".into());
-    };
-    let shift_inputs = |n| {
-        inputs
-            .iter()
-            .map(|t| shifts(t, n))
-            .collect::<Result<Vec<_>>>()
-    };
-    match statement {
-        Stmt::Block(statements) => {
-            let next = statements
+    // Ordinary statements do not consume host stack. Only logical binders,
+    // branches and loop certificates recursively build dependent goals.
+    let mut pending = code
+        .iter()
+        .copied()
+        .collect::<std::collections::VecDeque<_>>();
+    loop {
+        let statement = pending
+            .pop_front()
+            .ok_or("typed loop: a path must return or jump")?;
+        let rest = pending.make_contiguous();
+        let shift_inputs = |n| {
+            inputs
                 .iter()
-                .chain(rest.iter().copied())
-                .collect::<Vec<_>>();
-            return walk(d, result_ty, state, inputs, frames, &next);
-        }
-        Stmt::Skip => {}
-        Stmt::Var(name, ty) => {
-            model_type(&d.models, ty)?;
-            if state.locals.contains_key(name) {
-                return Err("typed loop: duplicate local".into());
+                .map(|t| shifts(t, n))
+                .collect::<Result<Vec<_>>>()
+        };
+        match statement {
+            Stmt::Block(statements) => {
+                for statement in statements.iter().rev() {
+                    pending.push_front(statement);
+                }
+                continue;
             }
-            state.locals.insert(
-                name.clone(),
-                Local {
-                    ty: ty.clone(),
-                    value: None,
-                },
-            );
-            state.order.push(name.clone());
-        }
-        Stmt::Assign(Place::Loc(name), crate::RVal::Use(o)) => {
-            let ty = if *o == Operand::Unit {
-                Ty::Unit
-            } else {
-                operand_type(&state.locals, o)?
-            };
-            if state.locals.get(name).is_none_or(|local| local.ty != ty) {
-                return Err("typed loop: assignment changes place type".into());
+            Stmt::Skip => {}
+            Stmt::Var(name, ty) => {
+                model_type(&d.models, ty)?;
+                if state.locals.contains_key(name) {
+                    return Err("typed loop: duplicate local".into());
+                }
+                state.locals.insert(
+                    name.clone(),
+                    Local {
+                        ty: ty.clone(),
+                        value: None,
+                    },
+                );
+                state.order.push(name.clone());
             }
-            let term = state.consume(o)?;
-            state.locals.get_mut(name).unwrap().value = Some(term);
-        }
-        Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, a, b)) => {
-            if state
-                .locals
-                .get(name)
-                .is_none_or(|local| local.ty != Ty::Bool)
-            {
-                return Err("typed loop: comparison destination must be Bool".into());
-            }
-            let ty = operand_type(&state.locals, a)?;
-            if ty != operand_type(&state.locals, b)? {
-                return Err("typed loop: comparison types differ".into());
-            }
-            let left = state.consume(a)?;
-            let right = state.consume(b)?;
-            let fact = comparison_facts(
-                op,
-                &ty,
-                shift(&left, 0)?,
-                shift(&right, 0)?,
-                Term::Bound { index: 0 },
-            )?;
-            let mut next = state.shifted(1)?;
-            next.locals.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
-            let goal = walk(
-                &shift_derivation(d, 2)?,
-                result_ty,
-                next.shifted(1)?,
-                shift_inputs(2)?,
-                &shifted_frames(frames, 2)?,
-                rest,
-            )?;
-            return Ok(pi(c("Bool"), pi(fact, goal)));
-        }
-        Stmt::Assign(Place::Loc(name), call) => {
-            let (callee, args) = d.callee(call)?;
-            contract_shape(&callee)?;
-            if args.len() != callee.params.len()
-                || state
-                    .locals
-                    .get(name)
-                    .is_none_or(|local| local.ty != callee.ret)
-            {
-                return Err("typed loop: call signature mismatch".into());
-            }
-            let mut values = vec![];
-            for (arg, parameter) in args.iter().zip(&callee.params) {
-                let o = match (arg, parameter.mode) {
-                    (crate::Arg::Val(o), Mode::Val) => o.clone(),
-                    (crate::Arg::Shr(Place::Loc(name)), Mode::Shr) => {
-                        Operand::Copy(Place::Loc(name.clone()))
-                    }
-                    _ => return Err("typed loop: call argument mode not represented".into()),
-                };
-                let ty = if o == Operand::Unit {
+            Stmt::Assign(Place::Loc(name), crate::RVal::Use(o)) => {
+                let ty = if *o == Operand::Unit {
                     Ty::Unit
                 } else {
-                    operand_type(&state.locals, &o)?
+                    operand_type(&state.locals, o)?
                 };
-                if ty != parameter.ty {
-                    return Err("typed loop: call argument type mismatch".into());
+                if state.locals.get(name).is_none_or(|local| local.ty != ty) {
+                    return Err("typed loop: assignment changes place type".into());
                 }
-                values.push(state.consume(&o)?);
+                let term = state.consume(o)?;
+                state.locals.get_mut(name).unwrap().value = Some(term);
             }
-            let domain = model_type(&d.models, &callee.ret)?;
-            let mut next = state.shifted(1)?;
-            next.locals.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
-            if let Some(post) = &callee.typed_postcondition {
-                let pred = d
-                    .declarations
-                    .apply(&d.models, &d.evidence, post, &post.condition)?;
-                let fact = applied(
-                    shift(&pred, 0)?,
-                    values
-                        .iter()
-                        .map(|v| shift(v, 0))
-                        .collect::<Result<Vec<_>>>()?
-                        .into_iter()
-                        .chain([Term::Bound { index: 0 }]),
-                );
+            Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, a, b)) => {
+                if state
+                    .locals
+                    .get(name)
+                    .is_none_or(|local| local.ty != Ty::Bool)
+                {
+                    return Err("typed loop: comparison destination must be Bool".into());
+                }
+                let ty = operand_type(&state.locals, a)?;
+                if ty != operand_type(&state.locals, b)? {
+                    return Err("typed loop: comparison types differ".into());
+                }
+                let left = state.consume(a)?;
+                let right = state.consume(b)?;
+                let fact = comparison_facts(
+                    op,
+                    &ty,
+                    shift(&left, 0)?,
+                    shift(&right, 0)?,
+                    Term::Bound { index: 0 },
+                )?;
+                let mut next = state.shifted(1)?;
+                next.locals.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
                 let goal = walk(
                     &shift_derivation(d, 2)?,
                     result_ty,
@@ -403,157 +369,214 @@ fn walk<'a>(
                     &shifted_frames(frames, 2)?,
                     rest,
                 )?;
-                return Ok(pi(domain, pi(fact, goal)));
+                return Ok(pi(c("Bool"), pi(fact, goal)));
             }
-            return Ok(pi(
-                domain,
-                walk(
-                    &d.shifted()?,
-                    result_ty,
-                    next,
-                    shift_inputs(1)?,
-                    &shifted_frames(frames, 1)?,
-                    rest,
-                )?,
-            ));
-        }
-        Stmt::Drop(Place::Loc(name)) => {
-            state
-                .locals
-                .get_mut(name)
-                .ok_or("typed loop: unknown disposed place")?
-                .value = None;
-        }
-        Stmt::End(name) => {
-            state.locals.remove(name);
-            state.order.retain(|n| n != name);
-        }
-        Stmt::Ret(o, permissions) if permissions.is_empty() => {
-            let ty = if *o == Operand::Unit {
-                Ty::Unit
-            } else {
-                operand_type(&state.locals, o)?
-            };
-            if &ty != result_ty {
-                return Err("typed loop: return type mismatch".into());
+            Stmt::Assign(Place::Loc(name), call) => {
+                let (callee, args) = d.callee(call)?;
+                contract_shape(&callee)?;
+                if args.len() != callee.params.len()
+                    || state
+                        .locals
+                        .get(name)
+                        .is_none_or(|local| local.ty != callee.ret)
+                {
+                    return Err("typed loop: call signature mismatch".into());
+                }
+                let mut values = vec![];
+                for (arg, parameter) in args.iter().zip(&callee.params) {
+                    let o = match (arg, parameter.mode) {
+                        (crate::Arg::Val(o), Mode::Val) => o.clone(),
+                        (crate::Arg::Shr(Place::Loc(name)), Mode::Shr) => {
+                            Operand::Copy(Place::Loc(name.clone()))
+                        }
+                        _ => return Err("typed loop: call argument mode not represented".into()),
+                    };
+                    let ty = if o == Operand::Unit {
+                        Ty::Unit
+                    } else {
+                        operand_type(&state.locals, &o)?
+                    };
+                    if ty != parameter.ty {
+                        return Err("typed loop: call argument type mismatch".into());
+                    }
+                    values.push(state.consume(&o)?);
+                }
+                let domain = model_type(&d.models, &callee.ret)?;
+                let mut next = state.shifted(1)?;
+                next.locals.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
+                if let Some(post) = &callee.typed_postcondition {
+                    let pred =
+                        d.declarations
+                            .apply(&d.models, &d.evidence, post, &post.condition)?;
+                    let fact = applied(
+                        shift(&pred, 0)?,
+                        values
+                            .iter()
+                            .map(|v| shift(v, 0))
+                            .collect::<Result<Vec<_>>>()?
+                            .into_iter()
+                            .chain([Term::Bound { index: 0 }]),
+                    );
+                    let goal = walk(
+                        &shift_derivation(d, 2)?,
+                        result_ty,
+                        next.shifted(1)?,
+                        shift_inputs(2)?,
+                        &shifted_frames(frames, 2)?,
+                        rest,
+                    )?;
+                    return Ok(pi(domain, pi(fact, goal)));
+                }
+                return Ok(pi(
+                    domain,
+                    walk(
+                        &d.shifted()?,
+                        result_ty,
+                        next,
+                        shift_inputs(1)?,
+                        &shifted_frames(frames, 1)?,
+                        rest,
+                    )?,
+                ));
             }
-            return Ok(app(
-                applied(d.post.clone(), inputs),
-                value(&state.locals, o)?,
-            ));
-        }
-        Stmt::Ite(test, yes, no) => {
-            return branch(d, result_ty, state, inputs, frames, test, [yes, no], rest);
-        }
-        Stmt::CaseE(test, arms) => {
-            if arms.len() != 2 || arms.iter().any(|arm| !arm.binds.is_empty()) {
-                return Err("typed loop: only Boolean cases are represented".into());
+            Stmt::Drop(Place::Loc(name)) => {
+                state
+                    .locals
+                    .get_mut(name)
+                    .ok_or("typed loop: unknown disposed place")?
+                    .value = None;
             }
-            let yes = arms
-                .iter()
-                .find(|a| a.variant == "true")
-                .ok_or("typed loop: missing true arm")?;
-            let no = arms
-                .iter()
-                .find(|a| a.variant == "false")
-                .ok_or("typed loop: missing false arm")?;
-            return branch(
-                d,
-                result_ty,
-                state,
-                inputs,
-                frames,
-                test,
-                [&yes.body, &no.body],
-                rest,
-            );
-        }
-        Stmt::Cont(label) | Stmt::Brk(label) => {
-            let index = frames
-                .iter()
-                .position(|f| &f.label == label)
-                .ok_or("typed loop: jump has no enclosing target")?;
-            let frame = &frames[index];
-            let values = state.values(&frame.carried)?;
-            if matches!(statement, Stmt::Cont(_)) {
-                return Ok(applied(frame.invariant.clone(), values));
+            Stmt::End(name) => {
+                state.locals.remove(name);
+                state.order.retain(|n| n != name);
             }
-            state.locals.retain(|name, _| frame.names.contains(name));
-            state.order = frame.names.clone();
-            return walk(
-                d,
-                result_ty,
-                state,
-                inputs,
-                &frames[index + 1..],
-                &frame.rest,
-            );
-        }
-        Stmt::Loop(label, inner) => {
-            if frames.iter().any(|f| &f.label == label) {
-                return Err("typed loop: duplicate active label".into());
+            Stmt::Ret(o, permissions) if permissions.is_empty() => {
+                let ty = if *o == Operand::Unit {
+                    Ty::Unit
+                } else {
+                    operand_type(&state.locals, o)?
+                };
+                if &ty != result_ty {
+                    return Err("typed loop: return type mismatch".into());
+                }
+                return Ok(app(
+                    applied(d.post.clone(), inputs),
+                    value(&state.locals, o)?,
+                ));
             }
-            let carried = carried_places(&state.types(), inner)?;
-            let entry = state.values(&carried)?;
-            let mut models = d.models.clone();
-            let mut domains = vec![];
-            for (_, ty) in &carried {
-                domains.push(model_type(&models, ty)?);
-                models = shift_models(&models)?;
+            Stmt::Ite(test, yes, no) => {
+                return branch(d, result_ty, state, inputs, frames, test, [yes, no], rest);
             }
-            let invariant_ty = closed(&domains, Term::Sort { level: 0 }, false);
-            let count = domains.len();
-            let head_values = (0..count)
-                .map(|i| {
-                    Ok(Term::Bound {
-                        index: u32::try_from(count - 1 - i)
-                            .map_err(|_| "typed loop: too many carried places")?,
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let mut head = state.shifted(count + 1)?;
-            for ((name, _), term) in carried.iter().zip(&head_values) {
-                head.locals.get_mut(name).unwrap().value = Some(term.clone());
-            }
-            let invariant = Term::Bound {
-                index: u32::try_from(count).map_err(|_| "typed loop: too many carried places")?,
-            };
-            let premise = applied(invariant.clone(), head_values);
-            let frame = Frame {
-                label: label.clone(),
-                names: state.order,
-                carried,
-                invariant,
-                rest: rest.to_vec(),
-            };
-            let mut inner_frames = vec![frame];
-            inner_frames.extend(shifted_frames(frames, count + 1)?);
-            let head_goal = walk(
-                &shift_derivation(d, count + 2)?,
-                result_ty,
-                head.shifted(1)?,
-                shift_inputs(count + 2)?,
-                &shifted_frames(&inner_frames, 1)?,
-                &[inner],
-            )?;
-            let step_domains = domains
-                .iter()
-                .enumerate()
-                .map(|(i, t)| shift(t, i as u32))
-                .collect::<Result<Vec<_>>>()?;
-            let step = closed(&step_domains, pi(premise, head_goal), false);
-            let entry = applied(
-                Term::Bound { index: 0 },
-                entry
+            Stmt::CaseE(test, arms) => {
+                if arms.len() != 2 || arms.iter().any(|arm| !arm.binds.is_empty()) {
+                    return Err("typed loop: only Boolean cases are represented".into());
+                }
+                let yes = arms
                     .iter()
-                    .map(|v| shift(v, 0))
-                    .collect::<Result<Vec<_>>>()?,
-            );
-            return exists_invariant(invariant_ty, conjunction(entry, step));
+                    .find(|a| a.variant == "true")
+                    .ok_or("typed loop: missing true arm")?;
+                let no = arms
+                    .iter()
+                    .find(|a| a.variant == "false")
+                    .ok_or("typed loop: missing false arm")?;
+                return branch(
+                    d,
+                    result_ty,
+                    state,
+                    inputs,
+                    frames,
+                    test,
+                    [&yes.body, &no.body],
+                    rest,
+                );
+            }
+            Stmt::Cont(label) | Stmt::Brk(label) => {
+                let index = frames
+                    .iter()
+                    .position(|f| &f.label == label)
+                    .ok_or("typed loop: jump has no enclosing target")?;
+                let frame = &frames[index];
+                let values = state.values(&frame.carried)?;
+                if matches!(statement, Stmt::Cont(_)) {
+                    return Ok(applied(frame.invariant.clone(), values));
+                }
+                state.locals.retain(|name, _| frame.names.contains(name));
+                state.order = frame.names.clone();
+                return walk(
+                    d,
+                    result_ty,
+                    state,
+                    inputs,
+                    &frames[index + 1..],
+                    &frame.rest,
+                );
+            }
+            Stmt::Loop(label, inner) => {
+                if frames.iter().any(|f| &f.label == label) {
+                    return Err("typed loop: duplicate active label".into());
+                }
+                let carried = carried_places(&state.types(), inner)?;
+                let entry = state.values(&carried)?;
+                let mut models = d.models.clone();
+                let mut domains = vec![];
+                for (_, ty) in &carried {
+                    domains.push(model_type(&models, ty)?);
+                    models = shift_models(&models)?;
+                }
+                let invariant_ty = closed(&domains, Term::Sort { level: 0 }, false);
+                let count = domains.len();
+                let head_values = (0..count)
+                    .map(|i| {
+                        Ok(Term::Bound {
+                            index: u32::try_from(count - 1 - i)
+                                .map_err(|_| "typed loop: too many carried places")?,
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let mut head = state.shifted(count + 1)?;
+                for ((name, _), term) in carried.iter().zip(&head_values) {
+                    head.locals.get_mut(name).unwrap().value = Some(term.clone());
+                }
+                let invariant = Term::Bound {
+                    index: u32::try_from(count)
+                        .map_err(|_| "typed loop: too many carried places")?,
+                };
+                let premise = applied(invariant.clone(), head_values);
+                let frame = Frame {
+                    label: label.clone(),
+                    names: state.order,
+                    carried,
+                    invariant,
+                    rest: rest.to_vec(),
+                };
+                let mut inner_frames = vec![frame];
+                inner_frames.extend(shifted_frames(frames, count + 1)?);
+                let head_goal = walk(
+                    &shift_derivation(d, count + 2)?,
+                    result_ty,
+                    head.shifted(1)?,
+                    shift_inputs(count + 2)?,
+                    &shifted_frames(&inner_frames, 1)?,
+                    &[inner],
+                )?;
+                let step_domains = domains
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| shift(t, i as u32))
+                    .collect::<Result<Vec<_>>>()?;
+                let step = closed(&step_domains, pi(premise, head_goal), false);
+                let entry = applied(
+                    Term::Bound { index: 0 },
+                    entry
+                        .iter()
+                        .map(|v| shift(v, 0))
+                        .collect::<Result<Vec<_>>>()?,
+                );
+                return exists_invariant(invariant_ty, conjunction(entry, step));
+            }
+            _ => return Err("typed loop: runtime statement not represented".into()),
         }
-        _ => return Err("typed loop: runtime statement not represented".into()),
     }
-    walk(d, result_ty, state, inputs, frames, rest)
 }
 #[allow(clippy::too_many_arguments)]
 fn branch<'a>(

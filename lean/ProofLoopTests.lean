@@ -16,6 +16,22 @@ private def checked {α : Type} (result : Except String α) : IO α := match res
 def main : IO Unit := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{module := `Init}] {}
+  let state : ProofLoop.State := {types := [("x",.int 32),("flag",.bool)],locals := [],resultType := .unit}
+  let returns := Stmt.caseE (.copy (.loc "flag"))
+    (.cons "true" [] (blk [.drop (.loc "x"),.ret (.unit) []])
+      (.cons "false" [] (.cont "L") .nil))
+  require "return-only cleanup cannot change a later loop head"
+    ((ProofLoop.carriedPlaces state returns).toOption == some [])
+  let breaks := Stmt.caseE (.copy (.loc "flag"))
+    (.cons "true" [] (blk [.assign (.loc "x") (.use (.nat 1)),.brk "L"])
+      (.cons "false" [] (.cont "L") .nil))
+  require "writes on continuing breaks remain carried"
+    ((ProofLoop.carriedPlaces state breaks).toOption == some [("x",.int 32)])
+  let nested := Stmt.loop "inner" (Stmt.caseE (.copy (.loc "flag"))
+    (.cons "true" [] (blk [.assign (.loc "x") (.use (.nat 1)),.cont "inner"])
+      (.cons "false" [] (.brk "inner") .nil)))
+  require "nested earlier iterations can change a later continuing exit"
+    ((ProofLoop.carriedPlaces state (blk [nested,.cont "L"])).toOption == some [("x",.int 32)])
   let post : Proverb.TypedPostcondition := {
     condition := .lam (constant "Bool") (.lam (constant "Bool") (boolEq (.bound 0) (constant "Bool.false")))
     proof := constant "True.intro"}

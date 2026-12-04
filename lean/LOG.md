@@ -743,3 +743,20 @@ missing or forged witnesses and stale current-value claims. A separate explicit
 snapshot-family helper validates declared capture arguments and lexical owners
 for later loop-exit integration. This is checked helper metadata, not runtime
 proof storage or a source-preservation theorem.
+
+## Shared source loop heads and exits
+
+The loop model has checked transport from multiple actual entry telescopes to
+one source head, including dependent carried models and current template
+projections. Source exits keep the original outer context, fresh current values
+and named historical evidence. Every supplied edge checks its arguments and
+stored witnesses; omitted predecessors, mismatched scopes, changed readonly
+captures and forged invariant premises reject. Custom source contexts compose
+through existing arm edges without restoring private loop facts.
+
+Template projections beta-reduce only their explicit lambdas before later
+source joins, and their witnesses check against the resulting proposition.
+Loop effects retain writes by exit kind. Cleanup on a returning path cannot
+change a later head; writes on continuing breaks and earlier nested iterations
+remain represented. These model helpers do not grant a source-preservation
+assumption. Complete Rust source certificates still check as ordinary terms.

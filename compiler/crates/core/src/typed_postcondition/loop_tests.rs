@@ -1077,3 +1077,40 @@ fn loop_recipe_retains_every_trace_point_and_exact_loop_and_jump_goals() {
         assert!(trace::erase(&extra).is_err());
     }
 }
+
+#[test]
+fn carried_effects_separate_return_cleanup_from_continuing_paths() {
+    let types = vec![("x".into(), Ty::Int(32)), ("flag".into(), Ty::Bool)];
+    let test = Operand::Copy(Place::Loc("flag".into()));
+    let returning = Stmt::Ite(
+        test.clone(),
+        Box::new(Stmt::Block(vec![
+            Stmt::Drop(Place::Loc("x".into())),
+            Stmt::Ret(Operand::Unit, vec![]),
+        ])),
+        Box::new(Stmt::Cont("L".into())),
+    );
+    assert_eq!(carried_places(&types, &returning).unwrap(), vec![]);
+    let write = Stmt::Assign(Place::Loc("x".into()), crate::RVal::Use(Operand::Nat(1)));
+    let breaking = Stmt::Ite(
+        test.clone(),
+        Box::new(Stmt::Block(vec![write.clone(), Stmt::Brk("L".into())])),
+        Box::new(Stmt::Cont("L".into())),
+    );
+    assert_eq!(
+        carried_places(&types, &breaking).unwrap(),
+        vec![("x".into(), Ty::Int(32))]
+    );
+    let nested = Stmt::Loop(
+        "inner".into(),
+        Box::new(Stmt::Ite(
+            test,
+            Box::new(Stmt::Block(vec![write, Stmt::Cont("inner".into())])),
+            Box::new(Stmt::Brk("inner".into())),
+        )),
+    );
+    assert_eq!(
+        carried_places(&types, &Stmt::Block(vec![nested, Stmt::Cont("L".into())])).unwrap(),
+        vec![("x".into(), Ty::Int(32))]
+    );
+}

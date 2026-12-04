@@ -666,3 +666,70 @@ Small-core checking changes from 13,857,577 to 13,871,821 (+0.103%). The new
 historical fixture rejects at baseline; its shorter rejection time is not
 presented as equivalent checking work or a speed regression. Generated runtime
 performance and automatic source-loop throughput are not measured here.
+
+### P2 source loop certificate integration
+
+Automatic typed source traversal now connects the actual core trace to checked
+shared loop heads, backedges and exits. It selects outer mutable proof bindings
+assigned by the loop, re-reads their explicit templates over current carried
+places, and uses their stored witnesses on entry and every backedge. No private
+callee fact silently replaces an omitted named update. Named proofs at a shared
+exit may retain historical captures while current runtime places receive fresh
+logical values. Complete source certificates reconstruct the original ordinary
+core loop obligation; no runtime proof state or new trust was added.
+
+Focused source cases cover nested and sequential loops, loops after branch
+joins, multiple breaks/continues, `while`, historical proofs after a break-time
+write, and early returns with both Copy and potentially linear generic inputs.
+The source execution fixture takes both a direct break and a real backedge,
+then runs generic identity through dictionary and specialized calls. Missing
+updates, stale assignments, unrelated post-loop facts and false current-value
+claims reject. Missing backedge evidence has a P0312 diagnostic naming the
+stored binding, its template and the required explicit update.
+
+Two integration defects were found and fixed. Projected template lambdas are
+beta-reduced to their source proposition shape without opening source bodies;
+each projected witness is rechecked. Loop effect summaries now retain writes
+by exit kind, excluding returning paths from later loop states while preserving
+writes through continuing breaks and earlier nested iterations. This keeps
+cleanup inserted at a return from changing the already checked loop signature.
+The independent Lean model tests these distinctions before the Rust port.
+Straight-line loop-obligation and trace traversal no longer allocate one host
+stack frame per statement; the expanded source tests pass with the normal test
+thread stack instead of requiring RUST_MIN_STACK.
+
+P2 remains open. Mixed runtime/proof exports, differing compound historical
+captures, and exporting the condition negation after a typed `while` with only
+condition-false exits still need work. Projected/mutable/resource effects,
+unavailable carried values, aggregate/indexed logical models and linear logical
+loop values remain separate named gaps. P3–P9 and the parent task remain open.
+The random loop adapter compares actual obligations and trace metadata; it does
+not serialize the new shared-head/exit source transitions. Fixed independent
+Lean tests and source-produced certificates checked by the actual kernels cover
+those transitions; no source-to-core preservation theorem is claimed.
+
+The full Rust workspace passes, including 153 logical tests and 20 generic
+execution tests. The expanded loop fixture was then rerun through all affected
+source tests and sanitized C, Cranelift and LLVM O0/O3 in both profiles; it
+executes direct breaks, a real backedge, generic early returns and nested/zero-
+iteration while loops. Formatting and workspace clippy pass. Full Lean
+litmus/random testing and the independent head/exit/effect suites pass. Four
+mutation controls detect weakened Rust/Lean return-effect analysis, replacing
+stored backedge witnesses with ambient search, and omitted template beta
+reduction; the original checks are restored and their tests pass.
+
+Core comparison checks 654 litmus programs, 20,000 random programs, six 1,000-
+case certificate generators and 20,000 search questions with zero disagreements.
+Loop comparison checks 1,200 requests and 944 exact accepted obligations/traces;
+actual-kernel comparison checks 3,467 terms with 1,243 accepted terms rechecked
+by Lean; source-scope comparison checks 8,012 requests with 4,006 accepted. All
+report zero disagreements. Repository checking reports 547 rules, 362 examples,
+106 issues, zero errors and the two existing warnings.
+
+`perf/generic-proof-source-loops.json` retains paired frozen binaries against
+1549b17, exact sources, hashes and raw measurements. Nine existing accepted
+inputs change -0.035% to +0.121% in elaboration instructions; small-core checking
+changes from 13,871,821 to 13,858,669 (-0.095%). The expanded loop input executes
+436,380,941 elaboration instructions; the baseline rejects it, so its shorter
+rejection time is not equivalent work. These measurements precede the subsequent
+main array/text/character integration and do not measure generated runtime speed.
