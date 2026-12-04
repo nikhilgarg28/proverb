@@ -136,6 +136,7 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "generic-kept-joins.prvb",
         "generic-historical-proofs.prvb",
         "generic-kept-loops.prvb",
+        "generic-while-conditions.prvb",
     ] {
         let text =
             fs::read_to_string(root.join("compiler/crates/elab/tests").join(fixture)).ok()?;

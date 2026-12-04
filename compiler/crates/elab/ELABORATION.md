@@ -389,9 +389,13 @@ one host-stack frame per statement. Explicit template projection reduces its
 own lambdas without opening named source definitions.
 
 Richer runtime models, mutable-call/projected effects and mixed runtime/proof
-exports remain incomplete. The typed shared-exit bridge does not yet export a
-`while` condition's negation when every exit is the failed condition. Historical
-named joins still require matching proposition structure; differing compound
+exports remain incomplete. The typed shared-exit bridge exports checked failed
+conditions for represented Boolean tests, negation, scalar equality/inequality
+and natural order. An explicit break belonging to the loop suppresses the
+export; a break in a nested loop does not. The fact names current exit values,
+ends with its enclosing block and becomes historical after mutation. Effectful
+and other unrepresented condition expressions still require further support.
+Historical named joins still require matching proposition structure; differing compound
 capture expressions need further representation. These are P2/P3/P6 follow-ups,
 not full source-to-core preservation claims.
 

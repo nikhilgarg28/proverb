@@ -193,6 +193,28 @@ impl Controller {
                 },
             );
         }
+        // A break in a nested loop does not bypass this while's condition.
+        // Any explicit break belonging to this loop suppresses the export,
+        // including one in a branch that proof search could show unreachable.
+        fn has_break(node: Node<'_>) -> bool {
+            if matches!(
+                node.kind(),
+                K::LoopExpr | K::WhileExpr | K::ForExpr | K::FnItem
+            ) {
+                return false;
+            }
+            node.kind() == K::BreakExpr || children(node).into_iter().any(has_break)
+        }
+        let condition = if syntax.kind() == K::WhileExpr
+            && syntax.child(K::Block).is_some_and(|body| !has_break(body))
+        {
+            children(syntax)
+                .into_iter()
+                .find(|n| n.kind() != K::Block)
+                .map(|n| n.index())
+        } else {
+            None
+        };
         self.active.push(Active {
             node,
             owner,
@@ -203,6 +225,8 @@ impl Controller {
             carried,
             kept,
             breaks: vec![],
+            condition,
+            exit_conditions: vec![],
         });
         Ok(())
     }

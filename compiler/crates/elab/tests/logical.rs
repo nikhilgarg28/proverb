@@ -2611,3 +2611,84 @@ fn loop_backedges_require_the_stored_template_even_without_a_head_use() {
     );
     assert!(diagnostics.contains("evidence = _;"), "{diagnostics}");
 }
+
+#[test]
+fn while_false_exits_retain_current_conditions_and_lexical_scope() {
+    let source = include_str!("generic-kept-loops.prvb");
+    let source = source.replace(
+        "    while repeat { loop { repeat = false; break; } }",
+        "    while repeat { loop { repeat = false; break; } } prove(repeat === false);",
+    );
+    let (core, diagnostics) = elaborate(&source);
+    assert!(core.diags.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let early = source.replace(
+        "while repeat { loop { repeat = false; break; } }",
+        "while repeat { if flag { return identity<T>(x); } else { repeat=false; } }",
+    );
+    let (core, diagnostics) = elaborate(&early);
+    assert!(core.diags.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for text in [
+        source.replace(
+            "while repeat { loop { repeat = false; break; } }",
+            "while repeat { repeat=false; break; }",
+        ),
+        source.replace(
+            "while repeat { loop { repeat = false; break; } }",
+            "while repeat { if flag { break; } else { repeat=false; } }",
+        ),
+        source.replace(
+            "} prove(repeat === false);",
+            "} repeat=true; prove(repeat === false);",
+        ),
+        source
+            .replace("    while repeat {", "    { while repeat {")
+            .replace("} prove(repeat === false);", "} } prove(repeat === false);"),
+    ] {
+        let (core, diagnostics) = elaborate(&text);
+        assert!(!core.diags.is_empty(), "unexpected acceptance: {text}");
+        assert!(
+            core.diags
+                .iter()
+                .all(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn while_comparison_exits_retain_the_negated_order() {
+    let base = include_str!("generic-kept-loops.prvb");
+    let source = format!(
+        "{base}\nfn compare<T: ?Discard>(x:T, limit:u32) -> (r:T) gives(@(same<ModelOf<T>>(x,r))) {{ let mut count=0u32; while count < limit {{ count=limit; }} prove(limit <= count); identity<T>(x) }}"
+    );
+    for text in [
+        source.clone(),
+        source
+            .replace("count < limit", "count != limit")
+            .replace("prove(limit <= count)", "prove(count === limit)"),
+        source.replace("count < limit", "!(count >= limit)"),
+        source
+            .replace("count < limit", "count > limit")
+            .replace("prove(limit <= count)", "prove(count <= limit)"),
+        source
+            .replace("count < limit", "count <= limit")
+            .replace("prove(limit <= count)", "prove(limit < count)"),
+        source
+            .replace("count < limit", "count >= limit")
+            .replace("prove(limit <= count)", "prove(count < limit)"),
+    ] {
+        let (core, diagnostics) = elaborate(&text);
+        assert!(core.diags.is_empty(), "{text}\n{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn generic_while_condition_fixture_reaches_checked_core() {
+    let source = include_str!("generic-while-conditions.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(core.diags.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}

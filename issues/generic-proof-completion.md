@@ -762,3 +762,49 @@ instructions range from -0.061% to +0.048%; the loop fixture changes -0.037%.
 Small-core checking changes from 13,858,669 to 13,899,171 (+0.292%). These include
 upstream implementation costs, retain raw samples and hashes, and do not measure
 generated runtime speed. P2 and P3–P9 remain open.
+
+
+### 2026-12-04, P2 checked while-condition exits
+
+Typed source loops now export the failed condition over current exit values for
+represented Boolean tests, negation, equality/inequality and all four natural
+order comparisons. The witness is captured before lexical cleanup, abstracted
+into the shared exit and checked on every continuing predecessor. An explicit
+break belonging to the while suppresses export even if its path happens to set
+the condition false. Nested-loop breaks do not suppress the outer condition;
+early returns do not contribute a continuing exit. The fact ends with the
+enclosing source block and cannot describe a later mutation. Internal source
+fact identities use the loop-exit event's distinct identifier.
+
+The independent Lean helper tests current captures, lexical ownership, every-
+exit witnesses, omitted predecessors, private values and nonpropositions.
+Rust source tests cover the accepted/rejected boundary, and a seven-loop generic
+fixture executes zero and nonzero iterations across C, Cranelift and LLVM in
+both profiles. All 156 logical tests and 31 core unit tests pass; the 21-test
+generic execution suite passed before the final fixture expansion, which was
+then rerun through every profile/backend. Formatting and workspace clippy pass.
+Mutation tests detect removed explicit-break suppression, an incorrect outer
+lexical owner in Rust and Lean, and skipping one Lean predecessor's witness.
+Original checks are restored and the focused model/source tests pass.
+
+Actual-kernel comparison checks 6,475 terms with 2,190 accepted terms rechecked
+by Lean; source-scope comparison checks 4,014 requests with 2,009 accepted. Both
+report zero disagreements. Repository checks retain 547 rules, 362 examples,
+108 issues, zero errors and two existing warnings. Fixed independent model
+tests supplement the actual emitted certificates; the random loop adapter does
+not serialize condition export, and no preservation theorem is claimed.
+
+`perf/generic-proof-while-conditions.json` retains frozen b172df6/head binaries,
+exact sources and raw measurements. Nine existing non-loop workloads range
+from -0.127% to +0.142% elaboration instructions. The earlier source-loop fixture
+changes +0.366%; small-core checking changes from 13,899,171 to 13,898,205
+(-0.007%). The new seven-loop fixture executes 45,705,291,526 elaboration
+instructions and takes approximately seven seconds in the optimized compiler.
+It rejects at baseline; its baseline rejection is not comparable work. Removing
+its proof statements also accepts on the baseline and takes about six seconds
+in one exploratory sample, identifying substantial pre-existing cost. Profiling
+points to repeated loop-context checking/copying and proof-kernel hashing;
+optimization continues in this PR. No runtime overhead is introduced.
+
+P2 remains open for mixed runtime/proof exports, compound historical captures
+and unrepresented/effectful condition expressions. P3–P9 remain open.

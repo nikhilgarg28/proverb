@@ -760,3 +760,12 @@ Loop effects retain writes by exit kind. Cleanup on a returning path cannot
 change a later head; writes on continuing breaks and earlier nested iterations
 remain represented. These model helpers do not grant a source-preservation
 assumption. Complete Rust source certificates still check as ordinary terms.
+
+
+The loop-condition helper exports a source proposition only when every exiting
+predecessor supplies a checked witness. It abstracts current exit values and
+keeps the enclosing lexical owner. Missing witnesses, private iteration values,
+nonpropositions and an omitted predecessor reject; an explicit break suppresses
+condition export. The helper shares no frontend syntax classifier and is not a
+proof that source conditions are preserved. Its independently checked witnesses
+are ordinary arguments in the completed loop certificate.
