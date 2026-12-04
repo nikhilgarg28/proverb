@@ -535,3 +535,43 @@ fn bitwise_results_keep_operand_types_and_shifts_require_u32() {
         );
     }
 }
+
+#[test]
+fn finite_integer_primitive_signatures_are_verified() {
+    let mut p = program();
+    let ty = TypeId(p.types.len());
+    p.types.push(Type::Integer {
+        bits: 64,
+        signed: true,
+    });
+    p.functions[0].locals[0].ty = ty;
+    let a = Operand::Integer {
+        bits: 64,
+        signed: true,
+        value: -1,
+    };
+    for op in [
+        Op::Add,
+        Op::Sub,
+        Op::Mul,
+        Op::Div,
+        Op::Mod,
+        Op::Shl,
+        Op::Shr,
+        Op::BitAnd,
+        Op::BitOr,
+        Op::BitXor,
+    ] {
+        let shift = matches!(op, Op::Shl | Op::Shr);
+        p.functions[0].statements[0] = Stmt::Assign(
+            Place::Local(LocalId(0)),
+            Value::Prim(op, a, if shift { Operand::U32(1) } else { a }),
+        );
+        verify(&p, 1).unwrap();
+        p.functions[0].statements[0] = Stmt::Assign(
+            Place::Local(LocalId(0)),
+            Value::Prim(op, a, if shift { a } else { Operand::U32(1) }),
+        );
+        assert!(verify(&p, 1).unwrap_err().contains("type mismatch"));
+    }
+}

@@ -681,3 +681,16 @@ The primitive generator includes boundary counts, high bits, wrong operand
 types and out-of-range literals. New litmus cases also check stale proofs,
 wrong result types, all boolean truth tables and the strict shift bound.
 This does not introduce the draft RFC 0003 arithmetic/assurance migration.
+
+## All runtime integer widths
+
+The finite arithmetic model now covers signed and unsigned 8/16/32/64-bit
+integers and resolved target integers. Explicit operation tags retain width
+and sign through interpretation and closed-term normalization. Comparisons
+also normalize negative constants. Checked arithmetic aborts outside the
+resolved range; division truncates toward zero and checks signed MIN / -1.
+Remainder proves nonzero and excludes MIN % -1. Only unsigned remainder
+introduces the strict result-below-divisor fact. Shifts take a u32 count,
+left shifts discard bits, and signed right shifts use floor division by 2^n.
+The width/sign/target litmus matrix and generated invalid operands exercise
+these obligations independently of frontend and native code generation.

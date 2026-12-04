@@ -24,10 +24,12 @@ information, incremental cache or cross compilation. The x86-64 baseline CPU
 makes output independent of the build machine's optional instructions.
 Objects retain frame pointers. Core target assumptions must match the host.
 
-Overflow intrinsics preserve checked u32 addition, subtraction and
-multiplication. Remainder uses `urem`; shifts use `shl`/`lshr` without
-no-overflow flags, and bitwise operators use `and`/`or`/`xor` at the operand
-width. The core proves counts below 32 and nonzero divisors. Assertions, explicit aborts and allocation failures print a
+Signed/unsigned overflow intrinsics preserve checked addition, subtraction
+and multiplication at every supported width. Division/remainder use signed
+or unsigned instructions; signed MIN / -1 is guarded. Shifts use `shl`,
+`lshr` or `ashr` without no-overflow flags; bitwise operations retain operand
+width. u32 counts are converted to the instruction width after core proves
+they are below the operand width. Core also proves nonzero divisors. Assertions, explicit aborts and allocation failures print a
 message and call libc `abort`, including at O3. Division retains a nonzero
 guard before LLVM `udiv`; checked core already requires that fact. No lowering
 adds `nsw`, `nuw`, `inbounds` or alias promises to object accesses. Aggregate

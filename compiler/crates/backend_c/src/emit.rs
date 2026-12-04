@@ -113,7 +113,29 @@ impl Emit<'_> {
                 format!("({})({args})", self.operand(*o))
             }
             Value::Prim(op, a, b) => {
+                let ty = &self.p.types[self.operand_ty(*a).0];
                 let (a, b) = (self.operand(*a), self.operand(*b));
+                if let Type::Integer { bits, signed } = ty
+                    && !matches!(op, Op::Eq | Op::Lt | Op::Ne)
+                {
+                    let op = match op {
+                        Op::Add => "add",
+                        Op::Sub => "sub",
+                        Op::Mul => "mul",
+                        Op::Div => "div",
+                        Op::Mod => "mod",
+                        Op::Shl => "shl",
+                        Op::Shr => "shr",
+                        Op::BitAnd => "band",
+                        Op::BitOr => "bor",
+                        Op::BitXor => "bxor",
+                        _ => unreachable!(),
+                    };
+                    return format!(
+                        "pv_{op}_{}{bits}({a}, {b})",
+                        if *signed { "i" } else { "u" }
+                    );
+                }
                 match op {
                     Op::Add => format!("pv_add({a}, {b})"),
                     Op::Sub => format!("pv_sub({a}, {b})"),
@@ -234,7 +256,16 @@ impl Emit<'_> {
                 };
                 self.p.structs[s].fields[field].ty
             }
-            _ => unreachable!("case operand is an enum place"),
+            scalar => {
+                let ty = match scalar {
+                    Operand::U32(_) => Type::U32,
+                    Operand::Integer { bits, signed, .. } => Type::Integer { bits, signed },
+                    Operand::Bool(_) => Type::Bool,
+                    Operand::Unit => Type::Unit,
+                    _ => unreachable!(),
+                };
+                TypeId(self.p.types.iter().position(|t| *t == ty).unwrap())
+            }
         }
     }
     fn stmt(&mut self, id: StmtId) {

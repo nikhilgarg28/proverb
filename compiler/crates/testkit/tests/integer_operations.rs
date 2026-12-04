@@ -136,3 +136,101 @@ fn explicit_checks_abort_before_invalid_operations() {
         compare(source, "aborts");
     }
 }
+
+#[test]
+fn all_integer_widths_signedness_and_target_types() {
+    for ty in [
+        "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize",
+    ] {
+        let signed = ty.starts_with('i');
+        let bits = match ty {
+            "usize" | "isize" => 64,
+            _ => ty[1..].parse::<u32>().unwrap(),
+        };
+        let max = (1i128 << (bits - u32::from(signed))) - 1;
+        let min = if signed { -(1i128 << (bits - 1)) } else { 0 };
+        let last = bits - 1;
+        let sign_checks = if signed {
+            format!(
+                "let neg: {ty} = -43; assert(neg / 2 == -21); assert(neg % 2 == -1); assert(neg / -2 == 21); assert(neg % -2 == -1); assert(neg >> 1 == -22); assert(-neg == 43); assert(!neg == 42); assert(neg < 0); assert(neg != 0); assert(neg == -43); assert((neg << 1) == -86); assert((lo >> {last}u32) == -1); assert((lo << 1u32) == 0); assert((1{ty} << {last}u32) == lo);"
+            )
+        } else {
+            format!(
+                "assert(!0{ty} == {max}); assert((hi << 1) == {minus});",
+                minus = max - 1
+            )
+        };
+        compare(
+            &format!(
+                r#"
+fn id<T: Copy>(x: T) -> T {{ x }}
+fn math<T>(owner: &T, x: {ty}) -> {ty} {{ let mut a = x; a += 1; a *= 2; a -= 2; a /= 2; a %= 100; a <<= 1; a >>= 1; a &= 63; a |= 0; a ^= 0; a }}
+fn main() -> u32 {{
+    let hi: {ty} = {max}; let lo: {ty} = {min};
+    let owner = true; assert(math(&owner, id(42{ty})) == 42); assert((hi >> {last}u32) == {top});
+    assert((lo | hi) == {all}); assert((hi ^ hi) == 0); assert((hi & 1) == 1);
+    assert((hi << 0u32) == hi); assert((hi >> 0u32) == hi);
+    {sign_checks}
+    42
+}}
+"#,
+                last = bits - 1,
+                top = if signed { 0 } else { 1 },
+                all = if signed { -1 } else { max }
+            ),
+            "returns 42",
+        );
+    }
+}
+
+#[test]
+fn checked_arithmetic_aborts_at_every_width() {
+    for ty in [
+        "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize",
+    ] {
+        let signed = ty.starts_with('i');
+        let bits = match ty {
+            "usize" | "isize" => 64,
+            _ => ty[1..].parse::<u32>().unwrap(),
+        };
+        let max = (1i128 << (bits - u32::from(signed))) - 1;
+        let min = if signed { -(1i128 << (bits - 1)) } else { 0 };
+        let mut expressions = vec![
+            format!("x + 1{ty}"),
+            format!("y - 1{ty}"),
+            format!("x * 2{ty}"),
+        ];
+        if signed {
+            expressions.extend([format!("y / -1{ty}"), "-y".into()]);
+        }
+        for expression in expressions {
+            compare(
+                &format!(
+                    "fn f(x: {ty}, y: {ty}) -> {ty} {{ {expression} }} fn main() -> {ty} {{ f({max}, {min}) }}"
+                ),
+                "aborts",
+            );
+        }
+    }
+}
+
+#[test]
+fn arithmetic_reads_the_left_operand_before_rhs_effects() {
+    for ty in ["u32", "i64", "usize"] {
+        compare(
+            &format!(
+                r#"
+fn reset(x: &mut {ty}) -> {ty} {{ x = 100; 2 }}
+fn main() -> u32 {{
+  let mut x: {ty} = 40;
+  assert(x + reset(&mut x) == 42);
+  x = 40; x += reset(&mut x); assert(x == 42);
+  x = 1; assert(x < reset(&mut x));
+  42
+}}
+"#
+            ),
+            "returns 42",
+        );
+    }
+}

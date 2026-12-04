@@ -286,7 +286,30 @@ def genPrimitive (seed : Nat) : Program :=
   let t := if name == "eq" || name == "lt" || name == "ne" || kind == 0 then Ty.bool else u32
   prog t [letv "value" t (.prim name a b), .ret (cp "value") []]
 
+def genWidePrimitive (seed : Nat) : Program :=
+  let g : Gen := { seed := seed * 7919 + 31 }
+  let (w,g) := g.rand 4
+  let bits := pick [8,16,32,64] w
+  let (sg,g) := g.rand 2
+  let signed := sg == 1
+  let low : Int := if signed then -(2 ^ (bits-1)) else 0
+  let high : Int := (if signed then 2 ^ (bits-1) else 2 ^ bits) - 1
+  let (o,g) := g.rand 10
+  let op := pick ["add","sub","mul","div","mod","shl","shr","band","bor","bxor"] o
+  let (a,g) := g.rand 7
+  let (b,g) := g.rand 7
+  let (bad,_) := g.rand 5
+  let nums := [low,low+1,-1,0,1,high,high+1]
+  let x := Operand.integer bits signed (pick nums a)
+  let shift := op == "shl" || op == "shr"
+  let y := if shift && bad != 0 then Operand.nat (pick [0,bits-1,bits,bits+1,4294967295,1,2] b)
+    else Operand.integer bits signed (pick nums b)
+  let ty := if signed then Ty.sint bits else .int bits
+  let name := op ++ "_" ++ (if signed then "i" else "u") ++ toString bits
+  prog (if bad == 1 then .bool else ty) [letv "r" (if bad == 1 then .bool else ty) (.prim name x y), .ret (cp "r") []]
+
 def genProgram (seed : Nat) : Program :=
+  if seed % 7 == 0 then genWidePrimitive seed else
   if seed % 23 == 0 then
     let w := [32,64,16].getD ((seed / 23) % 3) 32
     let signed := (seed / 69) % 2 == 0

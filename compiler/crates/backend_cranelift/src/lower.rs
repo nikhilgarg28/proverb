@@ -494,38 +494,73 @@ impl Lower<'_, '_> {
                 let operand_ty = self.shared.p.types[left.ty.0].clone();
                 let a = left.value;
                 let b = self.operand(*b).value;
+                let signed = matches!(operand_ty, Type::Integer { signed: true, .. });
+                let bits = match operand_ty {
+                    Type::Integer { bits, .. } => bits,
+                    _ => 32,
+                };
                 let (value, ty) = match op {
-                    Op::Add | Op::Mul => {
-                        let a = self.b.ins().uextend(types::I64, a);
-                        let b = self.b.ins().uextend(types::I64, b);
-                        let wide = if *op == Op::Add {
-                            self.b.ins().iadd(a, b)
-                        } else {
-                            self.b.ins().imul(a, b)
+                    Op::Add | Op::Sub | Op::Mul => {
+                        let (value, overflow) = match (op, signed) {
+                            (Op::Add, true) => self.b.ins().sadd_overflow(a, b),
+                            (Op::Add, false) => self.b.ins().uadd_overflow(a, b),
+                            (Op::Sub, true) => self.b.ins().ssub_overflow(a, b),
+                            (Op::Sub, false) => self.b.ins().usub_overflow(a, b),
+                            (Op::Mul, true) => self.b.ins().smul_overflow(a, b),
+                            _ => self.b.ins().umul_overflow(a, b),
                         };
-                        let fits = self.b.ins().icmp_imm_s(
-                            IntCC::UnsignedLessThanOrEqual,
-                            wide,
-                            i64::from(u32::MAX),
+                        let fits = self.b.ins().icmp_imm_s(IntCC::Equal, overflow, 0);
+                        self.require(
+                            fits,
+                            match op {
+                                Op::Add => 0,
+                                Op::Sub => 1,
+                                _ => 2,
+                            },
                         );
-                        self.require(fits, if *op == Op::Add { 0 } else { 2 });
-                        (self.b.ins().ireduce(types::I32, wide), Type::U32)
+                        (value, operand_ty)
                     }
-                    Op::Sub => {
-                        let fits = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, a, b);
-                        self.require(fits, 1);
-                        (self.b.ins().isub(a, b), Type::U32)
+                    Op::Div | Op::Mod => {
+                        if signed {
+                            let min = -(1i128 << (bits - 1)) as i64;
+                            let x = self.b.ins().icmp_imm_s(IntCC::NotEqual, a, min);
+                            let y = self.b.ins().icmp_imm_s(IntCC::NotEqual, b, -1);
+                            let valid = self.b.ins().bor(x, y);
+                            self.require(valid, 8);
+                        }
+                        let value = match (op, signed) {
+                            (Op::Div, true) => self.b.ins().sdiv(a, b),
+                            (Op::Div, false) => self.b.ins().udiv(a, b),
+                            (_, true) => self.b.ins().srem(a, b),
+                            (_, false) => self.b.ins().urem(a, b),
+                        };
+                        (value, operand_ty)
                     }
-                    Op::Div => (self.b.ins().udiv(a, b), Type::U32),
-                    Op::Mod => (self.b.ins().urem(a, b), Type::U32),
-                    // The core proves the count is below 32 before erasure.
-                    Op::Shl => (self.b.ins().ishl(a, b), Type::U32),
-                    Op::Shr => (self.b.ins().ushr(a, b), Type::U32),
+                    Op::Shl => (self.b.ins().ishl(a, b), operand_ty),
+                    Op::Shr => (
+                        if signed {
+                            self.b.ins().sshr(a, b)
+                        } else {
+                            self.b.ins().ushr(a, b)
+                        },
+                        operand_ty,
+                    ),
                     Op::BitAnd => (self.b.ins().band(a, b), operand_ty),
                     Op::BitOr => (self.b.ins().bor(a, b), operand_ty),
                     Op::BitXor => (self.b.ins().bxor(a, b), operand_ty),
                     Op::Eq => (self.b.ins().icmp(IntCC::Equal, a, b), Type::Bool),
-                    Op::Lt => (self.b.ins().icmp(IntCC::UnsignedLessThan, a, b), Type::Bool),
+                    Op::Lt => (
+                        self.b.ins().icmp(
+                            if signed {
+                                IntCC::SignedLessThan
+                            } else {
+                                IntCC::UnsignedLessThan
+                            },
+                            a,
+                            b,
+                        ),
+                        Type::Bool,
+                    ),
                     Op::Ne => (self.b.ins().icmp(IntCC::NotEqual, a, b), Type::Bool),
                 };
                 Value {

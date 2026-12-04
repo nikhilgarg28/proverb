@@ -1434,37 +1434,76 @@ impl<'a, 'p> Cx<'a, 'p> {
             IRVal::Prim(op, x, y) => {
                 let (tx, tyx) = self.eval_op(s, *x)?;
                 let (ty_, tyy) = self.eval_op(s, *y)?;
-                if tyx != tyy {
+                let typed = op.integer_op();
+                let (base, bits, signed) = typed.unwrap_or((*op, 32, false));
+                let shift = matches!(base, SHL32 | SHR32);
+                if if shift && typed.is_some() {
+                    tyy != TY_U32
+                } else {
+                    tyx != tyy
+                } {
                     return Err(format!("{}: operands differ in type", self.n(*op)));
                 }
-                let res = match (*op, self.st.ty_node(tyx)) {
-                    (ADD | SUB | MUL | DIV | MOD | SHL32 | SHR32, TyNode::Int(32)) => tyx,
-                    (BAND | BOR | BXOR, TyNode::Int(32) | TyNode::Bool) => tyx,
-                    (EQ | LT | NE, TyNode::Int(32) | TyNode::Bool) => TY_BOOL,
-                    _ => {
-                        return Err(format!(
-                            "{}: unsupported primitive or operand type",
-                            self.n(*op)
-                        ));
+                let node = self.st.ty_node(tyx);
+                let numeric = match node {
+                    TyNode::Int(w) | TyNode::SInt(w) => [8, 16, 32, 64].contains(&w),
+                    TyNode::TargetInt(w, _) => [32, 64].contains(&w),
+                    _ => false,
+                };
+                let res = if matches!(*op, EQ | LT | NE) && (numeric || node == TyNode::Bool) {
+                    TY_BOOL
+                } else if typed.is_some()
+                    && (node
+                        == (if signed {
+                            TyNode::SInt(bits)
+                        } else {
+                            TyNode::Int(bits)
+                        })
+                        || node == TyNode::TargetInt(bits, signed))
+                {
+                    tyx
+                } else {
+                    match (*op, node) {
+                        (ADD | SUB | MUL | DIV | MOD | SHL32 | SHR32, TyNode::Int(32)) => tyx,
+                        (BAND | BOR | BXOR, TyNode::Int(32) | TyNode::Bool) => tyx,
+                        _ => {
+                            return Err(format!(
+                                "{}: unsupported primitive or operand type",
+                                self.n(*op)
+                            ));
+                        }
                     }
                 };
-                // a proved operation: the obligation is discharged here
-                if matches!(*op, DIV | MOD) {
+                if matches!(base, DIV | MOD) {
                     let zero = self.st.nat(0);
                     let goal = self.st.mk2(NE, ty_, zero);
                     if !self.provable(&s.facts, goal) {
-                        return Err("division: the divisor is not known to be non-zero".to_string());
+                        return Err("division: the divisor is not known to be non-zero".into());
                     }
                 }
-                if matches!(*op, SHL32 | SHR32) {
-                    let width = self.st.nat(32);
+                if base == MOD && signed {
+                    let min = self.st.integer_term(-(1i128 << (bits - 1)));
+                    let minus_one = self.st.integer_term(-1);
+                    let x_ok = self.st.mk2(NE, tx, min);
+                    let y_ok = self.st.mk2(NE, ty_, minus_one);
+                    if !self.provable(&s.facts, x_ok) && !self.provable(&s.facts, y_ok) {
+                        return Err(
+                            "remainder: cannot exclude signed minimum with divisor minus one"
+                                .into(),
+                        );
+                    }
+                }
+                if shift {
+                    let width = self.st.nat(u64::from(bits));
                     let goal = self.st.mk2(LT, ty_, width);
                     if !self.provable(&s.facts, goal) {
-                        return Err("shift: the count is not known to be less than 32".into());
+                        return Err(format!(
+                            "shift: the count is not known to be less than {bits}"
+                        ));
                     }
                 }
                 let result = self.st.mk2(*op, tx, ty_);
-                if *op == MOD {
+                if base == MOD && !signed {
                     s.facts.push(self.st.mk2(LT, result, ty_));
                 }
                 Ok((result, res))

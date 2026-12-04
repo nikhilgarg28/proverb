@@ -245,7 +245,53 @@ def integerTests : List Test :=
     { name := "bool operands cannot be shifted", rule := "core.check.prim", accept := false,
       prog := prog .bool [letv "r" .bool (.prim "shl32" (.bool true) (.bool false)), .ret (cp "r") []] }]
 
-def primitiveTests : List Test := integerTests ++ [
+/-- Every width/sign, including resolved target widths, with boundary mistakes. -/
+def wideIntegerTests : List Test :=
+  [8,16,32,64].flatMap fun bits => [false,true].flatMap fun signed =>
+  (if bits == 32 || bits == 64 then [false,true] else [false]).flatMap fun target =>
+    let ty := if target then Ty.targetInt bits signed else if signed then .sint bits else .int bits
+    let operand := if target then Operand.targetInteger bits signed else Operand.integer bits signed
+    let suffix := s!"{if signed then "i" else "u"}{bits}"
+    let low : Int := if signed then -(2 ^ (bits-1)) else 0
+    let high : Int := (if signed then 2 ^ (bits-1) else 2 ^ bits) - 1
+    let samples : List (String × Int × Int × Int) := [
+      ("add", 20, 22, 42), ("sub", high, 1, high-1), ("mul", 6, 7, 42),
+      ("div", if signed then -43 else 43, 2, if signed then -21 else 21),
+      ("mod", if signed then -43 else 43, 2, if signed then -1 else 1),
+      ("shl", high, 1, if signed then -2 else high-1),
+      ("shr", if signed then -3 else high, 1, if signed then -2 else high/2),
+      ("band", high, 1, 1), ("bor", low, high, if signed then -1 else high),
+      ("bxor", high, high, 0)]
+    let good := samples.map fun (op,x,y,want) =>
+      { name := s!"wide {suffix} target {target} {op}", rule := "ops.int.bits", accept := true,
+        run := some (.returned (toString want)),
+        prog := prog ty [letv "r" ty (.prim (op ++ "_" ++ suffix) (operand x)
+          (if op == "shl" || op == "shr" then .nat y.toNat else operand y)),
+          prove (eq (tv "r") (Term.ofInt want)), .ret (cp "r") []] : Test }
+    let overflow := [("add",high,1),("sub",low,1),("mul",high,2)] ++
+      (if signed then [("div",low,-1)] else [])
+    let aborts := overflow.map fun (op,x,y) =>
+      { name := s!"wide {suffix} target {target} {op} overflow", rule := "ops.split", accept := true,
+        run := some .aborted,
+        prog := prog ty [letv "r" ty (.prim (op ++ "_" ++ suffix) (operand x) (operand y)), .ret (cp "r") []] : Test }
+    let bad := [("mod",low,0),("shl",1,Int.ofNat bits),("shr",1,Int.ofNat bits)] ++
+      (if signed then [("mod",low,-1)] else [])
+    good ++ aborts ++ bad.map fun (op,x,y) =>
+      { name := s!"wide {suffix} target {target} rejects {op} {y}", rule := "ops.split", accept := false,
+        prog := prog ty [letv "r" ty (.prim (op ++ "_" ++ suffix) (operand x)
+          (if op == "shl" || op == "shr" then .nat y.toNat else operand y)), .ret (cp "r") []] : Test }
+
+def integerSignatureTests : List Test :=
+  [ ("add_i8", Operand.integer 8 false 1, Operand.integer 8 false 1, Ty.int 8),
+    ("add_u8", .integer 16 false 1, .integer 16 false 1, .int 16),
+    ("add_i64", .integer 64 true 1, .integer 64 false 1, .sint 64),
+    ("shl_i8", .integer 8 true 1, .integer 8 true 1, .sint 8),
+    ("shr_u64", .integer 64 false 1, .integer 64 false 1, .int 64),
+    ("shl_u08", .integer 8 false 1, .nat 1, .int 8) ].map fun (op,x,y,ty) =>
+      { name := s!"integer tag rejects mismatched operands {op}", rule := "core.check.prim", accept := false,
+        prog := prog ty [letv "r" ty (.prim op x y), .ret (cp "r") []] : Test }
+
+def primitiveTests : List Test := integerSignatureTests ++ wideIntegerTests ++ integerTests ++ [
   { name := "arithmetic on bool is not a primitive", rule := "core.check.prim", accept := false,
     prog := prog .bool [letv "x" .bool (.prim "add" (.bool true) (.bool false)), .ret (cp "x") []] },
   { name := "an unknown runtime primitive", rule := "core.check.prim", accept := false,

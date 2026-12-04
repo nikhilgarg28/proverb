@@ -160,3 +160,19 @@ fn boolean_order_runs_from_source_through_both_backends() {
         }
     }
 }
+
+#[test]
+fn target_integer_operations_use_the_selected_width() {
+    for bits in [32, 64] {
+        for signed in [false, true] {
+            let ty = if signed { "isize" } else { "usize" };
+            let ir = compile(
+                &format!("fn f(x: {ty}, n: u32) -> {ty} {{ assert(n < {bits}); (x << n) >> n }}"),
+                target(bits),
+            );
+            let c =
+                proverb_backend_c::emit(&ir, &proverb_backend_c::Options::model_memory()).unwrap();
+            assert!(c.contains(&format!("sizeof(void *) * CHAR_BIT == {bits}")));
+        }
+    }
+}

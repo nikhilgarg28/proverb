@@ -382,15 +382,20 @@ impl Verify<'_> {
             }
             Value::Use(o) => self.operand(*o),
             Value::Prim(op, a, b) => {
-                let u = self.ty(Type::U32)?;
                 let a = self.operand(*a)?;
-                self.expect(self.operand(*b)?, a)?;
-                if !matches!(
+                let right = if matches!(op, Op::Shl | Op::Shr) {
+                    self.ty(Type::U32)?
+                } else {
+                    a
+                };
+                self.expect(self.operand(*b)?, right)?;
+                let numeric = matches!(self.p.types[a.0], Type::U32 | Type::Integer { .. });
+                let bool_op = matches!(
                     op,
                     Op::Eq | Op::Lt | Op::Ne | Op::BitAnd | Op::BitOr | Op::BitXor
-                ) || self.p.types[a.0] != Type::Bool
-                {
-                    self.expect(a, u)?;
+                );
+                if !numeric && !(bool_op && self.p.types[a.0] == Type::Bool) {
+                    return Err("primitive type mismatch: requires integer operands (or bool for comparisons and bitwise operations)".into());
                 }
                 if matches!(op, Op::Eq | Op::Lt | Op::Ne) {
                     self.ty(Type::Bool)

@@ -302,14 +302,16 @@ impl<'a, 'p> Lower<'a, 'p> {
                 (Value::Use(o), self.operand_ty(o))
             }
             c::RVal::Prim(op, a, b) => {
-                let op = match op.as_str() {
+                let op = match proverb_core::intern::integer_op(op)
+                    .map_or(op.as_str(), |(base, _, _)| base)
+                {
                     "add" => Op::Add,
                     "sub" => Op::Sub,
                     "mul" => Op::Mul,
                     "div" => Op::Div,
                     "mod" => Op::Mod,
-                    "shl32" => Op::Shl,
-                    "shr32" => Op::Shr,
+                    "shl32" | "shl" => Op::Shl,
+                    "shr32" | "shr" => Op::Shr,
                     "band" => Op::BitAnd,
                     "bor" => Op::BitOr,
                     "bxor" => Op::BitXor,
