@@ -1,0 +1,3 @@
+use macros::{Struct, Impl};
+
+macro fn empty<S>(s: Struct<S>) -> Impl<S> { `impl S {}` }

@@ -1,0 +1,8 @@
+== expanded app/main.prvb
+
+
+
+
+fn f(a: u32) -> u32 { ((a) / 4u32) }
+== reported
+the core checker accepts the program

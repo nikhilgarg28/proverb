@@ -1,0 +1,818 @@
+//! What a `macro fn` declares, read and checked once where it is declared.
+//!
+//! This step of RFC 0006 runs a macro whose body is `let`s of variables
+//! (`Var::new`, `Var::exposed`, `Var::receiver`) and of templates, ending in
+//! a template or the name of one, and whose parameters are code
+//! (`Expr<T>`, `Pat<T>`, `Type<T>`, `Prop`) or literals (`str`, `bool`, an
+//! integer type). A splice places a parameter or a `let`. Anything else in a
+//! macro is reported as needing what this compiler does not have yet.
+
+use crate::codes;
+use crate::names::{Names, is_identifier};
+use proverb_syntax::shown::GENERATED;
+use proverb_syntax::{Diagnostic, Kind, Node, Span};
+use std::collections::{HashMap, HashSet};
+
+/// What kind of code a template, a parameter or a result is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Category {
+    Expr,
+    Pat,
+    Type,
+    Prop,
+    Item,
+}
+
+impl Category {
+    pub fn noun(self) -> &'static str {
+        match self {
+            Category::Expr => "an expression",
+            Category::Pat => "a pattern",
+            Category::Type => "a type",
+            Category::Prop => "a proposition",
+            Category::Item => "a declaration",
+        }
+    }
+}
+
+/// The type of a literal parameter.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Lit {
+    Str,
+    Bool,
+    Int(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum ParamKind {
+    /// code of a category; for an expression, the type it is checked
+    /// against, when the type is known where the macro is declared
+    Code(Category, Option<Template>),
+    Lit(Lit),
+}
+
+#[derive(Clone, Debug)]
+pub struct Param {
+    pub name: String,
+    pub kind: ParamKind,
+}
+
+/// A part of a template, in order.
+#[derive(Clone, Debug)]
+pub enum Seg {
+    Text(String),
+    /// a variable the template declares; each use gives it a new name
+    Binder(String),
+    /// a parameter or a `let` placed here
+    Splice(String),
+    /// a declaration named where the macro is declared, by its full path;
+    /// a use imports it into its file under a name of its own
+    Item(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct Template {
+    pub segs: Vec<Seg>,
+}
+
+/// How a `let` in a macro's body makes its value.
+#[derive(Clone, Debug)]
+pub enum Init {
+    /// `Var::new(n)`: a name or the parameter that gives it
+    NewVar(Source),
+    /// `Var::exposed(n)`
+    Exposed(Source),
+    /// `Var::receiver()`
+    Receiver,
+    Template(Template),
+}
+
+/// Where a name for a variable comes from.
+#[derive(Clone, Debug)]
+pub enum Source {
+    Written(String),
+    Param(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct Let {
+    pub name: String,
+    pub init: Init,
+}
+
+#[derive(Clone, Debug)]
+pub enum Tail {
+    Template(Template),
+    Name(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct Macro {
+    pub result: Category,
+    pub params: Vec<Param>,
+    pub lets: Vec<Let>,
+    pub tail: Tail,
+}
+
+/// A macro this compiler can run, or the reason it cannot. A macro it
+/// cannot run has been reported where it is declared; its uses are not
+/// reported again.
+pub enum Def {
+    Runs(Macro),
+    Reported,
+}
+
+/// What reading a declaration gives: the macro, or the errors in it.
+pub struct Read {
+    pub name: String,
+    pub name_span: Span,
+    pub def: Def,
+    pub diags: Vec<Diagnostic>,
+}
+
+const INT_TYPES: &[&str] = &[
+    "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize",
+];
+
+struct Reader<'a> {
+    text: &'a str,
+    name: String,
+    generics: HashSet<String>,
+    names: &'a Names,
+    diags: Vec<Diagnostic>,
+}
+
+pub fn read(node: Node, text: &str, names: &Names) -> Read {
+    let name_tok = node
+        .children()
+        .skip_while(|c| c.kind() != Kind::Fn)
+        .find(|c| c.kind() == Kind::Ident);
+    let (name, name_span) = match name_tok {
+        Some(t) => (t.text(text).to_string(), t.span()),
+        None => (String::new(), node.span()),
+    };
+    let mut r = Reader {
+        text,
+        name: name.clone(),
+        generics: HashSet::new(),
+        names,
+        diags: Vec::new(),
+    };
+    let def = r.macro_fn(node, name_span);
+    // what a macro needs that is not built yet is said once
+    let mut said = false;
+    r.diags.retain(|d| {
+        let first = !(d.code == codes::NOT_YET && said);
+        said |= d.code == codes::NOT_YET;
+        first
+    });
+    Read {
+        name,
+        name_span,
+        def: match def {
+            Some(m) if r.diags.is_empty() => Def::Runs(m),
+            _ => Def::Reported,
+        },
+        diags: r.diags,
+    }
+}
+
+fn not_yet(span: Span, name: &str, what: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::NOT_YET,
+        format!("this compiler cannot run `{name}` yet: {what}"),
+        span,
+        "not yet built",
+    )
+    .note("RFC 0006 is being built in steps; this step runs macros whose body is `let`s of variables and templates and whose parameters are code or literals")
+}
+
+/// The first child that is a node, after the `:` of a parameter or a `let`.
+fn type_after_colon(node: Node) -> Option<Node> {
+    node.children()
+        .skip_while(|c| c.kind() != Kind::Colon)
+        .skip(1)
+        .find(|c| !c.is_token())
+}
+
+/// `Name` or `Name<Arg>`: the name and the argument's node.
+fn head<'t>(ty: Node<'t>, text: &str) -> Option<(String, Option<Node<'t>>)> {
+    if ty.kind() != Kind::PathType {
+        return None;
+    }
+    let segs: Vec<Node> = ty
+        .children()
+        .filter(|c| c.kind() == Kind::PathSeg)
+        .collect();
+    if segs.len() != 1 {
+        return None;
+    }
+    let seg = segs[0];
+    let name = seg.child(Kind::Ident)?.text(text).to_string();
+    let arg = match seg.child(Kind::GenericArgs) {
+        Some(args) => {
+            let inner: Vec<Node> = args.children().filter(|c| !c.is_token()).collect();
+            if inner.len() != 1 {
+                return None;
+            }
+            Some(inner[0])
+        }
+        None => None,
+    };
+    Some((name, arg))
+}
+
+impl Reader<'_> {
+    fn macro_fn(&mut self, node: Node, name_span: Span) -> Option<Macro> {
+        let name = self.name.clone();
+        if let Some(g) = node.child(Kind::Generics) {
+            for p in g.children().filter(|c| c.kind() == Kind::GenericParam) {
+                if let Some(id) = p.child(Kind::Ident) {
+                    self.generics.insert(id.text(self.text).to_string());
+                }
+            }
+        }
+        if node.child(Kind::WhereClause).is_some() {
+            self.diags
+                .push(not_yet(name_span, &name, "it has a `where` clause"));
+        }
+        let mut params = Vec::new();
+        if let Some(ps) = node.child(Kind::Params) {
+            for p in ps.children().filter(|c| !c.is_token()) {
+                if let Some(param) = self.param(p) {
+                    params.push(param);
+                }
+            }
+        }
+        let result = self.result(node, name_span);
+        let body = node.child(Kind::Block);
+        let Some(body) = body else {
+            self.diags.push(Diagnostic::new(
+                codes::NOT_YET,
+                format!("`{name}` has no body"),
+                name_span,
+                "a macro is declared with its body",
+            ));
+            return None;
+        };
+        let (lets, tail) = self.body(body, &params, result?)?;
+        Some(Macro {
+            result: result?,
+            params,
+            lets,
+            tail,
+        })
+    }
+
+    fn param(&mut self, p: Node) -> Option<Param> {
+        let name = &self.name.clone();
+        if p.kind() == Kind::SelfParam {
+            self.diags.push(not_yet(p.span(), name, "it takes `self`"));
+            return None;
+        }
+        if p.child(Kind::DotDot).is_some() {
+            self.diags
+                .push(not_yet(p.span(), name, "it takes a variadic parameter"));
+            return None;
+        }
+        let pname = p.child(Kind::Ident)?.text(self.text).to_string();
+        let ty = type_after_colon(p)?;
+        let kind = match head(ty, self.text) {
+            Some((n, arg)) => match (n.as_str(), arg) {
+                ("Expr", Some(arg)) => {
+                    let known = self.concrete(arg).then(|| self.type_text(arg));
+                    ParamKind::Code(Category::Expr, known)
+                }
+                ("Expr", None) => ParamKind::Code(Category::Expr, None),
+                ("Pat", _) => ParamKind::Code(Category::Pat, None),
+                ("Type", _) => ParamKind::Code(Category::Type, None),
+                ("Prop", None) => ParamKind::Code(Category::Prop, None),
+                ("str", None) => ParamKind::Lit(Lit::Str),
+                ("bool", None) => ParamKind::Lit(Lit::Bool),
+                (int, None) if INT_TYPES.contains(&int) => ParamKind::Lit(Lit::Int(int.into())),
+                _ => {
+                    self.diags.push(not_yet(
+                        ty.span(),
+                        name,
+                        "it takes a parameter that is not code or a literal",
+                    ));
+                    return None;
+                }
+            },
+            None => {
+                self.diags.push(not_yet(
+                    ty.span(),
+                    name,
+                    "it takes a parameter that is not code or a literal",
+                ));
+                return None;
+            }
+        };
+        Some(Param { name: pname, kind })
+    }
+
+    /// Whether a type mentions none of the macro's generic parameters.
+    fn concrete(&self, ty: Node) -> bool {
+        let mut all = true;
+        let mut visit = |n: Node| {
+            if n.kind() == Kind::Ident && self.generics.contains(n.text(self.text)) {
+                all = false;
+            }
+        };
+        walk(ty, &mut visit);
+        all
+    }
+
+    /// A type of the signature, written so that it means at a use what it
+    /// means where the macro is declared.
+    fn type_text(&mut self, ty: Node) -> Template {
+        let start = ty.span().start;
+        let mut edits: Vec<(u32, u32, String)> = Vec::new();
+        let mut visit = |n: Node| {
+            if n.kind() == Kind::PathType
+                && let Some(seg) = n.child(Kind::PathSeg)
+                && let Some(id) = seg.child(Kind::Ident)
+                && let Some(path) = self.names.path_of(id.text(self.text))
+            {
+                edits.push((id.span().start, id.span().end, path));
+            }
+        };
+        walk(ty, &mut visit);
+        edits.sort_by_key(|e| e.0);
+        let mut segs = Vec::new();
+        let mut at = start;
+        for (from, to, path) in edits {
+            segs.push(Seg::Text(self.text[at as usize..from as usize].to_string()));
+            segs.push(Seg::Item(path));
+            at = to;
+        }
+        segs.push(Seg::Text(
+            self.text[at as usize..ty.span().end as usize].to_string(),
+        ));
+        Template { segs }
+    }
+
+    fn result(&mut self, node: Node, name_span: Span) -> Option<Category> {
+        let name = self.name.clone();
+        let Some(ret) = node.child(Kind::Ret) else {
+            self.diags.push(
+                Diagnostic::new(
+                    codes::RESULT_UNNAMED,
+                    format!("the result of `{name}` must name its type"),
+                    name_span,
+                    "no result is declared",
+                )
+                .help("declare what the macro gives, as in `-> Expr<u32>`"),
+            );
+            return None;
+        };
+        let ty = ret.children().find(|c| !c.is_token())?;
+        match head(ty, self.text) {
+            Some((n, arg)) => match (n.as_str(), arg) {
+                ("Expr", Some(_)) => Some(Category::Expr),
+                ("Expr", None) => {
+                    self.diags.push(
+                        Diagnostic::new(
+                            codes::RESULT_UNNAMED,
+                            format!("the result of `{name}` must name its type"),
+                            ty.span(),
+                            "`Expr` is `Expr<Any>`: an expression of a type the macro does not name",
+                        )
+                        .help("name the type of the expression, as in `Expr<u32>`, or a type parameter of the macro, as in `Expr<T>`"),
+                    );
+                    None
+                }
+                ("Pat", _) => Some(Category::Pat),
+                ("Type", _) => Some(Category::Type),
+                _ => {
+                    self.diags.push(not_yet(
+                        ty.span(),
+                        &name,
+                        "it gives a declaration or a `Result`",
+                    ));
+                    None
+                }
+            },
+            None => {
+                self.diags.push(not_yet(
+                    ty.span(),
+                    &name,
+                    "it gives a declaration or a `Result`",
+                ));
+                None
+            }
+        }
+    }
+
+    fn body(&mut self, body: Node, params: &[Param], result: Category) -> Option<(Vec<Let>, Tail)> {
+        let name = self.name.clone();
+        let stmts: Vec<Node> = body.children().filter(|c| !c.is_token()).collect();
+        let mut lets: Vec<Let> = Vec::new();
+        let mut known: HashMap<String, Option<Category>> = params
+            .iter()
+            .map(|p| {
+                let c = match &p.kind {
+                    ParamKind::Code(c, _) => Some(*c),
+                    ParamKind::Lit(_) => None,
+                };
+                (p.name.clone(), c)
+            })
+            .collect();
+        let Some((last, rest)) = stmts.split_last() else {
+            self.diags
+                .push(not_yet(body.span(), &name, "its body gives no template"));
+            return None;
+        };
+        for s in rest {
+            if s.kind() != Kind::LetStmt {
+                self.diags.push(not_yet(
+                    s.span(),
+                    &name,
+                    "its body has ordinary code other than `let`s of variables and templates",
+                ));
+                continue;
+            }
+            match self.let_stmt(*s, params, &known) {
+                Some(l) => {
+                    let cat = match &l.init {
+                        Init::Template(_) => self.let_category(*s),
+                        _ => None,
+                    };
+                    known.insert(l.name.clone(), cat);
+                    lets.push(l);
+                }
+                None => {
+                    // reported; its name is not reported again
+                    if let Some(id) = s.child(Kind::IdentPat).and_then(|p| p.child(Kind::Ident)) {
+                        known.insert(id.text(self.text).to_string(), None);
+                    }
+                }
+            }
+        }
+        let tail = match (last.kind(), last.child(Kind::Semi)) {
+            (Kind::ExprStmt, None) => {
+                let e = last.children().find(|c| !c.is_token());
+                match e.map(|e| (e.kind(), e)) {
+                    Some((Kind::TemplateExpr, e)) => {
+                        Tail::Template(self.template(e, result, &known)?)
+                    }
+                    Some((Kind::PathExpr, e)) if known.contains_key(e.text(self.text)) => {
+                        Tail::Name(e.text(self.text).to_string())
+                    }
+                    _ => {
+                        self.diags.push(not_yet(
+                            last.span(),
+                            &name,
+                            "its body ends in ordinary code other than a template or the name of one",
+                        ));
+                        return None;
+                    }
+                }
+            }
+            _ => {
+                self.diags.push(not_yet(
+                    last.span(),
+                    &name,
+                    "its body has ordinary code other than `let`s of variables and templates",
+                ));
+                return None;
+            }
+        };
+        Some((lets, tail))
+    }
+
+    /// The category a `let`'s type names.
+    fn let_category(&self, s: Node) -> Option<Category> {
+        let ty = type_after_colon(s)?;
+        match head(ty, self.text)?.0.as_str() {
+            "Expr" => Some(Category::Expr),
+            "Pat" => Some(Category::Pat),
+            "Type" => Some(Category::Type),
+            "Prop" => Some(Category::Prop),
+            _ => None,
+        }
+    }
+
+    fn let_stmt(
+        &mut self,
+        s: Node,
+        params: &[Param],
+        known: &HashMap<String, Option<Category>>,
+    ) -> Option<Let> {
+        let name = self.name.clone();
+        let pat = s.children().find(|c| c.kind() == Kind::IdentPat);
+        let init = s
+            .children()
+            .skip_while(|c| c.kind() != Kind::Eq)
+            .find(|c| !c.is_token());
+        let (Some(pat), Some(init)) = (pat, init) else {
+            self.diags
+                .push(not_yet(s.span(), &name, "its body binds a pattern"));
+            return None;
+        };
+        let lname = pat.child(Kind::Ident)?.text(self.text).to_string();
+        let ty = type_after_colon(s);
+        if init.kind() == Kind::TemplateExpr {
+            let Some(cat) = ty.and_then(|_| self.let_category(s)) else {
+                if ty.is_none() {
+                    self.diags.push(
+                        Diagnostic::new(
+                            codes::TEMPLATE_UNTYPED,
+                            format!("this template needs a type: write `let {lname}: Type`, or the type it is"),
+                            init.span(),
+                            "nothing says what this template is",
+                        )
+                        .fix(
+                            "say what it is: `Expr<T>`, `Pat<T>`, `Type` or `Prop`",
+                            Span::at(pat.span().end),
+                            ": Type",
+                        ),
+                    );
+                } else {
+                    self.diags.push(not_yet(
+                        s.span(),
+                        &name,
+                        "it builds a template that is not code",
+                    ));
+                }
+                return None;
+            };
+            let t = self.template(init, cat, known)?;
+            return Some(Let {
+                name: lname,
+                init: Init::Template(t),
+            });
+        }
+        // `Var::new(n)`, `Var::exposed(n)`, `Var::receiver()`
+        if init.kind() == Kind::CallExpr
+            && let Some(callee) = init.child(Kind::PathExpr)
+        {
+            let path: String = callee
+                .text(self.text)
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let args: Vec<Node> = init
+                .child(Kind::Args)
+                .map(|a| a.children().filter(|c| !c.is_token()).collect())
+                .unwrap_or_default();
+            let source = |r: &mut Self, a: Option<&Node>| -> Option<Source> {
+                let a = a?;
+                match a.kind() {
+                    Kind::Lit if a.child(Kind::Str).is_some() => {
+                        let t = a.text(r.text);
+                        Some(Source::Written(t[1..t.len() - 1].to_string()))
+                    }
+                    Kind::PathExpr
+                        if params.iter().any(|p| {
+                            p.name == a.text(r.text) && matches!(p.kind, ParamKind::Lit(Lit::Str))
+                        }) =>
+                    {
+                        Some(Source::Param(a.text(r.text).to_string()))
+                    }
+                    _ => None,
+                }
+            };
+            let made = match path.as_str() {
+                "Var::new" if args.len() == 1 => source(self, args.first()).map(Init::NewVar),
+                "Var::exposed" if args.len() == 1 => source(self, args.first()).map(Init::Exposed),
+                "Var::receiver" if args.is_empty() => Some(Init::Receiver),
+                _ => None,
+            };
+            if let Some(made) = made {
+                if let Some(Source::Written(n)) = match &made {
+                    Init::NewVar(s) | Init::Exposed(s) => Some(s),
+                    _ => None,
+                } && !is_identifier(n)
+                {
+                    self.diags.push(Diagnostic::new(
+                        codes::BAD_ARGUMENTS,
+                        format!("`{n}` is not a name"),
+                        init.span(),
+                        "a variable's name is an identifier",
+                    ));
+                    return None;
+                }
+                return Some(Let {
+                    name: lname,
+                    init: made,
+                });
+            }
+        }
+        self.diags.push(not_yet(
+            init.span(),
+            &name,
+            "its body computes a value other than a variable or a template",
+        ));
+        None
+    }
+
+    /// A template of a category: its text, with each splice and each
+    /// variable it declares marked, and each name it uses written so that it
+    /// means what it means where the macro is declared.
+    fn template(
+        &mut self,
+        node: Node,
+        cat: Category,
+        known: &HashMap<String, Option<Category>>,
+    ) -> Option<Template> {
+        let name = self.name.clone();
+        let tok = node.child(Kind::Template).unwrap_or(node);
+        let all = tok.text(self.text);
+        let base = tok.span().start + 1;
+        let content = &all[1..all.len().saturating_sub(1)];
+        if content.contains("macro fn") {
+            self.diags.push(Diagnostic::new(
+                codes::BAD_TEMPLATE,
+                "a template cannot declare a macro",
+                tok.span(),
+                "a macro is declared only as an item of a module",
+            ));
+            return None;
+        }
+        // splices become names that cannot be written
+        let mut subst = String::new();
+        let mut splices: Vec<(String, String)> = Vec::new();
+        let bytes = content.as_bytes();
+        let mut i = 0;
+        let mut ok = true;
+        while i < bytes.len() {
+            if bytes[i] != b'$' {
+                let c = content[i..].chars().next().unwrap();
+                subst.push(c);
+                i += c.len_utf8();
+                continue;
+            }
+            let at = base + i as u32;
+            let (inner, next) = if bytes.get(i + 1) == Some(&b'(') {
+                match proverb_syntax::lex::splice_end(bytes, i + 1) {
+                    Ok(end) => (content[i + 2..end - 1].trim(), end),
+                    Err(end) => (&content[i + 2..end], end),
+                }
+            } else {
+                let len: usize = content[i + 1..]
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .map(char::len_utf8)
+                    .sum();
+                (&content[i + 1..i + 1 + len], i + 1 + len)
+            };
+            let span = Span::new(at, base + next as u32);
+            if inner.is_empty() {
+                self.diags.push(
+                    Diagnostic::new(
+                        codes::BAD_TEMPLATE,
+                        "`$` in a template is followed by a name or by `( .. )`",
+                        span,
+                        "nothing to place",
+                    )
+                    .note("`$x` places the value of `x`; `$( e )` places the value of `e`"),
+                );
+                ok = false;
+            } else if !is_identifier(inner) {
+                self.diags.push(not_yet(
+                    span,
+                    &name,
+                    "a splice computes a value; this step places only a parameter or a `let`",
+                ));
+                ok = false;
+            } else if !known.contains_key(inner) {
+                self.diags.push(Diagnostic::new(
+                    codes::BAD_TEMPLATE,
+                    format!(
+                        "`{inner}` is not a parameter of `{name}` or a `let` before this template"
+                    ),
+                    span,
+                    "nothing of this name to place",
+                ));
+                ok = false;
+            }
+            let placeholder = format!("{GENERATED}s{}", splices.len());
+            subst.push_str(&placeholder);
+            splices.push((placeholder, inner.to_string()));
+            i = next;
+        }
+        if !ok {
+            return None;
+        }
+        let (prefix, suffix) = match cat {
+            Category::Expr | Category::Prop => (format!("fn {GENERATED}() {{ ("), ") }"),
+            Category::Type => (format!("type {GENERATED} = "), ";"),
+            Category::Pat => (format!("fn {GENERATED}() {{ match () {{ "), " => () } }"),
+            Category::Item => (String::new(), ""),
+        };
+        let wrapped = format!("{prefix}{subst}{suffix}");
+        let parsed = proverb_syntax::parse(&wrapped);
+        if !parsed.diags.is_empty() {
+            self.diags.push(
+                Diagnostic::new(
+                    codes::BAD_TEMPLATE,
+                    format!("expected {} in this template", cat.noun()),
+                    tok.span(),
+                    format!("not {}", cat.noun()),
+                )
+                .note(format!(
+                    "a template is parsed as what the type expected of it names; here that is {}",
+                    cat.noun()
+                ))
+                .note(format!("reading it: {}", parsed.diags[0].message)),
+            );
+            return None;
+        }
+        // the variables the template declares
+        let tree = &parsed.tree;
+        let mut binders: HashSet<String> = HashSet::new();
+        let mut visit = |n: Node| {
+            if n.kind() == Kind::IdentPat
+                && let Some(id) = n.child(Kind::Ident)
+            {
+                let t = id.text(&wrapped);
+                let first = t.chars().next().unwrap_or('A');
+                if !t.starts_with(GENERATED) && (first.is_lowercase() || first == '_') {
+                    binders.insert(t.to_string());
+                }
+            }
+        };
+        walk(tree.root(), &mut visit);
+        // what to write for each name
+        let offset = prefix.len() as u32;
+        let end = (prefix.len() + subst.len()) as u32;
+        let mut marks: Vec<(u32, u32, Seg)> = Vec::new();
+        let mut visit = |n: Node| match n.kind() {
+            Kind::IdentPat => {
+                if let Some(id) = n.child(Kind::Ident)
+                    && binders.contains(id.text(&wrapped))
+                {
+                    marks.push((
+                        id.span().start,
+                        id.span().end,
+                        Seg::Binder(id.text(&wrapped).into()),
+                    ));
+                }
+            }
+            Kind::PathExpr | Kind::PathType => {
+                let segs: Vec<Node> = n.children().filter(|c| c.kind() == Kind::PathSeg).collect();
+                let Some(id) = segs.first().and_then(|s| s.child(Kind::Ident)) else {
+                    return;
+                };
+                let t = id.text(&wrapped);
+                if t.starts_with(GENERATED) {
+                    return;
+                }
+                if segs.len() == 1 && n.kind() == Kind::PathExpr && binders.contains(t) {
+                    marks.push((id.span().start, id.span().end, Seg::Binder(t.into())));
+                } else if let Some(path) = self.names.path_of(t) {
+                    marks.push((id.span().start, id.span().end, Seg::Item(path)));
+                }
+            }
+            _ => {}
+        };
+        walk(tree.root(), &mut visit);
+        marks.retain(|(s, e, _)| *s >= offset && *e <= end);
+        marks.sort_by_key(|m| m.0);
+        // the template, in parts
+        let mut segs = Vec::new();
+        let mut at = offset as usize;
+        let mut text = String::new();
+        let flush_text = |segs: &mut Vec<Seg>, text: &mut String, piece: &str| {
+            // a placeholder in the text is a splice
+            let mut rest = piece;
+            while let Some(p) = rest.find(GENERATED) {
+                let (before, after) = rest.split_at(p);
+                text.push_str(before);
+                let digits: String = after[GENERATED.len_utf8() + 1..]
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                let index: usize = digits.parse().unwrap_or(0);
+                if !text.is_empty() {
+                    segs.push(Seg::Text(std::mem::take(text)));
+                }
+                segs.push(Seg::Splice(splices[index].1.clone()));
+                rest = &after[GENERATED.len_utf8() + 1 + digits.len()..];
+            }
+            text.push_str(rest);
+        };
+        for (s, e, seg) in marks {
+            flush_text(&mut segs, &mut text, &wrapped[at..s as usize]);
+            if !text.is_empty() {
+                segs.push(Seg::Text(std::mem::take(&mut text)));
+            }
+            segs.push(seg);
+            at = e as usize;
+        }
+        flush_text(&mut segs, &mut text, &wrapped[at..end as usize]);
+        if !text.is_empty() {
+            segs.push(Seg::Text(text));
+        }
+        Some(Template { segs })
+    }
+}
+
+/// Visit a node and everything inside it, in order.
+pub fn walk<'t>(node: Node<'t>, visit: &mut impl FnMut(Node<'t>)) {
+    visit(node);
+    for c in node.children() {
+        walk(c, visit);
+    }
+}

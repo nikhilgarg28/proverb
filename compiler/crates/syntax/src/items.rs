@@ -46,6 +46,8 @@ impl P<'_> {
             || (self.at(Hash) && self.nth(1) == LBracket)
             || (self.at_word(0, "derive") && self.nth(1) == Impl)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
+            || (self.at_word(0, "macro") && self.nth(1) == Fn)
+            || self.at_macro_call()
             || self.word_from_rust().is_some()
     }
 
@@ -215,6 +217,18 @@ impl P<'_> {
                 self.implementation()
             }
             Ident if self.at_word(0, "perm") && self.nth(1) == Ident => self.proposition(),
+            Ident if self.at_word(0, "macro") && self.nth(1) == Fn => {
+                self.bump();
+                let in_macro = std::mem::replace(&mut self.in_macro, true);
+                self.function();
+                self.in_macro = in_macro;
+                MacroFnItem
+            }
+            Ident if self.at_macro_call() => {
+                self.macro_call();
+                self.expect(Semi, "`;` after the use of the macro");
+                MacroItem
+            }
             Ident if self.word_from_rust().is_some() => self.rust_word(),
             _ => {
                 // attributes or `pub` with no declaration after them
@@ -512,9 +526,23 @@ impl P<'_> {
             close,
             Params,
             "the parameters",
-            |p| p.at_any(&[Ident, SelfLower, Amp, Mut]),
+            |p| p.at_any(&[Ident, SelfLower, Amp, Mut, DotDot]),
             |p| {
                 let m = p.open();
+                // `..xs: ConstArray<X>`: a macro's variadic parameter
+                if p.at(DotDot) {
+                    if !p.in_macro {
+                        p.report(|p| {
+                            Diagnostic::new(
+                                codes::EXPECTED,
+                                "only a macro takes a variadic parameter",
+                                p.tok(0).span(),
+                                "a function's parameters are each one value",
+                            )
+                        });
+                    }
+                    p.bump();
+                }
                 if p.at(Amp) {
                     p.bump();
                     p.eat(Mut);

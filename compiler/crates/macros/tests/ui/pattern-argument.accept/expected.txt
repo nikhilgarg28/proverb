@@ -1,0 +1,10 @@
+== expanded app/main.prvb
+
+
+enum Light { Red, Green }
+
+
+
+fn go(l: Light) -> bool { (match (l) { Light::Green => true, _ => false }) }
+== reported
+the core checker accepts the program

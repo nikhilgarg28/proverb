@@ -53,6 +53,9 @@ pub(crate) struct P<'a> {
     /// whether a `{` after a path opens a block and not a struct literal:
     /// in the head of `if`, `while`, `for`, `match` and `using`
     pub(crate) no_struct: bool,
+    /// whether a `macro fn` is being read, whose last parameter may be
+    /// variadic
+    pub(crate) in_macro: bool,
     /// how many times something has been found wrong, reported or not
     pub(crate) trouble: usize,
     /// where the literals start that the lexer found unclosed: what follows
@@ -76,6 +79,7 @@ impl<'a> P<'a> {
             diags,
             last_error: usize::MAX,
             no_struct: false,
+            in_macro: false,
             trouble: 0,
         }
     }

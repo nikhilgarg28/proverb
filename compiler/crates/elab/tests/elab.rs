@@ -3,7 +3,6 @@
 
 use proverb_elab::{check_core, codes, elaborate};
 use proverb_resolve::{PackageSource, resolve};
-use proverb_syntax::Source;
 use proverb_types::check_with_locals;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -48,10 +47,7 @@ fn run(sources: Vec<PackageSource>) -> (String, String, Vec<proverb_syntax::Code
     match check_core(&resolved, &elaborated) {
         Some((file, d)) => {
             let f = resolved.world.file(file);
-            out.push_str(&proverb_syntax::render_text(
-                &Source::new(&f.path, &f.text),
-                &d,
-            ));
+            out.push_str(&proverb_syntax::render_text(&f.source(), &d));
             out.push('\n');
             codes.push(d.code);
         }

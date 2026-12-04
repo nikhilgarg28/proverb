@@ -1,0 +1,8 @@
+== expanded app/main.prvb
+
+
+
+
+fn f() -> u32 { let mut x = 0u32; ({ let eꞏa1x0: () = ({ x = 1u32; }); eꞏa1x0 }); x }
+== reported
+the core checker accepts the program

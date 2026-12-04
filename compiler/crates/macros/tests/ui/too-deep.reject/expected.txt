@@ -1,0 +1,16 @@
+== expanded app/main.prvb
+
+
+
+
+fn f() -> u32 { ((((((((((((((((((((((((((((((((ꞏfailed)))))))))))))))))))))))))))))))) }
+== reported
+error[P0408]: macros generate uses of macros more than 32 levels deep
+ --> app/main.prvb:5:17
+  |
+5 | fn f() -> u32 { forever!(1u32) }
+  |                 ^^^^^^^^^^^^^^ still a use after that many expansions
+  |
+  = this is in the code that `forever!` generates for this use
+  = a macro whose code uses the macro itself never stops expanding
+

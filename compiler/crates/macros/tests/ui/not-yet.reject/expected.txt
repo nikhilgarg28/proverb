@@ -1,0 +1,11 @@
+== expanded app/main.prvb
+
+== reported
+error[P0400]: this compiler cannot run `empty` yet: it takes a parameter that is not code or a literal
+ --> app/main.prvb:3:22
+  |
+3 | macro fn empty<S>(s: Struct<S>) -> Impl<S> { `impl S {}` }
+  |                      ^^^^^^^^^ not yet built
+  |
+  = RFC 0006 is being built in steps; this step runs macros whose body is `let`s of variables and templates and whose parameters are code or literals
+

@@ -1,0 +1,15 @@
+== expanded app/main.prvb
+
+
+
+
+fn f(a: u32) -> u32 { ꞏfailed }
+== reported
+error[P0402]: the argument for `by` must be a literal of type `u32`
+ --> app/main.prvb:5:23
+  |
+5 | fn f(a: u32) -> u32 { divide!(a, a) }
+  |                       ^^^^^^^^^^^^^ not a literal of the parameter's type
+  |
+  = other constant expressions need the compile-time evaluator, which is not built yet
+

@@ -691,7 +691,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn source_of(&self, file: FileId) -> Source<'r> {
         let f = self.cx.reader.resolved.world.file(file);
-        Source::new(&f.path, &f.text)
+        f.source()
     }
 
     /// Point at a place that bears on an error, in this file or another.

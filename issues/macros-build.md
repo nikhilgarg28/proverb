@@ -1,0 +1,49 @@
+# Building macros
+
+- **Kind:** task
+- **Status:** open
+- **Rules:** macro.fn, macro.fn.code, macro.fn.no-macro, macro.value.code, macro.value.identity, macro.value.var, macro.template, macro.template.splice, macro.use.params, macro.use.call, macro.use.options, macro.use.expansion
+
+## Goal
+
+Build [RFC 0006](../design/rfcs/0006-macros.md) in the order of its implementation guide. The owner authorized building it before the RFC is accepted; it is accepted, or changed, once the build shows how it works.
+
+## Required behavior
+
+Chapter 19 of the specification (proposed) and the package cases in `litmus-packages/macros/`.
+
+## Steps
+
+1. Expression, pattern and type macros by expansion, before names are resolved: the grammar, templates, splices of parameters and `let`s, `Var`, hygiene for the variables a template declares and for the names it uses, the typing of an `Expr<T>` argument where `T` is known, diagnostics shown in the written text. Done: see the log.
+2. The compile-time evaluator (step 0 of the guide), then ordinary code in macros: computed splices, `ConstArray`, variadic parameters, options, `Literal`, helper functions.
+3. Declaration subjects and results: attribute macros, `derive X using m;`, `&mut Fn`, the two stages, readiness and collisions, `require` and `Error`. The retirement of `derive impl`, in the code and in the examples and documents.
+4. Uses of a macro from another package; cached expansions.
+
+## Out of scope
+
+Changes to `spec/` and `design/`: what the build finds that the rules do not answer goes to a `decision` issue.
+
+## Verification
+
+`cargo test -p proverb-macros`, whose cases in `compiler/crates/macros/tests/ui` record the expansion and what every later stage reports; `cargo xtask check`, which runs the examples on the pages of P0400 to P0409; `proverb expand <path>` prints a package as expanded.
+
+## Log
+
+### 2026-12-03, step 1
+
+`compiler/crates/macros` expands the uses of macros in a package before its names are resolved, in rounds, until no use is left (at most 32). The syntax crate reads `macro fn`, templates (one token each), and `name!( .. )` in expressions, types, patterns and items, keeping the arguments as tokens; what an argument is depends on the macro. Resolution runs expansion first and keeps, for each file it changed, the text as written and a map from the expanded text to it ([`Shown`](../compiler/crates/syntax/src/shown.rs)). Every rendering of a diagnostic goes through that map: a span in generated code is shown at the use, with a note naming the macro; a span in an argument is shown where the argument is written.
+
+What this step runs: parameters `Expr<T>`, `Pat<T>`, `Type<T>`, `Prop` and literals of `str`, `bool` and the integer types; results `Expr<T>`, `Pat<T>`, `Type`; bodies of `let`s of `Var::new`, `Var::exposed`, `Var::receiver` and typed templates, ending in a template or the name of one. Anything else is P0400 where the macro is declared, once.
+
+Implementation choices for the owner to review:
+
+- **Expansion before resolution, as text.** A use is replaced by its code, the file is parsed again, and the stages after see ordinary Proverb. `macro.use.expansion` allows a compiler to check less at a use; this one checks everything by expanding.
+- **Hygiene by names no program can write.** A variable a template declares is renamed `x` + U+A78F + a number per use; a file that uses macros may not contain U+A78F (P0407). Messages print the name without the suffix. A name a template binds anywhere is treated as the template's variable everywhere in it; a template that both binds `x` and means an outer `x` is not told apart yet.
+- **Definition-site names through imports.** A name a template uses that its module declares, or its file imports, is written as a generated import, `use app::base as base` + U+A78F + `d` + a hash, appended to the file where the macro is used. A declaration visible only in the macro's file cannot be named this way from another file; that needs a resolver that knows where a template came from.
+- **An `Expr<T>` argument with `T` known is checked at its own place.** Each placement is `{ let e: T = (arg); e }`, so an argument of the wrong type is reported at the argument, and it is evaluated once per placement, as `macro.use.expansion` says. An argument that is a place (a name, then fields) is placed as `(arg)`, so a template may borrow it. When `T` is a type parameter of the macro, the argument is placed as `(arg)` and checked by the code around it.
+- **A failed use stands as a name that resolves to nothing**, so what is reported inside it is dropped and the stages after report nothing that follows from it.
+- **P0400 is temporary.** It is retired when the evaluator runs every macro of chapter 19.
+
+What is left of the rules this step touches: scope checks of `Var`s where the macro is declared (`macro.template.scope`, `escapes-scope`, `var-never-declared`); a `Var`'s type at its declaration (`var-wrong-type`); the message for a template that declares a macro when its backticks nest.
+
+Tests: 32 recorded cases in `compiler/crates/macros/tests/ui`, every new code among them. The package cases that now parse lost their `unparsed` marks; their verdicts are not run by a checker yet, and the ones within this step that use `i64` or `Option` stop at elaboration's P0300, which is not about macros.

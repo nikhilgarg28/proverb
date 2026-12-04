@@ -1,0 +1,8 @@
+use macros::{Expr, Var};
+
+macro fn with_value(x: str, v: Expr<u32>, body: Expr<u32>) -> Expr<u32> {
+    let item: Var<u32> = Var::exposed(x);
+    `{ let $item = $v; $body }`
+}
+
+fn f() -> u32 { with_value!("n", 3u32, n / 3u32) }

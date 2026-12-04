@@ -1,0 +1,13 @@
+== expanded app/main.prvb
+
+== reported
+error[P0101]: `one` is declared twice
+ --> app/main.prvb:4:10
+  |
+3 | macro fn one() -> Expr<u32> { `1u32` }
+  |          --- the first
+4 | macro fn one() -> Expr<u32> { `2u32` }
+  |          ^^^ a second macro of this name
+  |
+  = the macros of a package share one set of names
+

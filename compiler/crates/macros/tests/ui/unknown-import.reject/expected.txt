@@ -1,0 +1,9 @@
+== expanded app/main.prvb
+
+== reported
+error[P0100]: the module `macros` declares no `Nope`
+ --> app/main.prvb:1:20
+  |
+1 | use macros::{Expr, Nope};
+  |                    ^^^^ not found in the module
+

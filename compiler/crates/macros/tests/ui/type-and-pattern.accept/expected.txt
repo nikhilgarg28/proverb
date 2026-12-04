@@ -1,0 +1,13 @@
+== expanded app/main.prvb
+
+
+enum Light { Red, Green }
+
+
+
+
+fn wait(l: Light) -> u32 {
+    match l { Light::Red => 1u32, Light::Green => 0u32 }
+}
+== reported
+the core checker accepts the program

@@ -8,8 +8,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn first_fields<S>(e: Enum<S>) -> Impl<S> {\n    let mut arms: Arms = ``;\n    for v in e.variants {\n        let b = v.bind();\n        if b.fields.is_empty() { arms += `$(b.pat) => 0usize,`; } else { arms += `$(b.pat) => 1usize,`; }\n    }\n    `impl S { fn has_data(&self) -> usize { match self { $arms } } }`\n}\n\n#[first_fields]\nenum Shape { Dot, Circle(u32) }\n\nfn f(s: &Shape) -> usize { s.has_data() }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
   }
 }

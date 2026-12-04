@@ -14,6 +14,7 @@ proverb-syntax = { path = "../crates/syntax" }
 proverb-resolve = { path = "../crates/resolve" }
 proverb-types = { path = "../crates/types" }
 proverb-elab = { path = "../crates/elab" }
+proverb-macros = { path = "../crates/macros" }
 proverb-erase = { path = "../crates/erase" }
 proverb-backend-c = { path = "../crates/backend_c" }
 proverb-testkit = { path = "../crates/testkit" }

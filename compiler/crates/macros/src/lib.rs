@@ -1,0 +1,906 @@
+//! The expansion of macro uses (RFC 0006), before names are resolved.
+//!
+//! A use of a macro means the code it generates, placed where the use is
+//! (`macro.use.expansion`). This crate reads the `macro fn`s of a package,
+//! runs each use, and gives each file as it reads once every use is
+//! replaced by its code: the expanded text, its parse, and how it maps to
+//! the text as written ([`proverb_syntax::Shown`]). The stages after it see
+//! ordinary Proverb; their diagnostics are shown in the written text.
+//!
+//! Expansion is in rounds: code a macro generates may use macros, and those
+//! uses are expanded in the next round, up to [`ROUNDS`] of them.
+//!
+//! What this step of the build does not have yet, and reports where a macro
+//! is declared, is listed in `def`. A variable a template declares is given
+//! a name no program can write, ending in [`GENERATED`] and a number; a name
+//! a template uses that is declared in the macro's module or imported by its
+//! file is written as a path from its package.
+
+pub mod codes;
+mod def;
+mod names;
+
+use def::{Category, Def, Init, Lit, ParamKind, Seg, Source, Tail, Template};
+use proverb_syntax::shown::{GENERATED, Piece, Round};
+use proverb_syntax::{Diagnostic, Kind, Node, Parsed, Shown, Span};
+use std::collections::HashMap;
+
+/// How many rounds of expansion a file may take.
+pub const ROUNDS: usize = 32;
+
+/// The names the compiler declares in the module `macros` (`macro.fn`).
+pub const MACRO_TYPES: &[&str] = &[
+    "Decl",
+    "Struct",
+    "Enum",
+    "Fn",
+    "Field",
+    "Variant",
+    "Param",
+    "Trait",
+    "TraitImpl",
+    "Impl",
+    "Static",
+    "Expr",
+    "Pat",
+    "Type",
+    "Prop",
+    "Var",
+    "Error",
+    "ConstArray",
+    "Literal",
+    "Any",
+    "Signature",
+    "Stmts",
+    "Items",
+    "Fields",
+    "Inits",
+    "Variants",
+    "Arms",
+    "Elems",
+    "Params",
+    "Args",
+    "Generics",
+    "Bounds",
+];
+
+/// One file of a package, as read and parsed.
+pub struct FileIn<'a> {
+    pub path: &'a str,
+    pub text: &'a str,
+    pub parsed: &'a Parsed,
+}
+
+/// A file whose text expansion changed.
+pub struct FileOut {
+    pub text: String,
+    pub parsed: Parsed,
+    pub shown: Shown,
+    /// expansion's errors, in the expanded text
+    pub diags: Vec<Diagnostic>,
+    /// where uses that failed stood, in the expanded text: what is reported
+    /// inside one follows from the error that made it fail
+    pub failed: Vec<Span>,
+}
+
+pub struct PackageOut {
+    /// one for each file; `None` for a file expansion left as it was
+    pub files: Vec<Option<FileOut>>,
+    /// the names of the package's macros
+    pub macros: Vec<String>,
+}
+
+fn has_macro_syntax(parsed: &Parsed, text: &str) -> bool {
+    parsed.tree.all().any(|n| {
+        matches!(
+            n.kind(),
+            Kind::MacroFnItem
+                | Kind::MacroItem
+                | Kind::MacroCall
+                | Kind::MacroType
+                | Kind::MacroPat
+                | Kind::Template
+        )
+    }) || parsed
+        .tree
+        .root()
+        .children()
+        .any(|i| is_macros_import(i, text))
+}
+
+fn is_macros_import(item: Node, text: &str) -> bool {
+    item.kind() == Kind::UseItem
+        && item
+            .children()
+            .find(|c| c.kind() == Kind::Ident)
+            .is_some_and(|c| c.text(text) == "macros")
+}
+
+/// Expand the uses of macros in the files of one package.
+pub fn expand_package(package: &str, files: &[FileIn]) -> PackageOut {
+    let touched: Vec<bool> = files
+        .iter()
+        .map(|f| has_macro_syntax(f.parsed, f.text))
+        .collect();
+    if !touched.iter().any(|t| *t) {
+        return PackageOut {
+            files: files.iter().map(|_| None).collect(),
+            macros: Vec::new(),
+        };
+    }
+    // what each module declares
+    let mut declared: HashMap<String, Vec<String>> = HashMap::new();
+    for f in files {
+        let module = names::module_path(package, f.path);
+        let names = declared.entry(module).or_default();
+        for item in f.parsed.tree.root().children() {
+            if let Some(n) = names::item_name(item, f.text) {
+                names.push(n.to_string());
+            }
+        }
+    }
+    // the macros, read where they are declared
+    let mut diags: Vec<Vec<Diagnostic>> = files.iter().map(|_| Vec::new()).collect();
+    let mut macros: HashMap<String, (Def, usize, Span)> = HashMap::new();
+    let mut order = Vec::new();
+    for (i, f) in files.iter().enumerate() {
+        if !touched[i] {
+            continue;
+        }
+        let module = names::module_path(package, f.path);
+        let names = names::of_file(&module, &declared[&module], f.parsed, f.text);
+        for item in f.parsed.tree.root().children() {
+            if item.kind() != Kind::MacroFnItem {
+                continue;
+            }
+            // the parser's errors in a macro, which expansion removes
+            let span = item.span();
+            diags[i].extend(
+                f.parsed
+                    .diags
+                    .iter()
+                    .filter(|d| {
+                        span.start <= d.primary.span.start && d.primary.span.end <= span.end
+                    })
+                    .cloned(),
+            );
+            if item.has_error() {
+                continue;
+            }
+            let read = def::read(item, f.text, &names);
+            diags[i].extend(read.diags);
+            if let Some((_, file, first)) = macros.get(&read.name) {
+                let d = Diagnostic::new(
+                    codes::DECLARED_TWICE,
+                    format!("`{}` is declared twice", read.name),
+                    read.name_span,
+                    "a second macro of this name",
+                );
+                let d = if *file == i {
+                    d.also(*first, "the first")
+                } else {
+                    let other = &files[*file];
+                    d.related(
+                        &proverb_syntax::Source::new(other.path, other.text),
+                        *first,
+                        "the first",
+                    )
+                }
+                .note("the macros of a package share one set of names");
+                diags[i].push(d);
+                continue;
+            }
+            order.push(read.name.clone());
+            macros.insert(read.name, (read.def, i, read.name_span));
+        }
+        if f.text.contains(GENERATED) {
+            let at = f.text.find(GENERATED).unwrap() as u32;
+            diags[i].push(Diagnostic::new(
+                codes::RESERVED_CHARACTER,
+                "the character U+A78F, LATIN LETTER SINOLOGICAL DOT, is kept for names macros generate",
+                Span::new(at, at + GENERATED.len_utf8() as u32),
+                "not allowed in a file that uses macros",
+            ));
+        }
+    }
+    let mut out = Vec::new();
+    for (i, f) in files.iter().enumerate() {
+        if !touched[i] {
+            out.push(None);
+            continue;
+        }
+        out.push(Some(expand_file(f, &macros, std::mem::take(&mut diags[i]))));
+    }
+    PackageOut {
+        files: out,
+        macros: order,
+    }
+}
+
+/// What a use of a macro is placed as.
+fn position(kind: Kind) -> Category {
+    match kind {
+        Kind::MacroCall => Category::Expr,
+        Kind::MacroType => Category::Type,
+        Kind::MacroPat => Category::Pat,
+        _ => Category::Item,
+    }
+}
+
+/// Text that stands where a use failed. It parses in the use's position and
+/// names nothing, so the stages after expansion have nothing to report in
+/// it.
+fn failed_text(p: Category) -> String {
+    match p {
+        Category::Expr | Category::Type | Category::Prop => format!("{GENERATED}failed"),
+        Category::Pat => "_".to_string(),
+        Category::Item => String::new(),
+    }
+}
+
+/// Text of the same length with nothing in it but its line breaks.
+fn blank(text: &str) -> String {
+    text.chars()
+        .flat_map(|c| {
+            let n = if c == '\n' { 0 } else { c.len_utf8() };
+            std::iter::repeat_n(' ', n).chain((c == '\n').then_some('\n'))
+        })
+        .collect()
+}
+
+/// What replaces a part of the text in a round.
+struct Edit {
+    span: Span,
+    text: String,
+    /// copies of the text before, inside `text`: (start in `text`, from)
+    copies: Vec<(usize, Span)>,
+    /// the macro whose code it is; `None` for text blanked or for a failure
+    by: Option<String>,
+    failed: bool,
+    blanked: bool,
+    /// declarations its code names, to be imported into the file
+    items: Vec<String>,
+}
+
+struct State<'a> {
+    macros: &'a HashMap<String, (Def, usize, Span)>,
+    /// how many uses have been expanded in the file: each gives the
+    /// variables of its templates names of their own
+    uses: usize,
+}
+
+fn expand_file(
+    f: &FileIn,
+    macros: &HashMap<String, (Def, usize, Span)>,
+    mut diags: Vec<Diagnostic>,
+) -> FileOut {
+    let mut state = State { macros, uses: 0 };
+    let mut text = f.text.to_string();
+    let mut parsed = f.parsed.clone();
+    let mut rounds: Vec<Round> = Vec::new();
+    let mut failed: Vec<Span> = Vec::new();
+    let mut imported: std::collections::HashSet<String> = Default::default();
+    for round_no in 0..=ROUNDS {
+        let mut import_from: Vec<Span> = Vec::new();
+        let mut edits: Vec<Edit> = Vec::new();
+        for n in parsed.tree.root().children() {
+            if round_no == 0 && (n.kind() == Kind::MacroFnItem || is_macros_import(n, &text)) {
+                if n.kind() == Kind::UseItem {
+                    check_import(n, &text, &mut diags);
+                }
+                edits.push(Edit {
+                    span: n.span(),
+                    text: blank(n.text(&text)),
+                    copies: vec![(0, n.span())],
+                    by: None,
+                    failed: false,
+                    blanked: true,
+                    items: Vec::new(),
+                });
+            }
+        }
+        let uses: Vec<Node> = {
+            let mut v = Vec::new();
+            let mut skip_until = 0u32;
+            for n in parsed.tree.all() {
+                if n.index() < skip_until {
+                    continue;
+                }
+                match n.kind() {
+                    Kind::MacroFnItem if round_no == 0 => skip_until = n.end_index(),
+                    Kind::MacroCall
+                    | Kind::MacroType
+                    | Kind::MacroPat
+                    | Kind::MacroItem
+                    | Kind::TemplateExpr => {
+                        v.push(n);
+                        skip_until = n.end_index();
+                    }
+                    _ => {}
+                }
+            }
+            v
+        };
+        if uses.is_empty() && edits.is_empty() {
+            break;
+        }
+        for u in uses {
+            let pos = position(u.kind());
+            let span = u.span();
+            let fail = |diags: &mut Vec<Diagnostic>, d: Option<Diagnostic>| {
+                if let Some(d) = d {
+                    diags.push(d);
+                }
+                Edit {
+                    span,
+                    text: failed_text(pos),
+                    copies: Vec::new(),
+                    by: None,
+                    failed: true,
+                    blanked: false,
+                    items: Vec::new(),
+                }
+            };
+            if u.kind() == Kind::TemplateExpr {
+                let d = Diagnostic::new(
+                    codes::BAD_TEMPLATE,
+                    "a template is written only in a macro",
+                    span,
+                    "not in the body of a `macro fn`",
+                )
+                .note("code between backticks is a template: code a macro generates");
+                edits.push(fail(&mut diags, Some(d)));
+                continue;
+            }
+            if round_no == ROUNDS {
+                let d = Diagnostic::new(
+                    codes::TOO_DEEP,
+                    format!("macros generate uses of macros more than {ROUNDS} levels deep"),
+                    span,
+                    "still a use after that many expansions",
+                )
+                .note("a macro whose code uses the macro itself never stops expanding");
+                edits.push(fail(&mut diags, Some(d)));
+                continue;
+            }
+            // the parser's errors in the use stand for it
+            if u.has_error()
+                || parsed
+                    .diags
+                    .iter()
+                    .any(|d| span.start <= d.primary.span.start && d.primary.span.start < span.end)
+            {
+                edits.push(fail(&mut diags, None));
+                continue;
+            }
+            match state.expand_use(u, &text, pos) {
+                Ok(e) => edits.push(e),
+                Err(d) => edits.push(fail(&mut diags, d)),
+            }
+        }
+        // the declarations the code names, imported once into the file
+        let mut imports = String::new();
+        let mut first_use: Option<(Span, Option<String>)> = None;
+        for e in &edits {
+            for path in &e.items {
+                if imported.insert(path.clone()) {
+                    let name = path.rsplit("::").next().unwrap_or(path);
+                    imports.push_str(&format!(
+                        "\nuse {path} as {name}{GENERATED}d{};",
+                        alias_number(path)
+                    ));
+                    first_use.get_or_insert((e.span, e.by.clone()));
+                }
+            }
+        }
+        if let Some((span, by)) = first_use {
+            let end = text.len() as u32;
+            edits.push(Edit {
+                span: Span::at(end),
+                text: imports,
+                copies: Vec::new(),
+                by,
+                failed: false,
+                blanked: false,
+                items: Vec::new(),
+            });
+            // shown at the use that needed it
+            import_from.push(span);
+        }
+        edits.sort_by_key(|e| (e.span.start, e.span.end));
+        // the round's text and its pieces
+        let mut out = String::with_capacity(text.len() * 2);
+        let mut pieces = Vec::new();
+        let mut at = 0usize;
+        let copy = |out: &mut String, pieces: &mut Vec<Piece>, from: usize, to: usize| {
+            if to > from {
+                let start = out.len() as u32;
+                out.push_str(&text[from..to]);
+                pieces.push(Piece {
+                    at: Span::new(start, out.len() as u32),
+                    from: Span::new(from as u32, to as u32),
+                    exact: true,
+                    generated_by: None,
+                });
+            }
+        };
+        for e in &edits {
+            copy(&mut out, &mut pieces, at, e.span.start as usize);
+            let start = out.len();
+            out.push_str(&e.text);
+            let here = Span::new(start as u32, out.len() as u32);
+            if e.blanked {
+                pieces.push(Piece {
+                    at: here,
+                    from: e.span,
+                    exact: true,
+                    generated_by: None,
+                });
+            } else if e.span.start as usize == text.len()
+                && e.span.end == e.span.start
+                && !import_from.is_empty()
+            {
+                let from = import_from.pop().unwrap();
+                pieces.push(Piece {
+                    at: here,
+                    from,
+                    exact: false,
+                    generated_by: e.by.clone(),
+                });
+            } else {
+                pieces.push(Piece {
+                    at: here,
+                    from: e.span,
+                    exact: false,
+                    generated_by: e.by.clone(),
+                });
+                for (offset, from) in &e.copies {
+                    let s = (start + offset) as u32;
+                    pieces.push(Piece {
+                        at: Span::new(s, s + (from.end - from.start)),
+                        from: *from,
+                        exact: true,
+                        generated_by: None,
+                    });
+                }
+            }
+            if e.failed {
+                failed.push(here);
+            }
+            at = e.span.end as usize;
+        }
+        copy(&mut out, &mut pieces, at, text.len());
+        let round = Round { pieces };
+        for d in &mut diags {
+            forward(&round, d);
+        }
+        for s in &mut failed {
+            if !edits
+                .iter()
+                .any(|e| e.failed && round.forward(e.span) == *s)
+            {
+                *s = round.forward(*s);
+            }
+        }
+        rounds.push(round);
+        parsed = proverb_syntax::parse(&out);
+        text = out;
+    }
+    FileOut {
+        text,
+        parsed,
+        shown: Shown {
+            text: f.text.to_string(),
+            rounds,
+        },
+        diags,
+        failed,
+    }
+}
+
+/// Carry a diagnostic's spans into the text a round made.
+fn forward(round: &Round, d: &mut Diagnostic) {
+    d.primary.span = round.forward(d.primary.span);
+    for l in &mut d.secondary {
+        l.span = round.forward(l.span);
+    }
+    for h in &mut d.help {
+        for e in &mut h.edits {
+            e.span = round.forward(e.span);
+        }
+    }
+}
+
+fn check_import(item: Node, text: &str, diags: &mut Vec<Diagnostic>) {
+    let mut names: Vec<Node> = Vec::new();
+    for c in item.children() {
+        match c.kind() {
+            Kind::ImportList => {
+                names.extend(c.children().filter(|t| t.kind() == Kind::Ident));
+            }
+            Kind::Ident => names.push(c),
+            _ => {}
+        }
+    }
+    // the first is `macros` itself; with no list, the last is what is
+    // imported
+    let list = item.child(Kind::ImportList).is_some();
+    let imported: Vec<Node> = if list {
+        names.into_iter().skip(1).collect()
+    } else {
+        names.into_iter().skip(1).take(1).collect()
+    };
+    for n in imported {
+        let t = n.text(text);
+        if !MACRO_TYPES.contains(&t) {
+            diags.push(Diagnostic::new(
+                codes::UNRESOLVED,
+                format!("the module `macros` declares no `{t}`"),
+                n.span(),
+                "not found in the module",
+            ));
+        }
+    }
+}
+
+/// A value a macro's body works with at a use.
+#[derive(Clone)]
+enum Value {
+    /// an argument of the use: its text and where it is
+    Arg {
+        name: String,
+        kind: ParamKind,
+        span: Span,
+        text: String,
+    },
+    /// a literal argument, as placed
+    Lit { text: String, span: Span },
+    /// a variable, by the name it is written with
+    Var(String),
+    /// generated code
+    Code(Built),
+}
+
+#[derive(Clone, Default)]
+struct Built {
+    text: String,
+    /// copies of the use's arguments: (start in `text`, from)
+    copies: Vec<(usize, Span)>,
+    /// the declarations it names by their paths, to be imported
+    items: Vec<String>,
+}
+
+impl Built {
+    fn push(&mut self, s: &str) {
+        self.text.push_str(s);
+    }
+    fn copy(&mut self, s: &str, from: Span) {
+        self.copies.push((self.text.len(), from));
+        self.text.push_str(s);
+    }
+    fn append(&mut self, b: &Built) {
+        let base = self.text.len();
+        self.copies
+            .extend(b.copies.iter().map(|(o, s)| (base + o, *s)));
+        self.text.push_str(&b.text);
+        self.items.extend(b.items.iter().cloned());
+    }
+}
+
+impl State<'_> {
+    #[allow(clippy::result_large_err)]
+    fn expand_use(
+        &mut self,
+        u: Node,
+        text: &str,
+        pos: Category,
+    ) -> Result<Edit, Option<Diagnostic>> {
+        let span = u.span();
+        let name_tok = u.child(Kind::Ident).expect("a use starts with a name");
+        let name = name_tok.text(text);
+        let Some((def, _, _)) = self.macros.get(name) else {
+            return Err(Some(
+                Diagnostic::new(
+                    codes::NO_SUCH_MACRO,
+                    format!("no macro named `{name}` is declared in this package"),
+                    name_tok.span(),
+                    "not a macro",
+                )
+                .note("a macro is used in the package that declares it; uses from other packages are not built yet"),
+            ));
+        };
+        let Def::Runs(m) = def else {
+            // reported where it is declared
+            return Err(None);
+        };
+        if m.result != pos {
+            return Err(Some(
+                Diagnostic::new(
+                    codes::WRONG_POSITION,
+                    format!(
+                        "`{name}` gives {} and is used as {}",
+                        m.result.noun(),
+                        pos.noun()
+                    ),
+                    span,
+                    format!("{} belongs here", pos.noun()),
+                )
+                .note(format!("the result of `{name}` is {}", m.result.noun())),
+            ));
+        }
+        let args: Vec<Node> = u
+            .child(Kind::MacroArgs)
+            .map(|a| {
+                a.children()
+                    .filter(|c| c.kind() == Kind::MacroArg)
+                    .collect()
+            })
+            .unwrap_or_default();
+        // `key = value` at the top level is always an option
+        for a in &args {
+            let toks: Vec<Node> = a.children().collect();
+            if toks.len() >= 2 && toks[0].kind() == Kind::Ident && toks[1].kind() == Kind::Eq {
+                let key = toks[0].text(text);
+                return Err(Some(
+                    Diagnostic::new(
+                        codes::BAD_ARGUMENTS,
+                        format!("`{name}` has no option `{key}`"),
+                        a.span(),
+                        "`name = value` in the arguments of a use is an option",
+                    )
+                    .fix(
+                        "an assignment passed as an expression is written in braces",
+                        a.span(),
+                        format!("{{ {}; }}", a.text(text)),
+                    ),
+                ));
+            }
+        }
+        if args.len() != m.params.len() {
+            let n = m.params.len();
+            return Err(Some(Diagnostic::new(
+                codes::BAD_ARGUMENTS,
+                format!(
+                    "`{name}` takes {n} argument{}, and {} {} given",
+                    if n == 1 { "" } else { "s" },
+                    args.len(),
+                    if args.len() == 1 { "is" } else { "are" }
+                ),
+                span,
+                format!("{n} expected"),
+            )));
+        }
+        // the values of the parameters
+        let mut env: HashMap<String, Value> = HashMap::new();
+        for (p, a) in m.params.iter().zip(&args) {
+            let atext = a.text(text).to_string();
+            let value = match &p.kind {
+                ParamKind::Lit(l) => Value::Lit {
+                    text: literal(l, *a, text).ok_or_else(|| {
+                        Some(
+                            Diagnostic::new(
+                                codes::BAD_ARGUMENTS,
+                                format!(
+                                    "the argument for `{}` must be a literal {}",
+                                    p.name,
+                                    match l {
+                                        Lit::Str => "string".to_string(),
+                                        Lit::Bool => "`true` or `false`".to_string(),
+                                        Lit::Int(t) => format!("of type `{t}`"),
+                                    }
+                                ),
+                                a.span(),
+                                "not a literal of the parameter's type",
+                            )
+                            .note("other constant expressions need the compile-time evaluator, which is not built yet"),
+                        )
+                    })?,
+                    span: a.span(),
+                },
+                kind => Value::Arg {
+                    name: p.name.clone(),
+                    kind: kind.clone(),
+                    span: a.span(),
+                    text: atext,
+                },
+            };
+            env.insert(p.name.clone(), value);
+        }
+        self.uses += 1;
+        let n = self.uses;
+        for l in &m.lets {
+            let v = match &l.init {
+                Init::NewVar(s) => {
+                    let base = self.var_name(s, &env).ok_or(None)?;
+                    let base = if names::is_identifier(&base) {
+                        base
+                    } else {
+                        "v".into()
+                    };
+                    Value::Var(format!("{base}{GENERATED}{n}"))
+                }
+                Init::Exposed(s) => {
+                    let base = self.var_name(s, &env).ok_or(None)?;
+                    if !names::is_identifier(&base) {
+                        let at = match s {
+                            Source::Param(p) => match env.get(p) {
+                                Some(Value::Lit { span, .. }) => *span,
+                                _ => span,
+                            },
+                            Source::Written(_) => span,
+                        };
+                        return Err(Some(Diagnostic::new(
+                            codes::BAD_ARGUMENTS,
+                            format!("`{base}` is not a name"),
+                            at,
+                            "a variable's name is an identifier",
+                        )));
+                    }
+                    Value::Var(base)
+                }
+                Init::Receiver => Value::Var("self".into()),
+                Init::Template(t) => Value::Code(instantiate(t, &env, n)),
+            };
+            env.insert(l.name.clone(), v);
+        }
+        let body = match &m.tail {
+            Tail::Template(t) => instantiate(t, &env, n),
+            Tail::Name(x) => match env.get(x) {
+                Some(Value::Code(b)) => b.clone(),
+                Some(v) => {
+                    let mut b = Built::default();
+                    place(&mut b, v, n, 0);
+                    b
+                }
+                None => Built::default(),
+            },
+        };
+        let mut b = Built::default();
+        if pos == Category::Expr {
+            b.push("(");
+            b.append(&body);
+            b.push(")");
+        } else {
+            b.append(&body);
+        }
+        Ok(Edit {
+            span,
+            text: b.text,
+            copies: b.copies,
+            by: Some(name.to_string()),
+            failed: false,
+            blanked: false,
+            items: b.items,
+        })
+    }
+
+    fn var_name(&self, s: &Source, env: &HashMap<String, Value>) -> Option<String> {
+        match s {
+            Source::Written(t) => Some(t.clone()),
+            Source::Param(p) => match env.get(p) {
+                Some(Value::Lit { text, .. }) => Some(text.trim_matches('"').to_string()),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// A template with its splices placed and its variables named for use `n`.
+fn instantiate(t: &Template, env: &HashMap<String, Value>, n: usize) -> Built {
+    let mut b = Built::default();
+    for (k, seg) in t.segs.iter().enumerate() {
+        match seg {
+            Seg::Text(s) => b.push(s),
+            Seg::Binder(x) => b.push(&format!("{x}{GENERATED}{n}")),
+            Seg::Item(path) => item(&mut b, path),
+            Seg::Splice(x) => {
+                if let Some(v) = env.get(x) {
+                    place(&mut b, v, n, k);
+                }
+            }
+        }
+    }
+    b
+}
+
+/// A declaration named where a macro is declared: a use names it through
+/// an import of its own, `use path as name\u{A78F}d;`, which neither a local
+/// nor a declaration where the macro is used can hide.
+fn item(b: &mut Built, path: &str) {
+    let name = path.rsplit("::").next().unwrap_or(path);
+    b.push(&format!("{name}{GENERATED}d{}", alias_number(path)));
+    b.items.push(path.to_string());
+}
+
+/// A number that tells apart the imports of two declarations of one name.
+fn alias_number(path: &str) -> u64 {
+    // FNV-1a: stable across runs and platforms
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in path.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h % 1_000_000
+}
+
+/// Place a value in a template.
+fn place(b: &mut Built, v: &Value, n: usize, k: usize) {
+    match v {
+        Value::Arg {
+            name,
+            kind,
+            span,
+            text,
+        } => match kind {
+            ParamKind::Code(Category::Expr, Some(ty)) if !text_is_place(text) => {
+                // an expression of a known type is checked against it where
+                // it is written, and evaluated where it is placed
+                let tmp = format!("{name}{GENERATED}a{n}x{k}");
+                b.push(&format!("{{ let {tmp}: "));
+                let t = instantiate(ty, &HashMap::new(), n);
+                b.append(&t);
+                b.push(" = (");
+                b.copy(text, *span);
+                b.push(&format!("); {tmp} }}"));
+            }
+            ParamKind::Code(Category::Expr, _) | ParamKind::Code(Category::Prop, _) => {
+                b.push("(");
+                b.copy(text, *span);
+                b.push(")");
+            }
+            _ => b.copy(text, *span),
+        },
+        Value::Lit { text, span } => b.copy(text, *span),
+        Value::Var(name) => b.push(name),
+        Value::Code(c) => b.append(c),
+    }
+}
+
+/// Whether the text of an argument is a place: a name, maybe followed by
+/// fields.
+fn text_is_place(text: &str) -> bool {
+    let t = text.trim();
+    !t.is_empty()
+        && t.split('.').enumerate().all(|(i, part)| {
+            let p = part.trim();
+            names::is_identifier(p)
+                || (i == 0 && p == "self")
+                || (i > 0 && !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        })
+}
+
+/// The text a literal argument is placed as, if it is a literal of the
+/// type. An integer without a suffix is given the type's.
+fn literal(l: &Lit, arg: Node, text: &str) -> Option<String> {
+    let toks: Vec<Node> = arg.children().collect();
+    match (l, toks.as_slice()) {
+        (Lit::Str, [t]) if t.kind() == Kind::Str && t.text(text).starts_with('"') => {
+            Some(t.text(text).to_string())
+        }
+        (Lit::Bool, [t]) if matches!(t.kind(), Kind::True | Kind::False) => {
+            Some(t.text(text).to_string())
+        }
+        (Lit::Int(ty), toks) => {
+            let (minus, t) = match toks {
+                [t] => ("", t),
+                [m, t] if m.kind() == Kind::Minus => ("-", t),
+                _ => return None,
+            };
+            if t.kind() != Kind::Int {
+                return None;
+            }
+            let digits = t.text(text);
+            let suffix = digits.trim_start_matches(|c: char| {
+                c.is_ascii_digit() || c == '_' || c == 'x' || c == 'o' || c == 'b'
+            });
+            if suffix.is_empty() {
+                Some(format!("{minus}{digits}{ty}"))
+            } else if suffix == ty {
+                Some(format!("{minus}{digits}"))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}

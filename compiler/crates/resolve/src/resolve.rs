@@ -236,7 +236,7 @@ pub(crate) fn across_files(w: &World) -> Vec<(FileId, Diagnostic)> {
                 let d = if a.file == b.file {
                     d.also(a.name_span, first)
                 } else {
-                    d.related(&Source::new(&fa.path, &fa.text), a.name_span, first)
+                    d.related(&fa.source(), a.name_span, first)
                         .note("the files of a module share one set of names")
                 };
                 let _ = fb;
@@ -657,7 +657,7 @@ impl<'w> R<'w> {
 
     fn source_of(&self, item: &'w Item) -> Source<'w> {
         let f = self.w.file(item.file);
-        Source::new(&f.path, &f.text)
+        f.source()
     }
 
     /// Point at a declaration, which may be in another file.

@@ -1,0 +1,16 @@
+== expanded app/main.prvb
+
+
+
+
+fn f(a: u32) -> u32 { ((a) + true) }
+== reported
+error[P0200]: expected `u32`, found `bool`
+ --> app/main.prvb:5:23
+  |
+5 | fn f(a: u32) -> u32 { wrong!(a) }
+  |                       ^^^^^^^^^ this is `bool`
+  |                       --------- the other operand
+  |
+  = this is in the code that `wrong!` generates for this use
+

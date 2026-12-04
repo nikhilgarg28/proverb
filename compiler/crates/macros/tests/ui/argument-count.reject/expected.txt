@@ -1,0 +1,13 @@
+== expanded app/main.prvb
+
+
+
+
+fn f() -> u32 { ꞏfailed }
+== reported
+error[P0402]: `halve` takes 1 argument, and 2 are given
+ --> app/main.prvb:5:17
+  |
+5 | fn f() -> u32 { halve!(1u32, 2u32) }
+  |                 ^^^^^^^^^^^^^^^^^^ 1 expected
+

@@ -111,6 +111,7 @@ impl Lexer<'_> {
                 }
                 b'\'' => self.character(start),
                 b'0'..=b'9' => self.number(start),
+                b'`' => self.template(start),
                 _ => match self.char_here() {
                     Some(c) if is_ident_start(c) => self.word(start),
                     _ => self.punctuation(start),
@@ -383,6 +384,32 @@ impl Lexer<'_> {
         self.push(Kind::Char, start);
     }
 
+    /// A template: from a backtick to the backtick that closes it. Inside
+    /// `$( .. )` the text is ordinary code again, where strings, characters,
+    /// comments and templates of its own may stand; their backticks and
+    /// parentheses do not count.
+    fn template(&mut self, start: usize) {
+        match template_end(self.bytes, start) {
+            Ok(end) => self.pos = end,
+            Err(end) => {
+                self.pos = end;
+                self.error(
+                    Diagnostic::new(
+                        codes::UNCLOSED_LITERAL,
+                        "this template is never closed",
+                        Span::new(start as u32, start as u32 + 1),
+                        "the template starts here",
+                    )
+                    .also(
+                        Span::at(end as u32),
+                        "and has no closing backtick by the end of the file",
+                    ),
+                );
+            }
+        }
+        self.push(Kind::Template, start);
+    }
+
     fn punctuation(&mut self, start: usize) {
         use Kind::*;
         let rest = &self.bytes[start..];
@@ -465,6 +492,56 @@ impl Lexer<'_> {
     }
 }
 
+/// Where the template that opens at `start` ends: after its closing
+/// backtick, or, if it is never closed, at the end of the text.
+pub fn template_end(bytes: &[u8], start: usize) -> Result<usize, usize> {
+    let mut pos = start + 1;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            b'`' => return Ok(pos + 1),
+            b'$' if bytes.get(pos + 1) == Some(&b'(') => pos = splice_end(bytes, pos + 1)?,
+            _ => pos += 1,
+        }
+    }
+    Err(bytes.len())
+}
+
+/// Where the splice whose `(` is at `open` ends: after its `)`.
+pub fn splice_end(bytes: &[u8], open: usize) -> Result<usize, usize> {
+    let mut depth = 0usize;
+    let mut pos = open;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(pos + 1);
+                }
+            }
+            b'`' => {
+                pos = template_end(bytes, pos)?;
+                continue;
+            }
+            b'"' => {
+                pos += 1;
+                while pos < bytes.len() && bytes[pos] != b'"' {
+                    pos += if bytes[pos] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'/' if bytes.get(pos + 1) == Some(&b'/') => {
+                while pos < bytes.len() && bytes[pos] != b'\n' {
+                    pos += 1;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        pos += 1;
+    }
+    Err(bytes.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,6 +591,15 @@ mod tests {
         let lexed = lex("a // one\nb //~ two");
         assert_eq!(lexed.comments.len(), 2);
         assert_eq!(lexed.toks.len(), 3);
+    }
+
+    #[test]
+    fn templates_are_one_token_each() {
+        use Kind::*;
+        assert_eq!(kinds("`{ let x = $e; x * x }`"), [Template, Eof]);
+        // a splice is ordinary code, with templates and strings of its own
+        assert_eq!(kinds("`a $(f(`b`, \")`\")) c` d"), [Template, Ident, Eof]);
+        assert_eq!(lex("`open").diags[0].code, codes::UNCLOSED_LITERAL);
     }
 
     #[test]

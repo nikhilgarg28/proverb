@@ -7,8 +7,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nstruct Rename { to: str }\n\nmacro fn keys<S>(s: Struct<S>) -> Impl<S> {\n    let mut ks: ConstArray<str> = ConstArray::new();\n    for f in s.fields { ks = ks.concat([f.attrs.get<Rename>().map(|r| r.to).unwrap_or(f.name)]); }\n    `impl S { fn keys() -> [str; $(ks.len())] { $ks } }`\n}\n\n#[keys]\nstruct User { #[attr(Rename { to: \"id\" })] user_id: u64, name: str }\n\nfn f() -> [str; 2] { User::keys() }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
   }
 }

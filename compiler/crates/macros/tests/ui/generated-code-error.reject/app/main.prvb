@@ -1,0 +1,5 @@
+use macros::Expr;
+
+macro fn wrong(e: Expr<u32>) -> Expr<u32> { `$e + true` }
+
+fn f(a: u32) -> u32 { wrong!(a) }

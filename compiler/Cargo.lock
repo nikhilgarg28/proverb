@@ -467,9 +467,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-macros"
+version = "0.0.0"
+dependencies = [
+ "proverb-elab",
+ "proverb-resolve",
+ "proverb-syntax",
+ "proverb-types",
+]
+
+[[package]]
 name = "proverb-resolve"
 version = "0.0.0"
 dependencies = [
+ "proverb-macros",
  "proverb-std",
  "proverb-syntax",
  "proverb-target",
@@ -654,6 +665,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-macros",
  "proverb-resolve",
  "proverb-std",
  "proverb-syntax",

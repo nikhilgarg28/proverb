@@ -1,0 +1,5 @@
+use macros::Expr;
+
+macro fn divide(e: Expr<u32>, by: u32) -> Expr<u32> { `$e / $by` }
+
+fn f(a: u32) -> u32 { divide!(a, a) }

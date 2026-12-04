@@ -1,0 +1,8 @@
+== expanded app/main.prvb
+
+
+
+
+fn half(side: u32) -> u32 { ({ let xꞏ1 = (side); xꞏ1 / 2u32 + xꞏ1 / 2u32 }) }
+== reported
+the core checker accepts the program

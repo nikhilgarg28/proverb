@@ -38,6 +38,8 @@ pub type Result<T> = std::result::Result<T, Failure>;
 pub struct SourceFile {
     pub path: String,
     pub text: String,
+    /// the text as written, when macros were expanded in it
+    pub shown: Option<proverb_syntax::Shown>,
 }
 pub struct Location {
     pub name: String,
@@ -51,7 +53,7 @@ pub struct Loaded {
     pub inputs: Vec<PathBuf>,
 }
 pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
-    let source = Source::new(&file.path, &file.text);
+    let source = Source::expanded(&file.path, &file.text, file.shown.as_ref());
     if json {
         println!("{}", proverb_syntax::render_json(&source, d));
     } else {
@@ -60,7 +62,7 @@ pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
 }
 fn report_source(resolved: &proverb_resolve::Resolved, file: usize, d: &Diagnostic, json: bool) {
     let f = &resolved.world.files[file];
-    let source = Source::new(&f.path, &f.text);
+    let source = f.source();
     if json {
         println!("{}", proverb_syntax::render_json(&source, d));
     } else {
@@ -261,6 +263,7 @@ pub fn load(
         .map(|f| SourceFile {
             path: f.path,
             text: f.text,
+            shown: f.shown,
         })
         .collect();
     Ok(Loaded {

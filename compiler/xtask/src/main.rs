@@ -501,7 +501,7 @@ fn check(root: &Path) -> bool {
                     &at,
                     format!("its `reject` example is reported as {syntax:?}, not as {page} alone"),
                 ),
-                Some(_) if (100..400).contains(&number) && all != [page.as_str()] => r.error(
+                Some(_) if (100..500).contains(&number) && all != [page.as_str()] => r.error(
                     &at,
                     format!("its `reject` example is reported as {all:?}, not as {page} alone"),
                 ),
@@ -518,6 +518,7 @@ fn check(root: &Path) -> bool {
         .chain(proverb_resolve::codes::ALL)
         .chain(proverb_types::codes::ALL)
         .chain(proverb_elab::codes::ALL)
+        .chain(proverb_macros::codes::ALL)
         .chain(
             [
                 proverb_syntax::Code(900),
@@ -543,7 +544,7 @@ fn check(root: &Path) -> bool {
         let text =
             fs::read_to_string(root.join(format!("diagnostics/{page}.md"))).unwrap_or_default();
         let planned = text.contains("- **Status:** planned");
-        if n < 400 && !known && !planned && !text.contains("- **Status:** retired") {
+        if n < 500 && !known && !planned && !text.contains("- **Status:** retired") {
             r.error(
                 &format!("diagnostics/{page}.md"),
                 "no stage reports this code, and the page is not marked planned or retired",

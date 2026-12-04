@@ -1,0 +1,16 @@
+== expanded app/main.prvb
+
+
+
+
+
+
+
+fn f() -> u32 { ({ let nꞏ1 = { let vꞏa1x3: u32 = (3u32); vꞏa1x3 }; { let bodyꞏa1x5: u32 = (n / 3u32); bodyꞏa1x5 } }) }
+== reported
+error[P0100]: nothing named `n` is in scope
+ --> app/main.prvb:8:40
+  |
+8 | fn f() -> u32 { with_value!("n", 3u32, n / 3u32) }
+  |                                        ^ not found
+

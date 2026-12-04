@@ -1,0 +1,6 @@
+use macros::Type;
+
+macro fn int_type() -> Type {
+    let t = `u32`;
+    t
+}

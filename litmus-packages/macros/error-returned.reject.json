@@ -8,9 +8,6 @@
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn nonempty<S>(s: Struct<S>) -> Result<Impl<S>, Error> {\n    if s.fields.is_empty() { return Err(Error::at(s, \"nonempty needs at least one field\")); }\n    Ok(`impl S {}`)\n}\n\n#[nonempty]\nstruct Unit {}\n"
   },
-  "unparsed": {
-    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "nonempty needs at least one field"

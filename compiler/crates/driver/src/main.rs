@@ -21,6 +21,7 @@ usage: proverb <command>
   resolve [--names] <path>..         say what is wrong with the names of packages:
                                      a directory is a package, a file a package of one file
                                      --names prints what each name refers to
+  expand <path>..                    print each file whose macro uses were expanded, as expanded
   typecheck [--types] <path>..       check the names and types of packages, read as for `resolve`
                                      --types prints the type of each local
   elab [--core] <path>..             translate packages to the core and check it there
@@ -45,6 +46,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("parse") => parse_files(&args[1..]),
         Some("resolve") => resolve(&args[1..]),
+        Some("expand") => expand(&args[1..]),
         Some("check" | "c") => build::command(build_options::Mode::Check, &args[1..]),
         Some("build" | "b") => build::command(build_options::Mode::Build, &args[1..]),
         Some("run" | "r") => build::command(build_options::Mode::Run, &args[1..]),
@@ -286,6 +288,24 @@ fn resolve(args: &[String]) -> ExitCode {
     errors(resolved.errors())
 }
 
+/// Each file whose text the uses of macros changed, as it reads once they
+/// are expanded (RFC 0006). Variables of templates are printed with the
+/// names the compiler gave them.
+fn expand(args: &[String]) -> ExitCode {
+    let sources = match packages(args) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let resolved = proverb_resolve::resolve(sources);
+    for f in &resolved.world.files {
+        if f.shown.is_some() {
+            println!("// {}\n{}", f.path, f.text);
+        }
+    }
+    eprint!("{}", resolved.render());
+    errors(resolved.errors())
+}
+
 fn check(args: &[String]) -> ExitCode {
     let target = match source_target(args) {
         Ok(t) => t,
@@ -347,10 +367,7 @@ fn elab(args: &[String]) -> ExitCode {
         && let Some((file, d)) = proverb_elab::check_core(&resolved, &elaborated)
     {
         let f = resolved.world.file(file);
-        eprintln!(
-            "{}",
-            proverb_syntax::render_text(&Source::new(&f.path, &f.text), &d)
-        );
+        eprintln!("{}", proverb_syntax::render_text(&f.source(), &d));
         n += 1;
     }
     self::errors(n)

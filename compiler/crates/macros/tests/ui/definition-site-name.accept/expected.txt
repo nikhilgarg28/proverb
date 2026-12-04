@@ -1,0 +1,16 @@
+== expanded app/main.prvb
+
+
+fn base() -> u32 { 10u32 }
+
+
+
+// the template's `base` is the function, not this local
+fn f() -> bool {
+    let base = 3u32;
+    ((base) < baseꞏd68205())
+}
+
+use app::base as baseꞏd68205;
+== reported
+the core checker accepts the program

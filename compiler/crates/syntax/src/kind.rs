@@ -106,6 +106,8 @@ kinds! {
         Question "`?`",
         At "`@`",
         Hash "`#`",
+        // code between backticks: a macro's template (RFC 0006)
+        Template "a template",
         // text the lexer could make nothing of; it has been reported
         Unknown "text that is not Proverb",
         Eof "the end of the file",
@@ -278,5 +280,15 @@ kinds! {
         WithPerms,
         WitnessExpr,
         Args,
+
+        // macros (RFC 0006)
+        MacroFnItem,
+        MacroItem,
+        TemplateExpr,
+        MacroCall,
+        MacroType,
+        MacroPat,
+        MacroArgs,
+        MacroArg,
     }
 }

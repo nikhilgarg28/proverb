@@ -121,11 +121,31 @@ fn std_parsed() -> &'static [Parsed] {
 
 /// Resolve packages whose files `parse_all` has parsed.
 pub fn resolve_parsed(
-    sources: Vec<PackageSource>,
-    parsed: Vec<Parsed>,
+    mut sources: Vec<PackageSource>,
+    mut parsed: Vec<Parsed>,
     threads: usize,
 ) -> Resolved {
-    let world = World::new(sources, parsed);
+    let expanded = expand(&mut sources, &mut parsed);
+    let mut world = World::new(sources, parsed);
+    let mut failed: Vec<Vec<proverb_syntax::Span>> = Vec::new();
+    let mut expansion_diags: Vec<Vec<Diagnostic>> = Vec::new();
+    let mut macros: Vec<Vec<String>> = Vec::new();
+    for (file, e) in world.files.iter_mut().zip(expanded) {
+        match e {
+            Some((out, names)) => {
+                file.shown = Some(out.shown);
+                failed.push(out.failed);
+                expansion_diags.push(out.diags);
+                macros.push(names);
+            }
+            None => {
+                failed.push(Vec::new());
+                expansion_diags.push(Vec::new());
+                macros.push(Vec::new());
+            }
+        }
+    }
+    let world = world;
     let across = resolve::across_files(&world);
     let mut files: Vec<FileNames> = in_parallel(world.files.len(), threads, |i| {
         resolve::file(&world, FileId(i as u32))
@@ -133,11 +153,76 @@ pub fn resolve_parsed(
     for (file, d) in across {
         files[file.0 as usize].diags.push(d);
     }
-    for (names, file) in files.iter_mut().zip(&world.files) {
+    for (i, (names, file)) in files.iter_mut().zip(&world.files).enumerate() {
         names.diags.extend(file.parsed.diags.iter().cloned());
+        // what is reported inside a use that failed follows from its error
+        let inside = |d: &Diagnostic| {
+            failed[i]
+                .iter()
+                .any(|s| s.start <= d.primary.span.start && d.primary.span.end <= s.end)
+        };
+        names.diags.retain(|d| !inside(d));
+        // a macro named where a value is expected
+        for d in &mut names.diags {
+            if d.code == codes::UNRESOLVED
+                && let Some(name) = d.message.split('`').nth(1)
+                && d.message.starts_with("nothing named")
+                && macros[i].iter().any(|m| m == name)
+            {
+                let name = name.to_string();
+                *d = Diagnostic::new(
+                    proverb_macros::codes::MACRO_NOT_VALUE,
+                    format!("`{name}` is a macro and is not a value"),
+                    d.primary.span,
+                    "a macro is used, not passed or called as a function",
+                )
+                .note("a macro has no address and is not called at run time")
+                .help(format!("use it as `{name}!( .. )`"));
+            }
+        }
+        names.diags.append(&mut expansion_diags[i]);
         names.diags.sort_by_key(|d| d.primary.span.start);
     }
     Resolved { world, files }
+}
+
+/// Expand the uses of macros in every package but the standard library's
+/// (RFC 0006). The sources and parses of the files whose text changed are
+/// replaced by the expanded ones; for each file, what expansion gave and the
+/// names of its package's macros.
+fn expand(
+    sources: &mut [PackageSource],
+    parsed: &mut [Parsed],
+) -> Vec<Option<(proverb_macros::FileOut, Vec<String>)>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for p in sources.iter_mut() {
+        let n = p.files.len();
+        if p.standard {
+            out.extend((0..n).map(|_| None));
+            at += n;
+            continue;
+        }
+        let files: Vec<proverb_macros::FileIn> = p
+            .files
+            .iter()
+            .zip(&parsed[at..at + n])
+            .map(|((path, text), parsed)| proverb_macros::FileIn { path, text, parsed })
+            .collect();
+        let expanded = proverb_macros::expand_package(&p.name, &files);
+        for (i, f) in expanded.files.into_iter().enumerate() {
+            match f {
+                Some(mut f) => {
+                    p.files[i].1 = std::mem::take(&mut f.text);
+                    parsed[at + i] = std::mem::replace(&mut f.parsed, proverb_syntax::parse(""));
+                    out.push(Some((f, expanded.macros.clone())));
+                }
+                None => out.push(None),
+            }
+        }
+        at += n;
+    }
+    out
 }
 
 /// The standard library the compiler was built with (`mod.std`).
@@ -191,7 +276,7 @@ impl Resolved {
     pub fn render(&self) -> String {
         let mut out = String::new();
         for (names, file) in self.files.iter().zip(&self.world.files) {
-            let source = Source::new(&file.path, &file.text);
+            let source = file.source();
             for d in &names.diags {
                 out.push_str(&proverb_syntax::render_text(&source, d));
                 out.push('\n');

@@ -22,7 +22,7 @@ mod lower;
 
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};
-use proverb_syntax::{Diagnostic, Source};
+use proverb_syntax::Diagnostic;
 use proverb_types::ty::FastMap;
 use proverb_types::{AdtKind, Checked, FnId, Kind};
 
@@ -41,10 +41,7 @@ impl Elaborated {
         let mut out = String::new();
         for (file, d) in &self.diags {
             let f = resolved.world.file(*file);
-            out.push_str(&proverb_syntax::render_text(
-                &Source::new(&f.path, &f.text),
-                d,
-            ));
+            out.push_str(&proverb_syntax::render_text(&f.source(), d));
             out.push('\n');
         }
         out

@@ -1,0 +1,3 @@
+use macros::{Expr, Nope};
+
+macro fn one() -> Expr<u32> { `1u32` }

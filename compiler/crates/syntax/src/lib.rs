@@ -12,11 +12,13 @@ pub mod kind;
 pub mod lex;
 mod parser;
 mod pats;
+pub mod shown;
 pub mod tree;
 mod types;
 
 pub use diag::{Code, Diagnostic, Related, Source, Span, render_json, render_text};
 pub use kind::Kind;
+pub use shown::Shown;
 pub use tree::{Node, Tree};
 
 #[derive(Clone)]
