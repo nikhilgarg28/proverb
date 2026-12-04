@@ -31,8 +31,18 @@ pub struct Parsed {
 
 /// Parse one source file.
 pub fn parse(text: &str) -> Parsed {
+    parse_file(text, false)
+}
+
+/// Parse a manifest crate's source, including explicit module declarations.
+pub fn parse_module(text: &str) -> Parsed {
+    parse_file(text, true)
+}
+
+fn parse_file(text: &str, explicit_modules: bool) -> Parsed {
     let lexed = lex::lex(text);
     let mut p = parser::P::new(text, &lexed.toks, lexed.diags);
+    p.explicit_modules = explicit_modules;
     p.file();
     let (tree, mut diags) = p.finish();
     diags.sort_by_key(|d| d.primary.span.start);

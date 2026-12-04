@@ -141,7 +141,9 @@ impl P<'_> {
             self.bump();
             if self.at(LParen) {
                 self.bump();
-                if self.at_word(0, "mod") || self.at_word(0, "pkg") {
+                if self.explicit_modules && (self.at_word(0, "crate") || self.at(SelfLower)) {
+                    self.bump();
+                } else if self.at_word(0, "mod") || self.at_word(0, "pkg") {
                     self.bump();
                 } else if self.at_any(&[Ident, SelfLower, In]) && self.nth(1) == RParen {
                     self.report(|p| {
@@ -215,6 +217,16 @@ impl P<'_> {
                 self.implementation()
             }
             Ident if self.at_word(0, "perm") && self.nth(1) == Ident => self.proposition(),
+            Ident if self.explicit_modules && self.at_word(0, "mod") => {
+                self.bump();
+                self.expect(Ident, "the module name");
+                if self.at(LBrace) {
+                    self.item_list();
+                } else {
+                    self.expect(Semi, "`;` or a module body");
+                }
+                ModItem
+            }
             Ident if self.word_from_rust().is_some() => self.rust_word(),
             _ => {
                 // attributes or `pub` with no declaration after them

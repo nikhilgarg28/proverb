@@ -65,6 +65,32 @@ impl Tree {
         (0..self.elems.len() as u32).map(move |index| Node { tree: self, index })
     }
 
+    /// Project the direct declarations of a source or inline module.
+    /// Module declarations are handled by the loader before name resolution.
+    pub fn module_items(&self, node: Node<'_>) -> Tree {
+        let mut elems = vec![Elem {
+            kind: Kind::File,
+            ..*node.elem()
+        }];
+        for item in node
+            .children()
+            .filter(|n| !n.is_token() && n.kind() != Kind::ModItem)
+        {
+            let input = item.index() as usize;
+            let output = elems.len() as u32;
+            elems.extend(
+                self.elems[input..item.end_index() as usize]
+                    .iter()
+                    .map(|e| Elem {
+                        next: e.next - item.index() + output,
+                        ..*e
+                    }),
+            );
+        }
+        elems[0].next = elems.len() as u32;
+        Tree { elems }
+    }
+
     /// The tree printed one element to a line, indented by depth, with the
     /// text of each token.
     pub fn dump(&self, text: &str) -> String {
