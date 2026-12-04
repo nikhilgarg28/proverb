@@ -8,6 +8,7 @@
 //! one before it names.
 
 use crate::codes;
+use crate::exposure::SignatureUse;
 use crate::imports::{BlockImports, Lookup};
 use crate::names::{self, BUILTIN, PLANNED, Standing};
 use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World, name_of};
@@ -220,7 +221,9 @@ struct R<'w> {
     /// in the signature of a declaration this visible; and what to call
     /// the declaration in a message
     signature: Option<(Vis, String)>,
-    exported_signature: bool,
+    signature_owner: Option<ItemId>,
+    signature_uses: Vec<SignatureUse>,
+    record_signatures: bool,
     /// whether `Self` means something here
     in_container: bool,
     member_visibility: Option<Vis>,
@@ -441,6 +444,7 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
     FileNames {
         local_functions: r.local_functions,
         block_traits: r.block_traits,
+        signature_uses: r.signature_uses,
         uses: r.uses,
         diags: r.diags,
     }
@@ -448,6 +452,11 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
 
 impl<'w> R<'w> {
     fn new(w: &'w World, id: FileId) -> Self {
+        let module = w.file(id).module;
+        let record_signatures = w.organized_modules.contains_key(&module)
+            && w.crate_edges
+                .get(w.module(module).package.0 as usize)
+                .is_some_and(|e| e.library);
         Self {
             w,
             id,
@@ -462,7 +471,9 @@ impl<'w> R<'w> {
             missing: Vec::new(),
             quiet: false,
             signature: None,
-            exported_signature: false,
+            signature_owner: None,
+            signature_uses: Vec::new(),
+            record_signatures,
             in_container: false,
             member_visibility: None,
             field_visibility: Vec::new(),
@@ -1334,29 +1345,18 @@ impl<'w> R<'w> {
             _ => return,
         };
         let item = self.w.item(id);
-        let from = self.w.module(self.f.module).package;
-        let to = self.w.module(item.module).package;
-        if vis == Vis::Public
-            && self.exported_signature
-            && self
-                .w
-                .crate_edges
-                .get(from.0 as usize)
-                .is_some_and(|e| e.library)
-            && !self.w.public_path(from, to)
-        {
-            self.error(
-                Diagnostic::new(
-                    codes::SIGNATURE_EXPOSES,
-                    format!("{owner} exposes `{}` from a private dependency", item.name),
-                    at.span(),
-                    "the public API exposes this declaration",
-                )
-                .help("Use a public dependency path to this crate or narrow the API."),
-            );
-            return;
-        }
         if self.w.visibility_covers(item, vis, self.id) {
+            if vis == Vis::Public
+                && !self.quiet
+                && let Some(owner) = self.signature_owner
+                && owner != id
+            {
+                self.signature_uses.push(SignatureUse {
+                    owner,
+                    target: id,
+                    span: at.span(),
+                });
+            }
             return;
         }
         let d = Diagnostic::new(
@@ -1771,20 +1771,23 @@ impl<'w> R<'w> {
         self.gone.clear();
         let quiet = self.quiet;
         self.quiet = quiet || broken;
-        self.exported_signature = self.w.organized_modules.contains_key(&self.f.module)
-            && (self.w.imports.public_modules.contains(&self.f.module)
-                || name_of(n).is_some_and(|name| {
-                    self.w
-                        .module(self.f.module)
-                        .names
-                        .get(self.text(name))
-                        .into_iter()
-                        .flatten()
-                        .any(|id| {
-                            self.w.item(*id).node == n.index()
-                                && self.w.imports.public_items.contains(id)
-                        })
-                }));
+        self.signature_owner = if self.record_signatures {
+            name_of(n).and_then(|name| {
+                self.w
+                    .module(self.f.module)
+                    .names
+                    .get(self.text(name))
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .find(|id| {
+                        let item = self.w.item(*id);
+                        item.file == self.id && item.node == n.index() && item.vis == Vis::Public
+                    })
+            })
+        } else {
+            None
+        };
         self.declaration(n, true);
         self.quiet = quiet;
     }
@@ -2183,6 +2186,7 @@ impl<'w> R<'w> {
     /// A trait or an `impl` block.
     fn container(&mut self, n: Node<'w>) {
         self.in_container = true;
+        let enclosing_signature_owner = self.signature_owner;
         let inherited = (n.kind() == Kind::TraitItem).then(|| self.w.visibility_of(self.id, n));
         if n.kind() == Kind::ImplItem {
             self.signature = None;
@@ -2209,6 +2213,14 @@ impl<'w> R<'w> {
                     self.type_namespace = false;
                     types.push((c, def));
                     self.inherent(c, def);
+                    if self.record_signatures
+                        && !self.in_block
+                        && let Def::Item(owner) = self.canonical(def)
+                        && self.w.module(self.w.item(owner).module).package
+                            == self.w.module(self.f.module).package
+                    {
+                        self.signature_owner = Some(owner);
+                    }
                 }
                 Kind::Generics => self.generics(c),
                 Kind::ItemList => {
@@ -2268,6 +2280,7 @@ impl<'w> R<'w> {
                 _ => self.walk(c),
             }
         }
+        self.signature_owner = enclosing_signature_owner;
     }
 
     // ---- everything else -----------------------------------------------
