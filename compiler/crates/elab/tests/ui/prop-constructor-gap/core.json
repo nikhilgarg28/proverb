@@ -1,0 +1,12 @@
+{
+  "target": {
+    "pointer_width": "W64",
+    "endian": "Little"
+  },
+  "structs": [],
+  "enums": [],
+  "perms": [],
+  "fns": [],
+  "scopes": [],
+  "statics": []
+}

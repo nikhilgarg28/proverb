@@ -1,0 +1,7 @@
+prop IsZero(n: Nat) {
+    Zero => { n === 0 }
+}
+
+logic fn zero() -> @IsZero(0) {
+    IsZero::Zero @ _
+}

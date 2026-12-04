@@ -57,7 +57,14 @@ impl Context<'_> {
             Receiver::Item(id) | Receiver::Applied(id, _) => *id,
             _ => unreachable!(),
         };
-        let declaration = &self.checked.sigs.adts[&id];
+        // Resolution uses Variant for both enum variants and proposition proof
+        // constructors. Only the former currently have structural model data.
+        let declaration = self
+            .checked
+            .sigs
+            .adts
+            .get(&id)
+            .ok_or_else(|| unsupported(path, "construction of a declared proposition proof"))?;
         self.model_requirements(&receiver, path)?;
         let available = self
             .runtime_models

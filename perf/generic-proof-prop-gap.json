@@ -1,0 +1,517 @@
+{
+  "base_revision": "eb22f42443b5ad7242fa4cb8df8c1e5c53232a1a",
+  "machine": "b038eec645a2",
+  "scope": "Source elaboration regression measurement for the unsupported proposition constructor metadata guard. Existing accepted enum-model inputs, unchanged mixed package and small-core checkpoints. New proposition constructor input changes from a panic to an explicit unsupported diagnostic; neither is successful implementation of propositions. No runtime-speed claim.",
+  "binaries": {
+    "before": {
+      "xtask": "794d2435a7e72632fc57ef2dadb0b07d440319209bc5be908e3769ab626e4ca8",
+      "proverb": "5892329977afb6db379ab790992878ad31d720bc772d5e22c826765a5835e4e4"
+    },
+    "guard": {
+      "xtask": "9d54450bed49dde3a125562e7ac4094d5ab01190169da3737001608bd8cb159b",
+      "proverb": "86e8269790657593400d8cec7d79c4635336e0d5fe661e939f36e5faa47b42a1"
+    }
+  },
+  "cases": [
+    {
+      "fixture": "generic-enum-models.prvb",
+      "source": "use std::logical::ModelOf;\n#[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }\n#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }\n#[derive(Copy)] struct Wrap<T:Copy> { value:T }\nlogic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }\nfn keep<T:?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => x === x using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn pass<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(same<ModelOf<Maybe<T>>>(x,r))) {\n    let y=keep<Maybe<T>>(x);\n    prove(same<ModelOf<Maybe<T>>>(x,y));\n    y\n}\nfn through<T:Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    let y=keep<T>(x);\n    let h=prove(same<ModelOf<T>>(x,y));\n    let mut again=again;\n    while again { again=false; }\n    prove(same<ModelOf<T>>(x,y)) by h;\n    y\n}\nfn constructed()->Choice {\n    let c=Choice::One(42);\n    let y=keep<Choice>(c);\n    prove(same<ModelOf<Choice>>(c,y));\n    y\n}\ntrait View {\n    logic fn identity(x:ModelOf<Self>)->ModelOf<Self>;\n    logic fn forward(x:ModelOf<Self>)->ModelOf<Self> { Self::identity(x) }\n}\nimpl View for Choice { logic fn identity(x:ModelOf<Choice>)->ModelOf<Choice> { x } }\nlogic fn helper<T:View>(x:ModelOf<T>)->ModelOf<T> { T::forward(x) }\nlogic fn choice(x:ModelOf<Choice>)->ModelOf<Choice> { helper<Choice>(x) }\nfn inspect(x:Maybe<Choice>)->u32 {\n    match x {\n        Maybe::Nothing => 0,\n        Maybe::Value(c) => match c {\n            Choice::Empty => 0,\n            Choice::One(n) => n,\n            Choice::Other(n) => 99,\n        },\n    }\n}\nfn main()->u32 {\n    if inspect(pass<Choice>(Maybe::Nothing)) != 0 { return 1; }\n    if inspect(pass<Choice>(Maybe::Value(Choice::Other(7)))) != 99 { return 2; }\n    if inspect(pass<Choice>(Maybe::Value(Choice::Empty))) != 0 { return 3; }\n    let c=through<Choice>(constructed(),true);\n    let wrapper=Wrap { value:c };\n    let nested=pass<Wrap<Choice>>(Maybe::Value(wrapper));\n    match nested {\n        Maybe::Nothing => 0,\n        Maybe::Value(w) => match w.value {\n            Choice::Empty => 0,\n            Choice::One(n) => n,\n            Choice::Other(n) => 99,\n        },\n    }\n}\n",
+      "measurements": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 55.152313,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 18528
+            },
+            {
+              "accepted": true,
+              "check_ms": 25.872077,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 18400
+            },
+            {
+              "accepted": true,
+              "check_ms": 26.314102,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 18536
+            }
+          ],
+          "instructions": 152067444
+        },
+        "guard": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 22.665574,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 18436
+            },
+            {
+              "accepted": true,
+              "check_ms": 22.949396,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 18536
+            },
+            {
+              "accepted": true,
+              "check_ms": 25.339135,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 18568
+            }
+          ],
+          "instructions": 152069505
+        }
+      }
+    },
+    {
+      "fixture": "generic-logical-match.prvb",
+      "source": "use std::logical::ModelOf;\n#[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }\n#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }\n#[derive(Copy)] struct Pair { a:u32, b:u32 }\nlogic fn number(x:ModelOf<Choice>)->Nat {\n    match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }\n}\nlogic fn fallback<T:Copy>(x:ModelOf<Maybe<T>>,otherwise:ModelOf<T>)->ModelOf<T> {\n    match x { Maybe::Nothing=>otherwise, Maybe::Value(n)=>n }\n}\nlogic fn second(x:ModelOf<Maybe<Pair>>)->Nat {\n    match x { Maybe::Nothing=>0, Maybe::Value(p)=>p.b }\n}\nlogic fn positive(x:ModelOf<Choice>)->@(number(x) === number(x)) {\n    match x { Choice::Empty=>_, Choice::One(n)=>_, Choice::Other(n)=>_ }\n}\nfn read(x:Choice)->(r:u32) gives(@(number(x) === r)) {\n    rewrite number(x) => (match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }) using unfold!(number(x));\n    match x {\n    Choice::Empty=> { rewrite x => Choice::Empty using prove(x === Choice::Empty); 0 },\n    Choice::One(n)=> { rewrite x => Choice::One(n) using prove(x === Choice::One(n)); n },\n    Choice::Other(n)=> { rewrite x => Choice::Other(n) using prove(x === Choice::Other(n)); n }\n }\n}\nlogic fn value<T:Copy>(n:ModelOf<T>)->ModelOf<Maybe<T>> { Maybe<T>::Value(n) }\nlogic fn value_law<T:Copy>(n:ModelOf<T>)->@(fallback<T>(value<T>(n),n) === n) {\n    rewrite value<T>(n) => Maybe<T>::Value(n) using unfold!(value<T>(n));\n    rewrite fallback<T>(Maybe<T>::Value(n),n) => (match Maybe<T>::Value(n) { Maybe::Nothing=>n, Maybe::Value(v)=>v }) using unfold!(fallback<T>(Maybe<T>::Value(n),n));\n    _\n}\nlogic fn nested(x:ModelOf<Maybe<Pair>>,otherwise:ModelOf<Pair>)->Nat {\n    let p=match x { Maybe::Nothing=>otherwise, Maybe::Value(p)=>p };\n    p.a\n}\nlogic fn need_model<T:Copy>()->Prop { let identity=|x:ModelOf<T>| x; 0 === 0 }\nlogic fn forward_model<T:Copy>()->Prop { need_model<T>() }\nfn choose<T:Copy>(x:Maybe<T>,otherwise:T)->(r:T) gives(@(fallback<T>(x,otherwise) === r)) {\n    rewrite fallback<T>(x,otherwise) => (match x { Maybe::Nothing=>otherwise, Maybe::Value(n)=>n }) using unfold!(fallback<T>(x,otherwise));\n    match x {\n        Maybe::Nothing => { rewrite x => Maybe<T>::Nothing using prove(x === Maybe<T>::Nothing); otherwise },\n        Maybe::Value(n) => { rewrite x => Maybe<T>::Value(n) using prove(x === Maybe<T>::Value(n)); n }\n    }\n}\nfn main()->u32 {\n    let p=choose<Pair>(Maybe::Value(Pair { a:42,b:17 }),Pair { a:7,b:9 });\n    read(Choice::One(choose<u32>(Maybe::Nothing,p.a)))\n}\n\nenum Void {}\nlogic fn eliminate_empty(x:ModelOf<Void>)->@(0 === 1) { match x {} }\n",
+      "measurements": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 237.22753999999998,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 83564
+            },
+            {
+              "accepted": true,
+              "check_ms": 410.957804,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 83600
+            },
+            {
+              "accepted": true,
+              "check_ms": 219.09941899999998,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 83708
+            }
+          ],
+          "instructions": 1358601862
+        },
+        "guard": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 246.505051,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 83708
+            },
+            {
+              "accepted": true,
+              "check_ms": 262.684324,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 83624
+            },
+            {
+              "accepted": true,
+              "check_ms": 437.23139199999997,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 83692
+            }
+          ],
+          "instructions": 1358606049
+        }
+      }
+    }
+  ],
+  "standard_package": {
+    "files": 7240,
+    "source_tree_sha256": "57c02485e0b9c50282d7a41e13b8017fec38366a9bbdc268306a98e5f8e77a57",
+    "measurements": {
+      "before": {
+        "samples": [
+          {
+            "accepted": true,
+            "check_ms": 181.31899800000002,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 111164
+          },
+          {
+            "accepted": true,
+            "check_ms": 238.459416,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 111076
+          },
+          {
+            "accepted": true,
+            "check_ms": 153.618034,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 110628
+          }
+        ],
+        "instructions": 445408417
+      },
+      "guard": {
+        "samples": [
+          {
+            "accepted": true,
+            "check_ms": 520.9114040000001,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 111208
+          },
+          {
+            "accepted": true,
+            "check_ms": 123.648083,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 111224
+          },
+          {
+            "accepted": true,
+            "check_ms": 240.180983,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 111128
+          }
+        ],
+        "instructions": 445364617
+      }
+    }
+  },
+  "new_diagnostic": {
+    "before": {
+      "source": "prop IsZero(n:Nat) { Zero => { n === 0 } } logic fn zero()->@IsZero(0) { IsZero::Zero @ _ }",
+      "exit_code": 101,
+      "stdout": "",
+      "stderr": "\nthread 'main' (276953) panicked at crates/elab/src/logic/constructors.rs:60:50:\nno entry found for key\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+    },
+    "guard": {
+      "source": "prop IsZero(n:Nat) { Zero => { n === 0 } } logic fn zero()->@IsZero(0) { IsZero::Zero @ _ }",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "error[P0300]: the compiler cannot translate a proposition to the core yet\n --> /tmp/proverb-prop-gap-perf/prop.prvb:1:6\n  |\n1 | prop IsZero(n:Nat) { Zero => { n === 0 } } logic fn zero()->@IsZero(0) { IsZero::Zero @ _ }\n  |      ^^^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n --> /tmp/proverb-prop-gap-perf/prop.prvb:1:62\n  |\n1 | prop IsZero(n:Nat) { Zero => { n === 0 } } logic fn zero()->@IsZero(0) { IsZero::Zero @ _ }\n  |                                                              ^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\n"
+    }
+  },
+  "small_core_benchmarks": [
+    {
+      "commit": "eb22f42+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Prop-constructor-gap baseline eb22f42 frozen executable",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.679,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13913353,
+          "output_bytes": null,
+          "parse_ms": 11.029,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10084,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 4484316.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.032,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 5.694,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10436,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 7296710.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.276,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.123,
+          "prepare_ms": 1.734941,
+          "program": "small",
+          "rss_kb": 12800,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 5904351.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.633,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.388,
+          "prepare_ms": 1.852465,
+          "program": "small",
+          "rss_kb": 13152,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 11902241.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.161,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.171,
+          "prepare_ms": 1.569465,
+          "program": "small",
+          "rss_kb": 12560,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 46686794.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.324,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.01,
+          "prepare_ms": 1.656615,
+          "program": "small",
+          "rss_kb": 12548,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 23231566.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.287,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.262,
+          "prepare_ms": 1.929609,
+          "program": "small",
+          "rss_kb": 13028,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 5852157.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.791,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.5,
+          "prepare_ms": 1.584958,
+          "program": "small",
+          "rss_kb": 13040,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 9525412.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    },
+    {
+      "commit": "eb22f42+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Prop-constructor-gap guarded lookup frozen executable",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.835,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13913142,
+          "output_bytes": null,
+          "parse_ms": 3.372,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10176,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 4104179.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.997,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 3.182,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10352,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 7557398.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.534,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 7.162,
+          "prepare_ms": 1.821028,
+          "program": "small",
+          "rss_kb": 12480,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 4908002.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.524,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.314,
+          "prepare_ms": 1.275039,
+          "program": "small",
+          "rss_kb": 13032,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 14384600.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.163,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.019,
+          "prepare_ms": 1.618848,
+          "program": "small",
+          "rss_kb": 12684,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 46114186.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.304,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 2.99,
+          "prepare_ms": 1.550417,
+          "program": "small",
+          "rss_kb": 12800,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 24790151.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.189,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.0,
+          "prepare_ms": 1.216372,
+          "program": "small",
+          "rss_kb": 12932,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 6331588.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.588,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.482,
+          "prepare_ms": 1.359174,
+          "program": "small",
+          "rss_kb": 13164,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 12799943.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    }
+  ]
+}
