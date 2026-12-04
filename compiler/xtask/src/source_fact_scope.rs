@@ -347,6 +347,7 @@ fn source_core_cases(root: &Path) -> Result<Vec<ComparisonCase>, String> {
         "generic-proof-exports.prvb",
         "generic-compound-captures.prvb",
         "generic-conditional-proofs.prvb",
+        "generic-compound-conditions.prvb",
     ] {
         let source = std::fs::read_to_string(root.join("compiler/crates/elab/tests").join(fixture))
             .map_err(|e| e.to_string())?;

@@ -21,6 +21,15 @@ fn goal(cx: &mut Context<'_>, mut syntax: Node<'_>, positive: bool) -> Option<Te
         if operands.len() != 2 {
             return None;
         }
+        if matches!(op.as_str(), "&&" | "||") {
+            let left = goal(cx, operands[0], positive)?;
+            let right = goal(cx, operands[1], positive)?;
+            let conjunction = (op == "&&") == positive;
+            return Some(apps(
+                c(if conjunction { "And" } else { "Or" }),
+                [left, right],
+            ));
+        }
         let a = cx.expr(operands[0]).ok()?;
         let b = cx.expr(operands[1]).ok()?;
         let ty = cx.infer(a.clone(), operands[0]).ok()?;
@@ -73,4 +82,66 @@ pub(super) fn failed(cx: &mut Context<'_>, index: u32) -> Option<(Term, Term)> {
     let syntax = cx.resolved.world.file(cx.file).parsed.tree.node(index);
     let goal = goal(cx, syntax, false)?;
     cx.proof(&goal).map(|proof| (goal, proof))
+}
+
+/// A short-circuit expression may compute a primitive comparison on only one
+/// path. Its conditional fact need not survive the intermediate source join.
+/// Prove the implicit exit predicate under each actual path, then admit only
+/// their common current-value proposition through the checked join helper.
+/// This does not reopen source proof holes or make arbitrary branch facts visible.
+pub(super) fn from_paths(
+    replay: &Replay<'_, '_>,
+    cx: &mut Context<'_>,
+    current: &mut join::FlowState,
+    index: u32,
+) -> Option<(Term, Term)> {
+    // An effectful call has no logical term to re-evaluate here. Avoid cloning
+    // its contexts merely to rediscover that missing representation per path.
+    let syntax = cx.resolved.world.file(cx.file).parsed.tree.node(index);
+    goal(cx, syntax, false)?;
+    let saved = Saved::new(cx);
+    let names = cx
+        .parameters
+        .iter()
+        .take(replay.initial)
+        .map(|(id, _)| *id)
+        .collect::<Vec<_>>();
+    let mut facts = Vec::with_capacity(current.predecessors.len());
+    for point in &current.predecessors {
+        cx.parameters = point
+            .state
+            .domains
+            .iter()
+            .enumerate()
+            .map(|(i, ty)| (names.get(i).copied().unwrap_or(u32::MAX), ty.clone()))
+            .collect();
+        cx.local_values.clear();
+        cx.rewrites.clear();
+        cx.join_rewrites.clear();
+        cx.join_conditions = None;
+        replay.runtime(cx, &point.state);
+        replay.visible(cx, &point.source);
+        facts.push(failed(cx, index));
+    }
+    saved.restore(cx);
+    if facts.is_empty() || facts.iter().any(Option::is_none) {
+        return None;
+    }
+    let extended = kernel::condition::retain(&mut cx.environment, current.clone(), &facts).ok()?;
+    let fact = extended.joined.point.source.facts.last()?;
+    let result = (fact.ty.clone(), fact.proof.clone());
+    *current = extended;
+    // The new proposition binder shifts every shared source capture once.
+    cx.parameters = current
+        .joined
+        .point
+        .state
+        .domains
+        .iter()
+        .enumerate()
+        .map(|(i, ty)| (names.get(i).copied().unwrap_or(u32::MAX), ty.clone()))
+        .collect();
+    replay.runtime(cx, &current.joined.point.state);
+    replay.visible(cx, &current.joined.point.source);
+    Some(result)
 }

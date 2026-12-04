@@ -1003,3 +1003,52 @@ lowerer handles the paths, but its positive test currently needs an unreachable
 scalar tail to get through that independent frontend gap. Proof-valued alias
 tails, broader models and ownership limitations retain their recorded tasks.
 P2–P9 and the parent task remain open.
+
+
+### 2026-12-04, P2 compound while-condition facts
+
+Normal exits from short-circuit conjunctions/disjunctions now retain the checked
+failure predicate, including negation, nesting and represented scalar comparisons.
+For example, `while a && b` yields `a === false || b === false`; it does not yield
+both failures or either chosen operand alone. Explicit breaks suppress the
+condition export, source block exit removes it, and later mutations do not
+retarget its captured values.
+
+A primitive comparison evaluated on only one short-circuit path may lose its
+conditional fact at an intermediate join. The frontend then proves only the
+implicit exit predicate under each actual predecessor's visible core facts,
+without user local proof bindings or rewrite directives. The existing checked
+join helper admits the common proposition over current exit values with every
+actual witness. It never reopens a user proof hole or exports arbitrary private
+facts. Unrepresented/effectful calls have no logical expression to re-evaluate
+and do not enter this path. Ordinary checked Or constructors now provide
+left/right disjunction introduction in logical proof search.
+
+The independent Lean loop-exit model checks distinct alternative witnesses,
+wrong-arm substitution and the invalid claim that both operands failed. Source
+tests cover pure Boolean/nested/negated and mixed unsigned comparison conditions,
+lexical cleanup, stale captures and explicit breaks. A mutation of the failure
+connective fails the positive regressions; originals are restored. All 162
+logical tests and 25 generic execution tests pass, as do formatting and workspace
+clippy. The new generic fixture executes through sanitized C, Cranelift and LLVM
+in both profiles, covering zero/nonzero iterations and pre-loop named values.
+The fixed independent Lean tests pass. Actual-kernel comparison checks 6,522
+terms/2,217 accepted plus 219 direct-context prefixes; source-scope comparison
+checks 4,022 requests/2,013 accepted. Both report zero disagreements. Repository
+checks retain zero errors and two existing warnings. Core kernel/model logic is
+unchanged; the full workspace/core/Lean random suites last passed at d8d6c9f.
+
+`perf/generic-proof-compound-conditions.json` compares six representative accepted
+workloads with frozen ae5ee84. Elaboration instructions change -0.153% to +0.042%;
+small-core checking changes +0.0035%. The long seven-loop stress case was not
+repeated because kernel context processing did not change. The new compound
+fixture costs 770,460,553 instructions and 125.8 ms median; the baseline rejects
+it, so its shorter run is not comparable checking work. Exact sources, whole-
+source verdicts, frozen hashes and raw samples are retained.
+
+The scope/control-flow path now covers the current scalar and abstract-generic
+model vocabulary. Aggregate matching, broader logical values and projected or
+resource effects still depend on P3/P6; proof-valued alias tails and the recorded
+let-divergence gap remain P5. Further integration must keep these limits explicit.
+P2 remains open across those dependencies while work moves to P3's model coverage;
+P3–P9 and the parent reconciliation task remain open.
