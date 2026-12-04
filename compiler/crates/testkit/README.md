@@ -55,3 +55,8 @@ values, models and evidence. The independent adapter rejects unsupported
 declaration collections and runtime control flow explicitly. Source-to-core
 binding maps are covered separately by source regressions and mutations; this
 comparison is not a proof of source preservation.
+
+Package fixture tooling exposes the syntax observations used by the repository
+checker and can materialize an already described virtual tree in a fresh scratch
+directory for compiler tests. The integration test exercises the existing source
+resolver with an accepted source and a deliberate unresolved name.
