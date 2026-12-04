@@ -1154,19 +1154,7 @@ pub(crate) fn mode_of(n: Node<'_>) -> (Mode, Option<Node<'_>>) {
 }
 
 pub(crate) fn is_type_node(k: K) -> bool {
-    matches!(
-        k,
-        K::PathType
-            | K::RefType
-            | K::ProofType
-            | K::ArrayType
-            | K::SliceType
-            | K::TupleType
-            | K::FnType
-            | K::ClosureType
-            | K::ArrowType
-            | K::QualifiedType
-    )
+    k.is_type_node()
 }
 
 /// Whether a type node is logical: a proof, or a name of a logical type.

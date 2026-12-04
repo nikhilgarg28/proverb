@@ -8,7 +8,7 @@
 //! one before it names.
 
 use crate::codes;
-use crate::exposure::SignatureUse;
+use crate::exposure::{self, Implementation, Owner, SignatureUse};
 use crate::imports::{BlockImports, Lookup};
 use crate::names::{self, BUILTIN, PLANNED, Standing};
 use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World, name_of};
@@ -221,7 +221,11 @@ struct R<'w> {
     /// in the signature of a declaration this visible; and what to call
     /// the declaration in a message
     signature: Option<(Vis, String)>,
-    signature_owner: Option<ItemId>,
+    signature_owner: Option<Owner>,
+    foreign_signature: Option<Owner>,
+    foreign_methods: Vec<u32>,
+    implementation_header: bool,
+    public_impls: Vec<Implementation>,
     signature_uses: Vec<SignatureUse>,
     record_signatures: bool,
     /// whether `Self` means something here
@@ -445,6 +449,8 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
         local_functions: r.local_functions,
         block_traits: r.block_traits,
         signature_uses: r.signature_uses,
+        public_impls: r.public_impls,
+        foreign_methods: r.foreign_methods,
         uses: r.uses,
         diags: r.diags,
     }
@@ -456,7 +462,7 @@ impl<'w> R<'w> {
         let record_signatures = w.organized_modules.contains_key(&module)
             && w.crate_edges
                 .get(w.module(module).package.0 as usize)
-                .is_some_and(|e| e.library);
+                .is_some();
         Self {
             w,
             id,
@@ -472,6 +478,10 @@ impl<'w> R<'w> {
             quiet: false,
             signature: None,
             signature_owner: None,
+            foreign_signature: None,
+            foreign_methods: Vec::new(),
+            implementation_header: false,
+            public_impls: Vec::new(),
             signature_uses: Vec::new(),
             record_signatures,
             in_container: false,
@@ -1321,6 +1331,37 @@ impl<'w> R<'w> {
     /// `mod.vis.signature`: a declaration's signature mentions only what
     /// is visible wherever the declaration is.
     fn check_exposed(&mut self, at: Node<'w>, def: Def) {
+        if !self.quiet
+            && let Some(owner) = self.signature_owner.or(self.foreign_signature)
+            && let Def::Item(target) | Def::Variant(target, _) = def
+            && owner != Owner::Item(target)
+        {
+            let source = self.implementation_header
+                || self.signature.as_ref().is_some_and(|(vis, _)| {
+                    *vis == Vis::Public
+                        && self.w.visibility_covers(self.w.item(target), *vis, self.id)
+                });
+            if source && let Some(signature) = self.signature_owner {
+                self.signature_uses.push(SignatureUse {
+                    owner: signature,
+                    target,
+                    span: at.span(),
+                    source: true,
+                    foreign: self.foreign_signature == Some(signature),
+                });
+            }
+            if let Some(foreign) = self.foreign_signature
+                && (!source || self.signature_owner != Some(foreign))
+            {
+                self.signature_uses.push(SignatureUse {
+                    owner: foreign,
+                    target,
+                    span: at.span(),
+                    source: false,
+                    foreign: true,
+                });
+            }
+        }
         let Some((vis, owner)) = &self.signature else {
             return;
         };
@@ -1346,18 +1387,6 @@ impl<'w> R<'w> {
         };
         let item = self.w.item(id);
         if self.w.visibility_covers(item, vis, self.id) {
-            if vis == Vis::Public
-                && !self.quiet
-                && let Some(owner) = self.signature_owner
-                && owner != id
-            {
-                self.signature_uses.push(SignatureUse {
-                    owner,
-                    target: id,
-                    span: at.span(),
-                    via_impl: false,
-                });
-            }
             return;
         }
         let d = Diagnostic::new(
@@ -1783,13 +1812,19 @@ impl<'w> R<'w> {
                     .copied()
                     .find(|id| {
                         let item = self.w.item(*id);
-                        item.file == self.id && item.node == n.index() && item.vis == Vis::Public
+                        item.file == self.id && item.node == n.index()
                     })
+                    .map(Owner::Item)
             })
         } else {
             None
         };
+        self.foreign_signature = self.signature_owner.filter(|_| {
+            n.kind() == Kind::TypeItem
+                || (exposure::is_foreign_signature(n.kind()) && n.child(Kind::Extern).is_some())
+        });
         self.declaration(n, true);
+        self.foreign_signature = None;
         self.quiet = quiet;
     }
 
@@ -1916,7 +1951,11 @@ impl<'w> R<'w> {
                         self.children(c);
                     }
                 }
-                Kind::Needs => self.contract(c),
+                Kind::Needs => {
+                    let foreign = self.foreign_signature.take();
+                    self.contract(c);
+                    self.foreign_signature = foreign;
+                }
                 Kind::Gives => {
                     // the results are named in what is given, and what is
                     // given is named only there
@@ -1924,11 +1963,14 @@ impl<'w> R<'w> {
                     for r in &results {
                         self.bind_group(scope, *r, LocalKind::Result);
                     }
+                    let foreign = self.foreign_signature.take();
                     self.contract(c);
+                    self.foreign_signature = foreign;
                     self.leave(scope);
                 }
                 Kind::Block => {
                     self.signature = None;
+                    self.foreign_signature = None;
                     if to_come(c) && !self.w.in_std(self.f.module) {
                         self.error(
                             Diagnostic::new(
@@ -2184,31 +2226,52 @@ impl<'w> R<'w> {
         self.error(d);
     }
 
-    fn record_trait_impl(&mut self, interface: Node<'w>, trait_def: Def, receiver: Def) {
-        if !self.record_signatures || self.in_block || self.quiet {
-            return;
-        }
-        let (Def::Item(target), Def::Item(owner)) = (trait_def, self.canonical(receiver)) else {
+    fn record_trait_impl(&mut self, header: &[(Node<'w>, Def)], owner: Owner) {
+        let [(interface, Def::Item(trait_id)), (_, receiver)] = header else {
             return;
         };
-        let implementation_crate = self.w.module(self.f.module).package;
-        let nominal = self.w.item(owner);
-        let tr = self.w.item(target);
-        if tr.kind == ItemKind::Interface
-            && tr.vis == Vis::Public
-            && nominal.vis == Vis::Public
-            && matches!(
-                nominal.kind,
-                ItemKind::Struct | ItemKind::Enum | ItemKind::Union
-            )
-            && implementation_crate == self.w.module(nominal.module).package
-            && implementation_crate != self.w.module(tr.module).package
-        {
-            self.signature_uses.push(SignatureUse {
+        let tr = self.w.item(*trait_id);
+        if tr.kind != ItemKind::Interface || tr.vis != Vis::Public {
+            return;
+        }
+        let krate = self.w.module(self.f.module).package;
+        let receiver = self.canonical(*receiver);
+        let mut inputs = vec![Def::Item(*trait_id), receiver];
+        // The first local ordinary trait argument can own the impl just as
+        // the receiver can. Unresolved/non-nominal inputs add no anchor.
+        for segment in interface.children().filter(|n| n.kind() == Kind::PathSeg) {
+            if let Some(args) = segment.child(Kind::GenericArgs) {
+                for argument in args.children().filter(|n| n.kind() == Kind::PathType) {
+                    let name = self.segments(argument).last().copied();
+                    if let Some(use_) =
+                        name.and_then(|name| self.uses.iter().rev().find(|u| u.at == name.index()))
+                    {
+                        inputs.push(self.canonical(use_.def));
+                    }
+                }
+            }
+        }
+        let mut local_inputs = Vec::new();
+        for input in inputs {
+            if let Def::Item(id) = input {
+                let item = self.w.item(id);
+                if item.vis != Vis::Public {
+                    return;
+                }
+                if self.w.module(item.module).package == krate && !local_inputs.contains(&id) {
+                    local_inputs.push(id);
+                }
+            }
+        }
+        if !local_inputs.is_empty() {
+            self.public_impls.push(Implementation {
                 owner,
-                target,
-                span: interface.span(),
-                via_impl: true,
+                local_inputs,
+                receiver: match receiver {
+                    Def::Item(id) => Some(id),
+                    _ => None,
+                },
+                trait_impl: true,
             });
         }
     }
@@ -2218,12 +2281,27 @@ impl<'w> R<'w> {
         self.in_container = true;
         let enclosing_signature_owner = self.signature_owner;
         let inherited = (n.kind() == Kind::TraitItem).then(|| self.w.visibility_of(self.id, n));
+        let implements = n.kind() == Kind::ImplItem && n.child(Kind::For).is_some();
+        let record_impl = n.kind() == Kind::ImplItem
+            && self.record_signatures
+            && !self.in_block
+            && !self.quiet
+            && self.w.crate_edges[self.w.module(self.f.module).package.0 as usize].library
+            && (implements
+                || n.child(Kind::ItemList).is_some_and(|list| {
+                    list.children()
+                        .any(|item| self.w.visibility_of(self.id, item) == Vis::Public)
+                }));
+        let impl_owner = Owner::Impl(self.id, n.index());
         if n.kind() == Kind::ImplItem {
             self.signature = None;
         }
+        if record_impl {
+            self.signature_owner = Some(impl_owner);
+            self.implementation_header = true;
+        }
         // `impl Trait for Type`: the two, in order
         let mut types: Vec<(Node<'w>, Def)> = Vec::new();
-        let implements = n.kind() == Kind::ImplItem && n.child(Kind::For).is_some();
         for c in n.children() {
             match c.kind() {
                 Kind::PathType if implements => {
@@ -2232,9 +2310,7 @@ impl<'w> R<'w> {
                     self.type_namespace = false;
                     types.push((c, def));
                     if let [(iface, i), (ty, t)] = types[..] {
-                        if self.w.organized_modules.contains_key(&self.f.module) {
-                            self.record_trait_impl(iface, i, t);
-                        } else {
+                        if !self.w.organized_modules.contains_key(&self.f.module) {
                             self.coherence(iface, i, ty, t);
                         }
                     }
@@ -2245,17 +2321,29 @@ impl<'w> R<'w> {
                     self.type_namespace = false;
                     types.push((c, def));
                     self.inherent(c, def);
-                    if self.record_signatures
-                        && !self.in_block
-                        && let Def::Item(owner) = self.canonical(def)
-                        && self.w.module(self.w.item(owner).module).package
-                            == self.w.module(self.f.module).package
-                    {
-                        self.signature_owner = Some(owner);
-                    }
+                }
+                kind if implements && kind.is_type_node() => {
+                    self.walk(c);
+                    types.push((c, Def::Unresolved));
                 }
                 Kind::Generics => self.generics(c),
                 Kind::ItemList => {
+                    self.implementation_header = false;
+                    if record_impl {
+                        if implements {
+                            self.record_trait_impl(&types, impl_owner);
+                        } else if let Some((_, def)) = types.first()
+                            && let Def::Item(id) = self.canonical(*def)
+                            && self.w.item(id).vis == Vis::Public
+                        {
+                            self.public_impls.push(Implementation {
+                                owner: impl_owner,
+                                local_inputs: vec![id],
+                                receiver: Some(id),
+                                trait_impl: false,
+                            });
+                        }
+                    }
                     let iface = if implements {
                         types.first().and_then(|(_, d)| match d {
                             Def::Item(id) => Some(*id),
@@ -2302,16 +2390,40 @@ impl<'w> R<'w> {
                             self.type_namespace = false;
                         }
                     }
-                    for member in c.children() {
-                        if ItemKind::of(member.kind()).is_some() {
-                            self.declaration(member, true);
+                    for member in c.children().filter(|m| ItemKind::of(m.kind()).is_some()) {
+                        if n.kind() == Kind::ImplItem
+                            && self.record_signatures
+                            && !self.quiet
+                            && !self.in_block
+                            && member.kind() == Kind::FnItem
+                            && member.child(Kind::Extern).is_some()
+                            && self
+                                .member_visibility
+                                .unwrap_or_else(|| self.w.visibility_of(self.id, member))
+                                == Vis::Public
+                        {
+                            let method = Owner::ForeignMethod(self.id, member.index());
+                            self.foreign_methods.push(member.index());
+                            self.foreign_signature = Some(method);
+                            if let Some((receiver, Def::Item(target))) = types.last() {
+                                self.signature_uses.push(SignatureUse {
+                                    owner: method,
+                                    target: *target,
+                                    span: receiver.span(),
+                                    source: false,
+                                    foreign: true,
+                                });
+                            }
                         }
+                        self.declaration(member, true);
+                        self.foreign_signature = None;
                     }
                     self.member_visibility = None;
                 }
                 _ => self.walk(c),
             }
         }
+        self.implementation_header = false;
         self.signature_owner = enclosing_signature_owner;
     }
 

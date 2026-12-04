@@ -425,6 +425,48 @@ impl World {
         false
     }
 
+    pub(crate) fn crate_display_name(&self, id: PackageId) -> &str {
+        let name = &self.packages[id.0 as usize].name;
+        // Manifest crate names are source identifiers. A suffix distinguishes
+        // cache and lowering identities of otherwise equally named instances.
+        name.split_once('#').map_or(name, |(name, _)| name)
+    }
+
+    /// Shortest manifest path, including private edges, for an exposure error.
+    pub(crate) fn dependency_path(
+        &self,
+        from: PackageId,
+        to: PackageId,
+    ) -> Option<Vec<(PackageId, &str, bool)>> {
+        let mut queue = std::collections::VecDeque::from([from]);
+        let mut previous = HashMap::new();
+        while let Some(source) = queue.pop_front() {
+            if source == to {
+                let mut path = Vec::new();
+                let mut target = to;
+                while target != from {
+                    let edge: (PackageId, &str, bool) = previous[&target];
+                    path.push(edge);
+                    target = edge.0;
+                }
+                path.reverse();
+                return Some(path);
+            }
+            if let Some(edges) = self.crate_edges.get(source.0 as usize) {
+                for (alias, &(target, public)) in &edges.aliases {
+                    if target != from
+                        && let std::collections::hash_map::Entry::Vacant(slot) =
+                            previous.entry(target)
+                    {
+                        slot.insert((source, alias.as_str(), public));
+                        queue.push_back(target);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     fn add_module(&mut self, package: PackageId, path: Vec<String>) -> ModuleId {
         self.modules.push(Module {
             package,

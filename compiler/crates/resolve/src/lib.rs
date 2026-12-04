@@ -36,6 +36,8 @@ pub struct FileNames {
     pub local_functions: Vec<u32>,
     block_traits: Vec<(Span, HashSet<ItemId>)>,
     signature_uses: Vec<exposure::SignatureUse>,
+    public_impls: Vec<exposure::Implementation>,
+    foreign_methods: Vec<u32>,
     /// each name used, in the order of the text
     pub uses: Vec<Use>,
     /// the file's errors, syntax errors included, in the order of the text

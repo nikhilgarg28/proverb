@@ -2552,3 +2552,115 @@ fn trait_qualified_calls_check_explicit_receiver_modes() {
         text(&missing)
     );
 }
+
+#[test]
+fn dependency_exposure_follows_selectable_implementations_and_contracts() {
+    let w = Workspace::new();
+    for dir in ["api/src", "wire/src"] {
+        fs::create_dir_all(w.0.join(dir)).unwrap();
+    }
+    w.write("wire/Proverb.toml", "[package]\nname = \"wire\"\n");
+    w.write(
+        "wire/src/lib.prvb",
+        "pub struct Packet {}\n
+         pub logic fn allowed(n: Nat) -> Prop { n === n }",
+    );
+    let manifest = "[package]\nname = \"api\"\n[dependencies]\nwire = {path = \"../wire\"";
+    w.write("api/Proverb.toml", format!("{manifest}}}\n"));
+    let implementation = "
+        pub trait Read { type Value; }
+        mod hidden {
+            pub struct Handle {}
+            impl crate::Read for Handle { type Value = wire::Packet; }
+        }
+    ";
+    w.write("api/src/lib.prvb", implementation);
+    success(w.run(&["check", "api"]));
+
+    let exposed = format!("{implementation}\npub use self::hidden::Handle;");
+    w.write("api/src/lib.prvb", &exposed);
+    let reject = w.run(&["check", "api"]);
+    let error = text(&reject);
+    assert!(!reject.status.success(), "{error}");
+    assert!(
+        error.contains("error[P0105]") && error.contains("public implementation"),
+        "{error}"
+    );
+    assert!(
+        error.contains("`wire` in the manifest for crate `api`"),
+        "{error}"
+    );
+
+    w.write("api/Proverb.toml", format!("{manifest}, public = true}}\n"));
+    success(w.run(&["check", "api"]));
+
+    let contract = "
+        mod behind {
+            pub fn keep(n: u32) -> (r: u32)
+                needs(@(wire::allowed(0))) gives(@(wire::allowed(0))) { n }
+            pub fn keep_private(n: u32) -> (r: u32)
+                needs(@(wire::allowed(0))) gives(@(wire::allowed(0))) { n }
+        }
+        pub use crate::behind::keep;
+    ";
+    w.write("api/src/lib.prvb", contract);
+    w.write("api/Proverb.toml", format!("{manifest}}}\n"));
+    let reject = w.run(&["check", "api", "--json"]);
+    let output = String::from_utf8_lossy(&reject.stdout);
+    assert!(!reject.status.success(), "{output}");
+    assert_eq!(
+        output.lines().filter(|line| line.contains("P0105")).count(),
+        1,
+        "{output}"
+    );
+    assert!(
+        output.contains("keep") && output.contains("private dependency"),
+        "{output}"
+    );
+    assert!(!output.contains("keep_private"), "{output}");
+}
+
+#[test]
+fn dependency_exposure_distinguishes_c_layout_and_executable_apis() {
+    let w = Workspace::new();
+    for dir in ["api/src", "wire/src"] {
+        fs::create_dir_all(w.0.join(dir)).unwrap();
+    }
+    w.write("wire/Proverb.toml", "[package]\nname = \"wire\"\n");
+    w.write(
+        "wire/src/lib.prvb",
+        "#[derive(Copy)] pub extern struct Packet { pub tag: u32 }",
+    );
+    let manifest = "[package]\nname = \"api\"\n[dependencies]\nwire = {path = \"../wire\"";
+    w.write("api/Proverb.toml", format!("{manifest}}}\n"));
+    w.write(
+        "api/src/main.prvb",
+        "pub fn echo(p: wire::Packet) -> wire::Packet { p }\nfn main() {}",
+    );
+    success(w.run(&["check", "api"]));
+    w.write(
+        "api/src/main.prvb",
+        "pub extern fn echo(p: wire::Packet) -> wire::Packet { p }\nfn main() {}",
+    );
+    let reject = w.run(&["check", "api"]);
+    assert!(
+        !reject.status.success()
+            && text(&reject).contains("published C signature mentions private dependency wire"),
+        "{}",
+        text(&reject)
+    );
+
+    w.write(
+        "api/src/main.prvb",
+        "#[derive(Copy)] pub extern struct WireFrame { payload: wire::Packet }\nfn main() {}",
+    );
+    let reject = w.run(&["check", "api"]);
+    assert!(
+        !reject.status.success()
+            && text(&reject).contains("published C layout mentions private dependency wire"),
+        "{}",
+        text(&reject)
+    );
+    w.write("api/Proverb.toml", format!("{manifest}, public = true}}\n"));
+    success(w.run(&["check", "api"]));
+}

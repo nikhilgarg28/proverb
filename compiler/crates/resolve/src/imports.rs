@@ -796,12 +796,15 @@ impl ImportIndex {
                             && reported.insert((*origin, to))
                         {
                             let leaf = &declarations[*origin];
-                            files[leaf.file.0 as usize].diags.push(Diagnostic::new(
-                                codes::SIGNATURE_EXPOSES,
-                                format!("re-export of `{name}` exposes a private dependency"),
-                                leaf.span(),
-                                "this binding is part of the public API",
-                            ).help("Use a public dependency path to the defining crate or narrow the re-export."));
+                            files[leaf.file.0 as usize].diags.push(
+                                crate::exposure::exposure_error(
+                                    world,
+                                    from,
+                                    to,
+                                    leaf.span(),
+                                    format!("re-export of `{name}` exposes a private dependency"),
+                                ),
+                            );
                         }
                         if from == to {
                             if let Some(id) = item {

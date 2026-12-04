@@ -199,6 +199,28 @@ def exposedDeclarations (roots : List String) (refs : List SignatureRef) : List 
       if reached.contains ref.declaring then some ref.referenced else none)).eraseDups
   ) roots.eraseDups
 
+/-- A selectable implementation contributes its own header and associated
+results only once the client's surface includes its local inputs. -/
+structure ExposureImpl where
+  declaration : String
+  localInputs : List String
+  deriving BEq, Repr
+
+def publicSurface (roots : List String) (refs : List SignatureRef) (impls : List ExposureImpl) :
+    List String :=
+  (List.range (refs.length + impls.length)).foldl (fun reached _ =>
+    let reached := exposedDeclarations reached refs
+    (reached ++ (impls.filterMap fun impl =>
+      if impl.localInputs.all (reached.contains ·) then some impl.declaration else none)).eraseDups
+  ) roots.eraseDups
+
+/-- Foreign publication follows the physical layout graph independently of
+source visibility and applies even when the containing crate is executable. -/
+def foreignExposure (published : List String) (layout : List SignatureRef)
+    (owner : String → String) (authorized : String → String → Bool) (origin : String) :
+    List String :=
+  (exposedDeclarations published layout).filter fun decl => !(authorized origin (owner decl))
+
 inductive ModuleFileError where
   | missing | ambiguous | packageBoundary | cycle
   deriving BEq, Repr
