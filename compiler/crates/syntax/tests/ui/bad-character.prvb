@@ -1,5 +1,7 @@
 fn missing() -> char { '' }
 fn non_ascii_byte() -> u8 { b'é' }
-fn signed_hex() -> &str { "\x+1" }
+fn signed_hex_string() -> &str { "\x+1" }
+fn signed_hex_char() -> char { '\x+1' }
+fn short_hex() -> char { '\x1' }
 fn signed_unicode() -> char { '\u{+41}' }
 fn unicode_byte() -> u8 { b'\u{41}' }
