@@ -12,9 +12,11 @@ lines to coexist and checks required features when admitting a candidate.
 The manifest driver validates Git selection syntax and the known GitHub
 repository boundary before any acquisition.
 
-Integration with manifest builds depends on the open decision about
-portable discovery, source digests and locks. See the
-[proposed formats](../../../issues/git-source-wire-formats.md).
+Manifest resolution uses a Cargo-style versioned `Proverb.lock`. Its package
+records identify Git sources by full commit and SHA-256 of the tracked package
+tree. `--locked` checks an existing lock, `--offline` reads cached sources,
+and `--frozen` combines both. `proverb update` refreshes source selections
+without compiling. See the [format decision](../../../issues/git-source-wire-formats.md).
 
 Run `cargo test -p proverb-package` in `compiler/`. The transfer tests use a
 local Git repository and exercise annotated release tags, moved refs and

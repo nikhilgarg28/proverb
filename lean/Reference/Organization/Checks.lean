@@ -387,4 +387,15 @@ def devCodec : Request := {codec with kind := .development, features := ["mock"]
   [("codec/v1.2.3", "commit")] == some "commit"
 #guard resolveTag "codec/v1.2.3" [("codec/v1.2.3", "commit")] [] == some "commit"
 
+private def normalEdge : LockedEdge := ⟨"app", "dependencies", "codec", "^1", "at-a"⟩
+private def windowsEdge : LockedEdge := ⟨"app", "target.windows.dependencies", "win", "^2", "at-b"⟩
+#guard lockCovers [normalEdge, windowsEdge] [normalEdge]
+#guard !lockCovers [normalEdge] [normalEdge, windowsEdge]
+#guard !lockCovers [normalEdge, windowsEdge] [normalEdge, { windowsEdge with request := "^1" }]
+#guard !lockCovers [normalEdge, { normalEdge with selected := "at-b" }] [normalEdge]
+#guard replaySource "good" (some "good") none true
+#guard !replaySource "good" none (some "good") true
+#guard !replaySource "good" (some "bad") (some "good") false
+#guard replaySource "good" none (some "good") false
+
 end Reference.Organization.Checks

@@ -101,6 +101,10 @@ pub struct FeatureProjection<'a> {
 }
 
 impl Features {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
     pub fn members(&self, group: &str) -> &[Member] {
         &self.0[group]
     }

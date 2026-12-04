@@ -1,6 +1,6 @@
 use crate::{Commit, References, Snapshot};
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -66,7 +66,13 @@ impl Repository {
     }
 
     pub fn references(&self) -> io::Result<References> {
-        self.require_online()?;
+        let saved = self.storage.join("references");
+        if self.offline {
+            let inventory = fs::read_to_string(saved).map_err(|error| {
+                io::Error::new(error.kind(), format!("read offline Git refs: {error}"))
+            })?;
+            return References::parse(&inventory);
+        }
         let mut git = self.command(&self.storage);
         let output = checked(
             git.args([
@@ -79,7 +85,11 @@ impl Repository {
             ]),
             "list refs",
         )?;
-        References::parse(std::str::from_utf8(&output).map_err(invalid_data)?)
+        let references = References::parse(std::str::from_utf8(&output).map_err(invalid_data)?)?;
+        let staging = Staging::create(&self.storage)?;
+        fs::write(staging.0.join("references"), output)?;
+        fs::rename(staging.0.join("references"), saved)?;
+        Ok(references)
     }
 
     /// Resolve a fresh snapshot selection. Locked builds use the recorded
@@ -270,6 +280,60 @@ impl Repository {
         )
     }
 
+    pub(crate) fn blobs(&self, commit: &Commit, objects: &[&Commit]) -> io::Result<Vec<Vec<u8>>> {
+        let mut child = self
+            .command(&self.store(commit))
+            .args(["cat-file", "--batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut input = child.stdin.take().expect("piped stdin");
+        let output = std::thread::scope(|scope| {
+            let request = scope.spawn(move || {
+                for object in objects {
+                    writeln!(input, "{object}")?;
+                }
+                Ok::<_, io::Error>(())
+            });
+            let output = child.wait_with_output()?;
+            request.join().expect("Git input writer panicked")?;
+            Ok::<_, io::Error>(output)
+        })?;
+        if !output.status.success() {
+            return Err(io::Error::other(format!(
+                "read Git blobs: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )));
+        }
+        let malformed = || io::Error::new(ErrorKind::InvalidData, "invalid Git batch blob record");
+        let mut records = output.stdout.as_slice();
+        let mut blobs = Vec::with_capacity(objects.len());
+        for id in objects {
+            let end = records
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .ok_or_else(malformed)?;
+            let header = std::str::from_utf8(&records[..end]).map_err(invalid_data)?;
+            let prefix = format!("{id} blob ");
+            let size: usize = header
+                .strip_prefix(&prefix)
+                .ok_or_else(malformed)?
+                .parse()
+                .map_err(invalid_data)?;
+            records = &records[end + 1..];
+            if records.get(size) != Some(&b'\n') {
+                return Err(malformed());
+            }
+            blobs.push(records[..size].to_vec());
+            records = &records[size + 1..];
+        }
+        if !records.is_empty() {
+            return Err(malformed());
+        }
+        Ok(blobs)
+    }
+
     fn require_online(&self) -> io::Result<()> {
         if self.offline {
             Err(io::Error::new(
@@ -398,9 +462,9 @@ fn parse_entry(raw: &[u8]) -> io::Result<TreeEntry> {
     })
 }
 
-struct Staging(PathBuf);
+pub(crate) struct Staging(pub(crate) PathBuf);
 impl Staging {
-    fn create(parent: &Path) -> io::Result<Self> {
+    pub(crate) fn create(parent: &Path) -> io::Result<Self> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         fs::create_dir_all(parent)?;
         loop {
@@ -505,7 +569,10 @@ mod tests {
 
         git(&repo, &["tag", "-d", "codec/v1.2.3"]);
         let offline = Repository::new(url, &cache, true, "file");
-        assert!(offline.references().is_err());
+        assert_eq!(
+            offline.references().unwrap().tag("codec/v1.2.3"),
+            Some(&newer)
+        );
         offline.fetch(&old).unwrap();
         assert_eq!(offline.blob(manifest).unwrap(), original.as_bytes());
         assert!(offline.fetch(&newer).is_err());

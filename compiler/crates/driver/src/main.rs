@@ -31,6 +31,7 @@ usage: proverb <command>
                                      --core prints the core program as JSON
   test                              run manifest unit tests; use --help
   features                          explain enabled package features; use --help
+  update                            refresh Git selections in Proverb.lock
   build / check / run               compile, check through core, or build and execute; use --help
                                      aliases: b / c / r
   explain <code>                     what an error code means and how to fix it
@@ -49,6 +50,7 @@ const PAGES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/pages.rs"));
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("update") => update_lock(&args[1..]),
         Some("features") => feature_report::command(&args[1..]),
         Some("test") => testing::command(&args[1..]),
         Some("parse") => parse_files(&args[1..]),
@@ -271,6 +273,49 @@ fn errors(n: usize) -> ExitCode {
     }
 }
 
+fn update_lock(args: &[String]) -> ExitCode {
+    const HELP: &str = "usage: proverb update [--manifest-path PATH] [--offline] [--json]";
+    if args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
+    {
+        println!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
+    let parse = || {
+        let mut index = 0;
+        while let Some(arg) = args.get(index) {
+            match arg.as_str() {
+                "--offline" | "--json" => {}
+                "--manifest-path" if args.get(index + 1).is_some() => index += 1,
+                option if option.starts_with("--manifest-path=") => {}
+                option => return Err(format!("unsupported update argument {option:?}")),
+            }
+            index += 1;
+        }
+        build_options::Options::parse(build_options::Mode::Check, args)
+    };
+    let mut options = match parse() {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("error: {error}\n{HELP}");
+            return ExitCode::from(2);
+        }
+    };
+    options.refresh_sources = true;
+    match manifest::Resolution::load(&options) {
+        Ok(Some(_)) => ExitCode::SUCCESS,
+        Ok(None) => {
+            eprintln!("error: update needs Proverb.toml");
+            ExitCode::FAILURE
+        }
+        Err(error) => {
+            pipeline::render_failure(&error, &options);
+            ExitCode::FAILURE
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum SourceStage {
     Resolve,
@@ -302,7 +347,7 @@ fn source_command(stage: SourceStage, args: &[String]) -> ExitCode {
             return Ok(None);
         };
         let roots = resolution.select_packages(&options)?;
-        let graph = package_graph::PackageGraph::load(&roots)?;
+        let graph = package_graph::PackageGraph::load(&roots, &resolution)?;
         let mut status = ExitCode::SUCCESS;
         for (root, options) in roots.iter().enumerate() {
             let input = pipeline::PackageInput {
