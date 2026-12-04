@@ -34,3 +34,7 @@ root = "ProofControlMain"
 [[lean_exe]]
 name = "source-fact-scope"
 root = "SourceFactScopeMain"
+
+[[lean_exe]]
+name = "proof-loop"
+root = "ProofLoopMain"

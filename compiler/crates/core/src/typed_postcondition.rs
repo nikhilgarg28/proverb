@@ -8,6 +8,7 @@ use crate::syntax::{FnDecl, Mode, Operand, Place, Stmt, Ty, TypeParameter, Typed
 use std::collections::HashMap;
 pub mod control;
 pub mod join;
+pub mod loops;
 pub mod plan;
 
 type Result<T> = std::result::Result<T, String>;
@@ -267,6 +268,98 @@ struct Derivation<'a> {
     declarations: Declarations<'a>,
 }
 impl Derivation<'_> {
+    fn callee<'b>(
+        &'b self,
+        call: &'b crate::RVal,
+    ) -> Result<(std::borrow::Cow<'b, FnDecl>, &'b [crate::Arg])> {
+        Ok(match call {
+            crate::RVal::Call(callee, arguments, logical, results)
+                if logical.is_empty() && results.is_empty() =>
+            {
+                (
+                    std::borrow::Cow::Borrowed(
+                        self.functions
+                            .iter()
+                            .find(|f| &f.name == callee)
+                            .ok_or("typed postcondition: unknown callee")?,
+                    ),
+                    arguments,
+                )
+            }
+            crate::RVal::Instance(
+                crate::CallTarget::Function(name, types, indices),
+                arguments,
+                logical,
+                results,
+            ) if indices.is_empty() && logical.is_empty() && results.is_empty() => {
+                let template = self
+                    .generic_functions
+                    .iter()
+                    .find(|g| &g.definition.name == name)
+                    .ok_or("typed postcondition: unknown generic callee")?;
+                if template.parameters.len() != types.len() {
+                    return Err("typed postcondition: wrong type argument count".into());
+                }
+                let substitution = crate::generics::substitute::Substitution {
+                    types: template
+                        .parameters
+                        .iter()
+                        .map(|p| p.name.clone())
+                        .zip(types.iter().cloned())
+                        .collect(),
+                    ..Default::default()
+                };
+                (
+                    std::borrow::Cow::Owned(substitution.signature(&template.definition)),
+                    arguments,
+                )
+            }
+            crate::RVal::Instance(
+                crate::CallTarget::Member(application, name, types, indices),
+                arguments,
+                logical,
+                results,
+            ) if indices.is_empty() && logical.is_empty() && results.is_empty() => {
+                let declaration = self
+                    .declarations
+                    .traits
+                    .iter()
+                    .find(|t| t.name == application.name)
+                    .ok_or("typed postcondition: unknown trait")?;
+                if application.types.len() != declaration.parameters.len()
+                    || !application.indices.is_empty()
+                    || !declaration.indices.is_empty()
+                {
+                    return Err(
+                        "typed postcondition: this trait application is not represented".into(),
+                    );
+                }
+                let declared = declaration
+                    .members
+                    .iter()
+                    .find(|m| &m.definition.name == name)
+                    .ok_or("typed postcondition: unknown trait member")?;
+                let member = crate::generics::calls::member_at(declaration, application, declared);
+                if member.parameters.len() != types.len() || !member.definition.lparams.is_empty() {
+                    return Err("typed postcondition: wrong member argument count".into());
+                }
+                let substitution = crate::generics::substitute::Substitution {
+                    types: member
+                        .parameters
+                        .iter()
+                        .map(|p| p.name.clone())
+                        .zip(types.iter().cloned())
+                        .collect(),
+                    ..Default::default()
+                };
+                (
+                    std::borrow::Cow::Owned(substitution.signature(&member.definition)),
+                    arguments,
+                )
+            }
+            _ => return Err("typed postcondition: this call is not represented".into()),
+        })
+    }
     fn shifted(&self) -> Result<Self> {
         Ok(Self {
             functions: self.functions,
@@ -364,98 +457,7 @@ impl Derivation<'_> {
                 return Ok(pi(c("Bool"), pi(facts, goal)));
             }
             Stmt::Assign(Place::Loc(name), call) => {
-                use std::borrow::Cow;
-                let (callee, arguments) = match call {
-                    crate::RVal::Call(callee, arguments, logical, results)
-                        if logical.is_empty() && results.is_empty() =>
-                    {
-                        (
-                            Cow::Borrowed(
-                                self.functions
-                                    .iter()
-                                    .find(|f| &f.name == callee)
-                                    .ok_or("typed postcondition: unknown callee")?,
-                            ),
-                            arguments,
-                        )
-                    }
-                    crate::RVal::Instance(
-                        crate::CallTarget::Function(name, types, indices),
-                        arguments,
-                        logical,
-                        results,
-                    ) if indices.is_empty() && logical.is_empty() && results.is_empty() => {
-                        let template = self
-                            .generic_functions
-                            .iter()
-                            .find(|g| &g.definition.name == name)
-                            .ok_or("typed postcondition: unknown generic callee")?;
-                        if template.parameters.len() != types.len() {
-                            return Err("typed postcondition: wrong type argument count".into());
-                        }
-                        let substitution = crate::generics::substitute::Substitution {
-                            types: template
-                                .parameters
-                                .iter()
-                                .map(|p| p.name.clone())
-                                .zip(types.iter().cloned())
-                                .collect(),
-                            ..Default::default()
-                        };
-                        (
-                            Cow::Owned(substitution.signature(&template.definition)),
-                            arguments,
-                        )
-                    }
-                    crate::RVal::Instance(
-                        crate::CallTarget::Member(application, name, types, indices),
-                        arguments,
-                        logical,
-                        results,
-                    ) if indices.is_empty() && logical.is_empty() && results.is_empty() => {
-                        let declaration = self
-                            .declarations
-                            .traits
-                            .iter()
-                            .find(|t| t.name == application.name)
-                            .ok_or("typed postcondition: unknown trait")?;
-                        if application.types.len() != declaration.parameters.len()
-                            || !application.indices.is_empty()
-                            || !declaration.indices.is_empty()
-                        {
-                            return Err(
-                                "typed postcondition: this trait application is not represented"
-                                    .into(),
-                            );
-                        }
-                        let declared = declaration
-                            .members
-                            .iter()
-                            .find(|m| &m.definition.name == name)
-                            .ok_or("typed postcondition: unknown trait member")?;
-                        let member =
-                            crate::generics::calls::member_at(declaration, application, declared);
-                        if member.parameters.len() != types.len()
-                            || !member.definition.lparams.is_empty()
-                        {
-                            return Err("typed postcondition: wrong member argument count".into());
-                        }
-                        let substitution = crate::generics::substitute::Substitution {
-                            types: member
-                                .parameters
-                                .iter()
-                                .map(|p| p.name.clone())
-                                .zip(types.iter().cloned())
-                                .collect(),
-                            ..Default::default()
-                        };
-                        (
-                            Cow::Owned(substitution.signature(&member.definition)),
-                            arguments,
-                        )
-                    }
-                    _ => return Err("typed postcondition: this call is not represented".into()),
-                };
+                let (callee, arguments) = self.callee(call)?;
                 if !locals.contains_key(name) {
                     return Err(format!("typed postcondition: undeclared local {name}"));
                 }
@@ -930,6 +932,8 @@ fn obligation_scoped(
             _ => vec![code],
         };
         derivation.body::<true>(&mut locals, &inputs, &code, Some(trace))?
+    } else if loops::contains_loop(code) {
+        loops::body(&derivation, function, locals, inputs, code)?
     } else {
         derivation.body::<false>(&mut locals, &inputs, &[code], None)?
     };
@@ -984,3 +988,6 @@ pub(crate) fn discharge_evidence(
 
 #[cfg(test)]
 mod join_tests;
+
+#[cfg(test)]
+mod loop_tests;

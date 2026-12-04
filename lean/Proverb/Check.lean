@@ -9,6 +9,7 @@ holds in force.
 import Proverb.Foreign
 import Proverb.GenericInstantiation
 import Proverb.TypedPostcondition
+import Proverb.ProofLoop
 import Proverb.LogicalWitness
 
 namespace Proverb
@@ -1231,6 +1232,26 @@ def checkStatics (prog : Program) : Chk Unit := do
       | _ => err "a text static needs a UTF-8 literal"
     else if !isPlain prog d.ty then err s!"static {d.name}: its type is not plain"
 
+private def containsTypedLoop : Stmt → Bool
+  | .loop .. => true
+  | .seq a b => containsTypedLoop a || containsTypedLoop b
+  | .caseE _ arms => containsTypedLoopArms arms
+  | _ => false
+where
+  containsTypedLoopArms : Arms → Bool
+    | .nil => false
+    | .cons _ _ body rest => containsTypedLoop body || containsTypedLoopArms rest
+
+/-- Certificate components never replace runtime ownership/type or callee
+admission below. Only actual loops select the independently derived loop VC. -/
+private def checkTypedBody (env : Lean.Environment) (prog : Program) (f : FnDecl)
+    (parameters : List TypeParameter) (bounds : List TraitApplication) : Chk Unit := do
+  if f.body.any containsTypedLoop then
+    let some post := f.typedPostcondition | err "missing typed loop postcondition"
+    ProofLoop.check env prog.logicalDefinitions f post prog.fns parameters prog.genericFns prog bounds
+  else
+    TypedPostcondition.check env prog.logicalDefinitions prog.fns f parameters prog.genericFns prog bounds
+
 def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment := none) : Chk Unit := do
   if !prog.logicalDefinitions.isEmpty then
     let some initial := kernelEnvironment | err "logical definitions require the proof kernel environment"
@@ -1242,18 +1263,18 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
   for f in prog.fns do
     if f.typedPostcondition.isSome then
       let some env := kernelEnvironment | err "typed postconditions require the proof kernel environment"
-      TypedPostcondition.check env prog.logicalDefinitions prog.fns f [] prog.genericFns prog []
+      checkTypedBody env prog f [] []
   for f in prog.genericFns do
     if f.definition.typedPostcondition.isSome then
       let some env := kernelEnvironment | err "typed postconditions require the proof kernel environment"
-      TypedPostcondition.check env prog.logicalDefinitions prog.fns f.definition f.parameters prog.genericFns prog f.bounds
+      checkTypedBody env prog f.definition f.parameters f.bounds
   for t in prog.traits do
     for member in t.members do
       if member.definition.typedPostcondition.isSome then
         let some env := kernelEnvironment | err "typed postconditions require the proof kernel environment"
         let scope := Generics.memberScope (Generics.traitScope t) member
         if member.definition.body.isSome then
-          TypedPostcondition.check env prog.logicalDefinitions prog.fns member.definition scope.parameters prog.genericFns prog scope.bounds
+          checkTypedBody env prog member.definition scope.parameters scope.bounds
         else
           TypedPostcondition.checkDeclaration env prog member.definition scope.parameters scope.bounds
   for d in prog.impls do
@@ -1261,7 +1282,7 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
       if member.definition.typedPostcondition.isSome then
         let some env := kernelEnvironment | err "typed postconditions require the proof kernel environment"
         let scope := Generics.memberScope (Generics.implScope d) member
-        TypedPostcondition.check env prog.logicalDefinitions prog.fns member.definition scope.parameters prog.genericFns prog scope.bounds
+        checkTypedBody env prog member.definition scope.parameters scope.bounds
 
   if prog.traits.any (fun t => t.logicalInterface.isSome || !t.logicalModels.isEmpty) || prog.impls.any (·.logicalWitness.isSome) then
     let some env := kernelEnvironment | err "logical trait witnesses require the proof kernel environment"

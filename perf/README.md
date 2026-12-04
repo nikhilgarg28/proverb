@@ -258,3 +258,11 @@ New nested-fork and surviving-guard sources reject at baseline; their final
 absolute costs are reported without an equivalent-work comparison. Stage/wall
 samples, exact sources and hashes are retained. These are elaboration costs,
 not generated runtime or complete-build measurements.
+
+
+`generic-proof-loop-core.json` pairs frozen 89ec457 binaries with checked
+loop-core admission. All six existing source elaboration inputs remain within
+0.05% in instruction count; small-core checking changes by +0.0028% in the
+paired `log.jsonl` records. The new source-loop bridge is not enabled, so these
+measure regression cost on existing programs, not the cost of compiling typed
+source loops. Binary hashes, sources and all stage/wall samples are retained.

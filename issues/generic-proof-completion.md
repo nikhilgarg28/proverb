@@ -343,3 +343,58 @@ including unused templates. The decision record is closed; P7 remains open for
 implementation and validation, including ordinary structural/measure decreases
 and the separate cyclic implementation-witness check. Earlier log entries about
 the pending question are historical.
+
+### 2026-12-04, P2 checked core loop obligations implemented
+
+Actual scalar/generic core loops now derive checked invariant entry, body,
+backedge, break and return obligations. The invariant is a Church-encoded
+existential witnessed by ordinary proof terms; no assumed invariant, arbitrary
+generic inhabitant or runtime proof state is added. Read-only captures retain
+identity. Exact carried-place analysis accounts for writes, moves, disposal,
+ended places, nested labels and unreachable suffixes. Kept proof templates
+check at current captures; earlier facts remain about earlier values.
+
+Both ordinary core checkers select this obligation for actual loops while
+retaining runtime ownership/type checks and admission of every callee
+certificate. Handwritten Boolean and arbitrary-generic loop certificates pass
+whole-program admission. Changing an actual exit invalidates its certificate,
+and an invalid unused callee still rejects. Wire tests use a lawful move through
+a temporary before restoration, and separately reject a forged exit. The
+optional obligation adapter does not itself authorize caller-supplied callee
+signatures or replace whole-program admission.
+
+The independent Lean model additionally supplies exact trace, source-kept and
+shared-exit helpers. Fresh adversarial review found and fixed an advancement
+path that could retain iteration/arm-private source facts at a shared exit.
+Ordinary source advancement now checks ancestry, forward order and actual guard
+origin; leaving a loop/arm requires shared-continuation machinery. Mutations
+exercise those restrictions, frozen captures and kept updates. Rust mutations
+that omit moved-place effects or retain stale contents across disposal/write
+fail their targeted tests; restoration passes.
+
+Validation: full Rust workspace including all 142 logical tests and 16 generic
+execution tests, formatting and workspace clippy pass. Focused Lean loop, carry,
+trace, source, exit and wire suites pass, as does the full Lean litmus/random
+suite. The loop matrix compares 1,200 requests with 900 exact accepted
+obligations and no disagreements. Actual-kernel comparison retains 6,417 terms,
+2,153 Rust-accepted terms rechecked by Lean and no disagreements. Core comparison
+retains 372 fixtures, 20,000 random programs, six 1,000-case certificate
+generators and 20,000 search questions, with no disagreements. Repository checks
+retain 547 rules, 362 examples, 104 issues, zero errors and two existing warnings.
+CI now includes the loop model suites and obligation comparison.
+
+Performance against frozen 89ec457 binaries is in
+perf/generic-proof-loop-core.json and perf/log.jsonl. All six existing source
+elaboration workloads change by less than 0.05% in instruction count; small-core
+checking changes from 13,725,497 to 13,725,875 instructions (+0.0028%). Sources,
+hashes, raw wall samples and stage reports are retained. These measure existing
+checking work, not new source-loop compilation or generated runtime speed.
+
+P2 remains open. Automatic Rust trace/source-loop traversal, explicit kept
+assignments, full break enumeration/shared exits and mixed runtime/proof exports
+are not integrated. The core/model fragment also rejects carried values that
+are unavailable at entry or a jump, projected/mutable/resource effects and
+linear logical loop values. The broader ownership work must address those
+representation gaps; no accepted source outcome is weakened. Handwritten core
+acceptance and differential agreement do not establish source-loop support or
+source-to-core preservation. P3–P9 and the parent task remain open.

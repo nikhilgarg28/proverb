@@ -238,3 +238,21 @@ become evidence. This avoids expanding an acyclic diamond into an exponential
 proof tree. The independent Lean model constructs and checks the same logical
 obligation without trusting Rust's caches. Differential agreement remains a test,
 not a preservation theorem.
+
+Actual scalar/generic core loops now derive a Church-encoded existential
+invariant obligation. The certificate must establish entry and every backedge;
+breaks continue with their actual current values, and returns establish the
+function predicate. Only places that can change contents/availability receive
+fresh head models; read-only captures retain identity. Nested jump targets,
+moves, ended places and unreachable suffixes participate in carry analysis.
+No arbitrary inhabitant, assumed invariant or runtime proof state is added.
+Ordinary ownership/type checks and all callee certificates remain mandatory.
+
+Kept proof families form a checked conjunction of templates. Entry/backedge
+values must inhabit those templates at current captures. Independent Lean
+source/trace helpers enforce lexical scope, explicit kept reassignment and
+checked shared-exit transport. Their automatic source traversal and Rust trace
+integration remain unfinished: accepting a handwritten core loop certificate is
+not end-to-end source loop support. Projected/mutable/resource effects, linear
+logical loop values and changing availability of carried places at a jump remain
+explicit representation gaps.

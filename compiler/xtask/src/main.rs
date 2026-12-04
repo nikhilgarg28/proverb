@@ -4,6 +4,7 @@ mod backend_bench;
 mod bench;
 mod proof_control;
 mod proof_kernel;
+mod proof_loop;
 mod proof_plan;
 mod questions;
 mod reference;
@@ -56,6 +57,12 @@ fn main() -> ExitCode {
             flag(&args, "--fuzz")
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(2000),
+        ),
+        Some("diff-proof-loop") => proof_loop::compare(
+            &root,
+            flag(&args, "--fuzz")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(1200),
         ),
         Some("diff-proof-control") => proof_control::compare(
             &root,
@@ -139,6 +146,7 @@ fn usage() -> bool {
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
          \x20 diff-proof-plan [--fuzz <n>] runtime proof contexts against Lean\n\
+         \x20 diff-proof-loop [--fuzz <n>] typed loop obligations against Lean\n\
          \x20 diff-proof-control [--fuzz <n>] scoped branch proof contexts against Lean\n\
          \x20 diff-source-fact-scope [--fuzz <n>] arithmetic proof scopes against Lean\n\
          \x20 diff-unfolding         logical body access against Lean\n\
