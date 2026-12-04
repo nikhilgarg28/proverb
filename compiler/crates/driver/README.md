@@ -178,3 +178,7 @@ and virtual-root commands, remote candidate selection,
 Git and lock protocols, host tasks, and cross-invocation caches remain
 implementation work. Unsupported
 manifest behavior is diagnosed. Build progress is reviewed in PR #72.
+
+`abort!()` is available in source builds. It has type `!` and lowers to process
+termination in each backend. The compiler also supports `cfg!(...)` in selected
+manifest source and the existing logical `unfold!(...)` form.

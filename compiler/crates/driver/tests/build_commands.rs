@@ -1066,6 +1066,50 @@ inactive = { path = "../missing" }
 }
 
 #[test]
+fn explicit_abort_is_divergent_and_distinct_from_an_ordinary_call() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"fn abort() -> u32 { 7u32 }
+fn ordinary() -> u32 { abort() }
+fn statement() -> u32 { abort!(); }
+fn initializer() -> u32 { let x: u32 = abort!(); }
+fn result() -> u32 { return abort!(); }
+fn identity(x: u32) -> u32 { x }
+fn argument() -> u32 { identity(abort!()) }
+fn main() -> u32 {
+    if ordinary() == 7u32 { argument() } else { 0u32 }
+}
+"#,
+    );
+    for backend in backends() {
+        success(w.run(&["build", "main.prvb", "--backend", backend, "-o", "aborting"]));
+        let status = Command::new(w.0.join("aborting"))
+            .current_dir(&w.0)
+            .status()
+            .unwrap();
+        assert!(
+            !status.success(),
+            "{backend} allowed control to pass abort!()"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert!(
+                status.signal().is_some(),
+                "{backend} exited normally: {status}"
+            );
+        }
+    }
+    w.write("main.prvb", "fn main() { abort!(true); }");
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("`abort!()` takes no arguments"));
+    w.write("main.prvb", "fn main() { example::abort!(); }");
+    assert!(!w.run(&["check", "main.prvb"]).status.success());
+}
+
+#[test]
 fn workspace_members_inherit_selected_metadata_and_dependency_sources() {
     let w = Workspace::new();
     for dir in ["crates/app/src", "crates/wire/src", "crates/excluded/src"] {

@@ -3282,10 +3282,7 @@ impl<'a> Lw<'a> {
                 self.lending_scope(s, node, lend.mode)?;
                 Ok(true)
             }
-            K::LetStmt => {
-                self.let_stmt(s)?;
-                Ok(true)
-            }
+            K::LetStmt => self.let_stmt(s),
             K::ExprStmt => match first_expr(s) {
                 Some(e) => {
                     self.effect(e)?;
@@ -3298,7 +3295,7 @@ impl<'a> Lw<'a> {
         }
     }
 
-    fn let_stmt(&mut self, s: Node<'a>) -> R<()> {
+    fn let_stmt(&mut self, s: Node<'a>) -> R<bool> {
         let pat = s.children().find(|c| {
             matches!(
                 c.kind(),
@@ -3309,10 +3306,16 @@ impl<'a> Lw<'a> {
             .children()
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| is_expr_kind(c.kind()));
+        if let Some(init) = init.filter(|e| e.kind() != K::RefExpr)
+            && matches!(self.tys.kind(self.ty_of(init)?), Kind::Never)
+        {
+            self.effect(init)?;
+            return Ok(false);
+        }
         if let (Some(pat), Some(init)) = (pat, init)
             && pat.kind() == K::StructPat
         {
-            return self.let_struct(pat, init);
+            return self.let_struct(pat, init).map(|()| true);
         }
         let Some(pat) = pat.filter(|p| p.kind() == K::IdentPat) else {
             return Err(ny(
@@ -3322,7 +3325,7 @@ impl<'a> Lw<'a> {
             ));
         };
         if let Some(init) = init.filter(|i| i.kind() == K::RefExpr) {
-            return self.bind_alias(pat, init);
+            return self.bind_alias(pat, init).map(|()| true);
         }
         let name_tok = pat
             .child(K::Ident)
@@ -3341,7 +3344,7 @@ impl<'a> Lw<'a> {
             .expect("a scope is open")
             .push(x.clone());
         match init {
-            Some(e) => self.compute_into(e, Place::Loc(x)),
+            Some(e) => self.compute_into(e, Place::Loc(x))?,
             None => {
                 if local.mutable {
                     return Err(ny(s.span(), "here", "a `let mut` with no value"));
@@ -3349,14 +3352,18 @@ impl<'a> Lw<'a> {
                 self.deferred.insert(name_tok.index(), Given::No);
                 self.deferred_depth
                     .insert(name_tok.index(), self.loops.len());
-                Ok(())
             }
-        }
+        };
+        Ok(true)
     }
 
     /// An expression for what it does, its value dropped.
     fn effect(&mut self, e: Node<'a>) -> R<()> {
         match e.kind() {
+            K::AbortExpr => {
+                self.emit(Stmt::Abort);
+                Ok(())
+            }
             K::ParenExpr if exprs(e).len() == 1 => self.effect(exprs(e)[0]),
             K::AssignExpr => self.assign(e),
             K::IfExpr => self.if_expr(e, None),
@@ -3422,7 +3429,13 @@ impl<'a> Lw<'a> {
             }
             K::ReturnExpr => {
                 let (v, ty) = match first_expr(e) {
-                    Some(v) => (self.operand(v)?, self.ty_of(v)?),
+                    Some(v) => {
+                        let ty = self.ty_of(v)?;
+                        if matches!(self.tys.kind(ty), Kind::Never) {
+                            return self.effect(v);
+                        }
+                        (self.operand(v)?, ty)
+                    }
                     None => (Operand::Unit, self.ty_of(e)?),
                 };
                 self.ret(v, ty, e.span())
