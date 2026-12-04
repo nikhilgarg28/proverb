@@ -498,12 +498,14 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     // (RFC 0006): placed by `inline` below
     let mut defs: HashMap<String, (proverb_core::FnDecl, Vec<Vec<inline::Captured>>)> =
         HashMap::default();
+    let mut def_at: HashMap<String, (FileId, proverb_syntax::Span)> = HashMap::default();
     let mut def_failed: HashMap<String, (FileId, proverb_syntax::Diagnostic)> = HashMap::default();
     let mut fn_uses: HashMap<String, (FileId, proverb_syntax::Span, Vec<Vec<inline::Captured>>)> =
         HashMap::default();
     for (i, (f, r)) in sigs.fns.iter().zip(lowered).enumerate() {
         if proverb_macros::is_definition(&f.name) {
             let core = names.fns[&FnId(i as u32)].clone();
+            def_at.insert(core.clone(), (f.file, f.name_span));
             match r {
                 Some(Ok((decl, uses))) => {
                     defs.insert(core, (decl, uses));
@@ -578,7 +580,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             None => {}
         }
     }
-    place_macro_uses(&mut program, defs, def_failed, fn_uses, &mut diags);
+    place_macro_uses(&mut program, defs, def_at, def_failed, fn_uses, &mut diags);
     let mut traits: Vec<_> = sigs.traits.iter().collect();
     traits.sort_by_key(|(id, _)| id.0);
     'traits: for (&id, tr) in traits {
@@ -1009,7 +1011,8 @@ pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileI
 fn place_macro_uses(
     program: &mut proverb_core::Program,
     mut defs: HashMap<String, (proverb_core::FnDecl, Vec<Vec<inline::Captured>>)>,
-    def_failed: HashMap<String, (FileId, proverb_syntax::Diagnostic)>,
+    def_at: HashMap<String, (FileId, proverb_syntax::Span)>,
+    mut def_failed: HashMap<String, (FileId, proverb_syntax::Diagnostic)>,
     mut fn_uses: HashMap<String, (FileId, proverb_syntax::Span, Vec<Vec<inline::Captured>>)>,
     diags: &mut Vec<(FileId, proverb_syntax::Diagnostic)>,
 ) {
@@ -1036,6 +1039,26 @@ fn place_macro_uses(
         if defs.is_empty() {
             break;
         }
+    }
+    // what is left uses itself, through its own template or another's
+    for name in defs.keys() {
+        let Some(&(file, span)) = def_at.get(name) else {
+            continue;
+        };
+        let shown = name.split('\u{A78F}').next().unwrap_or(name).to_string();
+        def_failed.insert(
+            name.clone(),
+            (
+                file,
+                proverb_syntax::Diagnostic::new(
+                    proverb_syntax::Code(408),
+                    format!("`{shown}!` is used in its own template, so its code never ends"),
+                    span,
+                    "this template uses its own macro",
+                )
+                .note("a macro's template may use other macros, but not, directly or through them, itself"),
+            ),
+        );
     }
     let mut reported: std::collections::HashSet<String> = Default::default();
     for f in program.fns.iter_mut().chain(

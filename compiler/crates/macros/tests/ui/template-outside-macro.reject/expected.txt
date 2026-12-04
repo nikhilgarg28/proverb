@@ -1,5 +1,5 @@
 == expanded app/main.prvb
-fn f() -> u32 {  }
+fn f() -> u32 { ꞏfailed }
 == reported
 error[P0406]: a template is written only in a macro
  --> app/main.prvb:1:17

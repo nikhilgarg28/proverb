@@ -519,6 +519,26 @@ impl P<'_> {
         let mut depth = 0usize;
         let mut arg: Option<crate::parser::Open> = None;
         loop {
+            // an argument that reads as an expression, and is not an option
+            // (`name = value`), is kept as one: a use the macro's summary
+            // speaks for reuses it as it is
+            if arg.is_none()
+                && depth == 0
+                && !self.at_any(&[Comma, RParen, Eof])
+                && !(self.at(Ident) && self.nth(1) == Eq)
+            {
+                let saved = self.save();
+                let m = self.open();
+                self.expr_in_brackets();
+                if !self.errors_since(&saved) && self.at_any(&[Comma, RParen]) {
+                    self.close(m, MacroArg);
+                    if self.at(Comma) {
+                        self.bump();
+                    }
+                    continue;
+                }
+                self.restore(saved);
+            }
             match self.nth(0) {
                 Eof => {
                     if let Some(a) = arg.take() {

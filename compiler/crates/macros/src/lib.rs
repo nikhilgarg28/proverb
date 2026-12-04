@@ -232,7 +232,7 @@ pub fn expand_package(package: &str, files: &[FileIn]) -> PackageOut {
 /// What a use of a macro is placed as.
 fn position(kind: Kind) -> Category {
     match kind {
-        Kind::MacroCall => Category::Expr,
+        Kind::MacroCall | Kind::TemplateExpr => Category::Expr,
         Kind::MacroType => Category::Type,
         Kind::MacroPat => Category::Pat,
         _ => Category::Item,
@@ -274,6 +274,9 @@ struct Edit {
     items: Vec<String>,
     /// parts of `text` that come from a template: (from, to, the template)
     marks: Vec<(usize, usize, Span)>,
+    /// for a use checked as a call: the function, and the arguments in the
+    /// order of its parameters, by their nodes, each an expression
+    call: Option<(String, Vec<u32>)>,
 }
 
 struct State<'a> {
@@ -318,6 +321,7 @@ fn expand_file(
                     blanked: true,
                     items: Vec::new(),
                     marks: Vec::new(),
+                    call: None,
                 });
             }
         }
@@ -334,6 +338,7 @@ fn expand_file(
                     blanked: false,
                     items: Vec::new(),
                     marks,
+                    call: None,
                 });
             }
         }
@@ -378,6 +383,7 @@ fn expand_file(
                     blanked: false,
                     items: Vec::new(),
                     marks: Vec::new(),
+                    call: None,
                 }
             };
             if u.kind() == Kind::TemplateExpr {
@@ -443,6 +449,7 @@ fn expand_file(
                 blanked: false,
                 items: Vec::new(),
                 marks: Vec::new(),
+                call: None,
             });
             // shown at the use that needed it
             import_from.push(span);
@@ -464,9 +471,11 @@ fn expand_file(
                 });
             }
         };
+        let mut starts: Vec<usize> = Vec::with_capacity(edits.len());
         for e in &edits {
             copy(&mut out, &mut pieces, at, e.span.start as usize);
             let start = out.len();
+            starts.push(start);
             out.push_str(&e.text);
             let here = Span::new(start as u32, out.len() as u32);
             if e.blanked {
@@ -543,8 +552,22 @@ fn expand_file(
                 *s = round.forward(*s);
             }
         }
+        // the new tree: the old one with each replaced node's elements
+        // replaced by those of its code, parsed alone; the whole file again
+        // only if some code does not parse alone
+        let spliced = splice_round(&parsed, &edits, &starts, &round, text.len() as u32);
+        // in a debug build, the splice is held to a parse of the whole text
+        #[cfg(debug_assertions)]
+        if let Some(p) = &spliced {
+            let whole = proverb_syntax::parse(&out);
+            debug_assert_eq!(
+                p.tree.dump(&out),
+                whole.tree.dump(&out),
+                "a spliced tree differs from the parse of its text"
+            );
+        }
+        parsed = spliced.unwrap_or_else(|| proverb_syntax::parse(&out));
         rounds.push(round);
-        parsed = proverb_syntax::parse(&out);
         text = out;
     }
     FileOut {
@@ -557,6 +580,189 @@ fn expand_file(
         diags,
         failed,
     }
+}
+
+/// The parse of the text a round made, from the parse of the text before:
+/// each node an edit replaced is replaced by the parse of its new code, and
+/// everything else moves. `None` when some code does not parse on its own.
+fn splice_round(
+    parsed: &Parsed,
+    edits: &[Edit],
+    starts: &[usize],
+    round: &Round,
+    old_len: u32,
+) -> Option<Parsed> {
+    use proverb_syntax::tree::Splice;
+    let n = parsed.tree.len() as u32;
+    // the nodes edits replace, by their spans
+    // in the order of the tree, which is the order of their starts
+    let mut nodes: Vec<(u32, u32, u32, u32, Kind)> = Vec::new();
+    let mut skip_until = 0u32;
+    for node in parsed.tree.all() {
+        if node.index() < skip_until {
+            continue;
+        }
+        if matches!(
+            node.kind(),
+            Kind::MacroFnItem
+                | Kind::MacroItem
+                | Kind::MacroCall
+                | Kind::MacroType
+                | Kind::MacroPat
+                | Kind::TemplateExpr
+                | Kind::UseItem
+        ) {
+            let s = node.span();
+            nodes.push((s.start, s.end, node.index(), node.end_index(), node.kind()));
+            if node.kind() != Kind::UseItem {
+                skip_until = node.end_index();
+            }
+        }
+    }
+    // every piece of code of the round, parsed at once: each in a wrapper
+    // of its own that reads it as what its position is
+    let mut batch = String::new();
+    // for each edit: where its code is in the batch, or that it adds
+    // declarations (parsed alone), or that it removes a node
+    enum Code {
+        Remove,
+        Call,
+        At(u32, u32),
+        Items,
+    }
+    let mut codes = Vec::with_capacity(edits.len());
+    for (k, e) in edits.iter().enumerate() {
+        if e.span.start == old_len && e.span.end == old_len {
+            codes.push(Code::Items);
+            continue;
+        }
+        let (_, _, kind) = find_node(&nodes, e.span)?;
+        if e.call.is_some() {
+            codes.push(Code::Call);
+            continue;
+        }
+        if e.blanked || e.text.is_empty() {
+            codes.push(Code::Remove);
+            continue;
+        }
+        let (prefix, suffix) = match position(kind) {
+            Category::Type => (format!("type {GENERATED}{k} = "), ";\n"),
+            Category::Pat => (
+                format!("fn {GENERATED}{k}() {{ match () {{ "),
+                " => () } }\n",
+            ),
+            Category::Expr | Category::Prop => (format!("fn {GENERATED}{k}() {{ "), " }\n"),
+            Category::Item => return None,
+        };
+        batch.push_str(&prefix);
+        let at = batch.len() as u32;
+        batch.push_str(&e.text);
+        codes.push(Code::At(at, batch.len() as u32));
+        batch.push_str(suffix);
+    }
+    let parsed_batch = proverb_syntax::parse(&batch);
+    if !parsed_batch.diags.is_empty() {
+        return None;
+    }
+    // the node that is exactly each piece of code: found walking the batch
+    // once, as the pieces are in its order
+    struct Walk(u32);
+    impl Walk {
+        fn next(&mut self, tree: &proverb_syntax::Tree, a: u32, b: u32) -> Option<u32> {
+            while (self.0 as usize) < tree.len() {
+                let x = tree.node(self.0);
+                self.0 += 1;
+                if !x.is_token()
+                    && x.span().start == a
+                    && x.span().end == b
+                    && !matches!(x.kind(), Kind::ExprStmt | Kind::Block)
+                {
+                    return Some(x.index());
+                }
+            }
+            None
+        }
+    }
+    let mut exact = Walk(0);
+    let find = |span: Span| find_node(&nodes, span);
+    let mut splices = Vec::with_capacity(edits.len());
+    for ((e, &start), code) in edits.iter().zip(starts).zip(codes) {
+        let at = start as u32;
+        let len = e.text.len() as u32;
+        match code {
+            Code::Items => {
+                let p = proverb_syntax::parse(&e.text);
+                if !p.diags.is_empty() {
+                    return None;
+                }
+                splices.push(Splice {
+                    from: n,
+                    to: n,
+                    span: e.span,
+                    at,
+                    len,
+                    elems: p.tree.items(0),
+                });
+            }
+            Code::Call => {
+                let (from, to, _) = find(e.span)?;
+                let (name, args) = e.call.as_ref().expect("a call");
+                let elems = parsed.tree.call_part(name, args);
+                splices.push(Splice {
+                    from,
+                    to,
+                    span: e.span,
+                    at,
+                    len,
+                    elems,
+                });
+            }
+            Code::Remove => {
+                let (from, to, _) = find(e.span)?;
+                splices.push(Splice {
+                    from,
+                    to,
+                    span: e.span,
+                    at,
+                    len,
+                    elems: Vec::new(),
+                });
+            }
+            Code::At(a, b) => {
+                let (from, to, _) = find(e.span)?;
+                let node = exact.next(&parsed_batch.tree, a, b)?;
+                let elems = parsed_batch.tree.part(node, a);
+                splices.push(Splice {
+                    from,
+                    to,
+                    span: e.span,
+                    at,
+                    len,
+                    elems,
+                });
+            }
+        }
+    }
+    let tree = parsed.tree.splice(&splices);
+    let mut diags = parsed.diags.clone();
+    for d in &mut diags {
+        forward(round, d);
+    }
+    let comments = parsed.comments.iter().map(|c| round.forward(*c)).collect();
+    Some(Parsed {
+        tree,
+        diags,
+        comments,
+    })
+}
+
+fn find_node(nodes: &[(u32, u32, u32, u32, Kind)], span: Span) -> Option<(u32, u32, Kind)> {
+    let i = nodes.partition_point(|n| n.0 < span.start);
+    nodes[i..]
+        .iter()
+        .take_while(|n| n.0 == span.start)
+        .find(|n| n.1 == span.end)
+        .map(|n| (n.2, n.3, n.4))
 }
 
 /// Carry a diagnostic's spans into the text a round made.
@@ -699,7 +905,7 @@ impl State<'_> {
             .unwrap_or_default();
         // `key = value` at the top level is always an option
         for a in &args {
-            let toks: Vec<Node> = a.children().collect();
+            let toks = tokens(*a);
             if toks.len() >= 2 && toks[0].kind() == Kind::Ident && toks[1].kind() == Kind::Eq {
                 let key = toks[0].text(text);
                 return Err(Some(
@@ -744,15 +950,40 @@ impl State<'_> {
             .clone();
         if let Some(placed) = summary {
             let names_something = |a: &Node| {
-                a.children()
+                tokens(*a)
+                    .iter()
                     .any(|t| matches!(t.kind(), Kind::Ident | Kind::SelfLower | Kind::SelfUpper))
             };
-            let fits = m.params.iter().zip(&args).all(|(p, a)| {
-                let at: Vec<&(String, bool)> =
-                    placed.iter().filter(|(b, _)| *b == p.name).collect();
-                !names_something(a) || (at.len() == 1 && at[0].1)
+            let literals_ok = m.params.iter().zip(&args).all(|(p, a)| match &p.kind {
+                ParamKind::Lit(l) => literal(l, *a, text).is_some(),
+                _ => true,
             });
+            let fits = literals_ok
+                && m.params.iter().zip(&args).all(|(p, a)| {
+                    let at: Vec<&(String, bool)> =
+                        placed.iter().filter(|(b, _)| *b == p.name).collect();
+                    !names_something(a) || (at.len() == 1 && at[0].1)
+                });
             if fits {
+                // each argument as the expression the parser read it as,
+                // when it read one
+                let mut call_args = Vec::new();
+                for (base, _) in &placed {
+                    let i = m
+                        .params
+                        .iter()
+                        .position(|p| p.name == *base)
+                        .expect("a parameter");
+                    let kids: Vec<Node> = args[i].children().collect();
+                    match kids.as_slice() {
+                        [e] if !e.is_token() && e.span() == args[i].span() => {
+                            call_args.push(e.index())
+                        }
+                        _ => {}
+                    }
+                }
+                let call = (call_args.len() == placed.len())
+                    .then(|| (format!("{}{DEFINITION}", m.name), call_args));
                 let mut b = Built::default();
                 b.push(&format!("({}{DEFINITION}(", m.name));
                 for (j, (base, _)) in placed.iter().enumerate() {
@@ -778,6 +1009,7 @@ impl State<'_> {
                     blanked: false,
                     items: Vec::new(),
                     marks: Vec::new(),
+                    call,
                 });
             }
         }
@@ -883,6 +1115,7 @@ impl State<'_> {
             blanked: false,
             items: b.items,
             marks: Vec::new(),
+            call: None,
         })
     }
 
@@ -960,8 +1193,10 @@ struct Definition<'m> {
     marks: Vec<(usize, usize, Span)>,
     lets: HashMap<String, &'m def::Let>,
     var: usize,
-    /// whether a literal parameter is placed: its value is known only at a use
+    /// whether a string parameter is placed: the core holds no strings yet
     lit_placed: bool,
+    /// the parameters placed
+    placed: std::collections::HashSet<String>,
 }
 
 impl Definition<'_> {
@@ -994,6 +1229,7 @@ impl Definition<'_> {
             lets: HashMap::new(),
             var: 0,
             lit_placed: false,
+            placed: Default::default(),
         };
         d.template(t);
         d.out
@@ -1001,7 +1237,9 @@ impl Definition<'_> {
 
     fn splice(&mut self, x: &str) {
         if let Some(p) = self.m.params.iter().find(|p| p.name == x) {
-            if matches!(p.kind, ParamKind::Lit(_)) {
+            self.placed.insert(p.name.clone());
+            // a string is not yet a value the core holds
+            if matches!(p.kind, ParamKind::Lit(Lit::Str)) {
                 self.lit_placed = true;
             }
             let text = match &p.kind {
@@ -1018,8 +1256,17 @@ impl Definition<'_> {
                 ParamKind::Code(Category::Pat, _) => "_".to_string(),
                 ParamKind::Code(_, _) => "true".to_string(),
                 ParamKind::Lit(Lit::Str) => "\"\"".to_string(),
-                ParamKind::Lit(Lit::Bool) => "false".to_string(),
-                ParamKind::Lit(Lit::Int(t)) => format!("0{t}"),
+                ParamKind::Lit(l) => {
+                    // a literal is a value of its type, given at the use
+                    let ty = match l {
+                        Lit::Bool => "bool".to_string(),
+                        Lit::Int(t) => t.clone(),
+                        Lit::Str => unreachable!("handled above"),
+                    };
+                    let name = format!("{}{GENERATED}p{}", p.name, self.params.len());
+                    self.params.push((name.clone(), ty));
+                    format!("({name})")
+                }
             };
             self.out.push_str(&text);
             return;
@@ -1058,6 +1305,7 @@ fn definition(m: &Macro) -> (String, Vec<(usize, usize, Span)>, Summary) {
         lets: m.lets.iter().map(|l| (l.name.clone(), l)).collect(),
         var: 0,
         lit_placed: false,
+        placed: Default::default(),
     };
     match &m.tail {
         Tail::Template(t) => d.template(t),
@@ -1253,10 +1501,21 @@ fn text_is_place(text: &str) -> bool {
         })
 }
 
+/// The tokens of a node, in order.
+fn tokens(n: Node) -> Vec<Node> {
+    let mut out = Vec::new();
+    def::walk(n, &mut |x: Node| {
+        if x.is_token() {
+            out.push(x);
+        }
+    });
+    out
+}
+
 /// The text a literal argument is placed as, if it is a literal of the
 /// type. An integer without a suffix is given the type's.
 fn literal(l: &Lit, arg: Node, text: &str) -> Option<String> {
-    let toks: Vec<Node> = arg.children().collect();
+    let toks = tokens(arg);
     match (l, toks.as_slice()) {
         (Lit::Str, [t]) if t.kind() == Kind::Str && t.text(text).starts_with('"') => {
             Some(t.text(text).to_string())

@@ -3,25 +3,16 @@
 
 
 
-fn f() -> u32 { ((((((((((((((((((((((((((((((((ꞏfailed)))))))))))))))))))))))))))))))) }
+fn f() -> u32 { (foreverꞏdef((1u32))) }
 
-fn foreverꞏdef(eꞏp0: u32) -> u32 { ((((((((((((((((((((((((((((((((ꞏfailed)))))))))))))))))))))))))))))))) }
+fn foreverꞏdef(eꞏp0: u32) -> u32 { ((foreverꞏdef(((eꞏp0))))) }
 == reported
-error[P0408]: macros generate uses of macros more than 32 levels deep
- --> app/main.prvb:5:17
-  |
-5 | fn f() -> u32 { forever!(1u32) }
-  |                 ^^^^^^^^^^^^^^ still a use after that many expansions
-  |
-  = this is in the code that `forever!` generates for this use
-  = a macro whose code uses the macro itself never stops expanding
-
-error[P0408]: macros generate uses of macros more than 32 levels deep
- --> app/main.prvb:3:47
+error[P0408]: `forever!` is used in its own template, so its code never ends
+ --> app/main.prvb:3:10
   |
 3 | macro fn forever(e: Expr<u32>) -> Expr<u32> { `forever!($e)` }
-  |                                               ^^^^^^^^^^^^^^ still a use after that many expansions
+  |          ^^^^^^^ this template uses its own macro
   |
   = in the template of `forever`, checked where the macro is declared
-  = a macro whose code uses the macro itself never stops expanding
+  = a macro's template may use other macros, but not, directly or through them, itself
 
