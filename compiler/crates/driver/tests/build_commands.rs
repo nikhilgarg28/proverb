@@ -886,6 +886,96 @@ pub fn defaults() {}
 }
 
 #[test]
+fn optional_features_revisit_packages_after_later_requests() {
+    let w = Workspace::new();
+    for package in ["app", "a_codec", "json", "z_helper"] {
+        fs::create_dir_all(w.0.join(package).join("src")).unwrap();
+    }
+    w.write(
+        "app/Proverb.toml",
+        r#"[package]
+name = "app"
+[dependencies]
+codec = { path = "../a_codec", features = ["diagnostics"] }
+helper = { path = "../z_helper", optional = true }
+json = { path = "../json", default-features = false }
+[features]
+full = ["dep:helper"]
+"#,
+    );
+    w.write(
+        "app/src/lib.prvb",
+        r#"#[cfg(feature = "full")]
+fn f() { codec::decode(); json::logs(); }
+#[cfg(not(feature = "full"))]
+fn f() { json::quiet(); }
+"#,
+    );
+    w.write(
+        "a_codec/Proverb.toml",
+        r#"[package]
+name = "codec"
+[dependencies]
+json-lib = { path = "../json", optional = true, default-features = false, features = ["base"] }
+[features]
+enable = ["dep:json-lib"]
+diagnostics = ["json-lib?/logs"]
+"#,
+    );
+    w.write(
+        "a_codec/src/lib.prvb",
+        r#"#[cfg(feature = "enable")]
+pub fn decode() { json_lib::base(); json_lib::logs(); }
+"#,
+    );
+    let json = r#"[package]
+name = "json"
+[features]
+base = []
+logs = []
+default = []
+"#;
+    w.write("json/Proverb.toml", json);
+    w.write(
+        "json/src/lib.prvb",
+        r#"#[cfg(feature = "base")]
+pub fn base() {}
+#[cfg(all(feature = "logs", not(feature = "default")))]
+pub fn logs() {}
+#[cfg(not(any(feature = "logs", feature = "base")))]
+pub fn quiet() {}
+"#,
+    );
+    w.write(
+        "z_helper/Proverb.toml",
+        r#"[package]
+name = "helper"
+[dependencies]
+codec = { path = "../a_codec", features = ["enable"] }
+"#,
+    );
+    w.write(
+        "z_helper/src/lib.prvb",
+        "fn use_codec() { codec::decode(); }",
+    );
+
+    let mut command = vec!["check", "--manifest-path", "app/Proverb.toml"];
+    success(w.run(&command));
+    command.extend(["--features", "full"]);
+    success(w.run(&command));
+
+    w.write(
+        "json/Proverb.toml",
+        format!("{json}[dependencies]\ncodec = {{ path = \"../a_codec\" }}\n"),
+    );
+    // An optional edge that closes a cycle is checked only when activated.
+    success(w.run(&command[..3]));
+    let out = w.run(&command);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("cycle in selected crate dependencies"));
+}
+
+#[test]
 fn workspace_members_inherit_selected_metadata_and_dependency_sources() {
     let w = Workspace::new();
     for dir in ["crates/app/src", "crates/wire/src", "crates/excluded/src"] {
