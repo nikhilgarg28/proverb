@@ -47,7 +47,7 @@ gen-trait/default-body-not-known.reject.prvb:10 P0312: reported
 gen-trait/interface-keyword.reject.prvb:4 P0017: reported
 logic-facts/negated-condition-after-break.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 logic-fn/create-is-not-a-term.reject.prvb:8 P0230: not yet: this logical generic requirement
-logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: not yet: this part of a proposition
 logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 logic-prop/witness-leaves-proof.reject.prvb:11 P0232: not yet: a proposition
 mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
@@ -105,7 +105,7 @@ ops-int/shift-by-usize.reject.prvb:5 P0200: reported
 ops-int/shift-on-bool.reject.prvb:5 P0206: reported
 ops-precedence/subtraction-groups-left.reject.prvb:5 P0312: reported
 ops-split/divide-without-fact.reject.prvb:5 P0312: reported
-ops-split/index-without-fact.reject.prvb:5 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+ops-split/index-without-fact.reject.prvb:5 P0312: reported
 ops-try/try-past-linear.reject.prvb:8 P0311: wrong: reports P0100
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
 ops-using/token-hidden-in-struct.reject.prvb:10 P0316: not yet: a struct or enum with generic parameters
@@ -177,11 +177,11 @@ values-alias/alias-shared-moved-out.reject.prvb:9 P0308: reported
 values-alias/alias-shared-root-changed.reject.prvb:9 P0307: reported
 values-alias/alias-twice.reject.prvb:8 P0307: reported
 values-drop/not-discard-with-drop.reject.prvb:7 P0216: wrong: reported on line 4
-values-element/assign-linear-element.reject.prvb:8 P0311: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+values-element/assign-linear-element.reject.prvb:8 P0311: not yet: a compound or non-plain indexed assignment
 values-element/fact-about-old-version.reject.prvb:10 P0312: reported
-values-element/move-out-of-element.reject.prvb:7 P0314: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+values-element/move-out-of-element.reject.prvb:7 P0314: not yet: moving an array or slice element
 values-exclusive/two-mut-one-place.reject.prvb:8 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: not yet: a call of something other than a function of the program
 values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 values-hold/nested-alias-outer-used.reject.prvb:10 P0307: not yet: a field of a field
 values-local/assigned-twice.reject.prvb:7 P0302: reported

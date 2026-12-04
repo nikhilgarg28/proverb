@@ -427,8 +427,27 @@ impl<'a, 'p> Lower<'a, 'p> {
                         signed: false,
                     }
                 })?;
-                let p = self.borrow_place(p)?;
-                (Value::Len(p, bits), ty)
+                if let c::Place::Range(_, c::Ix::Lit(lo), c::Ix::Lit(hi)) = p {
+                    // The checker has already established lo <= hi and that
+                    // both endpoints lie within the array or slice.
+                    let length = hi - lo;
+                    let o = if bits == 32 {
+                        Operand::U32(
+                            length
+                                .try_into()
+                                .map_err(|_| Error::new("length exceeds u32"))?,
+                        )
+                    } else {
+                        Operand::Integer {
+                            bits,
+                            signed: false,
+                            value: IntegerValue::Unsigned(length.into()),
+                        }
+                    };
+                    (Value::Use(o), ty)
+                } else {
+                    (Value::Len(self.borrow_place(p)?, bits), ty)
+                }
             }
             c::RVal::CallPtr(o, args) => {
                 let o = self.operand(o)?;
