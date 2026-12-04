@@ -1,0 +1,69 @@
+use std::logical::ModelOf;
+#[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }
+#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }
+enum Split<T:?Discard> { Left(T), Right(T) }
+logic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }
+fn rebuild(x:Choice)->(r:Choice) gives(@(same<ModelOf<Choice>>(x,r))) {
+    match x {
+        Choice::Empty => {
+            let y=Choice::Empty;
+            rewrite same<ModelOf<Choice>>(x,y) => x === y using unfold!(same<ModelOf<Choice>>(x,y));
+            y
+        },
+        Choice::One(n) => {
+            let y=Choice::One(n);
+            rewrite same<ModelOf<Choice>>(x,y) => x === y using unfold!(same<ModelOf<Choice>>(x,y));
+            y
+        },
+        Choice::Other(n) => {
+            let y=Choice::Other(n);
+            rewrite same<ModelOf<Choice>>(x,y) => x === y using unfold!(same<ModelOf<Choice>>(x,y));
+            y
+        },
+    }
+}
+fn rebuild_generic<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(same<ModelOf<Maybe<T>>>(x,r))) {
+    match x {
+        Maybe::Nothing => {
+            let y:Maybe<T>=Maybe::Nothing;
+            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using unfold!(same<ModelOf<Maybe<T>>>(x,y));
+            y
+        },
+        Maybe::Value(n) => {
+            let y:Maybe<T>=Maybe::Value(n);
+            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using unfold!(same<ModelOf<Maybe<T>>>(x,y));
+            y
+        },
+    }
+}
+fn inspect(x:Choice)->u32 {
+    match x { Choice::Empty => 0, Choice::One(n) => n, Choice::Other(n) => 99 }
+}
+fn rebuild_linear<T:?Discard>(x:Split<T>)->(r:Split<T>) gives(@(x === r)) {
+    let captured=prove(x === x);
+    match x {
+        Split::Left(n) => Split::Left(n),
+        Split::Right(n) => Split::Right(n),
+    }
+}
+fn continued(x:Choice)->(r:Choice) gives(@(same<ModelOf<Choice>>(x,r))) {
+    let y=match x {
+        Choice::Empty => Choice::Empty,
+        Choice::One(n) => Choice::One(n),
+        Choice::Other(n) => Choice::Other(n),
+    };
+    rewrite same<ModelOf<Choice>>(x,y) => x === y using unfold!(same<ModelOf<Choice>>(x,y));
+    y
+}
+fn main()->u32 {
+    if inspect(rebuild(Choice::Empty)) != 0 { return 1; }
+    if inspect(rebuild(Choice::Other(7))) != 99 { return 2; }
+    let c=match rebuild_linear<Choice>(Split::Left(continued(rebuild(Choice::One(42))))) {
+        Split::Left(c) => c,
+        Split::Right(c) => c,
+    };
+    match rebuild_generic<Choice>(Maybe::Value(c)) {
+        Maybe::Nothing => 0,
+        Maybe::Value(c) => inspect(c),
+    }
+}

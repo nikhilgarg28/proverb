@@ -73,9 +73,10 @@ The predicate's type and the certificate's proposition are checked independently
 an arbitrary well-typed value cannot serve as a certificate. These guarantees
 also preserve the existing ban on taking a contracted function's address.
 
-This fragment supports unsigned/signed integer, Boolean and nonrecursive struct models, value/shared
-parameters, abstract generic model parameters, straight-line statements, Boolean
-branches and ordinary/direct generic/trait-member typed calls.
+This fragment supports unsigned/signed integer, Boolean and nonrecursive
+struct/enum models, value/shared parameters, abstract generic model parameters,
+straight-line statements, Boolean branches, enum matches in non-loop functions
+and ordinary/direct generic/trait-member typed calls.
 It rejects mutable/resource contracts, mixed legacy contracts,
 unsupported statements and missing bodies. Source elaboration currently selects
 it for a guarantee containing a resolved pure logical call or a deferred trait
@@ -164,8 +165,16 @@ argument is checked as a closed Sort 1 type, even in unused declarations with no
 proof-bearing function. Generic templates cannot override the origin. These
 checks add no axiom or runtime storage. The enum source fixture forwards values
 through generic contracts, logical trait defaults and retained loop proofs, then
-uses ordinary runtime matches in both profiles and all backends. Typed
-proof-bearing matches and logical match expressions remain separate work.
+uses ordinary runtime matches in both profiles and all backends. A separate
+proof-bearing match fixture reconstructs concrete and generic variants, transfers
+non-Copy payloads, and continues after a match. Each arm introduces the actual
+declared payload models and an equation with its selected constructor. Coverage,
+arity and binder uniqueness are checked independently of candidate proofs.
+Payload cleanup follows explicit core end statements; source block facts remain
+lexical. The comparison checks terminal enum-arm contexts and actual emitted
+certificates. Matches in loop-bearing typed functions and logical match
+expressions remain separate work. Bare aggregate-equality contracts still need
+explicit proof syntax to select the typed path; their automatic routing is open.
 
 Runtime certificates may request logical witnesses by full trait application.
 The generic scope quantifies witnesses only from its declared bounds, then

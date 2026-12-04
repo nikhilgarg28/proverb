@@ -17,14 +17,30 @@ pub struct Boundary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
     Entry(usize),
-    JoinChoice { site: u32, name: String, arm: bool },
-    JoinValue { site: u32, name: String },
-    JoinFact { site: u32, ordinal: usize },
+    JoinChoice {
+        site: u32,
+        name: String,
+        arm: bool,
+    },
+    JoinValue {
+        site: u32,
+        name: String,
+    },
+    JoinFact {
+        site: u32,
+        ordinal: usize,
+    },
     CallResult(String),
     CallGuarantee,
     ComparisonResult(String),
     ComparisonFacts,
     BranchGuard(bool),
+    EnumPayload {
+        variant: String,
+        name: String,
+        ty: Ty,
+    },
+    EnumGuard(String),
     LoopInvariant(String),
     LoopValue(String),
     LoopPremise(String),
@@ -264,6 +280,18 @@ impl Trace {
         self.visited.extend(no.visited);
         self.steps.push(Step::Split(yes.steps, no.steps));
     }
+    pub fn choices(&mut self, choices: Vec<Self>) {
+        let mut steps = None;
+        for choice in choices.into_iter().rev() {
+            self.visited.extend(choice.visited);
+            steps = Some(match steps {
+                None => choice.steps,
+                Some(rest) => vec![Step::Split(choice.steps, rest)],
+            });
+        }
+        self.steps
+            .extend(steps.unwrap_or_else(|| vec![Step::Goal(c("True"))]));
+    }
 }
 
 /// Reconstruct runtime point contexts. The source policy layer must reject a
@@ -492,7 +520,7 @@ impl SourceContext {
         for (i, fact) in self.facts.iter().enumerate() {
             match &fact.origin {
                 FactOrigin::Runtime {
-                    origin: Origin::BranchGuard(_),
+                    origin: Origin::BranchGuard(_) | Origin::EnumGuard(_),
                     ..
                 } => {
                     selected.insert(i);
@@ -551,6 +579,7 @@ impl SourceContext {
             Origin::CallGuarantee => Some("call"),
             Origin::ComparisonFacts => Some("comparison"),
             Origin::BranchGuard(_) => Some("guard"),
+            Origin::EnumGuard(_) => Some("enumGuard"),
             _ => None,
         };
         if category.is_some() {

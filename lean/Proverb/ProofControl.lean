@@ -97,7 +97,7 @@ private def SourceView.controlFacts (view : SourceView) : List FactOrigin := Id.
     | .joinValue _ _ => (joinedValue f.type).map fun value => (f,value)
     | _ => none
   let mut selected := view.facts.filterMap fun f => match f.origin with
-    | .runtime (.branchGuard ..) => some f.origin
+    | .runtime (.branchGuard ..) | .runtime (.enumGuard ..) => some f.origin
     | _ => none
   -- This is saturation of a finite set of at most dependencies.length nodes,
   -- not a recursion-depth acceptance limit.
@@ -115,7 +115,7 @@ def SourceView.enterBinder (view : SourceView) (binder : PlanBinder) : SourceVie
   let rewrites := view.rewrites.map fun r => {r with
     model := shift 1 r.model,left := shift 1 r.left,right := shift 1 r.right,proof := shift 1 r.proof}
   let isFact := match binder.origin with
-    | .callGuarantee _ | .comparisonFacts _ | .branchGuard _ _ => true
+    | .callGuarantee _ | .comparisonFacts _ | .branchGuard _ _ | .enumGuard _ _ => true
     | _ => false
   let fact : VisibleFact := {
     origin := .runtime binder.origin,owner := view.owner,

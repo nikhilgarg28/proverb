@@ -1,7 +1,8 @@
 import Proverb.GenericDeclarations
 import Proverb.LogicalWitness
+import Proverb.EnumBranch
 
-/-! Typed obligations for scalar bodies, Boolean branches and typed direct calls.
+/-! Typed obligations for represented bodies, Boolean/enum branches and typed direct calls.
 The checker derives the proposition from the actual runtime body. Neither a
 frontend-provided goal nor the legacy boolean search supplies a premise.
 Unsupported bodies fail closed; this pass does not replace ownership checking.
@@ -239,6 +240,22 @@ private partial def body (p : Program) (context : Generics.Scope) (models : Mode
   | .end_ x :: rest => body p context models evidence (types.filter (fun p => p.1 != x)) (locals.filter (fun p => p.1 != x)) inputs post rest
   | .ret o [] :: _ => return (inputs ++ [← value locals o p models types]).foldl ProofKernel.Term.app post
   | .caseE o arms :: rest => do
+    let ty ← operandType types o p models
+    if ty != .bool then
+      let branches ← EnumBranch.derive p models ty (← value locals o p models types) arms
+      let goals ← branches.mapM fun branch => do
+        unless branch.names.all (fun name => (types.lookup name).isNone) do
+          throw "typed postcondition: payload binding shadows an existing place"
+        let count := branch.names.length + 1
+        let nextTypes := branch.names.zip branch.types ++ types
+        let nextLocals := (branch.names.zip (branch.values.map some)) ++
+          locals.map (fun (name,value) => (name,value.map (shift count)))
+        let goal ← body p context (shiftModels count models) (shiftEvidence count evidence)
+          nextTypes nextLocals (inputs.map (shift count)) (shift count post)
+          (branch.body :: rest)
+        pure (branch.domains.foldr ProofKernel.Term.pi (.pi branch.equation goal))
+      return goals.foldr (fun goal rest => if let some rest := rest then some (andP goal rest) else some goal) none
+        |>.getD (c "True")
     let (yes,no) ← match arms with
       | .cons "true" [] a (.cons "false" [] b .nil) => pure (a,b)
       | .cons "false" [] b (.cons "true" [] a .nil) => pure (a,b)
@@ -339,6 +356,8 @@ inductive BinderOrigin where
   | comparisonResult (site : StatementPath) (name : String)
   | comparisonFacts (site : StatementPath)
   | branchGuard (site : StatementPath) (value : Bool)
+  | enumPayload (site : StatementPath) (variant name : String) (ty : Ty)
+  | enumGuard (site : StatementPath) (variant : String)
   | sourceJoinFact (site : Nat) (index : Nat)
   | sourceJoinChoice (site : Nat) (name : String) (arm : Bool)
   | sourceJoinValue (site : Nat) (name : String)
@@ -514,8 +533,30 @@ private partial def planBody (control : Bool) (p : Program) (context : Generics.
         pure (.goal ((s.entryInputs.map Prod.snd ++ [← value s.symbols o p s.models s.types]).foldl ProofKernel.Term.app post))
       | .caseE operand arms => do
         unless control do throw "proof-site plan: source branch, join and loop scopes are not represented"
-        unless (← operandType s.types operand) == .bool do
-          throw "proof-control plan: only Boolean branches are represented"
+        let ty ← operandType s.types operand p s.models
+        if ty != .bool then
+          let value ← value s.symbols operand p s.models s.types
+          let consumed ← consumeOperand p s operand
+          let branches ← EnumBranch.derive p s.models ty value arms
+          let plans ← branches.mapM fun branch => do
+            unless branch.names.all (fun name => (s.types.lookup name).isNone) do
+              throw "proof-control plan: payload binding shadows an existing place"
+            let mut state := consumed
+            let mut binders := []
+            for ((name,ty),domain) in (branch.names.zip branch.types).zip branch.domains do
+              let binder : PlanBinder := {origin := .enumPayload path branch.tag name ty,domain}
+              state := state.enter binder
+              state := {state with
+                locals := {name,ty,value := some (.bound 0)} :: state.locals
+                readable := name :: state.readable}
+              binders := binders ++ [binder]
+            let guard : PlanBinder := {origin := .enumGuard path branch.tag,domain := branch.equation}
+            state := state.enter guard
+            let result ← planBody control p context state (shift (branch.names.length+1) post)
+              ((path ++ [.arm branch.tag],some branch.body) :: rest)
+            return (binders ++ [guard]).foldr Plan.intro result
+          return plans.foldr (fun plan rest => if let some rest := rest then some (.split plan rest) else some plan) none
+            |>.getD (.goal (c "True"))
         let (yes,no) ← match arms with
           | .cons "true" [] a (.cons "false" [] b .nil) => pure (a,b)
           | .cons "false" [] b (.cons "true" [] a .nil) => pure (a,b)

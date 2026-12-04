@@ -7,6 +7,7 @@ use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::syntax::{FnDecl, Mode, Operand, Place, Stmt, Ty, TypeParameter, TypedPostcondition};
 use std::collections::HashMap;
 pub mod control;
+mod enum_branches;
 pub mod join;
 pub mod loops;
 pub mod plan;
@@ -296,6 +297,7 @@ fn comparison_facts(op: &str, ty: &Ty, left: Term, right: Term, result: Term) ->
     ))
 }
 
+#[derive(Clone)]
 struct Derivation<'a> {
     functions: &'a [FnDecl],
     generic_functions: &'a [crate::GenericFnDecl],
@@ -304,6 +306,7 @@ struct Derivation<'a> {
     evidence: Evidence,
     declarations: Declarations<'a>,
 }
+
 impl Derivation<'_> {
     fn value(&self, locals: &Locals, operand: &Operand) -> Result<Term> {
         value_in(self.declarations.program, &self.models, locals, operand)
@@ -703,6 +706,9 @@ impl Derivation<'_> {
                 );
             }
             Stmt::CaseE(test, arms) => {
+                if self.operand_type(locals, test)? != Ty::Bool {
+                    return self.enum_branches::<TRACE>(locals, inputs, test, arms, rest, trace);
+                }
                 let yes = arms.iter().enumerate().find(|(_, a)| a.variant == "true");
                 let no = arms.iter().enumerate().find(|(_, a)| a.variant == "false");
                 if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
@@ -733,6 +739,110 @@ impl Derivation<'_> {
             }
         }
         self.body::<TRACE>(locals, inputs, rest, trace)
+    }
+    fn enum_branches<const TRACE: bool>(
+        &self,
+        locals: &Locals,
+        inputs: &[Term],
+        test: &Operand,
+        arms: &[crate::Arm],
+        rest: &[&Stmt],
+        mut trace: Option<&mut plan::Trace>,
+    ) -> Result<Term> {
+        let program = self
+            .declarations
+            .program
+            .ok_or("typed enum match: missing declarations")?;
+        let ty = self.operand_type(locals, test)?;
+        let branches =
+            enum_branches::derive(program, &self.models, &ty, &self.value(locals, test)?, arms)?;
+        let mut goals = Vec::new();
+        let mut traces = Vec::new();
+        for branch in branches {
+            if branch
+                .arm
+                .binds
+                .iter()
+                .any(|name| locals.contains_key(name))
+            {
+                return Err("typed enum match: payload binding shadows an existing place".into());
+            }
+            let mut next = self.clone();
+            let mut locals = locals.clone();
+            let mut inputs = inputs.to_vec();
+            let mut child = if TRACE {
+                Some(trace.as_ref().expect("trace enabled").fork(branch.index)?)
+            } else {
+                None
+            };
+            for ((name, ty), domain) in branch
+                .arm
+                .binds
+                .iter()
+                .zip(&branch.types)
+                .zip(&branch.domains)
+            {
+                next = next.shifted()?;
+                locals = shifted(&locals)?;
+                inputs = inputs
+                    .iter()
+                    .map(|term| shift(term, 0))
+                    .collect::<Result<_>>()?;
+                locals.insert(
+                    name.clone(),
+                    Local {
+                        ty: ty.clone(),
+                        value: Some(Term::Bound { index: 0 }),
+                    },
+                );
+                if let Some(child) = &mut child {
+                    child.intro(
+                        domain.clone(),
+                        control::Origin::EnumPayload {
+                            variant: branch.arm.variant.clone(),
+                            name: name.clone(),
+                            ty: ty.clone(),
+                        },
+                    );
+                    child.bind(name);
+                }
+            }
+            if let Some(child) = &mut child {
+                child.intro(
+                    branch.equation.clone(),
+                    control::Origin::EnumGuard(branch.arm.variant.clone()),
+                );
+            }
+            next = next.shifted()?;
+            locals = shifted(&locals)?;
+            inputs = inputs
+                .iter()
+                .map(|term| shift(term, 0))
+                .collect::<Result<_>>()?;
+            let mut code = vec![&branch.arm.body];
+            code.extend_from_slice(rest);
+            let goal = next.body::<TRACE>(&mut locals, &inputs, &code, child.as_mut())?;
+            goals.push(
+                branch
+                    .domains
+                    .iter()
+                    .rev()
+                    .fold(pi(branch.equation, goal), |goal, domain| {
+                        pi(domain.clone(), goal)
+                    }),
+            );
+            if let Some(child) = child {
+                traces.push(child);
+            }
+        }
+        if let Some(trace) = &mut trace {
+            trace.choices(traces);
+        }
+        Ok(goals
+            .into_iter()
+            .rev()
+            .reduce(|rest, goal| app(app(c("And"), goal), rest))
+            .unwrap_or_else(|| c("True")))
     }
     fn branches<const TRACE: bool>(
         &self,

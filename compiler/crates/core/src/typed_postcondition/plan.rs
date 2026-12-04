@@ -132,6 +132,18 @@ impl Trace {
             .expect("control trace")
             .split(yes.control.take().unwrap(), no.control.take().unwrap());
     }
+    pub(super) fn choices(&mut self, choices: Vec<Self>) {
+        self.control.as_mut().expect("control trace").choices(
+            choices
+                .into_iter()
+                .map(|mut choice| choice.control.take().expect("control trace"))
+                .collect(),
+        );
+    }
+    pub(super) fn bind(&mut self, name: &str) {
+        self.readable.insert(name.to_owned());
+        self.unavailable.remove(name);
+    }
     pub(super) fn goal(&mut self, goal: Term) {
         if let Some(control) = &mut self.control {
             control.goal(goal);

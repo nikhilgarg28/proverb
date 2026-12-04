@@ -64,7 +64,7 @@ global/default Elan toolchain; output paths remain rooted in the repository.
 `diff-proof-control --fuzz N` compares optional runtime-boundary/source-scope
 metadata with the independent `proof-control` adapter. It checks exact kernel
 contexts separately from source-visible facts and rewrites. The corpus covers
-nested/empty scopes, terminal Boolean branches, early returns, explicit proof
+nested/empty scopes, terminal Boolean/enum branches, early returns, explicit proof
 exports, generic moves, captured control dependencies, and binary conditional
 value joins. Persistent join contexts retain proofs through later straight-line
 assignments and calls; a fixed independently generated request checks that an
@@ -163,8 +163,14 @@ The struct and enum source fixtures contribute exact plan/loop comparisons and
 actual kernel/source-scope requests. Nonrecursive enum models and constructors
 preserve tags, payloads, nominal origins and generic model arguments. The
 `enum-model` generator includes changed tags/payloads and malformed unused
-metadata. Proof-bearing enum matches remain unsupported by these adapters;
-ordinary runtime matches in the source execution fixture are separate coverage.
+metadata. The separate `enum-match` generator covers terminal and continuing
+arms, exact payload binding, changed tags/values, incomplete coverage and forged
+selected-variant premises. The control adapter compares terminal enum-arm
+contexts from source; the ordinary certificate/kernel and source-scope corpora
+include the complete source fixture. Continuing source enum matches have focused
+integration coverage rather than exact control-adapter comparison. Enum matches
+in loop-bearing typed functions remain unsupported by the loop adapter. Logical
+match expressions and bare aggregate-contract routing are separate gaps.
 `RuntimeModelTests.lean` and `RuntimeModelCoreTests.lean` cover nested/phantom
 arguments, physical renaming, unused malformed metadata and checked source-point
 type inference. Export/decode round-trip tests retain origin metadata.
