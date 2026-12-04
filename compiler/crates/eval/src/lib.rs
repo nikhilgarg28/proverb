@@ -363,6 +363,25 @@ impl Prepared {
         }
     }
 
+    /// Call a generic function of `program` at `types`, with values for its
+    /// by-value parameters.
+    pub fn call_generic(
+        &mut self,
+        program: &Program,
+        function: &str,
+        types: Vec<Ty>,
+        args: Vec<Val>,
+        limits: Limits,
+        host: &mut dyn Host,
+    ) -> Run {
+        let mut m = Machine::new(program, self, limits, host);
+        let outcome = match m.call_generic(function, types, args) {
+            Ok(v) => Outcome::Returned(v),
+            Err(f) => f.outcome(),
+        };
+        m.finish(outcome)
+    }
+
     /// Call a function of `program`, which this was prepared for, with
     /// values for its by-value parameters.
     pub fn call(
@@ -468,6 +487,16 @@ impl<'p, 'h> Machine<'p, 'h> {
         let Some(d) = self.function(f) else {
             return stuck(format!("call of unknown function {f}"));
         };
+        self.call_decl(d, args)
+    }
+
+    fn call_generic(&mut self, f: &str, types: Vec<Ty>, args: Vec<Val>) -> R<Val> {
+        let d = self.entry(&CallTarget::Function(f.to_string(), types, Vec::new()))?;
+        self.call_decl(&d, args)
+    }
+
+    fn call_decl(&mut self, d: &FnDecl, args: Vec<Val>) -> R<Val> {
+        let f = d.name.as_str();
         let Some(body) = &d.body else {
             return stuck(format!("{f} has no body"));
         };
@@ -1079,7 +1108,15 @@ impl<'p, 'h> Machine<'p, 'h> {
         if !self.host.claims(f) {
             return None;
         }
-        let vals = match self.arg_vals(args) {
+        // the host reads what an argument by `&` or `&mut` refers to
+        let vals: R<Vec<Val>> = args
+            .iter()
+            .map(|a| match a {
+                Arg::Val(o) => self.operand(o),
+                Arg::Shr(p) | Arg::Mut(p) => self.read(p),
+            })
+            .collect();
+        let vals = match vals {
             Ok(v) => v,
             Err(e) => return Some(Err(e)),
         };
@@ -1106,14 +1143,9 @@ impl<'p, 'h> Machine<'p, 'h> {
         }
     }
 
-    fn call_instance(&mut self, target: &CallTarget, args: &[Arg]) -> R<Val> {
-        if let CallTarget::Function(f, types, _) = target
-            && let Some(r) = self.hosted(f, types, args)
-        {
-            self.note(f);
-            return r;
-        }
-        let d = match self.instances.iter().find(|(t, _)| t == target) {
+    /// The definition of a generic entry at its types.
+    fn entry(&mut self, target: &CallTarget) -> R<Rc<FnDecl>> {
+        Ok(match self.instances.iter().find(|(t, _)| t == target) {
             Some((_, d)) => d.clone(),
             None => {
                 let d = match runtime::template(&mut self.env, target) {
@@ -1123,7 +1155,17 @@ impl<'p, 'h> Machine<'p, 'h> {
                 self.instances.push((target.clone(), d.clone()));
                 d
             }
-        };
+        })
+    }
+
+    fn call_instance(&mut self, target: &CallTarget, args: &[Arg]) -> R<Val> {
+        if let CallTarget::Function(f, types, _) = target
+            && let Some(r) = self.hosted(f, types, args)
+        {
+            self.note(f);
+            return r;
+        }
+        let d = self.entry(target)?;
         self.note(&d.name);
         let Some(body) = &d.body else {
             return stuck("a generic runtime entry has no body or validated intrinsic binding");

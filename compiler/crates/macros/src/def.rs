@@ -57,6 +57,8 @@ pub struct Param {
     pub kind: ParamKind,
     /// for `Expr<T>`: `T`, as written, whether or not it is known
     pub ty: Option<Template>,
+    /// `..p: ConstArray<K>`: the rest of the arguments, each of kind `K`
+    pub variadic: bool,
 }
 
 /// A part of a template, in order.
@@ -129,6 +131,8 @@ pub struct Macro {
 pub struct CodeMacro {
     pub name: String,
     pub name_span: Span,
+    /// its type parameters, in order
+    pub generics: Vec<String>,
     pub result_ty: Option<Template>,
     pub result: Category,
     pub params: Vec<Param>,
@@ -284,6 +288,29 @@ impl Reader<'_> {
                 }
             }
         }
+        if let Some(k) = params.iter().position(|p| p.variadic)
+            && k + 1 < params.len()
+        {
+            let at = node
+                .child(Kind::Params)
+                .and_then(|ps| ps.children().filter(|c| !c.is_token()).nth(k + 1))
+                .map_or(name_span, |p| p.span());
+            self.diags.push(
+                Diagnostic::new(
+                    codes::BAD_ARGUMENTS,
+                    format!(
+                        "`{}` is variadic: a variadic parameter is the last positional parameter",
+                        params[k].name
+                    ),
+                    at,
+                    "a parameter after the variadic one",
+                )
+                .note(
+                    "the arguments a use gives after the others all go to the variadic parameter",
+                ),
+            );
+            return None;
+        }
         let result = self.result(node, name_span);
         let body = node.child(Kind::Block);
         let Some(body) = body else {
@@ -296,6 +323,17 @@ impl Reader<'_> {
             return None;
         };
         self.before_body = Some(self.diags.len());
+        if let Some(p) = params.iter().find(|p| p.variadic) {
+            // only ordinary code takes the arguments apart
+            self.diags.push(not_yet(
+                name_span,
+                &name,
+                &format!(
+                    "it takes a variadic parameter `{}` and its body is templates alone",
+                    p.name
+                ),
+            ));
+        }
         let (lets, tail) = self.body(body, &params, result?)?;
         let result_ty = node
             .child(Kind::Ret)
@@ -321,13 +359,32 @@ impl Reader<'_> {
     /// code: what is wrong with its body is only that it is not templates.
     fn code_macro(&mut self, node: Node, name_span: Span) -> Option<CodeMacro> {
         let before = self.before_body?;
+        // a template of ordinary code is read once its splices have values:
+        // what reading it as a template alone found is not yet its error
+        let after = &self.diags[before..];
         if before > 0
-            || !self.generics.is_empty()
-            || self.diags[before..]
+            || !after.iter().any(|d| d.code == codes::NOT_YET)
+            || after
                 .iter()
-                .any(|d| d.code != codes::NOT_YET)
+                .any(|d| d.code != codes::NOT_YET && d.code != codes::BAD_TEMPLATE)
         {
             return None;
+        }
+        // what ordinary code may do that this step does not run
+        if let Some(body) = node.child(Kind::Block) {
+            let mut require = None;
+            walk(body, &mut |n: Node| {
+                if n.kind() == Kind::Ident && n.text(self.text) == "require" && require.is_none() {
+                    require = Some(n.span());
+                }
+            });
+            if let Some(at) = require {
+                let name = self.name.clone();
+                self.diags.truncate(before);
+                self.diags
+                    .push(not_yet(at, &name, "it states a requirement (`require`)"));
+                return None;
+            }
         }
         // read again, now that the body is known to be ordinary code
         let mut params = Vec::new();
@@ -348,9 +405,22 @@ impl Reader<'_> {
             .and_then(|ty| head(ty, self.text))
             .and_then(|(_, arg)| arg)
             .map(|arg| self.type_text(arg));
+        let mut generics: Vec<String> = self.generics.iter().cloned().collect();
+        generics.sort();
+        // in the order they are declared, which is the order of the
+        // function's type parameters
+        if let Some(g) = node.child(Kind::Generics) {
+            generics = g
+                .children()
+                .filter(|c| c.kind() == Kind::GenericParam)
+                .filter_map(|p| p.child(Kind::Ident))
+                .map(|id| id.text(self.text).to_string())
+                .collect();
+        }
         Some(CodeMacro {
             name: self.name.clone(),
             name_span,
+            generics,
             result_ty,
             result,
             params,
@@ -366,13 +436,24 @@ impl Reader<'_> {
             self.diags.push(not_yet(p.span(), name, "it takes `self`"));
             return None;
         }
-        if p.child(Kind::DotDot).is_some() {
-            self.diags
-                .push(not_yet(p.span(), name, "it takes a variadic parameter"));
-            return None;
-        }
+        let variadic = p.child(Kind::DotDot).is_some();
         let pname = p.child(Kind::Ident)?.text(self.text).to_string();
-        let ty = type_after_colon(p)?;
+        let mut ty = type_after_colon(p)?;
+        if variadic {
+            // `..p: ConstArray<K>`: each argument is a `K`
+            match head(ty, self.text) {
+                Some((n, Some(elem))) if n == "ConstArray" => ty = elem,
+                _ => {
+                    self.diags.push(Diagnostic::new(
+                        codes::BAD_ARGUMENTS,
+                        format!("the variadic parameter `{pname}` must be a `ConstArray`"),
+                        ty.span(),
+                        "not a `ConstArray<..>`",
+                    ));
+                    return None;
+                }
+            }
+        }
         let mut expr_ty = None;
         let kind = match head(ty, self.text) {
             Some((n, arg)) => match (n.as_str(), arg) {
@@ -410,6 +491,7 @@ impl Reader<'_> {
             name: pname,
             kind,
             ty: expr_ty,
+            variadic,
         })
     }
 
@@ -944,6 +1026,7 @@ pub fn walk<'t>(node: Node<'t>, visit: &mut impl FnMut(Node<'t>)) {
 /// `Var::new` gave it.
 pub fn code_template(
     m: &CodeMacro,
+    params: &[Param],
     text: &str,
     vars: &[(String, String)],
     span: Span,
@@ -956,8 +1039,7 @@ pub fn code_template(
         diags: Vec::new(),
         before_body: None,
     };
-    let mut known: HashMap<String, Option<Category>> = m
-        .params
+    let mut known: HashMap<String, Option<Category>> = params
         .iter()
         .map(|p| {
             let c = match &p.kind {
@@ -978,7 +1060,7 @@ pub fn code_template(
             generics: Vec::new(),
             result_ty: m.result_ty.clone(),
             result: m.result,
-            params: m.params.clone(),
+            params: params.to_vec(),
             lets: vars
                 .iter()
                 .map(|(v, n)| Let {

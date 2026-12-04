@@ -221,6 +221,9 @@ pub fn expand_package_with(
     if macros.values().any(|(d, _, _)| matches!(d, Def::Code(_))) {
         if runner.runs() {
             let pkg = code::package(package, files, &macros);
+            for (fi, d) in &pkg.diags {
+                diags[*fi].push(d.clone());
+            }
             let found = runner.prepare(package, &pkg.files);
             ready = found.is_empty();
             for (fi, mut d) in found {
@@ -1003,8 +1006,10 @@ impl State<'_> {
                 ));
             }
         }
-        if args.len() != params.len() {
-            let n = params.len();
+        let variadic = params.iter().any(|p| p.variadic);
+        if (variadic && args.len() + 1 < params.len()) || (!variadic && args.len() != params.len())
+        {
+            let n = params.len() - usize::from(variadic);
             return Err(Some(Diagnostic::new(
                 codes::BAD_ARGUMENTS,
                 format!(
@@ -1230,39 +1235,65 @@ impl State<'_> {
             // the code package's errors are reported
             return Err(None);
         }
+        // each parameter's arguments: a variadic one takes those the others
+        // leave; the use's template has a parameter for each argument
+        let rest = args.len() + 1 - m.params.len();
         let mut values = Vec::new();
-        for (i, (p, a)) in m.params.iter().zip(args).enumerate() {
-            values.push(match &p.kind {
-                ParamKind::Code(..) => code::Arg::Code(i),
-                ParamKind::Lit(l) => {
-                    let lit = literal(l, *a, text).and_then(|t| match l {
-                        Lit::Bool => Some(code::Arg::Bool(t == "true")),
-                        Lit::Int(ty) => int_value(&t, ty).map(code::Arg::Int),
-                        Lit::Str => None,
-                    });
-                    lit.ok_or_else(|| {
-                        Some(Diagnostic::new(
-                            codes::BAD_ARGUMENTS,
-                            format!(
-                                "the argument for `{}` must be a literal of its type",
-                                p.name
-                            ),
-                            a.span(),
-                            "not a literal of the parameter's type",
-                        ))
-                    })?
+        let mut params: Vec<def::Param> = Vec::new();
+        let mut at = 0;
+        for p in &m.params {
+            let take = if p.variadic { rest } else { 1 };
+            let mut one = Vec::new();
+            for (k, a) in args[at..at + take].iter().enumerate() {
+                let i = at + k;
+                one.push(match &p.kind {
+                    ParamKind::Code(..) => code::Arg::Code(i),
+                    ParamKind::Lit(l) => {
+                        let lit = literal(l, *a, text).and_then(|t| match l {
+                            Lit::Bool => Some(code::Arg::Bool(t == "true")),
+                            Lit::Int(ty) => int_value(&t, ty).map(code::Arg::Int),
+                            Lit::Str => None,
+                        });
+                        lit.ok_or_else(|| {
+                            Some(Diagnostic::new(
+                                codes::BAD_ARGUMENTS,
+                                format!(
+                                    "the argument for `{}` must be a literal of its type",
+                                    p.name
+                                ),
+                                a.span(),
+                                "not a literal of the parameter's type",
+                            ))
+                        })?
+                    }
+                });
+                let mut q = p.clone();
+                q.variadic = false;
+                if p.variadic {
+                    q.name = format!("{}{GENERATED}{k}", p.name);
                 }
+                params.push(q);
+            }
+            at += take;
+            values.push(if p.variadic {
+                code::Arg::Array(one)
+            } else {
+                one.pop().expect("one argument")
             });
         }
-        let made = code.runner.call(&m.name, &values).map_err(|f| {
-            let mut d = Diagnostic::new(codes::EVALUATION, f.message, span, f.label)
-                .also(m.name_span, "the macro");
-            for n in f.notes {
-                d = d.note(n);
-            }
-            Some(d)
-        })?;
-        let (body, vars) = code::flatten(&made, m, code.package).map_err(|why| {
+        let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+        let made = code
+            .runner
+            .call(&m.name, m.generics.len(), &values)
+            .map_err(|f| {
+                let mut d = Diagnostic::new(codes::EVALUATION, f.message, span, f.label)
+                    .also(m.name_span, "the macro");
+                for n in f.notes {
+                    d = d.note(n);
+                }
+                Some(d)
+            })?;
+        let (body, vars) = code::flatten(&made, &names, code.package).map_err(|why| {
             Some(Diagnostic::new(
                 codes::EVALUATION,
                 format!(
@@ -1281,7 +1312,7 @@ impl State<'_> {
         if let Some(t) = self.made.get(&key) {
             return Ok(t.clone());
         }
-        let t = def::code_template(m, &key.1, &vars, at).map_err(|mut ds| {
+        let t = def::code_template(m, &params, &key.1, &vars, at).map_err(|mut ds| {
             let mut d = ds.remove(0);
             d = d.also(span, "the use evaluated");
             Some(d)

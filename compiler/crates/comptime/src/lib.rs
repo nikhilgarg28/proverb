@@ -118,23 +118,28 @@ impl Runner for Comptime {
         found
     }
 
-    fn call(&mut self, function: &str, args: &[Arg]) -> Result<Code, Failure> {
+    fn call(&mut self, function: &str, generics: usize, args: &[Arg]) -> Result<Code, Failure> {
         let Some((program, prepared)) = &mut self.checked else {
             return Err(failure(format!(
                 "`{function}` cannot run: its code is not checked"
             )));
         };
         let mut host = Values::default();
-        let vals: Vec<Val> = args
-            .iter()
-            .map(|a| match a {
-                Arg::Code(i) => host.handle(Code::Arg(*i)),
-                Arg::Int(n) => Val::Int(Int::parse(n).unwrap_or(Int::S(0))),
-                Arg::Bool(b) => Val::Bool(*b),
-            })
-            .collect();
+        let vals: Vec<Val> = args.iter().map(|a| host.arg(a)).collect();
         let limits = self.limits;
-        let run = prepared.call(program, function, vals, limits, &mut host);
+        let run = if generics == 0 {
+            prepared.call(program, function, vals, limits, &mut host)
+        } else {
+            // a type that is none of the program's, for each parameter
+            let any = program
+                .structs
+                .iter()
+                .find(|d| last(&d.name) == ANY)
+                .map(|d| Ty::Named(d.name.clone()))
+                .unwrap_or(Ty::Unit);
+            let types = vec![any; generics];
+            prepared.call_generic(program, function, types, vals, limits, &mut host)
+        };
         let chain = || {
             let mut calls = run.calls.clone();
             calls.dedup();
@@ -178,28 +183,58 @@ fn failure(message: String) -> Failure {
     }
 }
 
-/// The values of the `macros` declarations: code, by handle.
+/// The values of the `macros` declarations, by handle.
 #[derive(Default)]
 struct Values {
-    table: Vec<Code>,
+    table: Vec<Entry>,
+}
+
+enum Entry {
+    Code(Code),
+    /// a `ConstArray`'s elements
+    Array(Vec<Val>),
 }
 
 const HANDLE: &str = "\u{A78F}h";
+const ANY: &str = "\u{A78F}Any";
 
 impl Values {
-    fn handle(&mut self, c: Code) -> Val {
-        self.table.push(c);
+    fn push(&mut self, e: Entry) -> Val {
+        self.table.push(e);
         let h = (self.table.len() - 1) as i128;
         Val::Struct(vec![(HANDLE.into(), Val::Int(Int::S(h)))])
     }
 
-    fn code(&self, v: &Val) -> Option<Code> {
+    fn handle(&mut self, c: Code) -> Val {
+        self.push(Entry::Code(c))
+    }
+
+    fn arg(&mut self, a: &Arg) -> Val {
+        match a {
+            Arg::Code(i) => self.handle(Code::Arg(*i)),
+            Arg::Int(n) => Val::Int(Int::parse(n).unwrap_or(Int::S(0))),
+            Arg::Bool(b) => Val::Bool(*b),
+            Arg::Array(xs) => {
+                let vs = xs.iter().map(|x| self.arg(x)).collect();
+                self.push(Entry::Array(vs))
+            }
+        }
+    }
+
+    fn entry(&self, v: &Val) -> Option<&Entry> {
         match v {
             Val::Struct(fs) => match fs.iter().find(|(f, _)| f == HANDLE) {
-                Some((_, Val::Int(Int::S(h)))) => self.table.get(*h as usize).cloned(),
+                Some((_, Val::Int(Int::S(h)))) => self.table.get(*h as usize),
                 _ => None,
             },
             _ => None,
+        }
+    }
+
+    fn code(&self, v: &Val) -> Option<Code> {
+        match self.entry(v)? {
+            Entry::Code(c) => Some(c.clone()),
+            Entry::Array(_) => None,
         }
     }
 }
@@ -242,7 +277,7 @@ fn literal(ty: &Ty, v: &Val) -> Option<String> {
 impl Host for Values {
     fn claims(&self, f: &str) -> bool {
         f.strip_prefix(GENERATED).is_some_and(|rest| {
-            rest == "var"
+            matches!(rest, "var" | "len" | "get" | "append")
                 || rest
                     .strip_prefix('t')
                     .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
@@ -250,6 +285,38 @@ impl Host for Values {
     }
 
     fn call(&mut self, f: &str, types: &[Ty], args: &[Val]) -> Result<Val, String> {
+        let op = f.strip_prefix(GENERATED).unwrap_or(f);
+        match (op, args) {
+            ("len", [a]) => {
+                return match self.entry(a) {
+                    Some(Entry::Array(vs)) => Ok(Val::Int(Int::S(vs.len() as i128))),
+                    _ => Err("the length of a value that is not a ConstArray".into()),
+                };
+            }
+            ("get", [a, Val::Int(Int::S(i))]) => {
+                return match self.entry(a) {
+                    Some(Entry::Array(vs)) => vs
+                        .get(*i as usize)
+                        .cloned()
+                        .ok_or_else(|| "an index outside a ConstArray".into()),
+                    _ => Err("an element of a value that is not a ConstArray".into()),
+                };
+            }
+            ("append", [a, b]) => {
+                let (Some(x), Some(y)) = (self.code(a), self.code(b)) else {
+                    return Err("appending what is not code".into());
+                };
+                let mut parts = Vec::new();
+                for c in [x, y] {
+                    match c {
+                        Code::Seq(cs) => parts.extend(cs),
+                        c => parts.push(c),
+                    }
+                }
+                return Ok(self.handle(Code::Seq(parts)));
+            }
+            _ => {}
+        }
         let id = match args.first() {
             Some(Val::Int(Int::S(id))) => *id as usize,
             _ => return Err(format!("{f}: no index")),

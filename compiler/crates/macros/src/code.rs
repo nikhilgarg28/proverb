@@ -26,6 +26,8 @@ pub enum Code {
     Arg(usize),
     /// a variable `Var::new` made, by the index of its call
     Var(usize),
+    /// pieces of a fragment, one after another
+    Seq(Vec<Code>),
     /// a template, by its index, of a category, with a value for each splice
     Template {
         id: usize,
@@ -49,6 +51,8 @@ pub enum Arg {
     /// an integer of the parameter's type, in decimal
     Int(String),
     Bool(bool),
+    /// the arguments of a variadic parameter
+    Array(Vec<Arg>),
 }
 
 /// Why evaluating a use gave no code.
@@ -66,8 +70,10 @@ pub trait Runner {
     /// Check the code package. Its diagnostics, each with the index of the
     /// package file it is in; empty when every stage accepts it.
     fn prepare(&mut self, package: &str, files: &[(String, String)]) -> Vec<(usize, Diagnostic)>;
-    /// Run a macro's function with the arguments of a use.
-    fn call(&mut self, function: &str, args: &[Arg]) -> Result<Code, Failure>;
+    /// Run a macro's function with the arguments of a use. A macro with
+    /// `generics` type parameters runs at types that are none of the
+    /// program's: no type decides what a macro generates.
+    fn call(&mut self, function: &str, generics: usize, args: &[Arg]) -> Result<Code, Failure>;
 }
 
 /// The runner of a front end that does not run ordinary code: a macro
@@ -81,7 +87,7 @@ impl Runner for NoRunner {
     fn prepare(&mut self, _: &str, _: &[(String, String)]) -> Vec<(usize, Diagnostic)> {
         Vec::new()
     }
-    fn call(&mut self, _: &str, _: &[Arg]) -> Result<Code, Failure> {
+    fn call(&mut self, _: &str, _: usize, _: &[Arg]) -> Result<Code, Failure> {
         Err(Failure {
             message: "ordinary code does not run here".into(),
             label: String::new(),
@@ -113,6 +119,12 @@ pub struct CodePackage {
     pub templates: Vec<CodeTemplate>,
     /// the name each `Var::new` gives
     pub vars: Vec<String>,
+    /// how many `for` loops were rewritten, for their names
+    loops: usize,
+    /// what is wrong in the templates of macros with ordinary code that can
+    /// be seen where they are written: (file, error)
+    pub diags: Vec<(usize, Diagnostic)>,
+    found: Vec<Diagnostic>,
 }
 
 impl CodePackage {
@@ -155,6 +167,9 @@ pub fn package(
         edits: Vec::new(),
         templates: Vec::new(),
         vars: Vec::new(),
+        loops: 0,
+        diags: Vec::new(),
+        found: Vec::new(),
     };
     let mut most = 0usize;
     // the directories, as modules, that need the `macros` declarations
@@ -259,11 +274,14 @@ pub fn package(
                 };
                 dirs.insert(dir, ());
                 rewrite(item, f.text, m, &mut out, &mut edits, &mut most);
+                for d in std::mem::take(&mut out.found) {
+                    out.diags.push((i, d));
+                }
             } else if out_items[i][k] {
                 edits.push((span.start, span.end, crate::blank(item.text(f.text))));
             }
         }
-        edits.sort_by_key(|e| e.0);
+        edits.sort_by_key(|e| (e.0, e.1));
         let mut text = String::new();
         let mut map = Vec::new();
         let mut at = 0usize;
@@ -295,16 +313,65 @@ fn rewrite(
     edits: &mut Vec<(u32, u32, String)>,
     most: &mut usize,
 ) {
-    // `macro fn` is `fn`; the name stays
+    // `macro fn` is `fn`; the name stays; a variadic parameter is a
+    // `ConstArray`
+    let space = |n: Node| " ".repeat((n.span().end - n.span().start) as usize);
     if let Some(kw) = item.children().find(|c| c.kind() == Kind::Ident) {
-        edits.push((
-            kw.span().start,
-            kw.span().end,
-            " ".repeat((kw.span().end - kw.span().start) as usize),
-        ));
+        edits.push((kw.span().start, kw.span().end, space(kw)));
+    }
+    if let Some(ps) = item.child(Kind::Params) {
+        for p in ps.children() {
+            if let Some(dots) = p.child(Kind::DotDot) {
+                edits.push((dots.span().start, dots.span().end, space(dots)));
+            }
+        }
     }
     let mut all = Vec::new();
     def::walk(item, &mut |n: Node| all.push(n));
+    // the locals declared as fragments, which `+=` appends to
+    let fragment_types: Vec<(&str, &str)> = all
+        .iter()
+        .filter(|n| n.kind() == Kind::LetStmt)
+        .filter_map(|l| {
+            let ty = l
+                .children()
+                .skip_while(|c| c.kind() != Kind::Colon)
+                .nth(1)?;
+            let head = ty.text(text).split('<').next()?.trim();
+            FRAGMENTS.contains(&head).then_some(())?;
+            Some((
+                l.child(Kind::IdentPat)?.child(Kind::Ident)?.text(text),
+                head,
+            ))
+        })
+        .collect();
+    let fragments: Vec<&str> = fragment_types.iter().map(|(n, _)| *n).collect();
+    // the fragment each template is, where what is written says so: the
+    // type of the `let` it starts, or of the fragment `+=` appends it to
+    let mut known: Vec<(u32, &str)> = Vec::new();
+    for n in &all {
+        if n.kind() == Kind::LetStmt
+            && let Some(ty) = n.children().skip_while(|c| c.kind() != Kind::Colon).nth(1)
+            && let Some(t) = n.children().find(|c| c.kind() == Kind::TemplateExpr)
+        {
+            let head = ty.text(text).split('<').next().unwrap_or("").trim();
+            if let Some(h) = FRAGMENTS.iter().find(|f| **f == head) {
+                known.push((t.span().start, h));
+            }
+        } else if n.kind() == Kind::AssignExpr
+            && n.child(Kind::PlusEq).is_some()
+            && let [lhs, rhs] = exprs(*n).as_slice()
+            && rhs.kind() == Kind::TemplateExpr
+            && let Some((_, h)) = fragment_types.iter().find(|(x, _)| *x == lhs.text(text))
+        {
+            known.push((rhs.span().start, h));
+        }
+    }
+    fn exprs(n: Node) -> Vec<Node> {
+        n.children()
+            .filter(|c| !c.is_token() && !is_pattern(c.kind()) && c.kind() != Kind::Block)
+            .collect()
+    }
     let mut skip_until = 0u32;
     for n in all {
         if n.index() < skip_until {
@@ -323,18 +390,102 @@ fn rewrite(
                 at = e;
             }
             pieces.push(content[at..].to_string());
+            if let Some((_, fragment)) = known.iter().find(|(at, _)| *at == n.span().start)
+                && let Some(d) = check_fragment(fragment, &pieces, n.span())
+            {
+                out.found.push(d);
+            }
             let id = out.templates.len();
             out.templates.push(CodeTemplate {
                 pieces,
                 span: n.span(),
             });
             *most = (*most).max(args.len());
+            // each splice's value by `&`, so that a value placed twice is
+            // not moved twice: a place as it is, anything else held first
+            let mut lets = String::new();
             let mut call = format!("{GENERATED}t{}({id}u32", args.len());
-            for a in &args {
-                call.push_str(&format!(", ({a})"));
+            for (k, a) in args.iter().enumerate() {
+                if is_place(a) {
+                    call.push_str(&format!(", &{a}"));
+                } else {
+                    let v = format!("{GENERATED}s{id}x{k}");
+                    lets.push_str(&format!("let {v} = ({a}); "));
+                    call.push_str(&format!(", &{v}"));
+                }
             }
             call.push(')');
+            let call = if lets.is_empty() {
+                call
+            } else {
+                format!("{{ {lets}{call} }}")
+            };
             edits.push((n.span().start, n.span().end, call));
+        } else if n.kind() == Kind::ForExpr
+            && let (Some(kw), Some(pat), Some(block)) = (
+                n.child(Kind::For),
+                n.children().find(|c| is_pattern(c.kind())),
+                n.child(Kind::Block),
+            )
+            && let [over] = exprs(n).as_slice()
+        {
+            // `for p in xs { .. }` as a loop over indices of the array, and
+            // `for i in a..b { .. }` as a loop over the integers
+            let k = out.loops;
+            out.loops += 1;
+            let p = pat.text(text);
+            let open = block.span().start + 1;
+            let i = format!("{GENERATED}i{k}");
+            let range = (over.kind() == Kind::RangeExpr)
+                .then(|| exprs(*over))
+                .filter(|ends| ends.len() == 2 && over.child(Kind::DotDot).is_some());
+            if let Some(ends) = range {
+                let e = format!("{GENERATED}e{k}");
+                edits.push((
+                    kw.span().start,
+                    ends[0].span().start,
+                    format!("{{ let mut {i} = ("),
+                ));
+                edits.push((
+                    ends[0].span().end,
+                    ends[1].span().start,
+                    format!("); let {e} = ("),
+                ));
+                edits.push((
+                    ends[1].span().end,
+                    open,
+                    format!("); while {i} < {e} {{ let {p} = {i}; {i} = {i} + 1; "),
+                ));
+            } else {
+                let a = format!("{GENERATED}a{k}");
+                edits.push((
+                    kw.span().start,
+                    over.span().start,
+                    format!("{{ let {a} = ("),
+                ));
+                edits.push((
+                    over.span().end,
+                    open,
+                    format!(
+                        "); let mut {i} = 0usize; while {i} < {GENERATED}len(&{a}) {{ let {p} = {GENERATED}get(&{a}, {i}); {i} = {i} + 1usize; "
+                    ),
+                ));
+            }
+            edits.push((block.span().end, block.span().end, " }".into()));
+        } else if n.kind() == Kind::AssignExpr
+            && n.child(Kind::PlusEq).is_some()
+            && let [lhs, rhs] = exprs(n).as_slice()
+            && (rhs.kind() == Kind::TemplateExpr
+                || (lhs.kind() == Kind::PathExpr && fragments.contains(&lhs.text(text))))
+        {
+            // a fragment grows by appending
+            let l = lhs.text(text);
+            edits.push((
+                lhs.span().start,
+                rhs.span().start,
+                format!("{l} = {GENERATED}append({l}, ("),
+            ));
+            edits.push((rhs.span().end, rhs.span().end, "))".into()));
         } else if n.kind() == Kind::CallExpr
             && let Some(callee) = n.child(Kind::PathExpr)
         {
@@ -366,6 +517,75 @@ fn rewrite(
     }
 }
 
+/// A template of a fragment that does not parse as one, where it is
+/// written; its splices are names for the check.
+fn check_fragment(fragment: &str, pieces: &[String], span: Span) -> Option<Diagnostic> {
+    let (noun, before, after) = match fragment {
+        "Stmts" => ("a statement", "fn \u{A78F}() {", "}"),
+        "Items" => ("a declaration", "", ""),
+        "Fields" => ("a field", "struct \u{A78F} {", "}"),
+        "Inits" => ("a field initializer", "fn \u{A78F}() { \u{A78F} {", "} }"),
+        "Variants" => ("a variant", "enum \u{A78F} {", "}"),
+        "Arms" => ("a match arm", "fn \u{A78F}() { match () {", "} }"),
+        "Elems" => ("an element", "fn \u{A78F}() { [", "] }"),
+        "Params" => ("a parameter", "fn \u{A78F}(", ") {}"),
+        "Args" => ("an argument", "fn \u{A78F}() { \u{A78F}(", ") }"),
+        _ => return None,
+    };
+    let mut body = String::new();
+    for (k, p) in pieces.iter().enumerate() {
+        if k > 0 {
+            body.push_str(&format!("{GENERATED}s{k}"));
+        }
+        body.push_str(p);
+    }
+    let parsed = proverb_syntax::parse(&format!("{before}{body}{after}"));
+    let first = parsed.diags.first()?;
+    Some(
+        Diagnostic::new(
+            crate::codes::BAD_TEMPLATE,
+            format!("expected {noun} in this template"),
+            span,
+            format!("not {noun}"),
+        )
+        .note(format!(
+            "a template is parsed as what the type expected of it names; here that is `{fragment}`, a sequence of which each is {noun}"
+        ))
+        .note(format!("reading it: {}", first.message)),
+    )
+}
+
+/// Whether the text of a splice is a place: a name, maybe with fields.
+fn is_place(t: &str) -> bool {
+    let t = t.trim();
+    !t.is_empty()
+        && t.split('.').all(|p| {
+            let p = p.trim();
+            crate::names::is_identifier(p)
+                || (!p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        })
+        && crate::names::is_identifier(t.split('.').next().unwrap_or("").trim())
+}
+
+/// The types of fragments: a repeated position of the grammar.
+const FRAGMENTS: &[&str] = &[
+    "Stmts", "Items", "Fields", "Inits", "Variants", "Arms", "Elems", "Params", "Args",
+];
+
+fn is_pattern(k: Kind) -> bool {
+    matches!(
+        k,
+        Kind::IdentPat
+            | Kind::WildPat
+            | Kind::TuplePat
+            | Kind::StructPat
+            | Kind::TupleStructPat
+            | Kind::PathPat
+            | Kind::LitPat
+            | Kind::RefPat
+    )
+}
+
 /// The `macros` declarations of the code package: each value a handle,
 /// and a function for each number of splices up to `most`.
 fn prelude(most: usize) -> String {
@@ -386,9 +606,16 @@ fn prelude(most: usize) -> String {
     s.push_str(&format!(
         "pub(mod) fn {GENERATED}var<T>(id: u32) -> Var<T> {{ loop {{}} }}\n"
     ));
+    s.push_str(&format!(
+        "#[derive(Copy)]\npub(mod) struct ConstArray<T> {{ {GENERATED}h: u64 }}\n\
+         pub(mod) struct {GENERATED}Any {{}}\n\
+         pub(mod) fn {GENERATED}len<T>(a: &ConstArray<T>) -> usize {{ loop {{}} }}\n\
+         pub(mod) fn {GENERATED}get<T>(a: &ConstArray<T>, i: usize) -> T {{ loop {{}} }}\n\
+         pub(mod) fn {GENERATED}append<F>(a: F, b: F) -> F {{ loop {{}} }}\n"
+    ));
     for n in 0..=most {
         let generics: Vec<String> = (0..n).map(|k| format!(", A{k}")).collect();
-        let params: Vec<String> = (0..n).map(|k| format!(", a{k}: A{k}")).collect();
+        let params: Vec<String> = (0..n).map(|k| format!(", a{k}: &A{k}")).collect();
         s.push_str(&format!(
             "pub(mod) fn {GENERATED}t{n}<C{}>(id: u32{}) -> C {{ loop {{}} }}\n",
             generics.concat(),
@@ -403,18 +630,18 @@ fn prelude(most: usize) -> String {
 /// and the variables, each with the name it was made with.
 pub fn flatten(
     code: &Code,
-    m: &CodeMacro,
+    params: &[String],
     package: &CodePackage,
 ) -> Result<(String, Vec<(String, String)>), String> {
     let mut text = String::new();
     let mut vars: Vec<(String, String)> = Vec::new();
-    write(code, m, package, &mut text, &mut vars, true)?;
+    write(code, params, package, &mut text, &mut vars, true)?;
     Ok((text, vars))
 }
 
 fn write(
     code: &Code,
-    m: &CodeMacro,
+    m: &[String],
     package: &CodePackage,
     text: &mut String,
     vars: &mut Vec<(String, String)>,
@@ -422,9 +649,14 @@ fn write(
 ) -> Result<(), String> {
     match code {
         Code::Arg(i) => {
-            let p = m.params.get(*i).ok_or("an argument out of range")?;
+            let p = m.get(*i).ok_or("an argument out of range")?;
             text.push('$');
-            text.push_str(&p.name);
+            text.push_str(p);
+        }
+        Code::Seq(parts) => {
+            for c in parts {
+                write(c, m, package, text, vars, outer)?;
+            }
         }
         Code::Var(k) => {
             let v = format!("{GENERATED}v{k}");

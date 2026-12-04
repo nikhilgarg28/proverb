@@ -1,4 +1,4 @@
-# 12 fails, 76 not yet, 20 passes, 20 unparsed
+# 12 fails, 74 not yet, 22 passes, 20 unparsed
 passes    argument-names-template-local.reject
 not yet   argument-returns.accept
 passes    argument-type.reject
@@ -120,10 +120,10 @@ not yet   unshared-name.reject
 passes    used-in-scope.accept
 not yet   var-never-declared.reject
 not yet   var-wrong-type.reject
-not yet   variadic-not-last.reject
+passes    variadic-not-last.reject
 not yet   vec-parameter.reject
 unparsed  wrap-body.accept
 not yet   write-declaration.reject
 passes    wrong-position.reject
-not yet   wrong-sequence.reject
+passes    wrong-sequence.reject
 not yet   wrong-subject.reject

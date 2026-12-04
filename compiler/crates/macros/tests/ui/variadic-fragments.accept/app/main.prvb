@@ -1,0 +1,29 @@
+use macros::{Expr, Var, Stmts, ConstArray};
+
+// a variadic parameter takes any number of arguments, as a ConstArray
+macro fn sum(..xs: ConstArray<Expr<u32>>) -> Expr<u32> {
+    let mut acc: Expr<u32> = `0u32`;
+    for x in xs { acc = `$acc + $x`; }
+    acc
+}
+
+// a fragment grows with `+=`; a generic macro's code runs once for every
+// type, since no type decides what it generates
+macro fn total<T>(..xs: ConstArray<Expr<T>>) -> Expr<u32> {
+    let t: Var<u32> = Var::new("t");
+    let mut adds: Stmts = ``;
+    for x in xs { adds += `$t = $t + $x;`; }
+    `{ let mut $t = 0u32; $adds $t }`
+}
+
+// a loop over a range of integers
+macro fn powers(n: u32) -> Expr<u32> {
+    let mut acc: Expr<u32> = `0u32`;
+    let mut p = 1u32;
+    for i in 0u32..n { acc = `$acc + $p`; p = p * 2u32; }
+    acc
+}
+
+fn f() -> u32 { sum!(1u32, 2u32, 3u32) + sum!() }
+fn g(a: u32) -> u32 { total!(a, 2u32, a) }
+fn h() -> u32 { powers!(4u32) }

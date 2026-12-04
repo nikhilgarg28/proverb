@@ -35,6 +35,27 @@ fn recorded(path: &Path, produced: &str, wrong: &mut Vec<String>) {
 /// The expanded text of each file expansion changed, then what each stage
 /// reports, as text, up to the core checker's verdict.
 fn run(sources: Vec<PackageSource>) -> (String, Vec<proverb_syntax::Code>) {
+    let (out, codes, _) = run_saying(sources);
+    (out, codes)
+}
+
+/// What a diagnostic says, without the source it shows.
+fn says(d: &proverb_syntax::Diagnostic) -> String {
+    let mut s = format!("{}\n{}\n", d.message, d.primary.text);
+    for l in &d.secondary {
+        s.push_str(&l.text);
+        s.push('\n');
+    }
+    for n in &d.notes {
+        s.push_str(n);
+        s.push('\n');
+    }
+    s
+}
+
+/// `run`, and what every diagnostic says.
+fn run_saying(sources: Vec<PackageSource>) -> (String, Vec<proverb_syntax::Code>, String) {
+    let mut said = String::new();
     let resolved = resolve(sources);
     let mut out = String::new();
     for f in &resolved.world.files {
@@ -50,9 +71,14 @@ fn run(sources: Vec<PackageSource>) -> (String, Vec<proverb_syntax::Code>) {
         .iter()
         .flat_map(|f| f.diags.iter().map(|d| d.code))
         .collect();
+    for f in &resolved.files {
+        for d in &f.diags {
+            said.push_str(&says(d));
+        }
+    }
     out.push_str(&resolved.render());
     if resolved.errors() > 0 {
-        return (out, codes);
+        return (out, codes, said);
     }
     let checked = check_with_locals(&resolved, 1);
     out.push_str(&checked.render(&resolved));
@@ -62,25 +88,34 @@ fn run(sources: Vec<PackageSource>) -> (String, Vec<proverb_syntax::Code>) {
             .iter()
             .flat_map(|f| f.diags.iter().map(|d| d.code)),
     );
+    for f in &checked.files {
+        for d in &f.diags {
+            said.push_str(&says(d));
+        }
+    }
     if checked.errors() > 0 {
-        return (out, codes);
+        return (out, codes, said);
     }
     let elaborated = elaborate(&resolved, &checked, 0);
     out.push_str(&elaborated.render(&resolved));
     codes.extend(elaborated.diags.iter().map(|(_, d)| d.code));
+    for (_, d) in &elaborated.diags {
+        said.push_str(&says(d));
+    }
     if !elaborated.diags.is_empty() {
-        return (out, codes);
+        return (out, codes, said);
     }
     match check_core(&resolved, &elaborated) {
         Some((file, d)) => {
             let f = resolved.world.file(file);
             out.push_str(&proverb_syntax::render_text(&f.source(), &d));
             out.push('\n');
+            said.push_str(&says(&d));
             codes.push(d.code);
         }
         None => out.push_str("the core checker accepts the program\n"),
     }
-    (out, codes)
+    (out, codes, said)
 }
 
 /// Each directory of `tests/ui` holds packages, each a directory. What
@@ -123,7 +158,7 @@ fn macro_uses_expand_and_check_as_recorded() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The messages, as the package cases word reasons: without code quotes,
+/// What the diagnostics say, as the package cases word reasons: without code quotes,
 /// and "nothing named x is in scope" as "x is not in scope".
 fn said(out: &str) -> String {
     let mut text = out.replace('`', "");
@@ -172,7 +207,7 @@ fn package_cases_as_recorded() {
                         .then(|| (p.to_string(), t.as_str().unwrap().to_string()))
                 })
                 .collect();
-            let (out, codes) = run(vec![PackageSource {
+            let (_, codes, out) = run_saying(vec![PackageSource {
                 name: entry.into(),
                 standard: false,
                 shown_under: entry.into(),
