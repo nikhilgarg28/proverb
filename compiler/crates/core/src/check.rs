@@ -372,6 +372,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             }
             TyNode::Bool => "bool".to_string(),
             TyNode::Char => "char".to_string(),
+            TyNode::Float(w) => format!("f{w}"),
             TyNode::Unit => "()".to_string(),
             TyNode::Ptr(u) => format!("Ptr<{}>", self.ty(u)),
             TyNode::Named(n) => self.n(n),
@@ -1442,6 +1443,36 @@ impl<'a, 'p> Cx<'a, 'p> {
         Ok(())
     }
 
+    fn float_bits(&mut self, op: crate::UnaryOp, value: TermId, ty: TyId) -> Chk<(TermId, TyId)> {
+        use crate::intern::{BITS_32, BITS_64, FLOAT_32, FLOAT_64};
+        let from = op == crate::UnaryOp::FloatFromBits;
+        let bits = match (from, self.st.ty_node(ty)) {
+            (true, TyNode::Int(bits @ (32 | 64))) | (false, TyNode::Float(bits @ (32 | 64))) => {
+                bits
+            }
+            (true, _) => return Err("float_from_bits requires u32 or u64".into()),
+            (false, _) => return Err("float_to_bits requires a float".into()),
+        };
+        let (float, integer) = if bits == 32 {
+            (FLOAT_32, BITS_32)
+        } else {
+            (FLOAT_64, BITS_64)
+        };
+        let (wrap, unwrap, result) = if from {
+            (float, integer, TyNode::Float(bits))
+        } else {
+            (integer, float, TyNode::Int(bits))
+        };
+        let term = match self.st.node(value) {
+            Node::App(f, v) if self.st.node(f) == Node::Const(unwrap) => v,
+            _ => {
+                let f = self.st.konst(wrap);
+                self.st.app(f, value)
+            }
+        };
+        Ok((term, self.st.ty(result)))
+    }
+
     fn eval_r(&mut self, s: &mut Sym, r: &IRVal) -> Chk<(TermId, TyId)> {
         let lists = self.lists;
         match r {
@@ -1449,6 +1480,12 @@ impl<'a, 'p> Cx<'a, 'p> {
             IRVal::Use(o) => self.eval_op(s, *o),
             IRVal::Unary(op, value) => {
                 let (tx, tyx) = self.eval_op(s, *value)?;
+                if matches!(
+                    op,
+                    crate::UnaryOp::FloatFromBits | crate::UnaryOp::FloatToBits
+                ) {
+                    return self.float_bits(*op, tx, tyx);
+                }
                 use crate::intern::UNICODE_SCALAR;
                 if *op == crate::UnaryOp::CharCode {
                     if self.st.ty_node(tyx) != TyNode::Char {

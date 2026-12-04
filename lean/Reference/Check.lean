@@ -968,6 +968,13 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
             args n #[(.val, .int "u32")]
             expect n .char exp
             return .char
+        if f.text last == "from_bits" then
+          if let .builtin "prim" name := ← nameOf toks[0]! then
+            if name == "f32" || name == "f64" then
+              let r := Ty.float (if name == "f32" then 32 else 64)
+              args n #[(.val, .int (if name == "f32" then "u32" else "u64"))]
+              expect n r exp
+              return r
         let sc := (← read).sc
         let abstractReceiver := match ← nameOf toks[0]! with
           | .loc d "generic" => sc.generics.findIdx? (·.decl == d) |>.map Ty.param
@@ -1127,6 +1134,12 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     let result := Ty.int "usize"
     expect n result exp
     return result
+  if name == "to_bits" then
+    if let .float w := ← shallow rt then
+      args n #[]
+      let r := Ty.int (if w == 32 then "u32" else "u64")
+      expect n r exp
+      return r
   let abstract := match ← shallow rt with
     | .param _ | .assoc .. => true
     | _ => false

@@ -53,6 +53,7 @@ pub enum TyNode {
     SInt(u32),
     TargetInt(u32, bool),
     Char,
+    Float(u32),
     Bool,
     Unit,
     Ptr(TyId),
@@ -143,6 +144,7 @@ enum TyTag {
     TargetInt,
     Str,
     Char,
+    Float,
 }
 
 impl TyNode {
@@ -165,6 +167,7 @@ impl TyNode {
             TyNode::Ref(k, e, u) => (TyTag::Ref, k.0, u32::from(e), u.0),
             TyNode::Array(u, n) => (TyTag::Array, u.0, n.0, 0),
             TyNode::Slice(u) => (TyTag::Slice, u.0, 0, 0),
+            TyNode::Float(w) => (TyTag::Float, w, 0, 0),
             TyNode::Char => (TyTag::Char, 0, 0, 0),
             TyNode::Str => (TyTag::Str, 0, 0, 0),
             TyNode::FnPtr(l, r) => (TyTag::FnPtr, l.0, r.0, 0),
@@ -367,7 +370,7 @@ impl Store {
 
     pub fn target_widths_valid(&self, t: TyId) -> bool {
         match self.ty_node(t) {
-            TyNode::TargetInt(w, _) => matches!(w, 32 | 64),
+            TyNode::TargetInt(w, _) | TyNode::Float(w) => matches!(w, 32 | 64),
             TyNode::Ptr(t) | TyNode::Ref(_, _, t) | TyNode::Array(t, _) | TyNode::Slice(t) => {
                 self.target_widths_valid(t)
             }
@@ -534,6 +537,7 @@ impl Store {
             Ty::TargetInt(w, signed) => TyNode::TargetInt(*w, *signed),
             Ty::Bool => TyNode::Bool,
             Ty::Char => TyNode::Char,
+            Ty::Float(w) => TyNode::Float(*w),
             Ty::Unit => TyNode::Unit,
             Ty::Ptr(u) => TyNode::Ptr(self.lower_ty(u, name)),
             Ty::Named(n) => TyNode::Named(name(n)),
@@ -1166,6 +1170,31 @@ mod tests {
         let u = st.mk2(ADD, a, b);
         assert_eq!(t, u);
         assert_ne!(t, st.mk2(ADD, b, a));
+    }
+
+    #[test]
+    fn character_string_and_float_types_have_distinct_ids() {
+        let mut st = Store::default();
+        let kinds = [
+            TyNode::Char,
+            TyNode::Str,
+            TyNode::Float(32),
+            TyNode::Float(64),
+        ];
+        let ids = kinds.map(|kind| st.ty(kind));
+        for (kind, id) in kinds.into_iter().zip(ids) {
+            assert_eq!(st.ty_node(id), kind);
+        }
+    }
+
+    #[test]
+    fn literal_bytes_do_not_intern_as_symbols() {
+        let mut st = Store::default();
+        let mut names = Names::default();
+        let eq = st.konst(names.intern("eq"));
+        let bytes = st.bytes("eq");
+        assert_ne!(bytes, eq);
+        assert_eq!(bytes, st.bytes("eq"));
     }
 
     #[test]

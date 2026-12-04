@@ -54,6 +54,7 @@ pub fn layouts(p: &Program) -> Result<Vec<Layout>> {
             Type::Integer { bits, .. } => Layout::scalar(bits / 8),
             Type::Bool => Layout::scalar(1),
             Type::Char => Layout::scalar(4),
+            Type::Float(w) => Layout::scalar(w / 8),
             Type::Unit => Layout {
                 size: 0,
                 ..Layout::scalar(1)

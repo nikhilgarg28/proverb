@@ -14,6 +14,9 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
             return Err(format!("type {i}: duplicate interned type"));
         }
         match t {
+            Type::Float(w) if !matches!(w, 32 | 64) => {
+                return Err(format!("type {i}: unsupported floating-point width"));
+            }
             Type::Integer { bits, signed }
                 if !matches!(bits, 8 | 16 | 32 | 64 | 128) || (*bits == 32 && !signed) =>
             {
@@ -415,6 +418,19 @@ impl Verify<'_> {
                 Type::Char => self.ty(Type::U32),
                 Type::U32 => self.ty(Type::Char),
                 _ => Err("character conversion requires char or u32".into()),
+            },
+            Value::FloatBitConversion(o) => match self.p.types[self.operand(*o)?.0] {
+                Type::U32 => self.ty(Type::Float(32)),
+                Type::Integer {
+                    bits: 64,
+                    signed: false,
+                } => self.ty(Type::Float(64)),
+                Type::Float(32) => self.ty(Type::U32),
+                Type::Float(64) => self.ty(Type::Integer {
+                    bits: 64,
+                    signed: false,
+                }),
+                _ => Err("invalid float bit conversion".into()),
             },
             Value::Prim(op, a, b) => {
                 let a = self.operand(*a)?;

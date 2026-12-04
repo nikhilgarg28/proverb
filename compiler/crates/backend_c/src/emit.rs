@@ -76,7 +76,9 @@ impl Emit<'_> {
     }
     fn value(&self, v: &Value) -> String {
         match v {
-            Value::Use(o) | Value::CharConversion(o) => self.operand(*o),
+            Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o) => {
+                self.operand(*o)
+            }
             Value::ArrayRepeat(_) => unreachable!("repetition is emitted at its assignment"),
             Value::Array(os) => format!(
                 "{{ .data = {{{}}} }}",
