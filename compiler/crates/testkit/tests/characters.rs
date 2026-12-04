@@ -8,7 +8,7 @@ fn code(c: char) -> (r: u32) gives(@(r <= 0x10FFFF)) { c as u32 }
 fn roundtrip(c: char) -> char { char::from(c as u32) }
 fn main() -> u32 {
     assert(checked(65) == 'A');
-    assert(roundtrip('\u{10FFFF}') == '\u{10FFFF}');
+    assert(roundtrip('\u{10_FFFF}') == '\u{10_FFFF}');
     assert(code('😀') == 0x1F600);
     assert('\n' as u32 == 10);
     assert(b'\xFF' == 255u8);

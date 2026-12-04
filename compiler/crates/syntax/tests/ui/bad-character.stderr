@@ -10,3 +10,27 @@ error[P0006]: a byte literal must contain one ASCII character or byte escape
 2 | fn non_ascii_byte() -> u8 { b'é' }
   |                             ^^^^ invalid character literal
 
+error[P0003]: `\x` is not an escape
+ --> bad-character.prvb:3:28
+  |
+3 | fn signed_hex() -> &str { "\x+1" }
+  |                            ^^ not an escape
+  |
+  = `\x` is followed by two hexadecimal digits
+
+error[P0003]: `\u{+41}` is not an escape
+ --> bad-character.prvb:4:32
+  |
+4 | fn signed_unicode() -> char { '\u{+41}' }
+  |                                ^^^^^^^ not an escape
+  |
+  = this is not the number of a character
+
+error[P0003]: `\u{41}` is not an escape
+ --> bad-character.prvb:5:29
+  |
+5 | fn unicode_byte() -> u8 { b'\u{41}' }
+  |                             ^^^^^^ not an escape
+  |
+  = use `\xNN` for a byte escape
+

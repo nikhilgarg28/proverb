@@ -99,7 +99,9 @@ fn roots_args(args: &[c::Arg], out: &mut Vec<String>) {
 }
 fn roots_rval(r: &c::RVal, out: &mut Vec<String>) {
     match r {
-        c::RVal::Use(o) | c::RVal::ArrayRepeat(o, _) | c::RVal::Unary(_, o) => roots_operand(o, out),
+        c::RVal::Use(o) | c::RVal::ArrayRepeat(o, _) | c::RVal::Unary(_, o) => {
+            roots_operand(o, out)
+        }
         c::RVal::EmptyArray(_) => {}
         c::RVal::Prim(_, a, b) => {
             roots_operand(a, out);
