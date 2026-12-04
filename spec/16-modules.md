@@ -326,7 +326,9 @@ same-named members of distinct traits or nonoverlapping applications do not
 conflict merely by name. At a given applicable receiver candidate, an accessible
 inherent method takes precedence over trait methods. Otherwise multiple applicable
 in-scope trait methods make the call ambiguous; select a trait application with
-`<S as Family<u32>>::make()` or an unambiguous `Trait::method(x, ..)`.
+`<S as Family<u32>>::make()` or an unambiguous trait-qualified call. A receiver
+passed as the first argument of either qualified form follows
+`values.modes.call-site`. For an `&self` method, write `Trait::method(&x, ..)`.
 Qualification does not repair duplicate inherent methods or overlapping impls.
 Existing receiver modes, conversions, visibility, bounds and permissions apply.
 

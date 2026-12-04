@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "struct S {}\ntrait A { fn n(&self) -> u32; }\ntrait B { fn n(&self) -> u32; }\nimpl A for S { fn n(&self) -> u32 { 1u32 } }\nimpl B for S { fn n(&self) -> u32 { 2u32 } }\nfn f(s: &S) -> u32 { A::n(s) }\n"
+    "app/src/lib.prvb": "struct S {}\ntrait A { fn n(&self) -> u32; }\ntrait B { fn n(&self) -> u32; }\nimpl A for S { fn n(&self) -> u32 { 1u32 } }\nimpl B for S { fn n(&self) -> u32 { 2u32 } }\nfn f(s: &S) -> u32 { A::n(&s) }\n"
   }
 }

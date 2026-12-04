@@ -204,8 +204,11 @@ Trait methods require the trait itself in scope, whether its implementation is
 local or external. A declaration, named/anonymous import, prelude entry or
 applicable generic bound can supply it; importing the declaring module alone
 cannot. Distinct traits may have same-named methods on one type. Ambiguity is
-reported at a call, where `Trait::method(...)` can select the intended trait;
-at the same applicable receiver candidate, accessible inherent methods take
+reported at a call, where `Trait::method(&receiver, ...)` can select an
+`&self` method from the intended trait. In both short and long qualified
+forms, the first argument uses the receiver’s ordinary call-site mode.
+Dot-call receivers retain their existing mode rules. At the same applicable
+receiver candidate, accessible inherent methods take
 precedence. Duplicate inherent methods remain illegal. This aligns lookup with
 Rust without adopting Rust’s reference coercions or changing Proverb’s receiver
 permissions. The covered-local-type orphan rule above records the P12 decision.
@@ -1603,7 +1606,7 @@ an error through the fixed exit signature. Abort need not produce a report.
 
 | `mod.use.forms` | `litmus-packages/code-organization/use-tree.accept.json`, `litmus-packages/code-organization/use-tree.reject.json`, `litmus-packages/code-organization/glob-imports.accept.json` |
 
-| `mod.method.clash` | `litmus-packages/code-organization/method-collision.accept.json`, `litmus-packages/code-organization/method-collision.reject.json`, `litmus-packages/code-organization/inherent-priority.accept.json`, `litmus-packages/code-organization/inherent-duplicate.reject.json` |
+| `mod.method.clash` | `litmus-packages/code-organization/method-collision.accept.json`, `litmus-packages/code-organization/method-collision.reject.json`, `litmus-packages/code-organization/inherent-priority.accept.json`, `litmus-packages/code-organization/inherent-duplicate.reject.json`, `litmus-packages/code-organization/qualified-receiver-mode.reject.json` |
 
 | `cfg.features` | `litmus-packages/packaging/feature-union.accept.json`, `litmus-packages/packaging/feature-empty-request.accept.json`, `litmus-packages/packaging/feature-unknown-request.reject.json`, `litmus-packages/packaging/feature-unknown-predicate.reject.json`, `litmus-packages/packaging/feature-cfg-injection.reject.json`, `litmus-packages/packaging/feature-cfg-declaration.reject.json`, `litmus-packages/packaging/feature-exact-cfg.reject.json`, `litmus-packages/packaging/feature-combination.reject.json`, `litmus-packages/packaging/feature-cache.accept.json`, `litmus-packages/packaging/feature-unused-catalogue.accept.json`, `litmus-packages/packaging/feature-candidate.accept.json`, `litmus-packages/packaging/feature-default.accept.json`, `litmus-packages/packaging/feature-default-not-veto.accept.json`, `litmus-packages/packaging/feature-group-transitive.accept.json`, `litmus-packages/packaging/feature-default-absent.reject.json`, `litmus-packages/packaging/platform-feature-requests.accept.json`, `litmus-packages/packaging/platform-resolution-feature.accept.json`, `litmus-packages/packaging/feature-optional-hidden-name.reject.json`, `litmus-packages/packaging/feature-optional-implicit.accept.json`, `litmus-packages/packaging/feature-optional-suppressed.accept.json`, `litmus-packages/packaging/feature-optional.accept.json`, `litmus-packages/packaging/feature-forward-unknown-feature.reject.json`, `litmus-packages/packaging/feature-forward-weak-union.accept.json`, `litmus-packages/packaging/shared-local-key-distinct-aliases.accept.json`, `litmus-packages/packaging/shared-local-key-refactored.accept.json` |
 
@@ -2209,3 +2212,9 @@ A fresh independent review found stale rule text and incomplete boundary cases.
 The revision restores ignore semantics, tests active public and conflicting cfg
 requests, and makes the scheduling case observe children after an abort. Re-review
 found no blocker. The new package scenarios remain paper examples.
+
+### Explicit receiver modes in qualified calls
+
+The owner confirmed that short and long trait-qualified calls use ordinary
+argument modes. The accepted method-collision fixture now writes `A::n(&s)`
+for an `&self` method. The matching mode-rejection fixture omits the marker.

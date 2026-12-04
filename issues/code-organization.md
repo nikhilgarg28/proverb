@@ -285,3 +285,8 @@ scheduling follow Cargo.
 
 The owner accepted the complete revised RFC and directed implementation on PR #72.
 PR #57 remains open for the owner to merge later. Protocol follow-ups remain open.
+
+### 2026-12-03, qualified receiver mode
+
+The owner confirmed explicit borrowing in both trait-qualified call forms.
+The RFC and its method-collision fixture now use the ordinary call-site mode.
