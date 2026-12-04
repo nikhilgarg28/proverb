@@ -9,7 +9,7 @@ fn lam(
         body: Box::new(body),
     }
 }
-use crate::proof_kernel::CheckedLogicEnv;
+use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::typed_postcondition::control::{self, Boundary, Event, EventKind, Origin, Phase};
 use crate::{FnDecl, Mode, Operand, Param, Place, Program, RVal, Stmt, Ty, TypedPostcondition};
 
@@ -87,6 +87,79 @@ fn later_branches_compose_every_predecessor_without_losing_old_captures() {
             .cloned()
             .collect::<Vec<_>>()
     };
+    let mut named_points = at(200);
+    for point in &mut named_points {
+        let value = point.state.locals["answer"].value.clone().unwrap();
+        let ty = named_equal(c("Nat"), value.clone(), value.clone());
+        let proof = named_refl(value);
+        point
+            .source
+            .event(
+                &mut env,
+                &point.state,
+                &EventKind::BoundProof { id: 910, ty, proof },
+            )
+            .unwrap();
+    }
+    let named = merge_named(&mut env, &named_points).unwrap();
+    let value = named.point.state.locals["answer"].value.clone().unwrap();
+    let fact = named
+        .point
+        .source
+        .facts
+        .iter()
+        .find(|f| f.origin == control::FactOrigin::Named(910))
+        .unwrap();
+    assert_eq!(fact.ty, named_equal(c("Nat"), value.clone(), value));
+    let mut invalid = named_points.clone();
+    invalid[1]
+        .source
+        .facts
+        .iter_mut()
+        .find(|f| f.origin == control::FactOrigin::Named(910))
+        .unwrap()
+        .proof = c("True.intro");
+    assert!(merge_named(&mut env, &invalid).is_err());
+    let mut missing = named_points;
+    missing[1].source.facts.clear();
+    assert!(
+        !merge_named(&mut env, &missing)
+            .unwrap()
+            .point
+            .source
+            .facts
+            .iter()
+            .any(|f| f.origin == control::FactOrigin::Named(910))
+    );
+    let mut updated = named.point;
+    updated
+        .source
+        .event(
+            &mut env,
+            &updated.state,
+            &EventKind::Enter {
+                parent: 0,
+                scope: 1,
+            },
+        )
+        .unwrap();
+    let eleven = Term::Nat { value: "11".into() };
+    let ty = named_equal(c("Nat"), eleven.clone(), eleven.clone());
+    let proof = named_refl(eleven.clone());
+    replace_named(&mut env, &mut updated, 910, ty.clone(), proof.clone()).unwrap();
+    updated
+        .source
+        .event(&mut env, &updated.state, &EventKind::Leave(1))
+        .unwrap();
+    assert!(
+        updated
+            .source
+            .facts
+            .iter()
+            .any(|f| f.origin == control::FactOrigin::Named(910) && f.ty == ty && f.owner == 0)
+    );
+    let false_goal = named_equal(c("Nat"), eleven, Term::Nat { value: "12".into() });
+    assert!(replace_named(&mut env, &mut updated, 910, false_goal, proof).is_err());
     let joined = merge_conditional(&mut env, &at(200)).unwrap();
     let old = joined.point.state.binders.clone();
     let mut initial = FlowState {
@@ -197,4 +270,23 @@ fn composed_edges_cannot_add_assumptions_to_an_empty_raw_context() {
     join_continuations(&mut env, &[arm.clone()], vec![point.clone()]).unwrap();
     arm.joined.edges[0].domains.push(c("False"));
     assert!(join_continuations(&mut env, &[arm], vec![point]).is_err());
+}
+
+fn named_equal(model: Term, left: Term, right: Term) -> Term {
+    [model, left, right].into_iter().fold(
+        Term::Constant {
+            name: "Eq".into(),
+            levels: vec![1],
+        },
+        super::app,
+    )
+}
+fn named_refl(value: Term) -> Term {
+    [c("Nat"), value].into_iter().fold(
+        Term::Constant {
+            name: "Eq.refl".into(),
+            levels: vec![1],
+        },
+        super::app,
+    )
 }

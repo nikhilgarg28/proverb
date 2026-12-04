@@ -418,4 +418,42 @@ def main : IO Unit := do
       (!(outside.joined.point.source.facts.any (·.origin == .joinValue 300 irrelevant)) &&
         !(outside.joined.point.source.facts.any (·.origin == .named 901)) &&
         !(outside.joined.point.source.facts.any (·.origin == .anonymous 902)))
+  let namedPoints ← raw.points.mapM fun point => do
+    let .ok value := point.kernel.capture "answer" | throw (IO.userError "named capture unavailable")
+    let .ok source := point.source.eventAt env [] (point.kernel.telescope.map (·.domain))
+      (.boundProof 910 (eq value value) (refl value)) | throw (IO.userError "named proof invalid")
+    pure {point with source}
+  let .ok namedJoin := mergeNamed env [] namedPoints
+    | throw (IO.userError "changing named proofs did not merge")
+  let some joinedNamed := namedJoin.point.source.facts.find? (·.origin == .named 910)
+    | throw (IO.userError "joined named proof lost")
+  let .ok value := namedJoin.point.kernel.capture "answer" | throw (IO.userError "joined capture unavailable")
+  require "the joined named template refers to the actual joined value"
+    (joinedNamed.type == eq value value)
+  let namedLemma : SourceLemma := {
+    domains := namedJoin.point.kernel.telescope.map (·.domain),goal := joinedNamed.type,proof := joinedNamed.proof}
+  let namedEdges ← namedJoin.edges.mapM fun edge => do
+    let .ok goal := substitute edge.arguments joinedNamed.type | throw (IO.userError "named image unavailable")
+    pure ({domains := edge.domains,arguments := edge.arguments,goal} : Predecessor)
+  require "all actual predecessor witnesses discharge one named source proof"
+    (instantiate env [] namedLemma namedEdges).isOk
+  let badPoints := namedPoints.modify 1 fun point => {point with source := {point.source with
+    facts := point.source.facts.map fun fact => if fact.origin == .named 910 then {fact with proof := c "True.intro"} else fact}}
+  require "a malformed named witness on one arm rejects even when unused"
+    (!(mergeNamed env [] badPoints).isOk)
+  let missing := namedPoints.modify 1 fun point => {point with source := {point.source with facts := []}}
+  let .ok missingJoin := mergeNamed env [] missing | throw (IO.userError "one-arm fact join failed")
+  require "one-arm named facts do not become common evidence"
+    (!(missingJoin.point.source.facts.any (·.origin == .named 910)))
+  let .ok inside := namedJoin.point.source.eventAt env [] (namedJoin.point.kernel.telescope.map (·.domain)) (.enter 1 4)
+    | throw (IO.userError "kept update scope missing")
+  let .ok updated := replaceNamed inside env [] (namedJoin.point.kernel.telescope.map (·.domain))
+    910 (eq (.nat "11") (.nat "11")) (refl (.nat "11")) | throw (IO.userError "named update failed")
+  let .ok outside := updated.eventAt env [] (namedJoin.point.kernel.telescope.map (·.domain)) (.leave 4)
+    | throw (IO.userError "updated scope exit failed")
+  require "a nested named update retains its original owner and survives scope exit"
+    (outside.facts.any fun fact => fact.origin == .named 910 && fact.owner == 1 && fact.type == eq (.nat "11") (.nat "11"))
+  require "a named update cannot claim a stale witness proves the current template"
+    (!(replaceNamed outside env [] (namedJoin.point.kernel.telescope.map (·.domain))
+      910 (eq (.nat "11") (.nat "12")) (refl (.nat "11"))).isOk)
   IO.println "proof-join: checked source lemma transport, dependent telescopes and capture rejection controls passed"

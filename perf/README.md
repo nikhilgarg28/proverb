@@ -274,3 +274,12 @@ than 0.1% in instructions; the new generic kept fixture rejects at baseline and
 is reported without an equivalent-work ratio. Exact sources, hashes, stage
 reports and all wall samples are retained. Paired small-core log records change
 by -0.0026%. These are compiler measurements, not generated runtime timings.
+
+
+`generic-kept-joins.json` pairs frozen 58cdfa6 and named-proof join compilers.
+It retains the initial implementation and the final version that searches named
+proofs only once. The shared-maximum instruction increase falls from 10.43% to
+0.73%; all existing inputs range from -0.26% to +1.35%. The new opaque kept-join
+program rejects at baseline and is not an equivalent-work comparison. The
+small-core records change by -0.0121%. Sources, binary hashes and all wall/stage
+samples are retained; neither whole-build nor runtime speed is claimed.

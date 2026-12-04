@@ -1296,6 +1296,123 @@ impl FlowState {
             .event(env, &self.joined.point.state, event)
     }
 }
+/// Join the current values of named source proofs through the already checked
+/// runtime substitutions. A changed proposition must have one shared image;
+/// private arm proof search cannot manufacture that image or its witnesses.
+pub fn merge_named(env: &mut CheckedLogicEnv, points: &[SourcePoint]) -> Result<JoinedPoint> {
+    let mut joined = merge_conditional(env, points)?;
+    let first = points
+        .first()
+        .ok_or("proof join: missing named predecessor")?;
+    for candidate in &first.source.facts {
+        let control::FactOrigin::Named(id) = candidate.origin else {
+            continue;
+        };
+        let mut matching = vec![];
+        for point in points {
+            let facts = point
+                .source
+                .facts
+                .iter()
+                .filter(|f| {
+                    f.origin == control::FactOrigin::Named(id) && f.owner == candidate.owner
+                })
+                .collect::<Vec<_>>();
+            if facts.len() > 1 {
+                return Err("proof join: duplicate named proof on a predecessor".into());
+            }
+            if let [fact] = facts.as_slice() {
+                if !point.source.scopes.contains(&fact.owner) {
+                    return Err("proof join: named proof has no active owner".into());
+                }
+                check_at(
+                    env,
+                    &point.state.domains,
+                    fact.ty.clone(),
+                    Term::Sort { level: 0 },
+                )?;
+                check_at(
+                    env,
+                    &point.state.domains,
+                    fact.proof.clone(),
+                    fact.ty.clone(),
+                )?;
+                matching.push(*fact);
+            }
+        }
+        if matching.len() != points.len()
+            || joined
+                .point
+                .source
+                .facts
+                .iter()
+                .any(|f| f.origin == candidate.origin)
+        {
+            continue;
+        }
+        let domain = abstract_images(
+            &joined.edges,
+            &matching.iter().map(|f| f.ty.clone()).collect::<Vec<_>>(),
+        )?;
+        let ordinal = joined.point.state.domains.len();
+        joined.extend(
+            env,
+            Binder {
+                path: vec![],
+                origin: Origin::JoinFact {
+                    site: joined.point.id,
+                    ordinal,
+                },
+                domain: domain.clone(),
+            },
+            matching.iter().map(|f| f.proof.clone()).collect(),
+        )?;
+        joined.point.source.facts.push(control::Fact {
+            ty: shift(&domain, 0)?,
+            proof: b(0),
+            ..candidate.clone()
+        });
+    }
+    Ok(joined)
+}
+
+/// The caller checks the declared source template at current captures. This
+/// layer checks its new proof and retains the existing declaration's owner.
+pub fn replace_named(
+    env: &mut CheckedLogicEnv,
+    point: &mut SourcePoint,
+    id: u32,
+    ty: Term,
+    proof: Term,
+) -> Result<()> {
+    let positions = point
+        .source
+        .facts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| (f.origin == control::FactOrigin::Named(id)).then_some(i))
+        .collect::<Vec<_>>();
+    let [position] = positions.as_slice() else {
+        return Err("proof join: assigned named proof is absent or ambiguous".into());
+    };
+    if !point
+        .source
+        .scopes
+        .contains(&point.source.facts[*position].owner)
+    {
+        return Err("proof join: assigned named proof has no active owner".into());
+    }
+    check_at(
+        env,
+        &point.state.domains,
+        ty.clone(),
+        Term::Sort { level: 0 },
+    )?;
+    check_at(env, &point.state.domains, proof.clone(), ty.clone())?;
+    point.source.facts[*position].ty = ty;
+    point.source.facts[*position].proof = proof;
+    Ok(())
+}
 /// Initial join followed by persistent straight-line source actions. Later
 /// forks and loops require their own traversal and are explicitly rejected.
 pub fn with_persistent_events(
@@ -1393,7 +1510,7 @@ pub fn join_continuations(
     if arms.is_empty() {
         return Err("proof join: there is no continuing source arm".into());
     }
-    let mut source = merge_conditional(
+    let mut source = merge_named(
         env,
         &arms
             .iter()

@@ -494,6 +494,51 @@ private partial def abstractImages (edges : List Edge) (terms : List Term) : Exc
       return first
   go 0 terms
 
+/-- Recover named proof bindings whose captured proposition changes with the
+runtime values merged above. The declaration identity and lexical owner must
+agree on every predecessor. The proposition is inverted through the actual
+edge substitutions, never proved afresh from private branch facts. A capture
+that has no shared image is reported rather than silently discarded. -/
+def mergeNamed (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (points : List ProofControl.SourcePoint) : Except String JoinedPoint := do
+  let mut joined ← mergeConditional env definitions points
+  let first :: _ := points | throw "proof join: missing named-proof predecessor"
+  for candidate in first.source.facts do
+    let .named id := candidate.origin | continue
+    let mut matching := []
+    for point in points do
+      let facts := point.source.facts.filter fun f => f.origin == .named id && f.owner == candidate.owner
+      if facts.length > 1 then throw "proof join: duplicate named proof on a predecessor"
+      if let [fact] := facts then
+        unless point.source.scopes.contains fact.owner do throw "proof join: named proof has no active owner"
+        let domains := point.kernel.telescope.map (·.domain)
+        checkAt env definitions domains fact.type (.sort 0)
+        checkAt env definitions domains fact.proof fact.type
+        matching := matching ++ [fact]
+    if matching.length != points.length then continue
+    if joined.point.source.facts.any (·.origin == candidate.origin) then continue
+    let domain ← abstractImages joined.edges (matching.map (·.type))
+    let ordinal := joined.point.kernel.telescope.length
+    joined ← joined.extend env definitions
+      {origin := .sourceJoinFact joined.point.id ordinal,domain} (matching.map (·.proof))
+    joined := {joined with point := {joined.point with source := {joined.point.source with
+      facts := joined.point.source.facts ++ [{candidate with type := shift 1 domain,proof := .bound 0}]}}}
+  return joined
+
+/-- Replace a previously declared proof while retaining its lexical owner.
+The source frontend separately checks the declaration template at current
+captures; this transport layer checks the supplied proposition and witness. -/
+def replaceNamed (view : ProofControl.SourceView) (env : Lean.Environment)
+    (definitions : List ProofKernel.Definition) (domains : List Term)
+    (id : Nat) (type proof : Term) : Except String ProofControl.SourceView := do
+  let matching := view.facts.filter (·.origin == .named id)
+  let [prior] := matching | throw "proof join: assigned named proof is absent or ambiguous"
+  unless view.scopes.contains prior.owner do throw "proof join: assigned named proof has no active owner"
+  checkAt env definitions domains type (.sort 0)
+  checkAt env definitions domains proof type
+  return {view with facts := view.facts.map fun fact =>
+    if fact.origin == .named id then {fact with type,proof} else fact}
+
 /-- Advance already merged source state through a straight-line continuation.
 Old model binders and explicit proof captures never disappear or retarget.
 New runtime binders are reconstructed from matching actual model origins and
@@ -621,7 +666,7 @@ sole continuing arm keeps its control facts, as required for early returns. -/
 def joinContinuations (env : Lean.Environment) (definitions : List ProofKernel.Definition)
     (arms : List FlowState) (order : List ProofControl.SourcePoint) : Except String FlowState := do
   unless !arms.isEmpty do throw "proof join: there is no continuing source arm"
-  let source ← mergeConditional env definitions (arms.map (·.joined.point))
+  let source ← mergeNamed env definitions (arms.map (·.joined.point))
   let mut flattened : List (ProofControl.SourcePoint × Edge) := []
   for (arm,transport) in arms.zip source.edges do
     unless transport.domains == arm.joined.point.kernel.telescope.map (·.domain) &&

@@ -436,3 +436,53 @@ kept loop heads/backedges, complete shared exits and mixed runtime/proof exports
 still need integration. This increment does not claim those cases, projected
 or resource templates, or general erased-value assignments. The full task and
 parent reconciliation remain open.
+
+
+### 2026-12-03, P2 checked named proof joins
+
+Named proofs now cross continuing, nested and repeated Boolean branches using
+one shared source proposition and checked witness transport from every actual
+predecessor. Assignments retain the declaration's lexical owner. At a join the
+frontend restores the transported value, rather than the saved pre-branch
+value. Explicit old copies keep their original captures; a later overwrite
+does not retarget them or the joined proof. A predecessor-private fact is not
+reproved or promoted to supply a missing named argument.
+
+The independent Lean model was extended first, with named-proposition image
+abstraction and checked replacement helpers. Rust implements the same boundary.
+Tests cover updates on both arms, an unchanged arm, an early-returning arm,
+nested/repeated joins, old copies, invalid updates and malformed/missing edge
+witnesses. The generic execution fixture deliberately uses an opaque predicate
+from call guarantees: named updates carry the checked evidence through the
+joins. Both profiles execute through sanitized C, Cranelift and LLVM. Actual
+Lean admission and forged-certificate rejection include this whole program.
+
+Mutations that remove named image recovery, lose the original lexical owner,
+skip replacement proof checking or restore the old pre-branch binding fail
+their targeted Lean/Rust tests. The originals are restored. Full workspace tests
+pass before the final proof-search optimization; after it, all 148 logical
+tests, all 18 generic execution tests, formatting and workspace clippy pass.
+Full Lean litmus/random tests and the focused join suite pass. Core comparison
+retains 372 fixtures, 20,000 random programs, six 1,000-case certificate suites
+and 20,000 search questions with zero disagreements. Actual-kernel comparison
+checks 6,436 terms, including 2,165 Rust-accepted terms rechecked by Lean, with
+zero disagreements. Source-scope comparison checks 4,008 requests with 2,006
+accepted; control comparison checks 12,509 requests and 7,390 exact accepted
+contexts, both with zero disagreements. The randomized control adapter still
+omits later forks and named joins; fixed independent model tests and actual
+emitted certificates cover these additions. No preservation theorem is claimed.
+
+perf/generic-kept-joins.json retains the initial and final frozen binaries,
+sources, hashes and all raw samples. Filtering named evidence already present
+in the local-value search removes duplicate normalization: the shared-maximum
+increase falls from 10.43% to 0.73% versus 58cdfa6. Existing inputs range from
+-0.26% to +1.35% in elaboration instructions. The new opaque kept-join program
+rejects at baseline, so its shorter rejection time is not equivalent work.
+Paired small-core records change from 13,725,503 to 13,723,843 instructions
+(-0.0121%). These remain compiler measurements, not runtime speed guarantees.
+
+P2 remains open. Named propositions currently need a common image in the
+joined runtime telescope; differing historical captures with no such image
+still need a representation. Source-loop traversal, loop kept templates,
+complete shared exits, mixed runtime/proof exports and the broader ownership
+representations remain unfinished. P3–P9 and the parent task remain open.
