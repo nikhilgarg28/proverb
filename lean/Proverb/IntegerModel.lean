@@ -71,7 +71,7 @@ def edgeTests : Bool :=
 Includes zero and max-u32 counts, all integer-pair truncation edges and
 both target byte orders. This is executable regression evidence, not a
 proof of the full compiler pipeline. -/
-def matrixTests : Bool := [8,16,32,64].all fun w =>
+def matrixTests : Bool := [8,16,32,64,128].all fun w =>
   [false,true].all fun signed =>
     [0,1,-1,Int.ofNat (pow2 (w-1)),Int.ofNat (pow2 w - 1)].all fun a =>
       let canonical := truncate w signed a
@@ -85,7 +85,7 @@ def matrixTests : Bool := [8,16,32,64].all fun w =>
         bits w (rotateLeft w signed a n) == bits w (rotateLeft w signed a (n%w)) &&
         rotateRight w signed (rotateLeft w signed a n) n == canonical &&
         bits w (wrappingShift left w signed a n) == normalized * pow2 (n%w) % pow2 w) &&
-      [8,16,32,64].all fun dest =>
+      [8,16,32,64,128].all fun dest =>
         bits dest (truncate dest false canonical) == bits dest canonical &&
         bits dest (truncate dest true canonical) == bits dest canonical
 

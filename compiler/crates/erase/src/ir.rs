@@ -1,4 +1,4 @@
-pub use proverb_core::Linkage;
+pub use proverb_core::{IntegerValue, Linkage};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -97,7 +97,7 @@ pub enum Operand {
     Integer {
         bits: u32,
         signed: bool,
-        value: i128,
+        value: IntegerValue,
     },
     Bool(bool),
     Unit,

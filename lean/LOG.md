@@ -694,3 +694,11 @@ introduces the strict result-below-divisor fact. Shifts take a u32 count,
 left shifts discard bits, and signed right shifts use floor division by 2^n.
 The width/sign/target litmus matrix and generated invalid operands exercise
 these obligations independently of frontend and native code generation.
+
+## 128-bit fixed-width integers
+
+The runtime model, core checker, and source references include i128/u128.
+The model retains mathematical values for both signed and unsigned bounds.
+The signed minimum, unsigned maximum, width-128 shift bounds, checked
+overflow, and rejected signed remainder pair are part of the fixture and
+fuzz comparisons.

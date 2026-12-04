@@ -18,7 +18,7 @@ def integerOp (name : String) : Option (String × Nat × Bool) := do
   let signed := ty.startsWith "i"
   if !signed && !ty.startsWith "u" then none else do
   let bits ← (String.ofList (ty.toList.drop 1)).toNat?
-  if ![8,16,32,64].contains bits || ty != (if signed then "i" else "u") ++ toString bits then none
+  if ![8,16,32,64,128].contains bits || ty != (if signed then "i" else "u") ++ toString bits then none
   else some (op, bits, signed)
 
 /-- Mathematical result; callers separately enforce checked overflow. -/

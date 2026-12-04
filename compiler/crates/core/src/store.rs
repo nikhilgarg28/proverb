@@ -728,7 +728,21 @@ impl Store {
     /// the element, field and length of a value built by an update or a
     /// literal (`eval` of the model).
     pub fn integer_term(&mut self, n: i128) -> TermId {
-        self.signed_term(num_bigint::BigInt::from(n))
+        let magnitude = self.unsigned_term(n.unsigned_abs());
+        if n < 0 {
+            let neg = self.konst(NEG);
+            self.app(neg, magnitude)
+        } else {
+            magnitude
+        }
+    }
+
+    pub fn unsigned_term(&mut self, n: u128) -> TermId {
+        if let Ok(n) = u64::try_from(n) {
+            self.nat(n)
+        } else {
+            self.big_nat(n.into())
+        }
     }
 
     fn signed_term(&mut self, n: num_bigint::BigInt) -> TermId {
@@ -741,57 +755,65 @@ impl Store {
         }
     }
 
-    fn signed_value(&self, t: TermId) -> Option<i128> {
-        if let Some(n) = self.natural(t) {
-            return i128::try_from(n).ok();
-        }
+    fn signed_value(&self, t: TermId) -> Option<num_bigint::BigInt> {
         if let Node::App(f, x) = self.node(t)
             && self.node(f) == Node::Const(NEG)
         {
-            return i128::try_from(self.natural(x)?).ok()?.checked_neg();
+            return Some(-num_bigint::BigInt::from(self.natural(x)?));
         }
-        None
+        self.natural(t).map(num_bigint::BigInt::from)
     }
 
     fn eval_integer(&mut self, op: Name, x: TermId, y: TermId) -> Option<TermId> {
+        use num_bigint::BigInt;
+        let typed = op.integer_op();
+        if typed.is_none() && !matches!(op, EQ | NE | LT | LE) {
+            return None;
+        }
         let (x, y) = (self.signed_value(x)?, self.signed_value(y)?);
-        if matches!(op, EQ | NE | LT | LE) {
+        let Some((base, bits, signed)) = typed else {
             return Some(self.boolean(match op {
                 EQ => x == y,
                 NE => x != y,
                 LT => x < y,
                 _ => x <= y,
             }));
-        }
-        let (base, bits, signed) = op.integer_op()?;
-        let modulus = 1i128 << bits;
-        let low = if signed { -(1i128 << (bits - 1)) } else { 0 };
-        let high = if signed { 1i128 << (bits - 1) } else { modulus };
-        if !(low..high).contains(&x) {
+        };
+        let zero = BigInt::from(0);
+        let modulus = BigInt::from(1) << bits;
+        let (low, high) = if signed {
+            let high = BigInt::from(1) << (bits - 1);
+            (-&high, high)
+        } else {
+            (zero.clone(), modulus.clone())
+        };
+        if x < low || x >= high {
             return None;
         }
-        if matches!(base, SHL32 | SHR32) {
-            if !(0..i128::from(bits)).contains(&y) {
+        let count = if matches!(base, SHL32 | SHR32) {
+            y.to_u32().filter(|n| *n < bits)?
+        } else {
+            if y < low || y >= high {
                 return None;
             }
-        } else if !(low..high).contains(&y) {
-            return None;
-        }
-        let decode = |z: i128| {
-            let z = z.rem_euclid(modulus);
-            if signed && z >= high { z - modulus } else { z }
+            0
         };
-        let n: num_bigint::BigInt = match base {
-            ADD => (x + y).into(),
-            SUB => (x - y).into(),
-            MUL => num_bigint::BigInt::from(x) * num_bigint::BigInt::from(y),
-            DIV if y != 0 => (x / y).into(),
-            MOD if y != 0 => (x % y).into(),
-            SHL32 => decode(((x.rem_euclid(modulus) as u128) << y) as i128).into(),
-            SHR32 => (x >> y).into(),
-            BAND => decode(x & y).into(),
-            BOR => decode(x | y).into(),
-            BXOR => decode(x ^ y).into(),
+        let mask = &modulus - 1;
+        let decode = |z: BigInt| {
+            let z = z & &mask;
+            if signed && z >= high { z - &modulus } else { z }
+        };
+        let n = match base {
+            ADD => x + y,
+            SUB => x - y,
+            MUL => x * y,
+            DIV if y != zero => x / y,
+            MOD if y != zero => x % y,
+            SHL32 => decode(x << count),
+            SHR32 => x >> count,
+            BAND => decode(x & y),
+            BOR => decode(x | y),
+            BXOR => decode(x ^ y),
             _ => return None,
         };
         Some(self.signed_term(n))
@@ -833,6 +855,9 @@ impl Store {
             };
             return match value {
                 Some(v) => self.term(v),
+                None if op.integer_op().is_some() => self
+                    .eval_integer(op, x, y)
+                    .unwrap_or_else(|| self.mk2(op, x, y)),
                 None if (matches!(op, ADD | MUL)
                     || matches!(self.node(x), Node::BigNat(_))
                     || matches!(self.node(y), Node::BigNat(_)))

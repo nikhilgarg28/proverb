@@ -384,7 +384,7 @@ impl Lower<'_> {
                         let valid = self.expr(format!("icmp ne {ty} {}, 0", b.v));
                         self.require(&valid, 8);
                         if signed {
-                            let min = -(1i128 << (bits - 1));
+                            let min = IntegerValue::signed_min(bits);
                             let x = self.expr(format!("icmp ne {ty} {}, {min}", a.v));
                             let y = self.expr(format!("icmp ne {ty} {}, -1", b.v));
                             let valid = self.expr(format!("or i1 {x}, {y}"));

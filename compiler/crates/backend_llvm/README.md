@@ -66,3 +66,7 @@ callers and shared-library symbols, exercises C aggregate register/stack
 boundaries, and checks deterministic output across worker counts. Native
 objects are not sanitizer-instrumented. These are differential regression
 tests, not a proof of backend equivalence.
+
+The same lowering handles 128-bit internal scalars using LLVM `i128`,
+including the signed and unsigned overflow intrinsics. Linking may need
+the system compiler runtime for wide division and remainder.

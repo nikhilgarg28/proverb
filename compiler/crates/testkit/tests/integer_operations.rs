@@ -234,3 +234,74 @@ fn main() -> u32 {{
         );
     }
 }
+
+#[test]
+fn wide_integer_arithmetic_preserves_both_limbs() {
+    compare(
+        "fn main() -> bool { 18446744073709551616u128 < 18446744073709551617u128 }",
+        "returns true",
+    );
+    compare(
+        r#"
+struct Wide { n: u128 }
+fn from_copy<T: Copy>(n: T) -> T { n }
+fn divide(n: u128, d: u128) -> u128 {
+    assert(d != 0);
+    n / d + n % d
+}
+fn signed_ops(n: i128, d: i128) -> i128 {
+    assert(d != 0);
+    assert(d != -1);
+    n / d + n % d
+}
+fn main() -> u128 {
+    let high = 1u128 << 127;
+    let mut x = Wide { n: from_copy(0xffff_ffff_ffff_ffff_ffff_ffff_ffff_ffffu128) };
+    assert(x.n > high);
+    assert(divide(x.n, high) == high);
+    assert(signed_ops(-18446744073709551617, -2) == 9223372036854775807);
+    let min = -170141183460469231731687303715884105728i128;
+    assert((min >> 127) == -1);
+    assert((1i128 << 127) == min);
+    assert(min * 1 == min);
+    assert((!min) == 170141183460469231731687303715884105727);
+    assert((!x.n) == 0);
+    x.n ^= 3;
+    x.n |= 1;
+    x.n += 2;
+    x.n
+}
+"#,
+        "returns 340282366920938463463374607431768211455",
+    );
+}
+
+#[test]
+fn wide_checked_operations_abort_without_wrapping() {
+    for (ty, lhs, rhs, op) in [
+        ("u128", "340282366920938463463374607431768211455", "1", "+"),
+        ("u128", "0", "1", "-"),
+        ("u128", "18446744073709551616", "18446744073709551616", "*"),
+        ("u128", "170141183460469231731687303715884105727", "3", "*"),
+        (
+            "i128",
+            "-170141183460469231731687303715884105728",
+            "-1",
+            "*",
+        ),
+        (
+            "i128",
+            "-170141183460469231731687303715884105728",
+            "-1",
+            "/",
+        ),
+    ] {
+        let guard = if op == "/" { "assert(b != 0);" } else { "" };
+        compare(
+            &format!(
+                "fn f(a: {ty}, b: {ty}) -> {ty} {{ {guard} a {op} b }} fn main() -> {ty} {{ f({lhs}, {rhs}) }}"
+            ),
+            "aborts",
+        );
+    }
+}

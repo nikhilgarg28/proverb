@@ -288,8 +288,8 @@ def genPrimitive (seed : Nat) : Program :=
 
 def genWidePrimitive (seed : Nat) : Program :=
   let g : Gen := { seed := seed * 7919 + 31 }
-  let (w,g) := g.rand 4
-  let bits := pick [8,16,32,64] w
+  let (w,g) := g.rand 5
+  let bits := pick [8,16,32,64,128] w
   let (sg,g) := g.rand 2
   let signed := sg == 1
   let low : Int := if signed then -(2 ^ (bits-1)) else 0
@@ -320,7 +320,7 @@ def genProgram (seed : Nat) : Program :=
     prog ret [.ret (.targetInteger w signed n) []]
   else
   if seed % 17 == 0 then
-    let w := [8,16,32,64].getD ((seed / 17) % 4) 8
+    let w := [8,16,32,64,128].getD ((seed / 17) % 5) 8
     let signed := (seed / 68) % 2 == 0
     let delta := Int.ofNat ((seed / 136) % 5) - 2
     let n := (if signed then -(Int.ofNat (2^(w-1))) else Int.ofNat (2^w-1)) + delta

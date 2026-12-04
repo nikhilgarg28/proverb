@@ -253,9 +253,8 @@ impl<'a, 'p> Lower<'a, 'p> {
                     Operand::Integer {
                         bits: *bits,
                         signed: *signed,
-                        value: n
-                            .parse()
-                            .map_err(|_| Error::new("invalid integer literal"))?,
+                        value: IntegerValue::parse(n, *signed)
+                            .ok_or_else(|| Error::new("invalid integer literal"))?,
                     }
                 }
             }

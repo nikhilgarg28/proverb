@@ -24,6 +24,13 @@ fn run_native(p: &proverb_core::Program, optimized: bool, llvm: bool) -> Result<
     {
         return Err("test adapter name collision".into());
     }
+    let wide = matches!(main.ret, c::Ty::Int(128) | c::Ty::SInt(128));
+    let result_place = c::Place::Loc("result".into());
+    let argument = if wide {
+        c::Arg::Shr(result_place)
+    } else {
+        c::Arg::Val(c::Operand::Move(result_place))
+    };
     let mut entry = main.clone();
     entry.name = "@test.entry".into();
     entry.linkage = Linkage::Export("test_entry".into());
@@ -40,14 +47,7 @@ fn run_native(p: &proverb_core::Program, optimized: bool, llvm: bool) -> Result<
         c::Stmt::Var("observed".into(), c::Ty::Unit),
         c::Stmt::Assign(
             c::Place::Loc("observed".into()),
-            c::RVal::Call(
-                "@test.observe".into(),
-                vec![c::Arg::Val(c::Operand::Move(c::Place::Loc(
-                    "result".into(),
-                )))],
-                vec![],
-                vec![],
-            ),
+            c::RVal::Call("@test.observe".into(), vec![argument], vec![], vec![]),
         ),
         c::Stmt::Ret(c::Operand::Unit, vec![]),
     ]));
@@ -56,7 +56,7 @@ fn run_native(p: &proverb_core::Program, optimized: bool, llvm: bool) -> Result<
     observer.linkage = Linkage::Internal;
     observer.params = vec![c::Param {
         name: "value".into(),
-        mode: c::Mode::Val,
+        mode: if wide { c::Mode::Shr } else { c::Mode::Val },
         ty: main.ret.clone(),
     }];
     observer.body = None;
@@ -120,7 +120,12 @@ fn run_native(p: &proverb_core::Program, optimized: bool, llvm: bool) -> Result<
             _ => (),
         }
     }
+    if wide {
+        harness.push_str(WIDE_OBSERVER);
+    }
     match main.ret {
+        c::Ty::Int(128) => harness.push_str("void test_observe(const test_u128 *p) { test_print_wide(*p, false); }\n"),
+        c::Ty::SInt(128) => harness.push_str("void test_observe(const test_i128 *p) { test_i128 n = *p; test_print_wide(n < 0 ? (test_u128)0 - (test_u128)n : (test_u128)n, n < 0); }\n"),
         c::Ty::Int(bits) | c::Ty::TargetInt(bits, false) => harness.push_str(&format!("void test_observe(uint{bits}_t x) {{ printf(\"returns %\" PRIu64 \"\\n\", (uint64_t)x); }}\n")),
         c::Ty::SInt(bits) | c::Ty::TargetInt(bits, true) => harness.push_str(&format!("void test_observe(int{bits}_t x) {{ printf(\"returns %\" PRId64 \"\\n\", (int64_t)x); }}\n")),
         c::Ty::Bool => harness.push_str("void test_observe(bool x) { printf(\"returns %s\\n\", x ? \"true\" : \"false\"); }\n"),

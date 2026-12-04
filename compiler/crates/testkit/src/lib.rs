@@ -81,9 +81,14 @@ fn harness(p: &Program) -> Result<String> {
     if !f.params.is_empty() {
         return Err("the test entry needs runtime arguments".into());
     }
+    if matches!(p.types[f.result.0], Type::Integer { bits: 128, .. }) {
+        out.push_str(WIDE_OBSERVER);
+    }
     out.push_str("int main(void) {\n");
     let call = format!("{}()", c_function(id));
     match p.types[f.result.0] {
+        Type::Integer { bits: 128, signed: false } => out.push_str(&format!("  test_print_wide({call}, false);\n")),
+        Type::Integer { bits: 128, signed: true } => out.push_str(&format!("  test_i128 n = {call};\n  test_print_wide(n < 0 ? (test_u128)0 - (test_u128)n : (test_u128)n, n < 0);\n")),
         Type::Integer { signed, .. } => out.push_str(&format!(
             "  printf(\"returns %\" PRI{}64 \"\\n\", ({}int64_t){call});\n",
             if signed { "i" } else { "u" },
@@ -101,6 +106,23 @@ fn harness(p: &Program) -> Result<String> {
     out.push_str("  return 0;\n}\n");
     Ok(out)
 }
+
+// Wide observations preserve both limbs. The native adapter passes a
+// pointer to avoid introducing a public C ABI for wide scalar arguments.
+const WIDE_OBSERVER: &str = r#"
+__extension__ typedef unsigned __int128 test_u128;
+__extension__ typedef __int128 test_i128;
+static void test_print_wide(test_u128 n, bool negative) {
+    char text[40];
+    char *p = text + sizeof(text);
+    *--p = '\0';
+    do {
+        *--p = (char)('0' + (unsigned)(n % 10));
+        n /= 10;
+    } while (n != 0);
+    printf("returns %s%s\n", negative ? "-" : "", p);
+}
+"#;
 
 /// Run test tooling with a deadline and retained output files.
 pub fn run_bounded(

@@ -247,7 +247,7 @@ def integerTests : List Test :=
 
 /-- Every width/sign, including resolved target widths, with boundary mistakes. -/
 def wideIntegerTests : List Test :=
-  [8,16,32,64].flatMap fun bits => [false,true].flatMap fun signed =>
+  [8,16,32,64,128].flatMap fun bits => [false,true].flatMap fun signed =>
   (if bits == 32 || bits == 64 then [false,true] else [false]).flatMap fun target =>
     let ty := if target then Ty.targetInt bits signed else if signed then .sint bits else .int bits
     let operand := if target then Operand.targetInteger bits signed else Operand.integer bits signed
@@ -1173,7 +1173,7 @@ def decisionTests : List Test :=
     { name := "a linear parent cannot be consumed twice", rule := "core.check.destruct", accept := false,
       prog := prog .unit [letv "t" Ticket (.struct "Ticket" []),.destruct "t",.destruct "t",retU] }
   ] ++
-  ([8,16,32,64].flatMap fun w =>
+  ([8,16,32,64,128].flatMap fun w =>
     [ { name := s!"the maximum u{w} literal retains its width", rule := "core.check.literal", accept := true,
         run := some (.returned (toString (2^w-1))), prog := prog (.int w) [.ret (.integer w false (Int.ofNat (2^w-1))) []] },
       { name := s!"the minimum i{w} literal is one value", rule := "core.check.literal", accept := true,

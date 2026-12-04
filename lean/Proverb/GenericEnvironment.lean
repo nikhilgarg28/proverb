@@ -298,7 +298,7 @@ partial def wellFormed (p : Program) (s : Scope) (t : Ty) : Except String Unit :
   | .named n | .indexed n _ =>
     if (p.struct? n).isNone && (p.enum? n).isNone then throw s!"unknown type {n}"
   | .int n | .sint n =>
-    if ![8,16,32,64].contains n then throw "unsupported fixed integer width"
+    if ![8,16,32,64,128].contains n then throw "unsupported fixed integer width"
   | .targetInt n _ =>
     if ![32,64].contains n then throw "unsupported resolved pointer width"
   | .perm n _ =>
