@@ -24,7 +24,7 @@ This task does not reopen them or make pending proposals accepted.
 | P4: generic logical interfaces | Self-dependent interfaces, ordinary trait/member parameters, associated logical families, checked operations/laws/defaults and generic evidence composition | Open |
 | P5: frontend completeness | Ordinary transparent type-alias elaboration, parameterized/indexed/cross-module associated lookup, trait-import scope, complete represented requirements and exact source signature diagnostics | Open |
 | P6: ownership and resources | Generic mutable/resource contracts, lawful permission transfer, associated Copy/Discard rules, accessors/holds, memory operations, intrinsic binding identity and eligible function addresses across actual layouts | Open |
-| P7: termination and totality | Declared logical recursion/measure rules, default dependency checking, complete generic/bound-cycle diagnostics, and validation of the accepted size-change/finite-instantiation criteria without a depth-limit acceptance rule | Open; unused-default declaration decision pending |
+| P7: termination and totality | Declared logical recursion/measure rules, default dependency checking, complete generic/bound-cycle diagnostics, and validation of the accepted size-change/finite-instantiation criteria without a depth-limit acceptance rule | Open; unused-default declaration rule decided |
 | P8: independent references and adversarial coverage | Independent Lean coverage for added frontend/elaboration behavior, exact contract/proposition comparisons, accepted/rejected source boundaries and mutations that detect weakened checks | Open; accompanies each task |
 | P9: integration and release checks | Cross-package/re-export integration under accepted organization rules, body-dependency invalidation across two builds, full source-to-execution matrix, compile-time/runtime measurements and clean CI | Open; accompanies each task |
 
@@ -63,9 +63,9 @@ proposed organization/Scope changes. Integrate accepted work without duplicating
 those streams or silently adopting undecided rules. Broader unrelated numeric,
 Try and standard-library API choices remain outside this task.
 
-[unused-logical-default-recursion](unused-logical-default-recursion.md) is an
-existing owner decision, not permission to invent a totality rule. Independent
-work proceeds while that choice is pending. New material semantic questions
+[unused-logical-default-recursion](unused-logical-default-recursion.md) records
+the owner's declaration-level rule: non-decreasing logical defaults reject even
+when unused. P7 implements it alongside the existing cyclic-witness rejection. New material semantic questions
 must be recorded precisely rather than hidden behind an implementation limit.
 
 ## Log
@@ -335,3 +335,11 @@ explicit under compile-time-change; no full-build or runtime speed claim.
 P2 remains open for mixed runtime/proof exports and integrated kept typed loops.
 The independent loop model is separate unpublished work; this increment grants
 no loop acceptance. P3–P9 and the parent task remain open.
+
+### 2026-12-04, owner settles unused logical default recursion
+
+The owner chose declaration-level rejection for non-decreasing logical defaults,
+including unused templates. The decision record is closed; P7 remains open for
+implementation and validation, including ordinary structural/measure decreases
+and the separate cyclic implementation-witness check. Earlier log entries about
+the pending question are historical.

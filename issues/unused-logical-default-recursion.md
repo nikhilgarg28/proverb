@@ -1,9 +1,24 @@
 # Self calls in an unused logical default
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s choice to reject non-decreasing logical defaults at declaration, recorded below
 - **Blocks:** complete source logical-default totality checking
 - **Rules:** `logic.fn.total`, `gen.trait.default`, `core.check.generic-logic`
+
+## Decision
+
+The owner chose A: check logical defaults for recursion at declaration time,
+including defaults no implementation selects. A self call to the same logical
+trait member must demonstrably decrease under the ordinary structural/measure
+recursion rules. The non-decreasing `Self::law(n)` example below is rejected at
+the declaration; an override or absence of implementations does not exempt it.
+Actual cyclic implementation witnesses remain rejected independently.
+
+This closes the owner question, not the implementation task. P7 in
+[generic-proof-completion](generic-proof-completion.md) tracks declaration-level
+checking and structural/measure recursion support. No new recursion-depth limit,
+mutual-recursion exception or trusted witness is authorized by this decision.
 
 ## Question
 
@@ -58,3 +73,9 @@ Recorded while adding dependent logical signatures. Read-only review confirmed
 that the unused template is not itself a false-proof admission, and that the
 accepted rules do not explicitly settle the declaration-level recursion boundary.
 The existing rejection for selecting a cyclic default remains in place.
+
+### 2026-12-04, owner chooses declaration-level rejection
+
+The owner answered “A — reject non-decreasing logical defaults at declaration.”
+Recorded that choice and closed the decision. Implementation remains open in P7;
+the independent cyclic-witness check remains required.
