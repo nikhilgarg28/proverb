@@ -46,6 +46,8 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard childOutcome .spawnFailed .absent == .infrastructureFailure
 
 #guard resolveBuiltin ["assert_eq"] == some .assertEq
+#guard resolveBuiltin ["abort"] == some .abort
+#guard resolveBuiltin ["std", "abort"] == none
 #guard resolveBuiltin ["example", "assert"] == none
 #guard resolveBuiltin ["println"] == none
 #guard assertionEvents true false true ==
