@@ -595,6 +595,9 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
 /// Compare the stage with its reference. `filter` keeps only the cases
 /// whose name contains it.
 pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) -> bool {
+    if stage == "configuration" {
+        return crate::configuration_reference::compare(root);
+    }
     if stage == "types" {
         // Drop one target's resolved corpus before building the other. This
         // keeps independent-width coverage without doubling peak memory.
