@@ -2195,3 +2195,23 @@ same 7,481 diagnostics. Small core uses 13,913,383 to 13,913,048 (-0.0024%). The
 new fixture costs 4,805,837 elaboration instructions at head and rejects at the
 baseline. Raw samples, sources, hashes and verdicts are retained. This measures
 compiler work. Long-loop stress and runtime speed were not measured.
+
+### 2026-12-04, P4 independent reference for declared proposition arms
+
+The Lean reference represents a nonrecursive proposition's applied arms as a
+list of alternatives with dependent witness telescopes. Each arm's existential
+meaning, introduction with condition evidence and exhaustive proof-only
+elimination are checked by Lean. Tests accept overlapping arms and reject a
+false condition, a missing handler and an escaped witness. They exercise the
+selected arm by position. This model does not equate different source
+declarations with identical arm meanings.
+
+A native Lean indexed recursive fixture also checks the `Reachable` shape in
+`logic.prop.decl`. Lean's raw nested `And` form rejected the local recursive
+indices. Splitting the conjunction into constructor arguments, then restoring
+the conjunction for the handler, checks against the native kernel. A direct
+positive recursive premise admits and an occurrence in an implication
+hypothesis rejects. Substituting the positive premise in the negative control
+makes the test fail. General positivity checking and source/core encoding of
+recursive propositions remain open. Rust still emits P0300 for user proposition
+declarations, proof constructors and proof matches. The P4 checkbox remains open.
