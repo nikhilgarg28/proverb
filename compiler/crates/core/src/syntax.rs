@@ -22,6 +22,8 @@ pub enum Term {
     BigNat(#[serde(with = "decimal_nat")] num_bigint::BigUint),
     Bool(bool),
     Const(String),
+    /// A byte sequence stored compactly as UTF-8 text.
+    Bytes(String),
     App(Box<Term>, Box<Term>),
 }
 

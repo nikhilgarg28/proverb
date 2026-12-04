@@ -59,6 +59,7 @@ inductive Term where
   | nat (n : Nat)
   | bool (b : Bool)
   | const (c : String)
+  | bytes (text : String)
   | app (f : Term) (a : Term)
   deriving Repr, BEq, DecidableEq, Inhabited
 
@@ -121,7 +122,7 @@ def projOf (f : String) : Term → Term
 /-- The length of a sequence, simplified through updates, ranges and
 literals. -/
 def lenOf : Term → Term
-  | app (app (const "text") _) n => n
+  | bytes text => nat text.utf8ByteSize
   | app (app (app (const "update") t) _) _ => lenOf t
   | app (app (app (app (const "splice") t) _) _) _ => lenOf t
   | app (app (app (const "slice") _) lo) hi =>

@@ -49,6 +49,7 @@ partial def term : Term → String
   | .nat n => if n < 2^64 then con "Nat" [toString n] else con "BigNat" [jstr (toString n)]
   | .bool b => con "Bool" [jbool b]
   | .const c => con "Const" [jstr c]
+  | .bytes text => con "Bytes" [jstr text]
   | .app f a => con "App" [term f, term a]
 
 partial def ty : Ty → String

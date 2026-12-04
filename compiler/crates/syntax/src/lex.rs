@@ -61,36 +61,110 @@ pub fn string_value(token: &str) -> Option<String> {
         return Some(body.into());
     }
     let mut text = String::with_capacity(body.len());
-    let mut chars = body.chars();
-    while let Some(c) = chars.next() {
-        let c = if c == '\\' {
-            match chars.next()? {
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                '\\' => '\\',
-                '\'' => '\'',
-                '"' => '"',
-                '0' => '\0',
-                'x' => {
-                    let high = chars.next()?.to_digit(16)?;
-                    let low = chars.next()?.to_digit(16)?;
-                    char::from_u32(high * 16 + low).filter(char::is_ascii)?
-                }
-                'u' => {
-                    let hex = chars.as_str().strip_prefix('{')?;
-                    let (hex, rest) = hex.split_once('}')?;
-                    chars = rest.chars();
-                    char::from_u32(u32::from_str_radix(hex, 16).ok()?)?
-                }
-                _ => return None,
-            }
+    let mut rest = body;
+    while !rest.is_empty() {
+        if let Some(escape) = rest.strip_prefix('\\') {
+            let (consumed, value) = decode_escape(escape, false);
+            text.push(value.ok()?);
+            rest = &escape[consumed..];
         } else {
-            c
-        };
-        text.push(c);
+            let c = rest.chars().next()?;
+            text.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
     }
     Some(text)
+}
+
+/// Decode the character after the opening backslash and report how much
+/// input to consume even on an error, so the lexer can highlight the escape.
+fn decode_escape(rest: &str, byte: bool) -> (usize, Result<char, &'static str>) {
+    let Some(c) = rest.chars().next() else {
+        return (0, Err("an escape needs a character after the backslash"));
+    };
+    let consumed = c.len_utf8();
+    let tail = &rest[consumed..];
+    let value = match c {
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        '\\' | '\'' | '"' => c,
+        '0' => '\0',
+        'x' => {
+            let Some(hex) = tail
+                .get(..2)
+                .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
+            else {
+                return (consumed, Err("`\\x` is followed by two hexadecimal digits"));
+            };
+            let value = u8::from_str_radix(hex, 16).expect("two hexadecimal digits");
+            return (
+                consumed + 2,
+                if byte || value <= 0x7f {
+                    Ok(char::from(value))
+                } else {
+                    Err("in a string `\\x` goes up to `\\x7F`; a larger value is not a character")
+                },
+            );
+        }
+        'u' => {
+            let Some(braces) = tail.strip_prefix('{') else {
+                return (
+                    consumed,
+                    Err("`\\u` is followed by the character's number in braces, as in `\\u{e9}`"),
+                );
+            };
+            let Some((digits, _)) = braces.split_once('}') else {
+                return (
+                    consumed,
+                    Err("`\\u` is followed by the character's number in braces, as in `\\u{e9}`"),
+                );
+            };
+            let len = consumed + digits.len() + 2;
+            if byte {
+                return (len, Err("use `\\xNN` for a byte escape"));
+            }
+            let digits = digits.strip_prefix('_').map_or(digits, |_| "");
+            let mut clean = digits.bytes().filter(|b| *b != b'_').peekable();
+            let scalar = if clean.peek().is_none() {
+                None
+            } else {
+                clean
+                    .try_fold(0u32, |value, digit| {
+                        let hex = char::from(digit).to_digit(16)?;
+                        value.checked_mul(16)?.checked_add(hex)
+                    })
+                    .and_then(char::from_u32)
+            };
+            return (len, scalar.ok_or("this is not the number of a character"));
+        }
+        _ => {
+            return (
+                consumed,
+                Err(
+                    "the escapes are `\\n`, `\\r`, `\\t`, `\\\\`, `\\\"`, `\\'`, `\\0`, `\\xNN` and `\\u{..}`",
+                ),
+            );
+        }
+    };
+    (consumed, Ok(value))
+}
+
+/// Return the scalar or byte represented by a character token.
+pub fn character_value(token: &str) -> Option<u32> {
+    let (byte, token) = token
+        .strip_prefix('b')
+        .map_or((false, token), |token| (true, token));
+    let body = token.strip_prefix('\'')?.strip_suffix('\'')?;
+    let value = if let Some(escape) = body.strip_prefix('\\') {
+        let (length, value) = decode_escape(escape, byte);
+        (length == escape.len()).then_some(value.ok()?)?
+    } else {
+        let mut chars = body.chars();
+        let c = chars.next()?;
+        (chars.next().is_none() && (!byte || c.is_ascii())).then_some(c)?
+    };
+    Some(u32::from(value))
 }
 
 pub fn lex(text: &str) -> Lexed {
@@ -282,45 +356,9 @@ impl Lexer<'_> {
     /// An escape, with `self.pos` at its backslash. Leaves `self.pos` after it.
     fn escape(&mut self, bytes_allowed: bool) {
         let start = self.pos;
-        self.pos += 1;
-        let Some(c) = self.char_here() else { return };
-        self.pos += c.len_utf8();
-        let problem = match c {
-            'n' | 'r' | 't' | '\\' | '"' | '\'' | '0' => None,
-            'x' => {
-                let hex = self.text.get(self.pos..self.pos + 2);
-                match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                    Some(v) => {
-                        self.pos += 2;
-                        (v > 0x7F && !bytes_allowed).then_some(
-                            "in a string `\\x` goes up to `\\x7F`; a larger value is not a character",
-                        )
-                    }
-                    None => Some("`\\x` is followed by two hexadecimal digits"),
-                }
-            }
-            'u' => {
-                let rest = &self.text[self.pos..];
-                let close = rest.find('}').filter(|_| rest.starts_with('{'));
-                let value = close.and_then(|i| u32::from_str_radix(&rest[1..i], 16).ok());
-                match (close, value.and_then(char::from_u32)) {
-                    (Some(i), Some(_)) => {
-                        self.pos += i + 1;
-                        None
-                    }
-                    (Some(i), None) => {
-                        self.pos += i + 1;
-                        Some("this is not the number of a character")
-                    }
-                    (None, _) => Some(
-                        "`\\u` is followed by the character's number in braces, as in `\\u{e9}`",
-                    ),
-                }
-            }
-            _ => Some(
-                "the escapes are `\\n`, `\\r`, `\\t`, `\\\\`, `\\\"`, `\\'`, `\\0`, `\\xNN` and `\\u{..}`",
-            ),
-        };
+        let (consumed, value) = decode_escape(&self.text[start + 1..], bytes_allowed);
+        self.pos += 1 + consumed;
+        let problem = if consumed == 0 { None } else { value.err() };
         if let Some(why) = problem {
             let span = Span::new(start as u32, self.pos as u32);
             let written = &self.text[start..self.pos];

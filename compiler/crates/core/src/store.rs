@@ -35,6 +35,7 @@ pub enum Node {
     BigNat(u32),
     Bool(bool),
     Const(Name),
+    Bytes(u32),
     App(TermId, TermId),
 }
 
@@ -174,6 +175,8 @@ pub struct Store {
     generic_types: Vec<Ty>,
     nodes: Vec<Node>,
     big_nats: Vec<BigUint>,
+    byte_strings: Vec<String>,
+    byte_ids: FxMap<String, u32>,
     big_nat_ids: FxMap<BigUint, u32>,
     ids: FxMap<Node, u32>,
     tys: Vec<TyNode>,
@@ -190,6 +193,8 @@ impl Default for Store {
             generic_types: Vec::new(),
             nodes: Vec::new(),
             big_nats: Vec::new(),
+            byte_strings: Vec::new(),
+            byte_ids: FxMap::default(),
             big_nat_ids: FxMap::default(),
             ids: FxMap::default(),
             tys: Vec::new(),
@@ -244,6 +249,8 @@ impl Store {
         self.generic_types.clear();
         self.nodes.clear();
         self.big_nats.clear();
+        self.byte_strings.clear();
+        self.byte_ids.clear();
         self.big_nat_ids.clear();
         self.ids.clear();
         self.tys.clear();
@@ -472,6 +479,23 @@ impl Store {
     }
 
     /// Read a term of the serialized form. `name` numbers a name.
+    fn bytes(&mut self, text: &str) -> TermId {
+        let id = match self.byte_ids.get(text).copied() {
+            Some(id) => id,
+            None => {
+                let id = self.byte_strings.len() as u32;
+                self.byte_strings.push(text.into());
+                self.byte_ids.insert(text.into(), id);
+                id
+            }
+        };
+        self.term(Node::Bytes(id))
+    }
+
+    pub(crate) fn byte_string(&self, id: u32) -> &str {
+        &self.byte_strings[id as usize]
+    }
+
     pub fn lower_term<'p>(
         &mut self,
         t: &'p Term,
@@ -484,6 +508,7 @@ impl Store {
             }
             Term::Nat(n) => self.nat(*n),
             Term::BigNat(n) => self.big_nat(n.clone()),
+            Term::Bytes(text) => self.bytes(text),
             Term::Bool(b) => self.boolean(*b),
             Term::Const(c) => {
                 let c = name(c);
@@ -571,6 +596,7 @@ impl Store {
     ) -> TermId {
         match from.node(t.0) {
             Node::BigNat(i) => self.big_nat(from.big_nats[i as usize].clone()),
+            Node::Bytes(i) => self.bytes(from.byte_string(i)),
             Node::Var(y) => match f(y) {
                 Some(u) => u,
                 None => self.var(y),
@@ -1019,8 +1045,8 @@ impl Store {
     /// The length of a sequence, simplified through updates, ranges and
     /// literals.
     fn len_of(&mut self, t: TermId) -> TermId {
-        if let Some((crate::intern::TEXT, _, n)) = self.as_binary(t) {
-            return n;
+        if let Node::Bytes(i) = self.node(t) {
+            return self.nat(self.byte_string(i).len() as u64);
         }
         if let Some((u, _, _)) = self.as_ternary(t, UPDATE) {
             return self.len_of(u);

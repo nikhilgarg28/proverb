@@ -171,7 +171,7 @@ impl<'p> LoweringInput<'p> {
         }
         for d in &source.statics {
             if d.ty == core::Ty::Str {
-                let core::Term::Const(text) = &d.init else {
+                let core::Term::Bytes(text) = &d.init else {
                     return Err(Error::new("a text static needs a UTF-8 literal"));
                 };
                 c.add_type(&d.ty)?;
