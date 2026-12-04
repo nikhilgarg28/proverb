@@ -92,10 +92,10 @@ pub fn in_parallel<T: Send>(n: usize, threads: usize, work: impl Fn(usize) -> T 
 pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
     let built_in = |p: &PackageSource| {
         p.standard
-            && p.files.len() == proverb_std::FILES.len()
+            && p.files.len() == legacy_std_files().count()
             && p.files
                 .iter()
-                .zip(proverb_std::FILES)
+                .zip(legacy_std_files())
                 .all(|((a, x), (b, y))| a == b && x == y)
     };
     let texts: Vec<&str> = sources
@@ -120,8 +120,7 @@ pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
 fn std_parsed() -> &'static [Parsed] {
     static PARSED: std::sync::OnceLock<Vec<Parsed>> = std::sync::OnceLock::new();
     PARSED.get_or_init(|| {
-        proverb_std::FILES
-            .iter()
+        legacy_std_files()
             .map(|(_, text)| proverb_syntax::parse(text))
             .collect()
     })
@@ -185,14 +184,38 @@ fn resolve_world(mut world: World, threads: usize) -> Resolved {
     Resolved { world, files }
 }
 
+fn legacy_std_files() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    proverb_std::FILES
+        .iter()
+        .filter(|(path, _)| !proverb_std::explicit_layout_file(path))
+}
+
+pub fn organized_standard(target: proverb_target::Target) -> organization::OrganizedCrate {
+    use proverb_target::{Endian, PointerWidth};
+    static VARIANTS: [std::sync::OnceLock<organization::OrganizedCrate>; 4] =
+        [const { std::sync::OnceLock::new() }; 4];
+    let index = usize::from(target.pointer_width == PointerWidth::W64)
+        + 2 * usize::from(target.endian == Endian::Big);
+    VARIANTS[index]
+        .get_or_init(|| {
+            let mut files: Vec<_> = proverb_std::FILES
+                .iter()
+                .map(|(path, text)| (path.to_string(), text.to_string()))
+                .collect();
+            proverb_std::specialize(&mut files, target);
+            organization::read_embedded_standard(files, &Default::default())
+                .expect("the compiler embeds a complete standard module tree")
+        })
+        .clone()
+}
+
 /// The standard library the compiler was built with (`mod.std`).
 pub fn standard() -> PackageSource {
     PackageSource {
         name: "std".to_string(),
         standard: true,
         shown_under: "std".to_string(),
-        files: proverb_std::FILES
-            .iter()
+        files: legacy_std_files()
             .map(|(path, text)| (path.to_string(), text.to_string()))
             .collect(),
     }
@@ -218,6 +241,12 @@ pub fn with_std_for_target(
         sources.push(standard());
     }
     for p in sources.iter_mut().filter(|p| p.standard) {
+        if p.files.iter().any(|(path, text)| {
+            path == "lib.prvb" && text.starts_with("// Module roots of the standard crate.")
+        }) {
+            p.files
+                .retain(|(path, _)| !proverb_std::explicit_layout_file(path));
+        }
         proverb_std::specialize(&mut p.files, target);
     }
     sources

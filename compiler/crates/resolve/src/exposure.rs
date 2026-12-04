@@ -155,9 +155,9 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
                         let implementation = by_impl[&owner];
                         match (implementation.receiver, implementation.trait_impl) {
                             (Some(id), true) => {
-                                format!("the public implementation for `{}", world.item(id).name)
+                                format!("the public implementation for `{}`", world.item(id).name)
                             }
-                            (Some(id), false) => format!("{}", world.item(id).name),
+                            (Some(id), false) => format!("`{}`", world.item(id).name),
                             (None, _) => "the public implementation".into(),
                         }
                     }

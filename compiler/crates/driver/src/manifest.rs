@@ -84,6 +84,9 @@ fn boolean(entry: &Table, name: &str, path: &Path) -> Result<bool> {
 /// Follow the exact explicit manifest or the first ancestor candidate.
 /// Errors reading the nearer manifest cannot select an outer package.
 fn discover(options: &Options) -> Result<Option<PathBuf>> {
+    if options.loose {
+        return Ok(None);
+    }
     if let Some(path) = &options.manifest {
         if path.file_name().and_then(|s| s.to_str()) != Some("Proverb.toml") {
             return Err(bad(path, "--manifest-path must name Proverb.toml"));
@@ -104,7 +107,13 @@ fn discover(options: &Options) -> Result<Option<PathBuf>> {
             Err(e) => return Err(Failure::io(&path, e)),
         }
     }
-    Ok(None)
+    if options.standard.is_some() {
+        return Ok(None);
+    }
+    Err(bad(
+        &directory,
+        "no Proverb.toml found; use --loose for a source directory",
+    ))
 }
 
 fn named(name: &str, path: &Path) -> Result<String> {

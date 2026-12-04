@@ -360,14 +360,26 @@ fn outputs_cannot_replace_inputs_or_each_other_even_on_failure() {
     );
     fs::create_dir(w.0.join("package")).unwrap();
     w.write("package/main.prvb", "fn broken(");
-    let out = w.run(&["check", "package", "--timings-json", "package/main.prvb"]);
+    let out = w.run(&[
+        "check",
+        "--loose",
+        "package",
+        "--timings-json",
+        "package/main.prvb",
+    ]);
     assert!(!out.status.success());
     assert_eq!(
         fs::read_to_string(w.0.join("package/main.prvb")).unwrap(),
         "fn broken("
     );
     w.write("package/bad.prvb", [0xff]);
-    let out = w.run(&["check", "package", "--timings-json", "package/main.prvb"]);
+    let out = w.run(&[
+        "check",
+        "--loose",
+        "package",
+        "--timings-json",
+        "package/main.prvb",
+    ]);
     assert!(!out.status.success());
     assert_eq!(
         fs::read_to_string(w.0.join("package/main.prvb")).unwrap(),
@@ -439,12 +451,14 @@ fn abort_and_overflow_remain_failures_in_every_profile() {
 }
 
 #[test]
-fn source_paths_default_to_current_directory_but_core_requires_a_file() {
+fn package_discovery_is_distinct_from_explicit_loose_and_core_inputs() {
     let w = Workspace::new();
     w.write("main.prvb", "fn main() -> u32 { 7u32 }");
-    success(w.run(&["check"]));
+    let no_manifest = w.run(&["check"]);
+    assert!(!no_manifest.status.success() && text(&no_manifest).contains("no Proverb.toml found"));
+    success(w.run(&["check", "--loose", "."]));
     for backend in backends() {
-        success(w.run(&["build", "--backend", backend]));
+        success(w.run(&["build", "--loose", "--backend", backend]));
         assert_eq!(
             Command::new(w.0.join("target/dev/app"))
                 .status()
@@ -452,8 +466,8 @@ fn source_paths_default_to_current_directory_but_core_requires_a_file() {
                 .code(),
             Some(7)
         );
-        let implicit = w.run(&["run", "--backend", backend]);
-        let explicit = w.run(&["run", ".", "--backend", backend]);
+        let implicit = w.run(&["run", "--loose", "--backend", backend]);
+        let explicit = w.run(&["run", "main.prvb", "--backend", backend]);
         assert_eq!(implicit.status.code(), Some(7), "{}", text(&implicit));
         assert_eq!(implicit.status.code(), explicit.status.code());
     }
@@ -462,7 +476,7 @@ fn source_paths_default_to_current_directory_but_core_requires_a_file() {
         assert_eq!(out.status.code(), Some(2));
         assert!(text(&out).starts_with("error: --core requires an explicit JSON file path\n"));
     }
-    // An empty child directory does not inherit its parent's main.
+    // An empty child directory has no manifest to discover.
     fs::create_dir(w.0.join("child")).unwrap();
     let out = w
         .command(&["check", "--executable"])
@@ -470,7 +484,11 @@ fn source_paths_default_to_current_directory_but_core_requires_a_file() {
         .output()
         .unwrap();
     assert!(!out.status.success());
-    assert!(text(&out).contains("P0902"), "{}", text(&out));
+    assert!(
+        text(&out).contains("no Proverb.toml found"),
+        "{}",
+        text(&out)
+    );
 }
 
 #[test]
@@ -2594,6 +2612,19 @@ fn dependency_exposure_follows_selectable_implementations_and_contracts() {
     w.write("api/Proverb.toml", format!("{manifest}, public = true}}\n"));
     success(w.run(&["check", "api"]));
 
+    w.write("api/Proverb.toml", format!("{manifest}}}\n"));
+    w.write(
+        "api/src/lib.prvb",
+        "pub trait Read { type Value; }
+         mod hidden { impl crate::Read for (u32, bool) { type Value = wire::Packet; } }",
+    );
+    let reject = w.run(&["typecheck", "api"]);
+    assert!(
+        !reject.status.success() && text(&reject).contains("public implementation"),
+        "{}",
+        text(&reject)
+    );
+
     let contract = "
         mod behind {
             pub fn keep(n: u32) -> (r: u32)
@@ -2724,4 +2755,80 @@ enable = ["dep:codec"]
         output.contains("group observe forwards codec?/logs via dependencies.codec"),
         "{output}"
     );
+}
+
+#[test]
+fn package_developer_commands_use_the_same_module_tree_as_build() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("src/helpers")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"driver_modules\"\n");
+    w.write(
+        "src/lib.prvb",
+        "mod helpers; pub fn answer() -> u32 { helpers::math::answer() }",
+    );
+    w.write("src/helpers/mod.prvb", "pub mod math;");
+    w.write("src/helpers/math.prvb", "pub fn answer() -> u32 { 42u32 }");
+    w.write("src/ignored.prvb", "fn not_a_selected_module(");
+    success(w.run(&["parse", "src/lib.prvb"]));
+    success(w.run(&["resolve", "src/helpers", "--names"]));
+    success(w.run(&["typecheck", "--manifest-path", "Proverb.toml", "--types"]));
+    let output = success(w.run(&["elab", "--core"]));
+    assert!(serde_json::from_slice::<Value>(&output.stdout).is_ok());
+    w.write("src/helpers/mod.prvb", "mod math;");
+    let output = w.run(&["resolve", "--json"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("module `math` is private"));
+}
+
+#[test]
+fn an_executable_can_publish_c_types_through_its_own_library_public_path() {
+    let w = Workspace::new();
+    for dir in ["app/src", "storage/src"] {
+        fs::create_dir_all(w.0.join(dir)).unwrap();
+    }
+    w.write("storage/Proverb.toml", "[package]\nname = \"storage\"\n");
+    w.write(
+        "storage/src/lib.prvb",
+        "#[derive(Copy)] pub extern struct Table { pub tag: u32 }",
+    );
+    w.write("app/src/lib.prvb", "pub fn marker() -> u32 { 1u32 }");
+    w.write(
+        "app/src/main.prvb",
+        "pub extern fn echo(value: storage::Table) -> storage::Table { value }
+         fn main() {}",
+    );
+    for (public, expected) in [(true, true), (false, false)] {
+        w.write(
+            "app/Proverb.toml",
+            format!(
+                r#"[package]
+name = "app"
+[lib]
+name = "codec"
+[lib.dependencies]
+storage = {{ path = "../storage", public = {public} }}
+[[bin]]
+name = "app"
+path = "src/main.prvb"
+[bin.dependencies]
+storage = {{ path = "../storage" }}
+"#,
+            ),
+        );
+        let out = w.run(&[
+            "build", "app", "--bin", "app", "--emit", "header", "-o", "echo.h",
+        ]);
+        assert_eq!(out.status.success(), expected, "{}", text(&out));
+        if expected {
+            let header = fs::read_to_string(w.0.join("echo.h")).unwrap();
+            assert!(
+                header.contains("echo(") && header.contains("Table"),
+                "{header}"
+            );
+        } else {
+            assert!(
+                text(&out).contains("published C signature mentions private dependency storage")
+            );
+        }
+    }
 }

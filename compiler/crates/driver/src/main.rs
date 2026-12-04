@@ -12,7 +12,7 @@ mod timings;
 // its syntax, its names and its types; each later stage of the compiler
 // adds a command that prints what that stage makes.
 
-use proverb_syntax::{Source, parse, render_json, render_text};
+use proverb_syntax::{Source, parse, parse_module, render_json, render_text};
 use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -23,12 +23,11 @@ usage: proverb <command>
   parse [--tree] [--json] <file>..   check the syntax of source files
                                      --tree prints each file's syntax tree
                                      --json prints each error as one line of JSON
-  resolve [--names] <path>..         say what is wrong with the names of packages:
-                                     a directory is a package, a file a package of one file
+  resolve [--names] [<path>..]       resolve a manifest package or explicit source files
                                      --names prints what each name refers to
-  typecheck [--types] <path>..       check the names and types of packages, read as for `resolve`
+  typecheck [--types] [<path>..]       check the names and types of packages, read as for `resolve`
                                      --types prints the type of each local
-  elab [--core] <path>..             translate packages to the core and check it there
+  elab [--core] [<path>..]             translate packages to the core and check it there
                                      --core prints the core program as JSON
   test                              run manifest unit tests; use --help
   features                          explain enabled package features; use --help
@@ -53,11 +52,11 @@ fn main() -> ExitCode {
         Some("features") => feature_report::command(&args[1..]),
         Some("test") => testing::command(&args[1..]),
         Some("parse") => parse_files(&args[1..]),
-        Some("resolve") => resolve(&args[1..]),
+        Some("resolve") => source_command(SourceStage::Resolve, &args[1..]),
         Some("check" | "c") => build::command(build_options::Mode::Check, &args[1..]),
         Some("build" | "b") => build::command(build_options::Mode::Build, &args[1..]),
         Some("run" | "r") => build::command(build_options::Mode::Run, &args[1..]),
-        Some("typecheck") => check(&args[1..]),
+        Some("typecheck") => source_command(SourceStage::Typecheck, &args[1..]),
         Some("--help" | "-h") => {
             print!("{USAGE}\n{}", build_options::HELP);
             ExitCode::SUCCESS
@@ -66,7 +65,7 @@ fn main() -> ExitCode {
             println!("proverb {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Some("elab") => elab(&args[1..]),
+        Some("elab") => source_command(SourceStage::Elaborate, &args[1..]),
         Some("explain") => explain(args.get(1)),
         Some("erase") => core_output(&args[1..], "erase"),
         Some("emit-c") => core_output(&args[1..], "emit-c"),
@@ -160,6 +159,7 @@ fn core_output(args: &[String], stage: &str) -> ExitCode {
 fn parse_files(args: &[String]) -> ExitCode {
     let tree = args.iter().any(|a| a == "--tree");
     let json = args.iter().any(|a| a == "--json");
+    let loose = args.iter().any(|a| a == "--loose");
     let files: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
     if files.is_empty() {
         eprint!("{USAGE}");
@@ -174,7 +174,7 @@ fn parse_files(args: &[String]) -> ExitCode {
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(file) = files.get(i) else { break };
-            *done[i].lock().unwrap() = Some(parse_file(file, tree, json));
+            *done[i].lock().unwrap() = Some(parse_file(file, tree, json, loose));
         }
     };
     let threads = std::thread::available_parallelism()
@@ -207,12 +207,16 @@ fn parse_files(args: &[String]) -> ExitCode {
 }
 
 /// What is to be printed for one file, and how many errors it has.
-fn parse_file(file: &str, tree: bool, json: bool) -> (String, usize) {
+fn parse_file(file: &str, tree: bool, json: bool, loose: bool) -> (String, usize) {
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
         Err(e) => return (format!("error: cannot read {file}: {e}\n"), 1),
     };
-    let parsed = parse(&text);
+    let parsed = if loose {
+        parse(&text)
+    } else {
+        parse_module(&text)
+    };
     let mut out = String::new();
     if tree {
         out.push_str(&parsed.tree.dump(&text));
@@ -232,43 +236,29 @@ fn parse_file(file: &str, tree: bool, json: bool) -> (String, usize) {
 
 /// The packages named on the command line, with the standard library, or
 /// why there are none.
-fn packages(args: &[String]) -> Result<Vec<proverb_resolve::PackageSource>, ExitCode> {
-    let read = |path: &str| {
-        proverb_resolve::PackageSource::read(std::path::Path::new(path)).map_err(|e| {
-            eprintln!("error: cannot read {path}: {e}");
-            ExitCode::FAILURE
-        })
-    };
+fn packages(
+    options: &build_options::Options,
+) -> pipeline::Result<Vec<proverb_resolve::PackageSource>> {
     let mut sources = Vec::new();
-    let mut std = None;
-    let raw_args = args;
-    let mut args = args.iter();
-    while let Some(a) = args.next() {
-        if a == "--std" {
-            let Some(dir) = args.next() else {
-                eprint!("{USAGE}");
-                return Err(ExitCode::from(2));
-            };
-            let mut source = read(dir)?;
-            source.name = "std".to_string();
-            source.standard = true;
-            std = Some(source);
-        } else if matches!(a.as_str(), "--pointer-width" | "--endian") {
-            args.next(); // validated by source_target for typecheck/elab
-        } else if !a.starts_with("--") {
-            sources.push(read(a)?);
+    for path in &options.paths {
+        if !options.default_source_path || options.standard.is_none() {
+            sources.push(
+                proverb_resolve::PackageSource::read(path)
+                    .map_err(|e| pipeline::Failure::io(path, e))?,
+            );
         }
     }
-    if sources.is_empty() && std.is_none() {
-        eprint!("{USAGE}");
-        return Err(ExitCode::from(2));
+    if let Some(path) = &options.standard {
+        let mut source = proverb_resolve::PackageSource::read(path)
+            .map_err(|e| pipeline::Failure::io(path, e))?;
+        source.name = "std".into();
+        source.standard = true;
+        sources.push(source);
     }
-    sources.extend(std);
-    let target = source_target(raw_args).map_err(|e| {
-        eprintln!("error: {e}");
-        ExitCode::from(2)
-    })?;
-    Ok(proverb_resolve::with_std_for_target(sources, target))
+    Ok(proverb_resolve::with_std_for_target(
+        sources,
+        options.target,
+    ))
 }
 
 fn errors(n: usize) -> ExitCode {
@@ -281,85 +271,115 @@ fn errors(n: usize) -> ExitCode {
     }
 }
 
-fn resolve(args: &[String]) -> ExitCode {
-    let names = args.iter().any(|a| a == "--names");
-    let sources = match packages(args) {
-        Ok(s) => s,
-        Err(code) => return code,
+#[derive(Clone, Copy)]
+enum SourceStage {
+    Resolve,
+    Typecheck,
+    Elaborate,
+}
+
+fn source_command(stage: SourceStage, args: &[String]) -> ExitCode {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let flag = match stage {
+        SourceStage::Resolve => "--names",
+        SourceStage::Typecheck => "--types",
+        SourceStage::Elaborate => "--core",
     };
-    let resolved = proverb_resolve::resolve(sources);
-    if names {
+    let detail = args.iter().any(|arg| arg == flag);
+    let selection: Vec<_> = args.iter().filter(|arg| *arg != flag).cloned().collect();
+    let options = match build_options::Options::parse(build_options::Mode::Check, &selection) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("error: {error}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = (|| -> pipeline::Result<Option<ExitCode>> {
+        let Some(resolution) = manifest::Resolution::load(&options)? else {
+            return Ok(None);
+        };
+        let roots = resolution.select_packages(&options)?;
+        let graph = package_graph::PackageGraph::load(&roots)?;
+        let mut status = ExitCode::SUCCESS;
+        for (root, options) in roots.iter().enumerate() {
+            let input = pipeline::PackageInput {
+                resolution: &resolution,
+                graph: &graph,
+                root,
+            };
+            let resolved = pipeline::resolve_manifest(options, input)?;
+            if examine(&resolved, stage, detail, options) != ExitCode::SUCCESS {
+                status = ExitCode::FAILURE;
+            }
+        }
+        Ok(Some(status))
+    })();
+    match result {
+        Ok(Some(status)) => status,
+        Ok(None) => match packages(&options) {
+            Ok(sources) => examine(&proverb_resolve::resolve(sources), stage, detail, &options),
+            Err(error) => {
+                pipeline::render_failure(&error, &options);
+                ExitCode::FAILURE
+            }
+        },
+        Err(error) => {
+            pipeline::render_failure(&error, &options);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn examine(
+    resolved: &proverb_resolve::Resolved,
+    stage: SourceStage,
+    detail: bool,
+    options: &build_options::Options,
+) -> ExitCode {
+    if matches!(stage, SourceStage::Resolve) && detail {
         print!("{}", resolved.dump());
     }
-    eprint!("{}", resolved.render());
-    errors(resolved.errors())
-}
-
-fn check(args: &[String]) -> ExitCode {
-    let target = match source_target(args) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::from(2);
+    for (index, file) in resolved.files.iter().enumerate() {
+        for diagnostic in &file.diags {
+            pipeline::report_source(resolved, index, diagnostic, options.json);
         }
-    };
-    let types = args.iter().any(|a| a == "--types");
-    let sources = match packages(args) {
-        Ok(s) => s,
-        Err(code) => return code,
-    };
-    let resolved = proverb_resolve::resolve(sources);
-    let checked = if types {
-        proverb_types::check_for_target(&resolved, 0, true, target)
-    } else {
-        proverb_types::check_for_target(&resolved, 0, false, target)
-    };
-    if types {
-        print!("{}", checked.dump(&resolved));
     }
-    eprint!("{}", resolved.render());
-    eprint!("{}", checked.render(&resolved));
-    errors(resolved.errors() + checked.errors())
-}
-
-fn elab(args: &[String]) -> ExitCode {
-    let target = match source_target(args) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::from(2);
+    if matches!(stage, SourceStage::Resolve) || resolved.errors() > 0 {
+        return errors(resolved.errors());
+    }
+    if matches!(stage, SourceStage::Typecheck) {
+        let checked =
+            proverb_types::check_for_target(resolved, options.threads, detail, options.target);
+        if detail {
+            print!("{}", checked.dump(resolved));
         }
-    };
-    let core = args.iter().any(|a| a == "--core");
-    let sources = match packages(args) {
-        Ok(s) => s,
-        Err(code) => return code,
-    };
-    let resolved = proverb_resolve::resolve(sources);
-    let checked = proverb_types::check_for_target(&resolved, 0, true, target);
-    eprint!("{}", resolved.render());
-    eprint!("{}", checked.render(&resolved));
-    let errors = resolved.errors() + checked.errors();
+        report_types(resolved, &checked, options.json);
+        return errors(checked.errors());
+    }
+    let checked = proverb_types::check_for_target(resolved, options.threads, true, options.target);
+    report_types(resolved, &checked, options.json);
+    let errors = checked.errors();
     if errors > 0 {
         return self::errors(errors);
     }
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 0);
-    if core {
+    let elaborated = proverb_elab::elaborate(resolved, &checked, options.threads);
+    if detail {
         match serde_json::to_string_pretty(&elaborated.program) {
             Ok(json) => println!("{json}"),
             Err(e) => eprintln!("error: {e}"),
         }
     }
-    eprint!("{}", elaborated.render(&resolved));
+    for (file, diagnostic) in &elaborated.diags {
+        pipeline::report_source(resolved, file.0 as usize, diagnostic, options.json);
+    }
     let mut n = elaborated.diags.len();
     if n == 0
-        && let Some((file, d)) = proverb_elab::check_core(&resolved, &elaborated)
+        && let Some((file, d)) = proverb_elab::check_core(resolved, &elaborated)
     {
-        let f = resolved.world.file(file);
-        eprintln!(
-            "{}",
-            proverb_syntax::render_text(&Source::new(&f.path, &f.text), &d)
-        );
+        pipeline::report_source(resolved, file.0 as usize, &d, options.json);
         n += 1;
     }
     self::errors(n)
@@ -382,27 +402,14 @@ fn explain(code: Option<&String>) -> ExitCode {
     }
 }
 
-fn source_target(args: &[String]) -> Result<proverb_target::Target, String> {
-    let mut target = proverb_target::Target::host();
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--pointer-width" => {
-                target.pointer_width = args
-                    .next()
-                    .and_then(|s| s.parse().ok())
-                    .and_then(proverb_target::PointerWidth::from_bits)
-                    .ok_or("--pointer-width needs 32 or 64")?
-            }
-            "--endian" => {
-                target.endian = match args.next().map(String::as_str) {
-                    Some("little") => proverb_target::Endian::Little,
-                    Some("big") => proverb_target::Endian::Big,
-                    _ => return Err("--endian needs little or big".into()),
-                }
-            }
-            _ => (),
+fn report_types(
+    resolved: &proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+    json: bool,
+) {
+    for (index, file) in checked.files.iter().enumerate() {
+        for diagnostic in &file.diags {
+            pipeline::report_source(resolved, index, diagnostic, json);
         }
     }
-    Ok(target)
 }

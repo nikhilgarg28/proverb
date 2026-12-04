@@ -207,6 +207,13 @@ fn inspect(options: &Options, tests: bool) -> Result<Report> {
             production.extend(normal);
             test.extend(tests);
         }
+        if production.is_empty() && test.is_empty() {
+            return Err(Failure::new(
+                903,
+                "no matching test targets in the selected packages",
+                "Check the package and target selectors.",
+            ));
+        }
         if !production.is_empty() {
             report.contexts.insert("production", collect(&production)?);
         }
