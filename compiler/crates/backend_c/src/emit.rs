@@ -118,9 +118,24 @@ impl Emit<'_> {
                     Op::Add => format!("pv_add({a}, {b})"),
                     Op::Sub => format!("pv_sub({a}, {b})"),
                     Op::Mul => format!("pv_mul({a}, {b})"),
-                    Op::Div | Op::Eq | Op::Lt | Op::Ne => {
+                    Op::Div
+                    | Op::Mod
+                    | Op::Shl
+                    | Op::Shr
+                    | Op::BitAnd
+                    | Op::BitOr
+                    | Op::BitXor
+                    | Op::Eq
+                    | Op::Lt
+                    | Op::Ne => {
                         let op = match op {
                             Op::Div => "/",
+                            Op::Mod => "%",
+                            Op::Shl => "<<",
+                            Op::Shr => ">>",
+                            Op::BitAnd => "&",
+                            Op::BitOr => "|",
+                            Op::BitXor => "^",
                             Op::Eq => "==",
                             Op::Lt => "<",
                             Op::Ne => "!=",

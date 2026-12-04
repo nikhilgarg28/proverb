@@ -43,6 +43,9 @@ abort never unwinds. It does not provide an incremental compilation cache or
 cross-compilation. The target ISA is selected from the host.
 
 Both profiles preserve overflow checks, assertions and explicit aborts.
+Remainder and shifts use unsigned instructions; the core proves nonzero
+divisors and counts below 32 before erasure. Bitwise instructions preserve
+the input width, including boolean values.
 Cranelift's own verifier runs in both profiles. The testkit compares every
 accepted fixture and random executions with Lean and sanitized C, observes
 expected aborts as SIGABRT, exercises separate C callers and shared libraries,

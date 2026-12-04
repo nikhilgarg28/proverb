@@ -259,6 +259,17 @@ def evalPrim (op : String) (a b : Val) : Run Val :=
   | "ne", .int x, .int y => pure (.bool (x != y))
   -- a proved operation: no check is emitted, so a zero divisor is undefined behaviour
   | "div", .int x, .int y => if y == 0 then stuck "division by zero" else pure (.int (x / y))
+  | "mod", .int x, .int y => if y == 0 then stuck "remainder by zero" else pure (.int (x % y))
+  | "shl32", .int x, .int y =>
+      if 0 ≤ y && y < 32 then pure (.int (Int.ofNat ((x.toNat <<< y.toNat) % 4294967296))) else stuck "shift count out of range"
+  | "shr32", .int x, .int y =>
+      if 0 ≤ y && y < 32 then pure (.int (Int.ofNat (x.toNat >>> y.toNat))) else stuck "shift count out of range"
+  | "band", .int x, .int y => pure (.int (Int.ofNat (x.toNat &&& y.toNat)))
+  | "bor", .int x, .int y => pure (.int (Int.ofNat (x.toNat ||| y.toNat)))
+  | "bxor", .int x, .int y => pure (.int (Int.ofNat (x.toNat ^^^ y.toNat)))
+  | "band", .bool x, .bool y => pure (.bool (x && y))
+  | "bor", .bool x, .bool y => pure (.bool (x || y))
+  | "bxor", .bool x, .bool y => pure (.bool (x != y))
   | _, _, _ => stuck s!"primitive {op} applied to the wrong values"
 
 /-- The trusted memory primitives, on one-cell blocks. -/

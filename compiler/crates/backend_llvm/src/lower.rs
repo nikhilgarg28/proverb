@@ -383,11 +383,30 @@ impl Lower<'_> {
                         );
                         self.expr(format!("extractvalue {{ i32, i1 }} {pair}, 0"))
                     }
-                    Op::Div => {
+                    Op::Div | Op::Mod => {
                         // Core proves nonzero; retain a guard against LLVM poison.
                         let valid = self.expr(format!("icmp ne i32 {}, 0", b.v));
                         self.require(&valid, 8);
-                        self.expr(format!("udiv i32 {}, {}", a.v, b.v))
+                        let inst = if *op == Op::Div { "udiv" } else { "urem" };
+                        self.expr(format!("{inst} i32 {}, {}", a.v, b.v))
+                    }
+                    Op::Shl | Op::Shr | Op::BitAnd | Op::BitOr | Op::BitXor => {
+                        // Shift counts are proved in core; shl has no nuw/nsw flag,
+                        // because discarding high bits is defined, not overflow.
+                        let inst = match op {
+                            Op::Shl => "shl",
+                            Op::Shr => "lshr",
+                            Op::BitAnd => "and",
+                            Op::BitOr => "or",
+                            Op::BitXor => "xor",
+                            _ => unreachable!(),
+                        };
+                        self.expr(format!(
+                            "{inst} {} {}, {}",
+                            scalar(self.p, a.ty).unwrap(),
+                            a.v,
+                            b.v
+                        ))
                     }
                     Op::Eq | Op::Lt | Op::Ne => {
                         let op = match op {

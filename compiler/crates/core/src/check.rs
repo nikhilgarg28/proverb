@@ -18,8 +18,9 @@
 
 use crate::decls::{Decls, Sig, StaticD, StructD};
 use crate::intern::{
-    ADD, ALIVE, ARR, DIV, EQ, FALSE, FINAL_RESULT, FN, HOLE, LE, LEN, LT, MUL, NE, NONE, Name,
-    RESULT, SLICE, SPLICE, STATE, SUB, Scope, TRUE, UNIT, UPDATE,
+    ADD, ALIVE, ARR, BAND, BOR, BXOR, DIV, EQ, FALSE, FINAL_RESULT, FN, HOLE, LE, LEN, LT, MOD,
+    MUL, NE, NONE, Name, RESULT, SHL32, SHR32, SLICE, SPLICE, STATE, SUB, Scope, TRUE, UNIT,
+    UPDATE,
 };
 use crate::ir::{IArg, IArm, IIx, IOperand, IPlace, IRVal, IRoot, IStmt, Lists, Lower, Part};
 use crate::search::Search;
@@ -1437,7 +1438,8 @@ impl<'a, 'p> Cx<'a, 'p> {
                     return Err(format!("{}: operands differ in type", self.n(*op)));
                 }
                 let res = match (*op, self.st.ty_node(tyx)) {
-                    (ADD | SUB | MUL | DIV, TyNode::Int(32)) => tyx,
+                    (ADD | SUB | MUL | DIV | MOD | SHL32 | SHR32, TyNode::Int(32)) => tyx,
+                    (BAND | BOR | BXOR, TyNode::Int(32) | TyNode::Bool) => tyx,
                     (EQ | LT | NE, TyNode::Int(32) | TyNode::Bool) => TY_BOOL,
                     _ => {
                         return Err(format!(
@@ -1447,14 +1449,25 @@ impl<'a, 'p> Cx<'a, 'p> {
                     }
                 };
                 // a proved operation: the obligation is discharged here
-                if *op == DIV {
+                if matches!(*op, DIV | MOD) {
                     let zero = self.st.nat(0);
                     let goal = self.st.mk2(NE, ty_, zero);
                     if !self.provable(&s.facts, goal) {
                         return Err("division: the divisor is not known to be non-zero".to_string());
                     }
                 }
-                Ok((self.st.mk2(*op, tx, ty_), res))
+                if matches!(*op, SHL32 | SHR32) {
+                    let width = self.st.nat(32);
+                    let goal = self.st.mk2(LT, ty_, width);
+                    if !self.provable(&s.facts, goal) {
+                        return Err("shift: the count is not known to be less than 32".into());
+                    }
+                }
+                let result = self.st.mk2(*op, tx, ty_);
+                if *op == MOD {
+                    s.facts.push(self.st.mk2(LT, result, ty_));
+                }
+                Ok((result, res))
             }
             IRVal::Call {
                 f,

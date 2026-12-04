@@ -194,7 +194,58 @@ def fail : FnDecl := { name := "fail", params := [⟨"t", .val, Ticket⟩], ret 
   letv "r" Res (.enum "Res" "Err" [mv "t"]),
   .ret (mv "r") [] ]) }
 
-def primitiveTests : List Test := [
+/-- Finite u32 bits and proved shift/remainder boundaries (ops.int.bits, ops.split). -/
+def integerTests : List Test :=
+  let values : List (String × String × Nat × Nat × Nat) := [
+    ("remainder of the largest u32", "mod", 4294967295, 31, 3),
+    ("remainder by one", "mod", 4294967295, 1, 0),
+    ("left shift discards high bits", "shl32", 4294967295, 1, 4294967294),
+    ("left shift into the top bit", "shl32", 1, 31, 2147483648),
+    ("left shift can discard every bit", "shl32", 2147483648, 1, 0),
+    ("right shift inserts zero bits", "shr32", 2147483648, 31, 1),
+    ("left shift by zero", "shl32", 4294967295, 0, 4294967295),
+    ("right shift by zero", "shr32", 4294967295, 0, 4294967295),
+    ("integer bitwise and", "band", 2863311530, 1431655765, 0),
+    ("integer bitwise or", "bor", 2863311530, 1431655765, 4294967295),
+    ("integer bitwise xor", "bxor", 4294967295, 2147483648, 2147483647)]
+  let good := values.map fun (name,op,x,y,want) =>
+    { name, rule := if op == "mod" then "ops.split" else "ops.int.bits", accept := true, run := some (.returned (toString want)),
+      prog := prog u32 [letv "r" u32 (.prim op (.nat x) (.nat y)),
+        prove (eq (tv "r") (.nat want)), .ret (cp "r") []] : Test }
+  let bad := [("mod",0), ("shl32",32), ("shr32",32), ("shl32",33), ("shr32",4294967295)] |>.map fun (op,count) =>
+    { name := s!"{op} rejects count {count}", rule := "ops.split", accept := false,
+      prog := prog u32 [letv "r" u32 (.prim op (.nat 1) (.nat count)), .ret (cp "r") []] : Test }
+  let bools := ["band", "bor", "bxor"].flatMap fun op =>
+    [false,true].flatMap fun x => [false,true].map fun y =>
+      let want := if op == "band" then x && y else if op == "bor" then x || y else x != y
+      { name := s!"{op} on bool {x} {y}", rule := "ops.int.bits", accept := true,
+        run := some (.returned (toString want)),
+        prog := prog .bool [letv "r" .bool (.prim op (.bool x) (.bool y)),
+          prove (eq (tv "r") (.bool want)), .ret (cp "r") []] : Test }
+  let bounds := [32,33].map fun divisor =>
+    { name := s!"remainder by {divisor} supplies its exact result bound", rule := "ops.result-facts",
+      accept := divisor == 32, run := if divisor == 32 then some (.returned "2147483648") else none,
+      prog := withFns [
+        { name := "shiftRemainder", params := [⟨"x", .val, u32⟩], ret := u32,
+          body := some (blk [letv "count" u32 (.prim "mod" (cp "x") (.nat divisor)),
+            letv "r" u32 (.prim "shl32" (.nat 1) (cp "count")), .ret (cp "r") []]) },
+        mainFn u32 [letv "r" u32 (call "shiftRemainder" [.val (.nat 63)]), .ret (cp "r") []]] : Test }
+  good ++ bad ++ bools ++ bounds ++ [
+    { name := "a shift proof describes the count before mutation", rule := "ops.split", accept := false,
+      prog := prog u32 [letv "n" u32 (.use (.nat 31)),
+        letv "ok" .bool (.prim "lt" (cp "n") (.nat 32)), assertS (cp "ok"),
+        .assign (.loc "n") (.use (.nat 32)),
+        letv "r" u32 (.prim "shl32" (.nat 1) (cp "n")), .ret (cp "r") []] },
+    { name := "a shift requires the strict bound", rule := "ops.split", accept := false,
+      prog := prog u32 [letv "n" u32 (.use (.nat 32)),
+        letv "ok" .bool (.prim "lt" (cp "n") (.nat 33)), assertS (cp "ok"),
+        letv "r" u32 (.prim "shr32" (.nat 1) (cp "n")), .ret (cp "r") []] },
+    { name := "bitwise integer result cannot be a bool", rule := "core.check.prim", accept := false,
+      prog := prog .bool [letv "r" .bool (.prim "band" (.nat 1) (.nat 1)), .ret (cp "r") []] },
+    { name := "bool operands cannot be shifted", rule := "core.check.prim", accept := false,
+      prog := prog .bool [letv "r" .bool (.prim "shl32" (.bool true) (.bool false)), .ret (cp "r") []] }]
+
+def primitiveTests : List Test := integerTests ++ [
   { name := "arithmetic on bool is not a primitive", rule := "core.check.prim", accept := false,
     prog := prog .bool [letv "x" .bool (.prim "add" (.bool true) (.bool false)), .ret (cp "x") []] },
   { name := "an unknown runtime primitive", rule := "core.check.prim", accept := false,

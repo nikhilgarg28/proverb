@@ -490,7 +490,9 @@ impl Lower<'_, '_> {
             }
             proverb_erase::Value::Use(o) => self.operand(*o),
             proverb_erase::Value::Prim(op, a, b) => {
-                let a = self.operand(*a).value;
+                let left = self.operand(*a);
+                let operand_ty = self.shared.p.types[left.ty.0].clone();
+                let a = left.value;
                 let b = self.operand(*b).value;
                 let (value, ty) = match op {
                     Op::Add | Op::Mul => {
@@ -515,6 +517,13 @@ impl Lower<'_, '_> {
                         (self.b.ins().isub(a, b), Type::U32)
                     }
                     Op::Div => (self.b.ins().udiv(a, b), Type::U32),
+                    Op::Mod => (self.b.ins().urem(a, b), Type::U32),
+                    // The core proves the count is below 32 before erasure.
+                    Op::Shl => (self.b.ins().ishl(a, b), Type::U32),
+                    Op::Shr => (self.b.ins().ushr(a, b), Type::U32),
+                    Op::BitAnd => (self.b.ins().band(a, b), operand_ty),
+                    Op::BitOr => (self.b.ins().bor(a, b), operand_ty),
+                    Op::BitXor => (self.b.ins().bxor(a, b), operand_ty),
                     Op::Eq => (self.b.ins().icmp(IntCC::Equal, a, b), Type::Bool),
                     Op::Lt => (self.b.ins().icmp(IntCC::UnsignedLessThan, a, b), Type::Bool),
                     Op::Ne => (self.b.ins().icmp(IntCC::NotEqual, a, b), Type::Bool),

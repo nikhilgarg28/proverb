@@ -106,6 +106,17 @@ def eval : Term → Term
       | "mul", nat m, nat n => nat (m * n)
       | "sub", nat m, nat n => if n ≤ m then nat (m - n) else mk2 op x' y'
       | "div", nat m, nat n => if n == 0 then mk2 op x' y' else nat (m / n)
+      | "mod", nat m, nat n => if n == 0 then mk2 op x' y' else nat (m % n)
+      | "shl32", nat m, nat n =>
+          if m < 4294967296 && n < 32 then nat ((m <<< n) % 4294967296) else mk2 op x' y'
+      | "shr32", nat m, nat n =>
+          if m < 4294967296 && n < 32 then nat (m >>> n) else mk2 op x' y'
+      | "band", nat m, nat n => nat (m &&& n)
+      | "bor", nat m, nat n => nat (m ||| n)
+      | "bxor", nat m, nat n => nat (m ^^^ n)
+      | "band", bool m, bool n => bool (m && n)
+      | "bor", bool m, bool n => bool (m || n)
+      | "bxor", bool m, bool n => bool (m != n)
       | "lt", nat m, nat n => bool (m < n)
       | "le", nat m, nat n => bool (m ≤ n)
       | "ne", nat m, nat n => bool (m != n)

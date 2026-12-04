@@ -11,7 +11,8 @@
 //! two cannot be confused.
 
 use crate::intern::{
-    ADD, ARR, DIV, EQ, FxMap, INDEX, LE, LEN, LT, MUL, NE, NONE, NOT, Name, SLICE, SUB, UPDATE,
+    ADD, ARR, BAND, BOR, BXOR, DIV, EQ, FxMap, INDEX, LE, LEN, LT, MOD, MUL, NE, NONE, NOT, Name,
+    SHL32, SHR32, SLICE, SUB, UPDATE,
 };
 use crate::syntax::{Mode, Term, Ty};
 use num_bigint::BigUint;
@@ -735,6 +736,13 @@ impl Store {
                     MUL => m.checked_mul(n).map(Node::Nat),
                     SUB => (n <= m).then(|| Node::Nat(m - n)),
                     DIV => (n != 0).then(|| Node::Nat(m / n)),
+                    MOD => (n != 0).then(|| Node::Nat(m % n)),
+                    SHL32 => (m <= u64::from(u32::MAX) && n < 32)
+                        .then(|| Node::Nat((m << n) & u64::from(u32::MAX))),
+                    SHR32 => (m <= u64::from(u32::MAX) && n < 32).then(|| Node::Nat(m >> n)),
+                    BAND => Some(Node::Nat(m & n)),
+                    BOR => Some(Node::Nat(m | n)),
+                    BXOR => Some(Node::Nat(m ^ n)),
                     LT => Some(Node::Bool(m < n)),
                     LE => Some(Node::Bool(m <= n)),
                     NE => Some(Node::Bool(m != n)),
@@ -743,6 +751,9 @@ impl Store {
                 },
                 (Node::Bool(m), Node::Bool(n)) => match op {
                     EQ => Some(Node::Bool(m == n)),
+                    BAND => Some(Node::Bool(m & n)),
+                    BOR => Some(Node::Bool(m | n)),
+                    BXOR => Some(Node::Bool(m ^ n)),
                     LT => Some(Node::Bool(!m && n)),
                     NE => Some(Node::Bool(m != n)),
                     _ => None,
@@ -801,6 +812,10 @@ impl Store {
             MUL => self.big_nat(m * n),
             SUB if n <= m => self.big_nat(m - n),
             DIV if n != BigUint::default() => self.big_nat(m / n),
+            MOD if n != BigUint::default() => self.big_nat(m % n),
+            BAND => self.big_nat(m & n),
+            BOR => self.big_nat(m | n),
+            BXOR => self.big_nat(m ^ n),
             LT => self.boolean(m < n),
             LE => self.boolean(m <= n),
             NE => self.boolean(m != n),

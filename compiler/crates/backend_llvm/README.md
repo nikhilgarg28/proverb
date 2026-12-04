@@ -25,7 +25,9 @@ makes output independent of the build machine's optional instructions.
 Objects retain frame pointers. Core target assumptions must match the host.
 
 Overflow intrinsics preserve checked u32 addition, subtraction and
-multiplication. Assertions, explicit aborts and allocation failures print a
+multiplication. Remainder uses `urem`; shifts use `shl`/`lshr` without
+no-overflow flags, and bitwise operators use `and`/`or`/`xor` at the operand
+width. The core proves counts below 32 and nonzero divisors. Assertions, explicit aborts and allocation failures print a
 message and call libc `abort`, including at O3. Division retains a nonzero
 guard before LLVM `udiv`; checked core already requires that fact. No lowering
 adds `nsw`, `nuw`, `inbounds` or alias promises to object accesses. Aggregate

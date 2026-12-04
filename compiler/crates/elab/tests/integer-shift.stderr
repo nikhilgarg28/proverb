@@ -1,0 +1,8 @@
+error[P0312]: cannot prove `n < 32`
+ --> integers/main.prvb:1:40
+  |
+1 | fn shift(x: u32, n: u32) -> u32 { x << n }
+  |                                        ^ this shift count must be less than 32
+  |
+  = the facts available at this shift do not establish the required count bound
+help: require `n < 32` with `needs`, or establish it in a branch or with `assert(n < 32)`

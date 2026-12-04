@@ -26,7 +26,9 @@ fallback for unknown trusted calls. The integration tests supply those two
 bindings in their C harness. Unused trusted declarations need no binding.
 
 Arithmetic checks are present in every build mode. Division has no check:
-its nonzero divisor was proved before erasure. Assertion failure, explicit
+its nonzero divisor was proved before erasure. Remainder uses the same
+proof; shifts require counts below 32. Unsigned shifts and bitwise operations
+use C operators, with shifted-out high bits discarded. Assertion failure, explicit
 abort, overflow and allocation failure terminate via C `abort`, without
 unwinding. Runtime messages identify the failed operation; core v0 contains
 no source locations to report.
