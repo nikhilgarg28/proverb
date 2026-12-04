@@ -1,8 +1,8 @@
 # Receiver mode in a trait-qualified call
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** short trait-qualified calls and the accepted method-collision package fixture
+- **Status:** closed
+- **Closed by:** owner decision on PR #72
 - **Rules:** `mod.method.clash`, `fn.method`, `values.modes.call-site`
 
 ## Question
@@ -30,3 +30,9 @@ Executing the accepted fixture reached unsupported short-call lowering.
 Reading the fixture alongside the call-mode rule exposed a difference in
 receiver spelling. Dot calls and the import and method-scope work proceed
 independently.
+
+### 2026-12-03, owner decision
+
+The owner chose explicit receiver modes. For an `&self` method, short
+`A::n(&s)` and long `<S as A>::n(&s)` both write the borrow on the first
+argument. The RFC and its fixtures are corrected in design PR #57.

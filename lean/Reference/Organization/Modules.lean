@@ -1,4 +1,5 @@
 import Reference.Organization.Source
+import Proverb.Syntax
 
 /-! RFC 0006 module identities and import resolution on selected declarations.
 Physical files enter the model as package-relative paths. -/
@@ -164,6 +165,11 @@ def globClosure (named : List Binding) (rules : List Glob) : List Binding :=
   let bound := named.length * (rules.length + 1) * (rules.length + named.length + 1)
   (List.range bound).foldl (fun known _ =>
     globStep named rules known) named
+
+/-- In either qualified call form the receiver is an ordinary explicit
+argument. With no borrow marker, the argument is passed by value. -/
+def qualifiedReceiverMatches (expected : Proverb.Mode) (marker : Option Proverb.Mode) : Bool :=
+  marker.getD .val == expected
 
 structure MethodCandidate where
   identity : String
