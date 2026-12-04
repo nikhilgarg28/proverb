@@ -73,6 +73,28 @@ structure FeatureDemand where
   defaults : Bool
   deriving BEq, Repr
 
+structure RootFeatures where
+  package : String
+  declared : List String
+  deriving BEq, Repr
+
+inductive RootFeatureRequest where
+  | bare (name : String)
+  | qualified (package name : String)
+  deriving BEq, Repr
+
+/-- Route an explicit request to selected roots before computing the graph union. -/
+def routeRootFeature (roots : List RootFeatures) (request : RootFeatureRequest) :
+    Option (List (String × String)) :=
+  match request with
+  | .bare name =>
+    let recipients := roots.filter (·.declared.contains name)
+    if recipients.isEmpty then none else some (recipients.map (fun r => (r.package, name)))
+  | .qualified package name =>
+    match roots.filter (·.package == package) with
+    | [root] => if root.declared.contains name then some [(package, name)] else none
+    | _ => none
+
 /-- Simultaneous target invocations and host and target roles have separate
 feature unions even if they share one package instance. -/
 def uniteFeatureDemands (context : FeatureContextKey) (demands : List FeatureDemand) :
