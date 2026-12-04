@@ -77,6 +77,10 @@ pub struct FeatureProjection<'a> {
 }
 
 impl Features {
+    pub fn declares(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
     pub fn read(manifest: &Table, keys: &BTreeMap<String, bool>, path: &Path) -> Result<Self> {
         let mut groups = BTreeMap::new();
         let mut explicit = BTreeSet::new();
@@ -152,6 +156,7 @@ impl Features {
         &'a self,
         demand: &FeatureDemand,
         eligible_optional: &BTreeSet<&str>,
+        all_groups: bool,
         path: &Path,
     ) -> Result<FeatureProjection<'a>> {
         let mut pending = Vec::new();
@@ -162,7 +167,9 @@ impl Features {
                 .ok_or_else(|| bad(path, format!("requested feature `{name}` is not declared")))?;
             pending.push(declared.as_str());
         }
-        if demand.defaults && self.0.contains_key("default") {
+        if all_groups {
+            pending.extend(self.0.keys().map(String::as_str));
+        } else if demand.defaults && self.0.contains_key("default") {
             pending.push("default");
         }
         let mut projection = FeatureProjection::default();

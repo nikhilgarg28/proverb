@@ -976,6 +976,96 @@ codec = { path = "../a_codec", features = ["enable"] }
 }
 
 #[test]
+fn workspace_resolution_checks_inactive_requirements_without_checking_their_sources() {
+    let w = Workspace::new();
+    for package in ["app", "tool", "automatic", "unlisted", "excluded/child"] {
+        fs::create_dir_all(w.0.join("work").join(package).join("src")).unwrap();
+    }
+    fs::create_dir_all(w.0.join("external/src")).unwrap();
+    w.write(
+        "work/Proverb.toml",
+        r#"[workspace]
+members = ["app", "tool"]
+exclude = ["excluded"]
+[workspace.dependencies]
+unused = { path = "missing" }
+"#,
+    );
+    w.write(
+        "work/app/Proverb.toml",
+        r#"[package]
+name = "app"
+[dependencies]
+automatic = { path = "../automatic", optional = true }
+"#,
+    );
+    w.write("work/app/src/lib.prvb", "pub fn value() -> u32 { 1u32 }");
+    w.write(
+        "work/tool/Proverb.toml",
+        r#"[package]
+name = "tool"
+[features]
+hidden = ["outside/resolve_only"]
+[target.'cfg(any())'.dependencies]
+outside = { path = "../../external", optional = true, cfg = ["absent"] }
+"#,
+    );
+    for package in ["tool", "automatic", "unlisted", "excluded/child"] {
+        w.write(
+            &format!("work/{package}/src/lib.prvb"),
+            "fn unfinished() { unknown(); }",
+        );
+        if package != "tool" {
+            w.write(
+                &format!("work/{package}/Proverb.toml"),
+                format!(
+                    "[package]\nname = \"{}\"\n",
+                    package.rsplit('/').next().unwrap()
+                ),
+            );
+        }
+    }
+    let external = r#"[package]
+name = "external"
+[dev-dependencies]
+inactive = { path = "../missing" }
+"#;
+    w.write("external/Proverb.toml", external);
+    w.write("external/src/lib.prvb", "fn unfinished() { unknown(); }");
+    let app = ["check", "--manifest-path", "work/app/Proverb.toml"];
+    let missing = w.run(&app);
+    assert!(!missing.status.success());
+    assert!(text(&missing).contains("requested feature `resolve_only` is not declared"));
+    assert!(text(&missing).contains("tool/Proverb.toml"));
+
+    w.write(
+        "external/Proverb.toml",
+        format!("{external}[features]\nresolve_only = []\n"),
+    );
+    success(w.run(&app));
+    let automatic = w.run(&["check", "--manifest-path", "work/automatic/Proverb.toml"]);
+    assert!(text(&automatic).contains("nothing named `unknown` is in scope"));
+    let unlisted = w.run(&["check", "--manifest-path", "work/unlisted/Proverb.toml"]);
+    assert!(text(&unlisted).contains("package is not a member of the enclosing workspace"));
+    let excluded = w.run(&[
+        "check",
+        "--manifest-path",
+        "work/excluded/child/Proverb.toml",
+    ]);
+    assert!(text(&excluded).contains("nothing named `unknown` is in scope"));
+
+    let out = w.run(&[
+        "check",
+        "--manifest-path",
+        "work/app/Proverb.toml",
+        "--timings-json",
+        "external/Proverb.toml",
+    ]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("would overwrite an input"));
+}
+
+#[test]
 fn workspace_members_inherit_selected_metadata_and_dependency_sources() {
     let w = Workspace::new();
     for dir in ["crates/app/src", "crates/wire/src", "crates/excluded/src"] {

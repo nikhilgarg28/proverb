@@ -1,9 +1,11 @@
 //! Manifest command roots, source targets and declared cfg inputs.
 
 mod features;
+mod resolution;
 mod workspace;
 
 pub use features::{FeatureDemand, Features};
+pub use resolution::Resolution;
 use workspace::Workspace;
 
 use crate::build_options::Options;
@@ -29,7 +31,7 @@ pub struct Selected {
     pub features: Features,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LocalDependency {
     pub key: String,
     pub alias: String,
@@ -307,7 +309,48 @@ fn validate_metadata(package: &Table, path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn package_fields(manifest: &Table, path: &Path) -> Result<(Option<Workspace>, Table)> {
+    let package = table(manifest, "package", path)?
+        .ok_or_else(|| bad(path, "select a package manifest containing [package]"))?;
+    let workspace = Workspace::load(path, manifest, package)?;
+    let package = Workspace::package_fields(workspace.as_ref(), package, path)?;
+    validate_metadata(&package, path)?;
+    string(&package, "name", path)?.ok_or_else(|| bad(path, "package.name is required"))?;
+    let version = string(&package, "version", path)?;
+    if let Some(version) = version {
+        semver::Version::parse(version)
+            .map_err(|e| bad(path, format!("invalid package version: {e}")))?;
+    }
+    if string(&package, "identity", path)?.is_some() && version.is_none() {
+        return Err(bad(path, "a distributed package identity needs a version"));
+    }
+    for key in manifest.keys() {
+        match key.as_str() {
+            "manifest-version" | "package" | "lib" | "bin" | "test" | "cfg" | "dependencies"
+            | "target" | "dev-dependencies" | "workspace" | "features" => {}
+            "patch" | "build" | "overrides" => {
+                if !manifest[key].as_table().is_some_and(toml::Table::is_empty) {
+                    return Err(bad(
+                        path,
+                        format!("the package compiler does not support `{key}` yet"),
+                    ));
+                }
+            }
+            _ => eprintln!("warning: {}: unused manifest key `{key}`", path.display()),
+        }
+    }
+    Ok((workspace, package))
+}
+
 pub fn select(options: &Options) -> Result<Option<Selected>> {
+    select_inner(options, false)
+}
+
+pub fn select_library(options: &Options) -> Result<Option<Selected>> {
+    select_inner(options, true)
+}
+
+fn select_inner(options: &Options, dependency: bool) -> Result<Option<Selected>> {
     let Some(path) = discover(options)? else {
         if options.lib
             || options.bin.is_some()
@@ -323,36 +366,9 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
         return Ok(None);
     };
     let (path, manifest) = read(&path)?;
-    let package = table(&manifest, "package", &path)?
-        .ok_or_else(|| bad(&path, "select a package manifest containing [package]"))?;
-    let workspace = Workspace::load(&path, &manifest, package)?;
-    let package = &Workspace::package_fields(workspace.as_ref(), package, &path)?;
-    validate_metadata(package, &path)?;
-    let name =
-        string(package, "name", &path)?.ok_or_else(|| bad(&path, "package.name is required"))?;
-    let version = string(package, "version", &path)?;
-    if let Some(version) = version {
-        semver::Version::parse(version)
-            .map_err(|e| bad(&path, format!("invalid package version: {e}")))?;
-    }
-    if string(package, "identity", &path)?.is_some() && version.is_none() {
-        return Err(bad(&path, "a distributed package identity needs a version"));
-    }
-    for key in manifest.keys() {
-        match key.as_str() {
-            "manifest-version" | "package" | "lib" | "bin" | "test" | "cfg" | "dependencies"
-            | "target" | "dev-dependencies" | "workspace" | "features" => {}
-            "patch" | "build" | "overrides" => {
-                if !manifest[key].as_table().is_some_and(toml::Table::is_empty) {
-                    return Err(bad(
-                        &path,
-                        format!("the package compiler does not support `{key}` yet"),
-                    ));
-                }
-            }
-            _ => eprintln!("warning: {}: unused manifest key `{key}`", path.display()),
-        }
-    }
+    let (workspace, package) = package_fields(&manifest, &path)?;
+    let package = &package;
+    let name = string(package, "name", &path)?.expect("validated package name");
     let dir = path.parent().expect("absolute manifest has a parent");
     let lib = table(&manifest, "lib", &path)?;
     let lib_exists =
@@ -415,12 +431,16 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
     } else {
         lib
     };
-    let dependencies = active_dependencies(
+    let dependencies = dependencies(
         &manifest,
         target,
         &configuration,
         &path,
-        options.test_build,
+        if dependency {
+            RequirementScope::BuildLibrary
+        } else {
+            RequirementScope::BuildRoot(options.test_build)
+        },
         workspace.as_ref(),
     )?;
     let feature_keys = feature_dependency_keys(
@@ -633,12 +653,34 @@ pub fn test_targets(options: &Options) -> Result<(PathBuf, Vec<Options>, Vec<Opt
     Ok((directory.to_path_buf(), production, tests))
 }
 
-fn active_dependencies(
+#[derive(Clone, Copy)]
+enum RequirementScope {
+    BuildRoot(bool),
+    BuildLibrary,
+    ResolveRoot,
+    ResolveLibrary,
+}
+
+impl RequirementScope {
+    fn resolution(self) -> bool {
+        matches!(self, Self::ResolveRoot | Self::ResolveLibrary)
+    }
+
+    fn keeps_dev(self) -> bool {
+        matches!(self, Self::BuildRoot(_) | Self::ResolveRoot)
+    }
+
+    fn dev_active(self) -> bool {
+        matches!(self, Self::BuildRoot(true) | Self::ResolveRoot)
+    }
+}
+
+fn dependencies(
     manifest: &Table,
     target: Option<&Table>,
     cfg: &Configuration,
     path: &Path,
-    testing: bool,
+    scope: RequirementScope,
     workspace: Option<&Workspace>,
 ) -> Result<Vec<LocalDependency>> {
     let mut entries = Vec::new();
@@ -658,8 +700,10 @@ fn active_dependencies(
             format!("dependency `{key}` occurs in both unconditional tables"),
         ));
     }
-    if let Some(dev) = table(manifest, "dev-dependencies", path)? {
-        entries.extend(dev.iter().map(|(k, v)| (k, v, testing, true)));
+    if scope.keeps_dev()
+        && let Some(dev) = table(manifest, "dev-dependencies", path)?
+    {
+        entries.extend(dev.iter().map(|(k, v)| (k, v, scope.dev_active(), true)));
     }
     let mut target_only = cfg.clone();
     for set in [&mut target_only.declared, &mut target_only.enabled] {
@@ -677,22 +721,26 @@ fn active_dependencies(
                 let data = data
                     .as_table()
                     .ok_or_else(|| bad(path, "target selector needs a table"))?;
-                let Some(predicate) = selector
+                let active = if let Some(predicate) = selector
                     .strip_prefix("cfg(")
                     .and_then(|s| s.strip_suffix(')'))
-                else {
+                {
+                    let predicate = parse_predicate(predicate).map_err(|e| bad(path, e))?;
+                    let matches = target_only.evaluate(&predicate).map_err(|unknown| {
+                        bad(
+                            path,
+                            format!("unsupported target predicate option {unknown:?}"),
+                        )
+                    })?;
+                    scope.resolution() || matches
+                } else if scope.resolution() && !selector.starts_with("cfg(") {
+                    true
+                } else {
                     return Err(bad(
                         path,
                         "exact target identifiers need the target toolchain configuration",
                     ));
                 };
-                let predicate = parse_predicate(predicate).map_err(|e| bad(path, e))?;
-                let active = target_only.evaluate(&predicate).map_err(|unknown| {
-                    bad(
-                        path,
-                        format!("unsupported target predicate option {unknown:?}"),
-                    )
-                })?;
                 for key in data.keys() {
                     let development = match key.as_str() {
                         "dependencies" => false,
@@ -700,7 +748,10 @@ fn active_dependencies(
                         _ => return Err(bad(path, format!("unsupported platform table `{key}`"))),
                     };
                     if let Some(deps) = table(data, key, path)? {
-                        let selected = active && (!development || testing);
+                        if development && !scope.keeps_dev() {
+                            continue;
+                        }
+                        let selected = active && (!development || scope.dev_active());
                         entries.extend(deps.iter().map(|(k, v)| (k, v, selected, development)));
                     }
                 }
@@ -784,7 +835,9 @@ fn active_dependencies(
             ));
         }
         let source = directory.join(source).join("Proverb.toml");
-        let source = source.canonicalize().map_err(|e| Failure::io(&source, e))?;
+        // Metadata outside the retained graph may describe a missing local source.
+        // Keep its location for comparison and consult it only when retained.
+        let source = source.canonicalize().unwrap_or(source);
         if source == path {
             return Err(bad(
                 path,

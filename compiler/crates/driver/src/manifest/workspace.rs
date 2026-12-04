@@ -28,13 +28,13 @@ const FIELDS: &[&str] = &[
 ];
 
 impl Workspace {
-    fn root(&self) -> &Path {
+    pub(super) fn root(&self) -> &Path {
         self.manifest
             .parent()
             .expect("workspace manifest has a parent")
     }
 
-    fn words(&self, field: &str) -> Result<Vec<String>> {
+    pub(super) fn words(&self, field: &str) -> Result<Vec<String>> {
         self.data
             .get(field)
             .map(|v| append_words(v, field, &self.manifest))
@@ -78,19 +78,91 @@ impl Workspace {
         Ok(false)
     }
 
-    fn excludes(&self, path: &Path) -> Result<bool> {
+    pub(super) fn excludes(&self, path: &Path) -> Result<bool> {
         let package = path.parent().expect("package manifest has a parent");
         Ok(self.words("exclude")?.into_iter().any(|entry| {
             self.root()
                 .join(entry)
                 .canonicalize()
-                .is_ok_and(|dir| dir == package)
+                .is_ok_and(|dir| package.starts_with(dir))
         }))
+    }
+
+    pub(super) fn read_workspace(path: &Path) -> Result<(Self, bool)> {
+        let (manifest, parsed) = read(path)?;
+        let data = table(&parsed, "workspace", &manifest)?
+            .ok_or_else(|| bad(&manifest, "this manifest does not declare a workspace"))?
+            .clone();
+        Ok((Self { manifest, data }, parsed.contains_key("package")))
+    }
+
+    pub(super) fn expand(&self, entry: &str) -> Result<Vec<PathBuf>> {
+        if Path::new(entry).is_absolute() {
+            return Err(bad(
+                &self.manifest,
+                "workspace member paths must be relative",
+            ));
+        }
+        if !entry.contains(['*', '?', '[']) {
+            return Ok(vec![self.root().join(entry)]);
+        }
+        let root = self
+            .root()
+            .to_str()
+            .ok_or_else(|| bad(&self.manifest, "workspace glob needs a Unicode root path"))?;
+        let pattern = format!("{}/{entry}", glob::Pattern::escape(root));
+        let options = glob::MatchOptions {
+            require_literal_separator: true,
+            ..Default::default()
+        };
+        let mut paths = Vec::new();
+        for found in
+            glob::glob_with(&pattern, options).map_err(|e| bad(&self.manifest, e.to_string()))?
+        {
+            let found = found.map_err(|e| bad(&self.manifest, e.to_string()))?;
+            if found.is_dir() {
+                paths.push(found);
+            }
+        }
+        if paths.is_empty() {
+            paths.push(self.root().join(entry));
+        }
+        Ok(paths)
+    }
+
+    pub(super) fn listed_members(&self, root_package: bool) -> Result<BTreeSet<PathBuf>> {
+        let mut members = BTreeSet::new();
+        if root_package {
+            members.insert(self.manifest.clone());
+        }
+        for entry in self.words("members")? {
+            let literal = !entry.contains(['*', '?', '[']);
+            for directory in self.expand(&entry)? {
+                let candidate = directory.join("Proverb.toml");
+                if !literal && self.excludes(&candidate)? {
+                    continue;
+                }
+                let path = candidate.canonicalize().map_err(|e| {
+                    Failure::io(
+                        &candidate,
+                        format!("workspace member manifest not found: {e}"),
+                    )
+                })?;
+                members.insert(path);
+            }
+        }
+        Ok(members)
     }
 
     pub(super) fn load(path: &Path, manifest: &Table, package: &Table) -> Result<Option<Self>> {
         let own = table(manifest, "workspace", path)?;
         let explicit = string(package, "workspace", path)?;
+        if own.is_some() && explicit.is_some() {
+            return Err(bad(
+                path,
+                "a workspace root cannot also set package.workspace",
+            ));
+        }
         let directory = path.parent().expect("package manifest has a parent");
         let mut owner = own.map(|data| Self {
             manifest: path.into(),
@@ -146,10 +218,8 @@ impl Workspace {
                 return Ok(Some(enclosing));
             }
             if owner.is_none() && !enclosing.excludes(path)? {
-                return Err(bad(
-                    path,
-                    "this package is not a listed member of the enclosing workspace; automatic path membership is not supported yet",
-                ));
+                // The workspace closure validates automatic membership.
+                return Ok(Some(enclosing));
             }
             break;
         }
