@@ -5,6 +5,7 @@ use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::{ModelOrigin, Program, Ty};
 use num_bigint::BigUint;
 use std::collections::HashMap;
+pub mod enum_elimination;
 
 type Result<T> = std::result::Result<T, String>;
 pub type Models = HashMap<String, Term>;
@@ -266,7 +267,7 @@ pub fn enum_payload_type(variants: &[Vec<Term>]) -> Result<Term> {
     }
     Ok(rest)
 }
-fn enum_payload_value(variants: &[Vec<Term>], index: usize, values: &[Term]) -> Result<Term> {
+pub fn enum_payload_value(variants: &[Vec<Term>], index: usize, values: &[Term]) -> Result<Term> {
     let (fields, rest) = variants
         .split_first()
         .ok_or("enum model: unknown variant")?;

@@ -1550,3 +1550,78 @@ conditional fixture costs 95,132,408 instructions and 19.7 ms median; its baseli
 rejects, so the cheaper failure is not equivalent checking. Long-loop stress was
 not repeated. Runtime proof storage and borrow counters remain absent. The parent
 completion task remains open.
+
+### 2026-12-04, P3 logical enum matches, constructors and model requirements
+
+Logical matches now eliminate the actual represented enum value: variant
+identity, exhaustiveness, payload bindings, common result types and nominal
+origins are checked. Source coverage includes generic fallback and constructors,
+nested field observations, dependent proof results, empty-enum elimination and
+runtime functions whose guarantees refer to logical matches. Runtime callers use
+ordinary unfolding equations and explicit branch rewrites. Unnamed arm facts
+and rewrite directives remain lexical; explicitly returned proof values can
+escape. Wrong variants, wrong payloads, missing arms, mismatched types and leaked
+facts have diagnostic regressions.
+
+Runtime type parameters can enter pure logical helpers through abstract models,
+including transitive model requirements of called helpers. They do not become
+logical runtime values. Model annotations and constructors retain the source
+type's declared Copy/Discard and represented trait requirements; a
+`ModelOf<Maybe<R>>` annotation cannot waive `Maybe`'s Copy bound. Removing this
+validation makes its rejection test fail. Unsupported logical/constant/indexed
+parameters and unrepresented bounds remain explicit gaps.
+
+The independent Lean finite-sum eliminator precedes its Rust implementation.
+Both construct ordinary dependent-pair, Boolean-elimination and equality terms,
+with no new kernel primitive or assumption. Native checks include arbitrary and
+generic scrutinees, concrete payloads, dependent proof motives, nominal wrapper
+reconstruction, malformed handlers and 32 generated finite declarations.
+Deliberately ignoring the selected payload fails both native and Rust tests;
+all mutations are restored. A compile-time optimization removes the constructor
+equation binder only when it is absent from every arm term. Checked proof lets
+and used branch evidence remain, with a separate source regression for them.
+Every resulting term still passes ordinary kernel validation.
+
+The full Rust workspace and native suite pass. After the model-bound and term
+size fixes, all 187 logical tests and the affected source-to-execution matrix
+pass; the workspace's 40 generic execution tests and 42 core unit tests also
+pass. C runs under sanitizers, with Cranelift and LLVM O0/O3 exercised in both
+profiles. Formatting and workspace clippy pass. Repository checks retain 547
+rules, 362 examples and 109 issues, zero errors and the same two warnings.
+Core comparison retains 890 fixed programs, 20,000 random programs, eleven
+1,000-case certificate families and 20,000 search questions, with no disagreement.
+The unchanged plan/control/loop algorithms and corpora were not compared again
+in this increment. There is no independent Lean source parser for these logical
+expressions, model provenance or source type-requirement selection; checking
+emitted terms is not a source-to-core preservation theorem.
+
+Fresh paired measurements against frozen fb0a3fa are in
+`perf/generic-proof-logical-enum.json`, with the pre-optimization checkpoint in
+`perf/generic-proof-logical-enum-unoptimized.json`. Both retain exact source,
+binary hashes, verdicts and raw samples. Five existing accepted workloads change
++0.002% to +0.268% in elaboration instructions. The unchanged 20-copy package
+changes 443,356,272 to 444,862,021 (+0.340%), retaining 7,481 expected errors;
+wall medians are noisy at 173.0/134.4 ms, with no speedup claim. Small-core checking
+changes 13,912,641 to 13,913,013 instructions (+0.003%). Removing unused equation
+binders reduces the same new enum workload from 2,989,359,567 to 1,363,234,911
+instructions (-54.4%). Its final elaboration median is 242.7 ms; its complete
+`check` median is 2,195.8 ms. The baseline rejects that new source, so its cheaper
+failure is not equivalent checking. Long-loop stress was not repeated. These
+are compiler costs; logical evidence still has no runtime storage.
+
+Guarded, overlapping and nested logical patterns; proposition-valued conditions;
+quantifier expressions; branch-dependent inferred result types; and updates to
+outer logical proof bindings remain work. Associated/indexed/recursive/custom
+models, generic interfaces, mutable/resource contracts and P4-P9 remain open,
+including the accepted declaration-level rejection of non-decreasing logical
+defaults. No decided litmus program or verdict changes, and neither this task
+nor the parent reconciliation task is closed.
+
+Final comparison results: the actual-kernel corpus checks 6,728 terms/2,347
+accepted and 315 direct contexts, with zero disagreements. Runtime source-fact
+scope compares 4,042 requests/2,023 accepted, also with zero disagreements. The
+pure logical arm-evidence fixture belongs to the actual-kernel corpus; it has
+no runtime source-fact map and is not sent through the arithmetic scope adapter.
+The runtime generic match fixture remains in both applicable corpora. The
+kernel corpus checks the full emitted logical environment, including unused
+logical definitions and malformed-body controls.

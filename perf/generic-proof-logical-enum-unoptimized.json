@@ -1,0 +1,2305 @@
+{
+  "machine": "b038eec645a2",
+  "base_revision": "fb0a3fa74be63ebb3eb4f94095f1d5c0be55338e",
+  "scope": "Fresh same-machine paired elaboration measurements after integrating main eb523bf. Five existing accepted sources, the new logical-enum fixture and the same 20-copy package. A rejected baseline is not equivalent checking. This checkpoint contains elaboration samples; separate small-core benchmark records are in perf/log.jsonl. Long-loop stress was not repeated. Compiler costs, not runtime speed.",
+  "binaries": {
+    "before_fb0a3fa": {
+      "xtask": "9ace264346a0dd1c895f372e0b7445cde53584d6c0fc8eab75603c9fb086b96b",
+      "proverb": "63c3a391b3006c92d539ada39ec51c0ba713476d6a913117650a4bec549ce313"
+    },
+    "logical_enum": {
+      "xtask": "c71cf3c6c1f2a3f467bc0b8f3a2bd5d05a559e737285f44b7757797c7649e4a0",
+      "proverb": "268470bd14715468345fc8ed4e23b9baa36eda38d480e655cb0d1b57255f9bd9"
+    }
+  },
+  "cases": [
+    {
+      "name": "sparse_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let y8 = identity(x); let y9 = identity(x); let y10 = identity(x); let y11 = identity(x); let y12 = identity(x); let y13 = identity(x); let y14 = identity(x); let y15 = identity(x); let y16 = identity(x); let y17 = identity(x); let y18 = identity(x); let y19 = identity(x); let y20 = identity(x); let y21 = identity(x); let y22 = identity(x); let y23 = identity(x); let y24 = identity(x); let y25 = identity(x); let y26 = identity(x); let y27 = identity(x); let y28 = identity(x); let y29 = identity(x); let y30 = identity(x); let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "elab": {
+        "before_fb0a3fa": [
+          {
+            "accepted": true,
+            "check_ms": 5.388628000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13076
+          },
+          {
+            "accepted": true,
+            "check_ms": 5.264605,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12908
+          },
+          {
+            "accepted": true,
+            "check_ms": 3.981262,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12880
+          }
+        ],
+        "logical_enum": [
+          {
+            "accepted": true,
+            "check_ms": 6.402031,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13472
+          },
+          {
+            "accepted": true,
+            "check_ms": 5.217956,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13472
+          },
+          {
+            "accepted": true,
+            "check_ms": 5.5598920000000005,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13484
+          }
+        ]
+      },
+      "instructions": {
+        "before_fb0a3fa": 25268453,
+        "logical_enum": 25323376
+      },
+      "source_check": {
+        "before_fb0a3fa": [
+          {
+            "exit_code": 0,
+            "process_ms": 19.308008020743728,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.109582,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.933564,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9897580000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.034902,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.1454949999999995,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.104177,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.036224,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.017396000000000002,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 15.519606999999999
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 21.45417401334271,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.13400900000000002,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.871020000000001,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.316592,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.136114,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.252186,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.418533,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.059138,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.022503000000000002,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 18.510399
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 22.024089004844427,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.157193,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.898742,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.266497,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.110046,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.331784,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.401267,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.052497999999999996,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.022784000000000002,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 18.432696
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/sparse_32\n"
+          }
+        ],
+        "logical_enum": [
+          {
+            "exit_code": 0,
+            "process_ms": 27.269846003036946,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.24611499999999997,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.936238,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.218156,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.444661,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.326366,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.765778,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.047349999999999996,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015242,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 19.229166
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 25.547933008056134,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.09281800000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 6.339473,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.320438,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.125478,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.216322,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.5582099999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.043875000000000004,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015413,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 19.963338
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 26.230635005049407,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.458179,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.7037260000000005,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.974988,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.366105,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.798536,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.079824,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.045167000000000006,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015162,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 21.701181
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/sparse_32\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "generic_join",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn choose<T: Copy>(x: T, y: T, branch: bool) -> T {\n    let result = if branch { x } else { y };\n    let old = result;\n    let h: @(same<ModelOf<T>>(old,old)) = {\n        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));\n        _\n    };\n    let result = identity<T>(result);\n    prove(same<ModelOf<T>>(old,result));\n    { prove(same<ModelOf<T>>(old,old)) by h; };\n    prove(same<ModelOf<T>>(old,old)) by h;\n    result\n}\nfn main() -> u32 {\n    let flag = choose<bool>(false,true,true);\n    if flag { 0 } else { choose<u32>(7,42,false) }\n}\n",
+      "elab": {
+        "before_fb0a3fa": [
+          {
+            "accepted": true,
+            "check_ms": 12.321039,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13492
+          },
+          {
+            "accepted": true,
+            "check_ms": 9.430241,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13544
+          },
+          {
+            "accepted": true,
+            "check_ms": 12.42977,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13520
+          }
+        ],
+        "logical_enum": [
+          {
+            "accepted": true,
+            "check_ms": 117.75578,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 14360
+          },
+          {
+            "accepted": true,
+            "check_ms": 28.171707,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13724
+          },
+          {
+            "accepted": true,
+            "check_ms": 11.558392000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 14060
+          }
+        ]
+      },
+      "instructions": {
+        "before_fb0a3fa": 56018347,
+        "logical_enum": 56056029
+      },
+      "source_check": {
+        "before_fb0a3fa": [
+          {
+            "exit_code": 0,
+            "process_ms": 38.45319297397509,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.184784,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.275412,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.129635,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.0591029999999995,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 12.488306,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.957408,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.458185,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.433708,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.032999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 34.324541
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 36.18232696317136,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.138816,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.119588,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.970639,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.383469,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 12.249932999999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.976006,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 3.260214,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.781221,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.055943,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 31.250825000000003
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 38.71913702460006,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.165315,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.495127,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.351874,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.385755,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 12.670555,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.9478239999999998,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 3.267856,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.753731,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.043815,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 34.366754
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/generic_join\n"
+          }
+        ],
+        "logical_enum": [
+          {
+            "exit_code": 0,
+            "process_ms": 249.22806594986469,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 2.5240810000000002,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 32.500983,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 3.787123,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 10.628194,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 57.814684,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 9.348967,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 57.618283,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 9.271882999999999,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.151645,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 188.797098
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 60.00968796433881,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 1.555455,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 7.409482000000001,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.8846340000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.380717,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 12.121437,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 9.865333,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 3.702759,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.920236,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.035713,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 45.554481
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 52.24157404154539,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.364901,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 8.195938,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.414447,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 7.851227000000001,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 15.869533000000002,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 5.2194959999999995,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 3.880071,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.976569,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.037224999999999994,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 46.30886
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/generic_join\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "aggregate_models",
+      "source": "use std::logical::ModelOf;\n#[derive(Copy)] struct Pair { n:u32, b:bool }\n#[derive(Copy)] struct Wrap<T:Copy> { value:T }\nlogic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }\nfn keep<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => x === x using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn pass<T:Copy>(x:Wrap<T>)->(r:Wrap<T>) gives(@(same<ModelOf<Wrap<T>>>(x,r))) {\n    let y=keep<Wrap<T>>(x);\n    prove(same<ModelOf<Wrap<T>>>(x,y));\n    y\n}\nfn through<T:Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    let y=keep<T>(x);\n    let h=prove(same<ModelOf<T>>(x,y));\n    let mut again=again;\n    while again { again=false; }\n    prove(same<ModelOf<T>>(x,y)) by h;\n    y\n}\nfn choose(x:Pair,y:Pair,b:bool)->Pair {\n    let r=if b { keep<Pair>(x) } else { keep<Pair>(y) };\n    let h=unfold!(same<ModelOf<Pair>>(r,r));\n    rewrite same<ModelOf<Pair>>(r,r) => r === r using h;\n    prove(same<ModelOf<Pair>>(r,r));\n    r\n}\ntrait ModelIdentity {\n    logic fn identity(value:ModelOf<Self>)->ModelOf<Self>;\n    logic fn forward(value:ModelOf<Self>)->ModelOf<Self> { Self::identity(value) }\n}\nimpl ModelIdentity for Pair { logic fn identity(value:ModelOf<Pair>)->ModelOf<Pair> { value } }\nlogic fn helper<T:ModelIdentity>(value:ModelOf<T>)->ModelOf<T> { T::forward(value) }\nlogic fn pair(value:ModelOf<Pair>)->ModelOf<Pair> { helper<Pair>(value) }\nfn field(p:Pair)->(r:u32) gives(@(same<Nat>(p.n,r))) {\n    let n=p.n;\n    rewrite same<Nat>(p.n,n) => p.n === n using unfold!(same<Nat>(p.n,n));\n    n\n}\nfn generic_field<T:Copy>(p:Wrap<T>)->(r:T) gives(@(same<ModelOf<T>>(p.value,r))) {\n    let value=p.value;\n    rewrite same<ModelOf<T>>(p.value,value) => p.value === value using unfold!(same<ModelOf<T>>(p.value,value));\n    value\n}\nfn carried_pair(p:Pair,again:bool)->(r:Pair) gives(@(same<ModelOf<Pair>>(p,r))) {\n    let mut current=keep<Pair>(p);\n    let mut h: @(same<ModelOf<Pair>>(p,current)) = _;\n    let mut again=again;\n    while again {\n        current=keep<Pair>(p);\n        h=_;\n        again=false;\n    }\n    prove(same<ModelOf<Pair>>(p,current)) by h;\n    current\n}\nfn main()->u32 {\n    let p=through<Pair>(choose(Pair { n:42, b:true }, Pair { n:7, b:false }, true),true);\n    let w=pass<u32>(Wrap { value:field(carried_pair(p,true)) });\n    let nested=pass<Wrap<u32>>(Wrap { value:w });\n    generic_field<u32>(generic_field<Wrap<u32>>(nested))\n}\n",
+      "elab": {
+        "before_fb0a3fa": [
+          {
+            "accepted": true,
+            "check_ms": 87.580668,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18592
+          },
+          {
+            "accepted": true,
+            "check_ms": 74.792247,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18552
+          },
+          {
+            "accepted": true,
+            "check_ms": 104.358057,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18576
+          }
+        ],
+        "logical_enum": [
+          {
+            "accepted": true,
+            "check_ms": 83.98527299999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19216
+          },
+          {
+            "accepted": true,
+            "check_ms": 84.069207,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19096
+          },
+          {
+            "accepted": true,
+            "check_ms": 89.322726,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19160
+          }
+        ]
+      },
+      "instructions": {
+        "before_fb0a3fa": 472204454,
+        "logical_enum": 472906384
+      },
+      "source_check": {
+        "before_fb0a3fa": [
+          {
+            "exit_code": 0,
+            "process_ms": 169.70685397973284,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.230582,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.856741,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.2753109999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.7478929999999995,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 84.962416,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 40.651109999999996,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 24.485482,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.080479,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 162.76444600000002
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 186.02100695716217,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.181028,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.401008,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.1228550000000002,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.7710740000000005,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 91.10655,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 52.547137,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 24.341659,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.13495000000000001,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 179.928439
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 236.969935009256,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.131625,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.800144,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.885453,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 19.23027,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 115.94734,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 46.863039,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 42.789198999999996,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.13087400000000002,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 230.14009299999998
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/aggregate_models\n"
+          }
+        ],
+        "logical_enum": [
+          {
+            "exit_code": 0,
+            "process_ms": 163.0215389886871,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.227207,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.267126,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.5178699999999998,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.253829,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 84.577206,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 38.112834,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 22.915213,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.12689799999999998,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 157.250217
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 173.66579902591184,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.13753300000000002,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.494936,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.4580710000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.6407430000000005,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 89.79637,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 44.209784,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 20.127098999999998,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.109472,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 167.361043
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 143.48465501097962,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.097505,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.178415,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.040132,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.801479,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 76.200442,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 35.069672000000004,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 16.829150000000002,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.08481499999999999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 138.55112
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/aggregate_models\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bare_contracts",
+      "source": "#[derive(Copy)] struct Pair { a:u32, b:u32 }\n#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }\nenum Split<T:?Discard> { Left(T), Right(T) }\nstruct Payload { n:u32 }\nfn identity<T:?Discard>(x:T)->(r:T) gives(@(x === r)) { x }\nfn pair(x:Pair)->(r:Pair) gives(@((x) === (r))) {\n    Pair { a:x.a, b:x.b }\n}\nfn restore<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(x === r)) {\n    match x { Maybe::Nothing => Maybe::Nothing, Maybe::Value(n) => Maybe::Value(n) }\n}\nfn linear<T:?Discard>(x:Split<T>)->(r:Split<T>) gives(@(x === r)) {\n    loop { return match x { Split::Left(n) => Split::Left(n), Split::Right(n) => Split::Right(n) }; }\n}\nimpl Pair {\n    fn identical(&self)->(r:u32) gives(@(self === self), @(r === self.a)) { self.a }\n}\nfn main()->u32 {\n    let p=identity<Payload>(Payload { n:42 });\n    let p=match linear<Payload>(Split::Right(p)) { Split::Left(p)=>p, Split::Right(p)=>p };\n    let q=pair(Pair { a:p.n,b:17 });\n    match restore<Pair>(Maybe::Value(q)) { Maybe::Nothing=>0, Maybe::Value(q)=>q.identical() }\n}\n",
+      "elab": {
+        "before_fb0a3fa": [
+          {
+            "accepted": true,
+            "check_ms": 183.268832,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22388
+          },
+          {
+            "accepted": true,
+            "check_ms": 434.89106100000004,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22152
+          },
+          {
+            "accepted": true,
+            "check_ms": 170.40072800000002,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22280
+          }
+        ],
+        "logical_enum": [
+          {
+            "accepted": true,
+            "check_ms": 168.48586300000002,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22772
+          },
+          {
+            "accepted": true,
+            "check_ms": 168.687039,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22764
+          },
+          {
+            "accepted": true,
+            "check_ms": 149.91009499999998,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22868
+          }
+        ]
+      },
+      "instructions": {
+        "before_fb0a3fa": 1112055460,
+        "logical_enum": 1112080381
+      },
+      "source_check": {
+        "before_fb0a3fa": [
+          {
+            "exit_code": 0,
+            "process_ms": 302.504156017676,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.422957,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.992843000000001,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.416039,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.3645510000000005,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 180.107537,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 63.4305,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 36.890285,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.084225,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 294.15322399999997
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 330.5048720212653,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 4.5051570000000005,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 9.180696000000001,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 2.35495,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 12.287191,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 192.681237,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 59.45387,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 29.26165,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.079438,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 310.61643300000003
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 241.1003090091981,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.10675899999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.464018,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.040402,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.789387,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 144.788418,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 49.48885799999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 28.756511,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.744664,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 233.422436
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/bare_contracts\n"
+          }
+        ],
+        "logical_enum": [
+          {
+            "exit_code": 0,
+            "process_ms": 260.0638410076499,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.143753,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.762119,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.242192,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.222882,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 167.933523,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 44.013825,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 26.988458,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.09463099999999999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 250.720626
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 274.24172399332747,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.122512,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.329581,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.6430259999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.353126,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 173.063787,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 53.369185,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 28.558765,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.0607,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 267.836028
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 268.2878930354491,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.11700300000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.183394,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.864642,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.375769,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 167.448653,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 51.270673,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 29.849559000000003,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.06408499999999999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 260.466513
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/bare_contracts\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "logical_if",
+      "source": "use std::logical::ModelOf;\nlogic fn select<A: Logical + Copy>(b: bool, x: A, y: A) -> A {\n    if b { x } else { y }\n}\nlogic fn cases(b: bool) -> @(b === true || b === false) {\n    if b { _ } else { _ }\n}\nlogic fn same(n:Nat)->Prop { n === n }\nlogic fn carry_proof(b:bool,n:Nat)->@(same(n)) {\n    let h=if b {\n        rewrite same(n) => (n === n) using unfold!(same(n));\n        prove(same(n))\n    } else {\n        rewrite same(n) => (n === n) using unfold!(same(n));\n        prove(same(n))\n    };\n    h\n}\nlogic fn nested<A: Logical + Copy>(a: bool, b: bool, x: A, y: A) -> A {\n    let selected = if a { x } else if b { x } else { y };\n    selected\n}\nlogic fn selected_true<A: Logical + Copy>(x: A, y: A) -> @(select<A>(true,x,y) === x) {\n    rewrite select<A>(true,x,y) => (if true { x } else { y }) using unfold!(select<A>(true,x,y));\n    _\n}\nfn choose<T: Copy>(b: bool, x: T, y: T) -> (r: T)\n    gives(@(select<ModelOf<T>>(b,x,y) === r)) {\n    rewrite select<ModelOf<T>>(b,x,y) => (if b { x } else { y }) using unfold!(select<ModelOf<T>>(b,x,y));\n    if b {\n        rewrite b => true using prove(b === true);\n        x\n    } else {\n        rewrite b => false using prove(b === false);\n        y\n    }\n}\n#[derive(Copy)] struct Pair { a: u32, b: u32 }\nlogic fn field(b:bool,x:ModelOf<Pair>,y:ModelOf<Pair>)->Nat {\n    let p=if b { x } else { y };\n    p.a\n}\ntrait Choose {\n    logic fn choose(b:bool,x:ModelOf<Self>,y:ModelOf<Self>)->ModelOf<Self> {\n        if b { x } else { y }\n    }\n    logic fn cases(b:bool)->@(b === true || b === false) {\n        if b { _ } else { _ }\n    }\n}\nimpl Choose for Pair {}\nfn main() -> u32 {\n    let flag = choose<bool>(true,true,false);\n    let p = choose<Pair>(flag,Pair { a:42,b:17 },Pair { a:7,b:9 });\n    choose<u32>(false,7,p.a)\n}\n",
+      "elab": {
+        "before_fb0a3fa": [
+          {
+            "accepted": true,
+            "check_ms": 25.241657,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18612
+          },
+          {
+            "accepted": true,
+            "check_ms": 38.223977999999995,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18768
+          },
+          {
+            "accepted": true,
+            "check_ms": 25.721148,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18564
+          }
+        ],
+        "logical_enum": [
+          {
+            "accepted": true,
+            "check_ms": 18.67941,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19356
+          },
+          {
+            "accepted": true,
+            "check_ms": 15.601207,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19356
+          },
+          {
+            "accepted": true,
+            "check_ms": 17.010516,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19288
+          }
+        ]
+      },
+      "instructions": {
+        "before_fb0a3fa": 95117741,
+        "logical_enum": 95204752
+      },
+      "source_check": {
+        "before_fb0a3fa": [
+          {
+            "exit_code": 0,
+            "process_ms": 169.64604100212455,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.199215,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.785727,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 3.863747,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.554092,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 30.385183,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 73.61137,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 38.882569,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.034071,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 157.713152
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/logical_if\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 555.7300840155222,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.188679,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.1304929999999995,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.067763,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.799963,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 20.261375,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 435.859506,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 72.156574,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.04053,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 538.934933
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/logical_if\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 163.3246790152043,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.136282,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.1402399999999995,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.3123749999999998,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.728642,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 20.914674,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 66.997687,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 48.985555,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.052778,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 149.93958800000001
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/logical_if\n"
+          }
+        ],
+        "logical_enum": [
+          {
+            "exit_code": 0,
+            "process_ms": 117.9118609870784,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.093749,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.86543,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.881807,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.9546319999999997,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 15.515079,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 53.824158,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 31.521036000000002,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.021892,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 110.44724599999999
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/logical_if\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 143.53478304110467,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.108831,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.9420740000000003,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.848828,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.771861,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 19.990168,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 64.594894,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 41.813994,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.034461,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 135.94530699999999
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/logical_if\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 147.02695101732388,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.146637,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.2525569999999995,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.2525870000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.080752,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 20.802447,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 65.01391600000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 40.812889999999996,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.034511,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 138.687128
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/logical_if\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "logical_enum",
+      "source": "use std::logical::ModelOf;\n#[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }\n#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }\n#[derive(Copy)] struct Pair { a:u32, b:u32 }\nlogic fn number(x:ModelOf<Choice>)->Nat {\n    match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }\n}\nlogic fn fallback<T:Copy>(x:ModelOf<Maybe<T>>,otherwise:ModelOf<T>)->ModelOf<T> {\n    match x { Maybe::Nothing=>otherwise, Maybe::Value(n)=>n }\n}\nlogic fn second(x:ModelOf<Maybe<Pair>>)->Nat {\n    match x { Maybe::Nothing=>0, Maybe::Value(p)=>p.b }\n}\nlogic fn positive(x:ModelOf<Choice>)->@(number(x) === number(x)) {\n    match x { Choice::Empty=>_, Choice::One(n)=>_, Choice::Other(n)=>_ }\n}\nfn read(x:Choice)->(r:u32) gives(@(number(x) === r)) {\n    rewrite number(x) => (match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }) using unfold!(number(x));\n    match x {\n    Choice::Empty=> { rewrite x => Choice::Empty using prove(x === Choice::Empty); 0 },\n    Choice::One(n)=> { rewrite x => Choice::One(n) using prove(x === Choice::One(n)); n },\n    Choice::Other(n)=> { rewrite x => Choice::Other(n) using prove(x === Choice::Other(n)); n }\n }\n}\nlogic fn value<T:Copy>(n:ModelOf<T>)->ModelOf<Maybe<T>> { Maybe<T>::Value(n) }\nlogic fn value_law<T:Copy>(n:ModelOf<T>)->@(fallback<T>(value<T>(n),n) === n) {\n    rewrite value<T>(n) => Maybe<T>::Value(n) using unfold!(value<T>(n));\n    rewrite fallback<T>(Maybe<T>::Value(n),n) => (match Maybe<T>::Value(n) { Maybe::Nothing=>n, Maybe::Value(v)=>v }) using unfold!(fallback<T>(Maybe<T>::Value(n),n));\n    _\n}\nlogic fn nested(x:ModelOf<Maybe<Pair>>,otherwise:ModelOf<Pair>)->Nat {\n    let p=match x { Maybe::Nothing=>otherwise, Maybe::Value(p)=>p };\n    p.a\n}\nlogic fn need_model<T:Copy>()->Prop { let identity=|x:ModelOf<T>| x; 0 === 0 }\nlogic fn forward_model<T:Copy>()->Prop { need_model<T>() }\nfn choose<T:Copy>(x:Maybe<T>,otherwise:T)->(r:T) gives(@(fallback<T>(x,otherwise) === r)) {\n    rewrite fallback<T>(x,otherwise) => (match x { Maybe::Nothing=>otherwise, Maybe::Value(n)=>n }) using unfold!(fallback<T>(x,otherwise));\n    match x {\n        Maybe::Nothing => { rewrite x => Maybe<T>::Nothing using prove(x === Maybe<T>::Nothing); otherwise },\n        Maybe::Value(n) => { rewrite x => Maybe<T>::Value(n) using prove(x === Maybe<T>::Value(n)); n }\n    }\n}\nfn main()->u32 {\n    let p=choose<Pair>(Maybe::Value(Pair { a:42,b:17 }),Pair { a:7,b:9 });\n    read(Choice::One(choose<u32>(Maybe::Nothing,p.a)))\n}\n\nenum Void {}\nlogic fn eliminate_empty(x:ModelOf<Void>)->@(0 === 1) { match x {} }\n",
+      "elab": {
+        "before_fb0a3fa": [
+          {
+            "accepted": true,
+            "check_ms": 0.928446,
+            "errors": 7,
+            "parse_ms": 0.0,
+            "rss_kb": 11436
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.914606,
+            "errors": 7,
+            "parse_ms": 0.0,
+            "rss_kb": 11376
+          },
+          {
+            "accepted": true,
+            "check_ms": 1.375158,
+            "errors": 7,
+            "parse_ms": 0.0,
+            "rss_kb": 11716
+          }
+        ],
+        "logical_enum": [
+          {
+            "accepted": true,
+            "check_ms": 937.881331,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 162392
+          },
+          {
+            "accepted": true,
+            "check_ms": 936.134228,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 162424
+          },
+          {
+            "accepted": true,
+            "check_ms": 533.761399,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 162272
+          }
+        ]
+      },
+      "instructions": {
+        "before_fb0a3fa": 4159186,
+        "logical_enum": 2989359567
+      },
+      "source_check": {
+        "before_fb0a3fa": [
+          {
+            "exit_code": 1,
+            "process_ms": 15.088717977050692,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.274517,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.933951,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.0963349999999998,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.806735000000001,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.136435,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 11.575189
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:6:5\n  |\n6 |     match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a pure logical type parameter without Logical and Copy bounds to the core yet\n --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:8:19\n  |\n8 | logic fn fallback<T:Copy>(x:ModelOf<Maybe<T>>,otherwise:ModelOf<T>)->ModelOf<T> {\n  |                   ^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:12:5\n   |\n12 |     match x { Maybe::Nothing=>0, Maybe::Value(p)=>p.b }\n   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a pure logical type parameter without Logical and Copy bounds to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:25:16\n   |\n25 | logic fn value<T:Copy>(n:ModelOf<T>)->ModelOf<Maybe<T>> { Maybe<T>::Value(n) }\n   |                ^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:32:11\n   |\n32 |     let p=match x { Maybe::Nothing=>otherwise, Maybe::Value(p)=>p };\n   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a pure logical type parameter without Logical and Copy bounds to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:35:21\n   |\n35 | logic fn need_model<T:Copy>()->Prop { let identity=|x:ModelOf<T>| x; 0 === 0 }\n   |                     ^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:50:57\n   |\n50 | logic fn eliminate_empty(x:ModelOf<Void>)->@(0 === 1) { match x {} }\n   |                                                         ^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n"
+          },
+          {
+            "exit_code": 1,
+            "process_ms": 14.950382988899946,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.129142,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.088991999999999,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.392985,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.058426000000001,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.111798,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 11.018303999999999
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:6:5\n  |\n6 |     match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a pure logical type parameter without Logical and Copy bounds to the core yet\n --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:8:19\n  |\n8 | logic fn fallback<T:Copy>(x:ModelOf<Maybe<T>>,otherwise:ModelOf<T>)->ModelOf<T> {\n  |                   ^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:12:5\n   |\n12 |     match x { Maybe::Nothing=>0, Maybe::Value(p)=>p.b }\n   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a pure logical type parameter without Logical and Copy bounds to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:25:16\n   |\n25 | logic fn value<T:Copy>(n:ModelOf<T>)->ModelOf<Maybe<T>> { Maybe<T>::Value(n) }\n   |                ^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:32:11\n   |\n32 |     let p=match x { Maybe::Nothing=>otherwise, Maybe::Value(p)=>p };\n   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a pure logical type parameter without Logical and Copy bounds to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:35:21\n   |\n35 | logic fn need_model<T:Copy>()->Prop { let identity=|x:ModelOf<T>| x; 0 === 0 }\n   |                     ^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:50:57\n   |\n50 | logic fn eliminate_empty(x:ModelOf<Void>)->@(0 === 1) { match x {} }\n   |                                                         ^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n"
+          },
+          {
+            "exit_code": 1,
+            "process_ms": 19.108385022263974,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.114099,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 7.265289999999999,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.407696,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.384512,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.296653,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 15.757598000000002
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:6:5\n  |\n6 |     match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a pure logical type parameter without Logical and Copy bounds to the core yet\n --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:8:19\n  |\n8 | logic fn fallback<T:Copy>(x:ModelOf<Maybe<T>>,otherwise:ModelOf<T>)->ModelOf<T> {\n  |                   ^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:12:5\n   |\n12 |     match x { Maybe::Nothing=>0, Maybe::Value(p)=>p.b }\n   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a pure logical type parameter without Logical and Copy bounds to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:25:16\n   |\n25 | logic fn value<T:Copy>(n:ModelOf<T>)->ModelOf<Maybe<T>> { Maybe<T>::Value(n) }\n   |                ^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:32:11\n   |\n32 |     let p=match x { Maybe::Nothing=>otherwise, Maybe::Value(p)=>p };\n   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a pure logical type parameter without Logical and Copy bounds to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:35:21\n   |\n35 | logic fn need_model<T:Copy>()->Prop { let identity=|x:ModelOf<T>| x; 0 === 0 }\n   |                     ^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-enum-perf/logical_enum/main.prvb:50:57\n   |\n50 | logic fn eliminate_empty(x:ModelOf<Void>)->@(0 === 1) { match x {} }\n   |                                                         ^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n"
+          }
+        ],
+        "logical_enum": [
+          {
+            "exit_code": 0,
+            "process_ms": 4831.59469201928,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.113799,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.0249500000000005,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.183615,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.16947,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 922.976266,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2665.593688,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1086.963204,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.06590800000000001,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 4721.5328420000005
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/logical_enum\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 4997.696068952791,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.430308,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.090584000000001,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.199008,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 7.00818,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 816.815454,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2953.924288,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1042.792231,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.082082,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 4862.423778
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/logical_enum\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 3472.3806789843366,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 1.2093029999999998,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 12.436345999999999,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.516478,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.336564,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 658.1411860000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1711.459928,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 942.871598,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.071156,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 3362.161163
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-enum-perf/logical_enum\n"
+          }
+        ]
+      }
+    }
+  ],
+  "standard_package": {
+    "files": 7240,
+    "source_tree_sha256": "57c02485e0b9c50282d7a41e13b8017fec38366a9bbdc268306a98e5f8e77a57",
+    "samples": {
+      "before_fb0a3fa": [
+        {
+          "accepted": true,
+          "check_ms": 331.597082,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110364
+        },
+        {
+          "accepted": true,
+          "check_ms": 347.380804,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110612
+        },
+        {
+          "accepted": true,
+          "check_ms": 331.940518,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110508
+        }
+      ],
+      "logical_enum": [
+        {
+          "accepted": true,
+          "check_ms": 140.28999000000002,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 111252
+        },
+        {
+          "accepted": true,
+          "check_ms": 312.246246,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 111204
+        },
+        {
+          "accepted": true,
+          "check_ms": 268.08543499999996,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 111204
+        }
+      ]
+    },
+    "instructions": {
+      "before_fb0a3fa": 443324721,
+      "logical_enum": 445058564
+    }
+  }
+}

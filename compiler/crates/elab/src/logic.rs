@@ -8,9 +8,11 @@ use proverb_syntax::{Diagnostic, Kind as K, Node};
 use proverb_types::{Checked, FnId};
 use std::collections::{BTreeMap, BTreeSet};
 mod conditional;
+mod constructors;
 mod control_sequence;
 mod equality;
 mod kept;
+mod matching;
 mod model_values;
 mod opening;
 mod proof_exports;
@@ -73,6 +75,100 @@ fn resolved_at(resolved: &Resolved, file: FileId, token: u32) -> Option<Def> {
     uses.binary_search_by_key(&token, |u| u.at)
         .ok()
         .map(|i| uses[i].def)
+}
+
+fn logical_carrier(resolved: &Resolved, file: FileId, parameter: &proverb_types::Generic) -> bool {
+    parameter.bound_nodes.iter().any(|node| {
+        let bound = resolved.world.file(file).parsed.tree.node(*node);
+        let Some(token) = bound
+            .child(K::PathType)
+            .and_then(|p| p.children().filter(|n| n.kind() == K::PathSeg).last())
+            .and_then(|s| s.child(K::Ident))
+        else {
+            return false;
+        };
+        match resolved_at(resolved, file, token.index()) {
+            Some(Def::Planned(i)) => proverb_resolve::names::PLANNED[i as usize].0 == "Logical",
+            Some(Def::Builtin(i)) => proverb_resolve::names::BUILTIN[i as usize].0 == "Logical",
+            _ => false,
+        }
+    })
+}
+
+/// Runtime type parameters enter pure logic through their declared model
+/// uses. The type itself does not become a Copy logical value.
+fn parameter_model(
+    resolved: &Resolved,
+    checked: &Checked,
+    file: FileId,
+    decl: Node<'_>,
+    parameter: u32,
+) -> bool {
+    fn mentions(resolved: &Resolved, file: FileId, node: Node<'_>, parameter: u32) -> bool {
+        if node.is_token() {
+            return matches!(resolved_at(resolved,file,node.index()),Some(Def::Local(local)) if local.decl == parameter);
+        }
+        node.children()
+            .any(|n| mentions(resolved, file, n, parameter))
+    }
+    fn scan(
+        resolved: &Resolved,
+        checked: &Checked,
+        file: FileId,
+        node: Node<'_>,
+        parameter: u32,
+        seen: &mut std::collections::BTreeSet<(u32, u32, u32)>,
+    ) -> bool {
+        if matches!(node.kind(), K::PathType | K::PathExpr)
+            && let Some(segment) = node.children().filter(|n| n.kind() == K::PathSeg).last()
+            && let Some(token) = segment.child(K::Ident)
+            && let Some(arguments) = segment.child(K::GenericArgs)
+        {
+            let def = resolved_at(resolved, file, token.index());
+            if matches!(def,Some(Def::Planned(i)) if proverb_resolve::names::PLANNED[i as usize].0 == "ModelOf")
+                && mentions(resolved, file, arguments, parameter)
+            {
+                return true;
+            }
+            if let Some(Def::Item(item)) = def
+                && let Some(id) = checked.sigs.fn_of_item.get(&item)
+            {
+                let callee = &checked.sigs.fns[id.0 as usize];
+                for (formal, actual) in callee.generics.iter().zip(children(arguments)) {
+                    if callee.logic
+                        && mentions(resolved, file, actual, parameter)
+                        && seen.insert((callee.file.0, callee.node, formal.decl))
+                        && scan(
+                            resolved,
+                            checked,
+                            callee.file,
+                            resolved
+                                .world
+                                .file(callee.file)
+                                .parsed
+                                .tree
+                                .node(callee.node),
+                            formal.decl,
+                            seen,
+                        )
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        node.children()
+            .filter(|n| !n.is_token())
+            .any(|n| scan(resolved, checked, file, n, parameter, seen))
+    }
+    scan(
+        resolved,
+        checked,
+        file,
+        decl,
+        parameter,
+        &mut std::collections::BTreeSet::from([(file.0, decl.index(), parameter)]),
+    )
 }
 
 /// Source statements that may belong to an erased entry proof prefix. Every
@@ -401,12 +497,16 @@ impl<'a> Context<'a> {
                 return Err(unsupported(n, "a model type without one explicit argument"));
             };
             let receiver = self.traits.receiver(self, *argument)?;
+            self.model_requirements(&receiver, *argument)?;
             return self.model(&receiver).ok_or_else(|| {
                 unsupported(
                     *argument,
                     "this runtime model type outside its represented model context",
                 )
             });
+        }
+        if let Some(value) = self.logical_variant(n, &[])? {
+            return Ok(value);
         }
         if let Some(term) = self.traits.method(self, n)? {
             return Ok(term);
@@ -506,10 +606,16 @@ impl<'a> Context<'a> {
                         && b.arguments.is_empty()
                         && matches!(self.checked.sigs.interner.global_kind(b.receiver),proverb_types::Kind::Param(i) if f.generics[i as usize].decl==parameter.decl))
                         .map(|b|b.interface).collect();
-                    if !required.is_empty() {
+                    if !logical_carrier(self.resolved, f.file, parameter) {
                         let receiver = self.traits.receiver(self, a)?;
                         self.traits.classes(self, &receiver, parameter, a)?;
-                        if required
+                        if parameter_model(
+                            self.resolved,
+                            self.checked,
+                            f.file,
+                            self.resolved.world.file(f.file).parsed.tree.node(f.node),
+                            parameter.decl,
+                        ) || required
                             .iter()
                             .any(|tr| self.traits.interfaces[tr].self_model)
                         {
@@ -589,6 +695,7 @@ impl<'a> Context<'a> {
             K::ParenExpr | K::ExprStmt => self.expr(one(n)?),
             K::FieldExpr => self.model_field(n),
             K::IfExpr => self.logical_conditional(n, None),
+            K::MatchExpr => self.logical_match(n, None),
             K::UnfoldExpr => self.unfold(one(n)?),
             K::Block => self.inferred_block(n),
             K::ClosureExpr => self.logical_closure(n),
@@ -617,6 +724,10 @@ impl<'a> Context<'a> {
                     .into_iter()
                     .find(|n| n.kind() != K::Args)
                     .ok_or_else(|| unsupported(n, "this logical call"))?;
+                let args = n.child(K::Args).map(children).unwrap_or_default();
+                if let Some(value) = self.logical_variant(target, &args)? {
+                    return Ok(value);
+                }
                 if let Some(value) = self.equality_helper(n, target)? {
                     return Ok(value);
                 }
@@ -707,6 +818,9 @@ impl<'a> Context<'a> {
     fn logical_value(&mut self, body: Node<'_>, ty: &Term, result: Node<'_>) -> Result<Term> {
         if body.kind() == K::IfExpr {
             return self.logical_conditional(body, Some(ty));
+        }
+        if body.kind() == K::MatchExpr {
+            return self.logical_match(body, Some(ty));
         }
         if body.kind() == K::Block {
             return self.logical_block(body, ty, result);
@@ -1537,10 +1651,11 @@ fn signature<'s>(
                 },
             }
         }
-        if !trait_bounds.is_empty() && !logical && !copy && generic.kind() == K::GenericParam {
-            if trait_bounds
-                .iter()
-                .any(|tr| cx.traits.interfaces[tr].self_model)
+        if !logical && generic.kind() == K::GenericParam {
+            if parameter_model(cx.resolved, cx.checked, cx.file, decl, token.index())
+                || trait_bounds
+                    .iter()
+                    .any(|tr| cx.traits.interfaces[tr].self_model)
             {
                 cx.bind_model(Receiver::Local(token.index()));
             }

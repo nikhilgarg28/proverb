@@ -188,6 +188,10 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "generic-enum-joins.prvb",
         "generic-bare-model-contracts.prvb",
         "generic-logical-if.prvb",
+        "generic-logical-match.prvb",
+        // Pure logical arms have no runtime source-fact map. Their scoped
+        // evidence belongs in this kernel corpus, not the arithmetic adapter.
+        "logical-enum-evidence.prvb",
         "logical-struct-models.prvb",
     ] {
         let text =

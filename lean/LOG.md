@@ -943,3 +943,22 @@ transfer, arbitrary scalar results, return-match expressions and matches inside
 and after loops. Logical match expressions remain a separate implementation
 step. The fixed independent join tests and exact adapter/source-certificate
 comparisons do not establish source-to-core preservation.
+
+
+### Logical enum elimination
+
+`LogicalEnumElimination` builds dependent elimination over the existing finite
+sum representation using dependent pairs, Bool elimination and the empty sum's
+False projection. It introduces no kernel constant or assumption. The result
+motive depends on the actual payload. Native tests check arbitrary scrutinees,
+concrete tags, empty payloads, generic payload types, proof motives, nominal
+wrapper reconstruction, wrong result types and missing arms, plus 32 generated
+finite declarations with varying variants and payload arities. Ignoring a
+selected payload fails the native regression; the mutation is restored.
+
+Source coverage now includes explicit model constructors, generic fallback,
+proof-valued matches, field observations after matches, empty enum elimination,
+and runtime contracts tied to logical matches with explicit source rewrites.
+Actual emitted definitions and certificates join the existing Rust/native-kernel
+comparison corpus. This is not an independent source parser or a preservation
+proof; custom/indexed/recursive models and advanced source patterns remain work.

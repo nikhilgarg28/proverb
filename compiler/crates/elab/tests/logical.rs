@@ -2,6 +2,106 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn logical_enum_matches_retain_used_constructor_evidence() {
+    let source = include_str!("logical-enum-evidence.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) =
+        elaborate(&source.replace("prove(x === E::Some(n))", "prove(x === E::None)"));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn logical_enum_model_annotations_keep_source_type_requirements() {
+    for body in [
+        "logic fn bad(x:ModelOf<Maybe<R>>)->ModelOf<Maybe<R>> { x }",
+        "logic fn bad<T:?Discard>(x:ModelOf<Maybe<T>>)->ModelOf<Maybe<T>> { x }",
+    ] {
+        let (_, diagnostics) = elaborate(&format!(
+            "use std::logical::ModelOf; #[derive(Copy)] enum Maybe<T:Copy> {{ Nothing, Value(T) }} struct R {{ n:u32 }} {body}"
+        ));
+        assert!(diagnostics.contains("P0225"), "{diagnostics}");
+        assert!(
+            diagnostics.contains("does not satisfy `Copy`"),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn logical_enum_matches_reject_missing_wrong_or_leaked_evidence() {
+    let prefix = "use std::logical::ModelOf; #[derive(Copy)] enum E { None, Some(u32), Other(u32) } #[derive(Copy)] enum F { None } ";
+    for (body, code) in [
+        (
+            "logic fn f(x:ModelOf<E>)->Nat { match x { E::None=>0, E::Some(n)=>n } }",
+            "P0214",
+        ),
+        (
+            "logic fn f(x:ModelOf<E>)->Nat { match x { E::None=>true, _=>0 } }",
+            "P0200",
+        ),
+        (
+            "logic fn f(x:ModelOf<E>)->Nat { match x { E::Some(a,b)=>a, _=>0 } }",
+            "P0201",
+        ),
+        (
+            "logic fn f(x:ModelOf<E>)->Nat { match x { F::None=>0, _=>0 } }",
+            "P0200",
+        ),
+        (
+            "logic fn f(x:ModelOf<E>)->Nat { match x { E::Some(n)=>n, E::Some(m)=>m, _=>0 } }",
+            "P0300",
+        ),
+        (
+            "logic fn f(x:ModelOf<E>)->@(x === E::None) { match x { E::None=>_, E::Some(n)=>_, E::Other(n)=>_ } }",
+            "P0312",
+        ),
+        (
+            "logic fn f(x:ModelOf<E>)->@(x === E::None) { let y=match x { E::None=>{ prove(x === E::None); 0 }, _=>0 }; _ }",
+            "P0312",
+        ),
+        ("logic fn f()->@(E::Some(1) === E::Other(1)) { _ }", "P0312"),
+        ("logic fn f()->@(E::Some(1) === E::Some(2)) { _ }", "P0312"),
+        ("logic fn f()->ModelOf<E> { E::Some(true) }", "P0200"),
+        ("logic fn f()->ModelOf<E> { E::Some }", "P0201"),
+    ] {
+        let (_, diagnostics) = elaborate(&format!("{prefix}{body}"));
+        assert!(
+            diagnostics.contains(code),
+            "expected {code} for {body}: {diagnostics}"
+        );
+    }
+    let original = include_str!("generic-logical-match.prvb");
+    let (_, diagnostics) = elaborate(&original.replace(
+        "rewrite x => Choice::One(n) using prove(x === Choice::One(n)); n",
+        "rewrite x => Choice::One(n) using prove(x === Choice::One(n)); 7",
+    ));
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn runtime_generic_logical_models_still_require_class_evidence() {
+    for (source, code) in [
+        ("logic fn f<T:Copy>(x:T)->T { x }", "P0300"),
+        (
+            "use std::logical::ModelOf; struct R { n:u32 } logic fn f<T:Copy>(x:ModelOf<T>)->ModelOf<T> { x } logic fn g(x:ModelOf<R>)->ModelOf<R> { f<R>(x) }",
+            "P0225",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(source);
+        assert!(diagnostics.contains(code), "expected {code}: {diagnostics}");
+    }
+}
+
+#[test]
+fn logical_enum_matches_check_values_payloads_and_proofs() {
+    let (core, diagnostics) = elaborate(include_str!("generic-logical-match.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
 fn logical_conditionals_check_generic_values_and_branch_proofs() {
     let (core, diagnostics) = elaborate(include_str!("generic-logical-if.prvb"));
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -27,10 +127,7 @@ fn logical_conditionals_cannot_exchange_or_export_branch_facts() {
             "logic fn pending(n:Nat)->Nat { if n === 0 { 0 } else { n } }",
             "P0300",
         ),
-        (
-            "logic fn pending(b:bool)->Nat { if b { 1 } }",
-            "P0300",
-        ),
+        ("logic fn pending(b:bool)->Nat { if b { 1 } }", "P0300"),
         (
             "logic fn same(n:Nat)->Prop { n === n } logic fn leak(b:bool,n:Nat)->@(same(n)) { let v=if b { rewrite same(n) => (n === n) using unfold!(same(n)); prove(same(n)); n } else { n }; _ }",
             "P0312",
