@@ -124,6 +124,38 @@ impl Markers {
         Ok(())
     }
 
+    /// Take the markers out of code moved away from the body, as the
+    /// arguments of a macro use are (RFC 0006): the code is placed again
+    /// later, and its scopes, if any, are those of its new place.
+    pub fn forget(&mut self, stmt: &mut Stmt) {
+        match stmt {
+            Stmt::Block(v) => {
+                let owned = &mut self.owned;
+                v.retain(|s| match s {
+                    Stmt::Var(n, _) if owned.contains_key(n) => {
+                        owned.remove(n);
+                        false
+                    }
+                    _ => true,
+                });
+                for s in v {
+                    self.forget(s);
+                }
+            }
+            Stmt::Ite(_, a, b) => {
+                self.forget(a);
+                self.forget(b);
+            }
+            Stmt::CaseE(_, arms) => {
+                for a in arms {
+                    self.forget(&mut a.body);
+                }
+            }
+            Stmt::Loop(_, body) => self.forget(body),
+            _ => {}
+        }
+    }
+
     pub fn has_source(&self, source: u32) -> bool {
         self.sources.contains(&source)
             && self.exports.get(&source).is_none_or(|(_, leaves)| {

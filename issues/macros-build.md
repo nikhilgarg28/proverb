@@ -221,3 +221,18 @@ Fixes along the way:
 - The Lean references for resolution and types read `ꞏtypeof(e)`: in `Cst.lean`, and in `let` annotations in `Check.lean`; in Lean a nested `ꞏtypeof` is not read yet. Both comparisons agree on the new cases. `lean-compare types` still disagrees only on `derive.accept` (above).
 
 Package cases: 54 pass, 26 not yet, 41 fail, 7 await syntax.
+
+### 2026-12-04, rebased onto main
+
+The branch's 51 commits were squashed into one and rebased onto main's generics and proofs work.
+- **Elaboration.** Lowering a function now gives its uses of macros beside the rest (`LoweredFunction::uses`). The arguments of a use, taken out of the body, take their private source markers with them.
+- **Placement.** A macro's definition check has its markers stripped before its uses are placed, and so does a generic macro's instance. Uses are placed after the functions' source fact scopes are made.
+- **Placed code.** A block that ends a definition check's body is read as its statements.
+- **Generic types.** The core's classes of generic types and the shapes of plain declarations needed no change against main's: main had not touched them.
+
+Package cases: 54 pass, 26 not yet, 41 fail, 7 await syntax, as before the rebase. Main's work elaborates the program's own generic enums and `i64`. The cases' blockers are the standard library's `Option`, `Result` and `Vec`, which elaboration does not translate yet (P0300). Checks:
+- Every workspace test passes but those that need libLLVM 19.
+- Lean: `lake build` and the litmus suite pass. On macros, the cheap check is never accepted where expansion rejects.
+- `lean-compare resolve`: 0 disagreements.
+- `lean-compare types`: `derive.accept` (above), and `types/tests/ui/let-divergence`, which this branch does not touch.
+- `diff-core`: 0 disagreements on 20000 random questions. Its signed-model export fails here.
