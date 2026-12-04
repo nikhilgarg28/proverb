@@ -398,7 +398,7 @@ impl P<'_> {
             return ForeignBlock;
         }
         if self.explicit_modules {
-            self.use_tree(0);
+            self.use_tree(0, false);
             self.expect_after(Semi, "after a `use`");
             return UseItem;
         }
@@ -431,7 +431,7 @@ impl P<'_> {
         UseItem
     }
 
-    fn use_tree(&mut self, depth: usize) {
+    fn use_tree(&mut self, depth: usize, has_parent: bool) {
         let m = self.open();
         if depth >= 128 {
             self.expected("a use tree nested fewer than 128 levels deep");
@@ -439,8 +439,20 @@ impl P<'_> {
             self.close(m, Error);
             return;
         }
+        if self.at(ColonColon) && has_parent {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "`::` can anchor an import only at the start of its path",
+                    p.tok(0).span(),
+                    "a dependency anchor after an existing path",
+                )
+            });
+        }
+        let mut has_prefix = has_parent || self.at(ColonColon);
         self.eat(ColonColon);
         while self.at_any(&[Ident, SelfLower]) {
+            has_prefix = true;
             self.bump();
             if !self.eat(ColonColon) {
                 if self.eat(As) && !self.eat(Underscore) {
@@ -456,7 +468,7 @@ impl P<'_> {
                 ImportList,
                 "the names imported",
                 |p| p.at_any(&[Ident, SelfLower, ColonColon, LBrace, Star]),
-                |p| p.use_tree(depth + 1),
+                |p| p.use_tree(depth + 1, has_prefix),
             );
         } else if !self.eat(Star) {
             self.expected("a name, `*` or a list of imports");

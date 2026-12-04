@@ -386,7 +386,10 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         let mut seen: Vec<&items::FnSig> = Vec::new();
         for imp in impls {
             let imp = &sigs.impls[imp.0 as usize];
-            if world.file(imp.file).module != module || imp.interface.is_some() {
+            if imp.interface.is_some()
+                || (!world.organized_modules.contains_key(&module)
+                    && world.file(imp.file).module != module)
+            {
                 continue;
             }
             for f in &imp.methods {

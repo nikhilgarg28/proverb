@@ -22,7 +22,8 @@ pub use package::{
 };
 pub use resolve::{Def, Local, LocalKind, Use, to_come};
 
-use proverb_syntax::{Diagnostic, Parsed, Source};
+use proverb_syntax::{Diagnostic, Parsed, Source, Span};
+use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -32,6 +33,7 @@ pub struct FileNames {
     /// Function declaration nodes inside blocks, in source order. Resolution
     /// already visits them; signature collection need not walk bodies again.
     pub local_functions: Vec<u32>,
+    block_traits: Vec<(Span, HashSet<ItemId>)>,
     /// each name used, in the order of the text
     pub uses: Vec<Use>,
     /// the file's errors, syntax errors included, in the order of the text
@@ -225,6 +227,28 @@ pub fn resolve(sources: Vec<PackageSource>) -> Resolved {
 }
 
 impl Resolved {
+    pub fn trait_in_scope(&self, file: FileId, at: Span, trait_id: ItemId) -> bool {
+        let world = &self.world;
+        let module = world.file(file).module;
+        !world.organized_modules.contains_key(&module)
+            || world.item(trait_id).module == module
+            || world
+                .prelude
+                .values()
+                .any(|def| *def == Def::Item(trait_id))
+            || world
+                .imports
+                .method_traits
+                .get(&module)
+                .is_some_and(|ids| ids.contains(&trait_id))
+            || self.files[file.0 as usize]
+                .block_traits
+                .iter()
+                .any(|(block, traits)| {
+                    block.start <= at.start && at.end <= block.end && traits.contains(&trait_id)
+                })
+    }
+
     /// Every error, as text, in the order of the files.
     pub fn render(&self) -> String {
         let mut out = String::new();

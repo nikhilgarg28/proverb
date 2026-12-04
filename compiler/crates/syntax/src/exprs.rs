@@ -77,7 +77,7 @@ impl P<'_> {
             Ident, Int, Float, Str, Char, Underscore, LParen, LBrace, LBracket, Minus, Bang, Star,
             Amp, Pipe, DotDot, True, False, If, Match, While, Loop, For, Return, Break, Continue,
             Move, Forall, Exists, Prove, Unfold, Using, SelfLower, SelfUpper, Lt,
-        ])
+        ]) || (self.explicit_modules && self.at(ColonColon) && self.nth(1) == Ident)
     }
 
     /// An expression that is complete at its closing brace when it starts a
@@ -395,6 +395,10 @@ impl P<'_> {
                     }
                 }
                 CfgExpr
+            }
+            ColonColon if self.explicit_modules && self.nth(1) == Ident => {
+                self.bump();
+                return Some(self.path_expr(m));
             }
             Ident | SelfLower | SelfUpper => return Some(self.path_expr(m)),
             Lt => {

@@ -8,7 +8,13 @@ impl P<'_> {
         self.at_any(&[
             Ident, Underscore, Int, Float, Str, Char, True, False, Minus, Mut, Amp, LParen,
             SelfUpper,
-        ])
+        ]) || self.anchored_pattern()
+    }
+
+    fn anchored_pattern(&self) -> bool {
+        self.explicit_modules
+            && ((self.at(ColonColon) && self.nth(1) == Ident)
+                || (self.at(SelfLower) && self.nth(1) == ColonColon))
     }
 
     /// A pattern. `P @ name` also names the proof a constructor of a
@@ -27,7 +33,12 @@ impl P<'_> {
 
     fn pat_inner(&mut self) -> Closed {
         let m = self.open();
-        let kind = match self.nth(0) {
+        let pattern_kind = if self.anchored_pattern() {
+            Ident
+        } else {
+            self.nth(0)
+        };
+        let kind = match pattern_kind {
             Underscore => {
                 self.bump();
                 WildPat
@@ -56,7 +67,8 @@ impl P<'_> {
                 TuplePat
             }
             Ident | SelfUpper => {
-                let single = !matches!(self.nth(1), ColonColon | LParen | LBrace);
+                let absolute = self.explicit_modules && self.eat(ColonColon);
+                let single = !absolute && !matches!(self.nth(1), ColonColon | LParen | LBrace);
                 self.bump();
                 if single {
                     // a new name, or a constant or variant with nothing in it
