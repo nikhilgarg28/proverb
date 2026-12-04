@@ -108,7 +108,7 @@ structure PublicEdge where
   source : String
   target : String
   isPublic : Bool
-  deriving BEq, Repr
+  deriving BEq, Repr, Lean.FromJson
 
 def publicClosure (edges : List PublicEdge) (root : String) : List String :=
   (List.range edges.length).foldl (fun known _ =>

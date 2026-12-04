@@ -36,7 +36,7 @@ inductive VisibilitySyntax where
   | crateWide
   | exported
   | restricted (parents : Option Nat) (suffix : List String)
-  deriving BEq, Repr
+  deriving BEq, Repr, Lean.FromJson
 
 /-- For a restricted spelling, none starts at crate and some n starts n
 parents above self. The suffix must name a lexical ancestor, without aliases. -/
@@ -79,7 +79,7 @@ def orphanCheck (implCrate traitCrate : String) (receiver : OrdinaryHead)
 
 inductive Namespace where
   | type | value
-  deriving BEq, Repr
+  deriving BEq, Repr, Lean.FromJson
 
 inductive ImportSelector where
   | name (path : List String)
@@ -117,13 +117,13 @@ structure Binding where
   space : Namespace
   identity : String
   visibility : Visibility
-  deriving BEq, Repr
+  deriving BEq, Repr, Lean.FromJson
 
 structure Glob where
   source : ModuleId
   target : ModuleId
   visibility : Visibility
-  deriving BEq, Repr
+  deriving BEq, Repr, Lean.FromJson
 
 def namedReexport (scope : ModuleId) (alias : String) (visibility : Visibility)
     (source : Binding) : Option Binding :=
@@ -199,7 +199,7 @@ def exportedBindings (scope : ModuleId) (traits : List String) (bindings : List 
 structure SignatureRef where
   declaring : String
   referenced : String
-  deriving BEq, Repr
+  deriving BEq, Repr, Lean.FromJson
 
 /-- Signatures supply the edges, while published paths supply the seeds.
 Ordinary bodies and private fields contribute no edges. -/
@@ -214,7 +214,7 @@ results only once the client's surface includes its local inputs. -/
 structure ExposureImpl where
   declaration : String
   localInputs : List String
-  deriving BEq, Repr
+  deriving BEq, Repr, Lean.FromJson
 
 def publicSurface (roots : List String) (refs : List SignatureRef) (impls : List ExposureImpl) :
     List String :=

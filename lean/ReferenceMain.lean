@@ -16,6 +16,7 @@ import Reference.Resolve
 import Reference.Check
 import Reference.Unfolding
 import Reference.Organization.Checks
+import Reference.Organization.Compare
 open Lean Reference
 
 def jstr (s : String) : Json := Json.str s
@@ -136,9 +137,10 @@ def main (args : List String) : IO UInt32 := do
         return match Organization.evaluate c p with
           | .ok b => Json.mkObj [("selected", toJson b)]
           | .error e => Json.mkObj [("error", toJson e)])) inp out
+  | ["organization", inp, out] => run Organization.compareCases inp out
   | ["unfolding", inp, out] => run (fun input => do
       let requests ← fromJson? input (α := Array Unfolding.Request)
       return toJson (requests.map Unfolding.permits)) inp out
   | _ =>
-    IO.eprintln "usage: reference resolve|types|unfolding|configuration <in> <out>"
+    IO.eprintln "usage: reference resolve|types|unfolding|configuration|organization <in> <out>"
     return 2
