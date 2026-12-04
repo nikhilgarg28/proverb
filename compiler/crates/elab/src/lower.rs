@@ -3259,7 +3259,7 @@ impl<'a> Lw<'a> {
                 self.emit(marker);
                 Ok(true)
             }
-            K::FnItem => Ok(true),
+            K::FnItem | K::UseItem => Ok(true),
             K::UsingStmt if let Some(&lend) = self.body.lends.get(&s.index()) => {
                 let node = self
                     .resolved

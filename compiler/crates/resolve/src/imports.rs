@@ -185,6 +185,63 @@ pub(crate) enum Lookup {
     Ambiguous,
 }
 
+#[derive(Default)]
+pub(crate) struct BlockImports {
+    pub(crate) locals_start: usize,
+    names: Names,
+}
+
+struct Lexical<'s> {
+    current: &'s Names,
+    outer: &'s [BlockImports],
+}
+
+impl Lexical<'_> {
+    fn candidates(&self, name: &str, ty: bool, origin: Option<usize>) -> Vec<Binding> {
+        let local = block_candidates(self.current, name, ty, origin);
+        if !local.is_empty() {
+            return local;
+        }
+        self.outer
+            .iter()
+            .rev()
+            .map(|scope| block_candidates(&scope.names, name, ty, None))
+            .find(|bindings| !bindings.is_empty())
+            .unwrap_or_default()
+    }
+}
+
+fn block_candidates(names: &Names, name: &str, ty: bool, skip: Option<usize>) -> Vec<Binding> {
+    let Some(buckets) = names.get(name) else {
+        return Vec::new();
+    };
+    let bucket = &buckets[usize::from(ty)];
+    let named: Vec<_> = bucket
+        .named
+        .iter()
+        .filter(|(id, _)| Some(*id) != skip)
+        .map(|(_, binding)| *binding)
+        .collect();
+    if named.is_empty() {
+        bucket
+            .globs
+            .iter()
+            .filter(|(id, _)| Some(*id) != skip)
+            .map(|(_, binding)| *binding)
+            .collect()
+    } else {
+        named
+    }
+}
+
+fn select_binding(candidates: &[Binding]) -> Lookup {
+    match candidates.first() {
+        None => Lookup::Missing,
+        Some(first) if candidates.iter().any(|b| b.def != first.def) => Lookup::Ambiguous,
+        Some(first) => Lookup::Found(first.def),
+    }
+}
+
 enum ImportError {
     Missing(Span),
     Ambiguous(Span),
@@ -282,11 +339,7 @@ impl ImportIndex {
         file: FileId,
     ) -> Lookup {
         let candidates = self.candidates(world, module, name, ty, file, None);
-        match candidates.first() {
-            None => Lookup::Missing,
-            Some(first) if candidates.iter().any(|b| b.def != first.def) => Lookup::Ambiguous,
-            Some(first) => Lookup::Found(first.def),
-        }
+        select_binding(&candidates)
     }
 
     fn key_names<'s>(&'s self, world: &'s World, module: ModuleId) -> BTreeSet<&'s str> {
@@ -317,9 +370,11 @@ impl ImportIndex {
         world: &World,
         leaf: &Leaf<'_>,
         skip: Option<usize>,
+        lexical: Option<&Lexical<'_>>,
         reads: &mut Vec<ModuleId>,
     ) -> Result<ResolvedLeaf, ImportError> {
         let mut result = ResolvedLeaf::default();
+        let module_skip = if lexical.is_none() { skip } else { None };
         let here = leaf.module(world);
         let Some(first) = leaf.path.first().copied() else {
             return Err(ImportError::Missing(leaf.at.span()));
@@ -366,11 +421,19 @@ impl ImportIndex {
                 }
                 _ => {
                     reads.push(here);
-                    let mut found = self.candidates(world, here, first_name, true, leaf.file, skip);
+                    let in_scope = |ty| {
+                        let local = lexical
+                            .map(|l| l.candidates(first_name, ty, skip))
+                            .unwrap_or_default();
+                        if local.is_empty() {
+                            self.candidates(world, here, first_name, ty, leaf.file, module_skip)
+                        } else {
+                            local
+                        }
+                    };
+                    let mut found = in_scope(true);
                     if !selecting_prefix && !leaf.types_only {
-                        found.extend(
-                            self.candidates(world, here, first_name, false, leaf.file, skip),
-                        );
+                        found.extend(in_scope(false));
                     }
                     if found.is_empty()
                         && let Some(module) = dependency()
@@ -397,10 +460,16 @@ impl ImportIndex {
             match current[0].def {
                 Def::Module(module) => {
                     reads.push(module);
-                    following = self.candidates(world, module, name, true, leaf.file, skip);
+                    following = self.candidates(world, module, name, true, leaf.file, module_skip);
                     if !types_only {
-                        following
-                            .extend(self.candidates(world, module, name, false, leaf.file, skip));
+                        following.extend(self.candidates(
+                            world,
+                            module,
+                            name,
+                            false,
+                            leaf.file,
+                            module_skip,
+                        ));
                     }
                 }
                 Def::Item(id) if world.item(id).kind == ItemKind::Enum && !types_only => {
@@ -430,12 +499,13 @@ impl ImportIndex {
             match current[0].def {
                 Def::Module(source) => {
                     reads.push(source);
-                    if source == here {
+                    if source == here && lexical.is_none() {
                         return Err(ImportError::SelfGlob);
                     }
                     for name in self.key_names(world, source) {
                         for ty in [true, false] {
-                            for binding in self.candidates(world, source, name, ty, leaf.file, skip)
+                            for binding in
+                                self.candidates(world, source, name, ty, leaf.file, module_skip)
                             {
                                 candidates.push((name, ty, binding));
                             }
@@ -556,7 +626,7 @@ impl ImportIndex {
             for origin in dirty.drain(..) {
                 let mut reads = Vec::new();
                 let proposals = index
-                    .resolve_leaf(world, &declarations[origin], Some(origin), &mut reads)
+                    .resolve_leaf(world, &declarations[origin], Some(origin), None, &mut reads)
                     .map_or_else(|_| Vec::new(), |ok| ok.imports);
                 for source in reads {
                     watchers[source.0 as usize].insert(origin);
@@ -569,7 +639,13 @@ impl ImportIndex {
             for (origin, proposals) in changes {
                 let leaf = &declarations[origin];
                 let scope = leaf.module(world);
-                index.replace(scope, origin, leaf.glob, &previous[origin], &proposals);
+                replace_bindings(
+                    index.scopes.entry(scope).or_default(),
+                    origin,
+                    leaf.glob,
+                    &previous[origin],
+                    &proposals,
+                );
                 previous[origin] = proposals;
                 affected.extend(watchers[scope.0 as usize].iter().copied());
             }
@@ -578,23 +654,13 @@ impl ImportIndex {
 
         for (origin, leaf) in declarations.iter().enumerate() {
             let output = &mut files[leaf.file.0 as usize];
-            let result = index.resolve_leaf(world, leaf, Some(origin), &mut Vec::new());
+            let result = index.resolve_leaf(world, leaf, Some(origin), None, &mut Vec::new());
             if result.as_ref().map_or(!previous[origin].is_empty(), |ok| {
                 ok.imports != previous[origin]
             }) {
                 // A binding that introduces a shadow of its own target
                 // may oscillate instead of specifying any declaration.
-                output.diags.push(
-                    Diagnostic::new(
-                        codes::BAD_IMPORT,
-                        "these imports change which paths they select",
-                        leaf.span(),
-                        "no stable resolution for this import",
-                    )
-                    .help(
-                        "Use an explicit crate or dependency anchor to select the intended target.",
-                    ),
-                );
+                output.diags.push(unstable_import(leaf.span()));
                 continue;
             }
             match result {
@@ -613,28 +679,6 @@ impl ImportIndex {
         }
         index.public_exports(world, &declarations, &mut files);
         (index, files)
-    }
-
-    fn replace(
-        &mut self,
-        module: ModuleId,
-        origin: usize,
-        glob: bool,
-        previous: &[Imported],
-        next: &[Imported],
-    ) {
-        let scope = self.scopes.entry(module).or_default();
-        for import in previous {
-            let bucket = &mut scope.get_mut(&import.name).expect("registered binding")
-                [usize::from(import.ty)];
-            bucket.entries(glob).retain(|(id, _)| *id != origin);
-        }
-        for import in next {
-            let bucket = &mut scope.entry(import.name.clone()).or_default()[usize::from(import.ty)];
-            let entries = bucket.entries(glob);
-            let position = entries.partition_point(|(id, _)| *id <= origin);
-            entries.insert(position, (origin, import.binding));
-        }
     }
 
     fn report_collisions(
@@ -751,6 +795,141 @@ impl ImportIndex {
             }
         }
     }
+}
+
+fn replace_bindings(
+    scope: &mut Names,
+    origin: usize,
+    glob: bool,
+    previous: &[Imported],
+    next: &[Imported],
+) {
+    for import in previous {
+        let bucket =
+            &mut scope.get_mut(&import.name).expect("registered binding")[usize::from(import.ty)];
+        bucket.entries(glob).retain(|(id, _)| *id != origin);
+    }
+    for import in next {
+        let bucket = &mut scope.entry(import.name.clone()).or_default()[usize::from(import.ty)];
+        let entries = bucket.entries(glob);
+        let position = entries.partition_point(|(id, _)| *id <= origin);
+        entries.insert(position, (origin, import.binding));
+    }
+}
+
+impl BlockImports {
+    pub(crate) fn lookup(&self, name: &str, ty: bool) -> Lookup {
+        select_binding(&block_candidates(&self.names, name, ty, None))
+    }
+
+    pub(crate) fn resolve(
+        world: &World,
+        file: FileId,
+        block: Node<'_>,
+        locals_start: usize,
+        nested: &[(&str, crate::Local)],
+        outer: &[Self],
+    ) -> (Self, crate::FileNames) {
+        let mut scope = Self {
+            locals_start,
+            names: Names::new(),
+        };
+        let mut output = crate::FileNames::default();
+        let mut declarations = Vec::new();
+        let module = world.file(file).module;
+        for item in block
+            .children()
+            .filter(|n| n.kind() == Kind::UseItem && !n.has_error())
+        {
+            if let Some(tree) = item.child(Kind::UseTree) {
+                let audience =
+                    Audience::declared(world, module, file, world.visibility_of(file, item));
+                leaves(tree, &[], false, file, audience, &mut declarations);
+            }
+        }
+        let mut previous = vec![Vec::new(); declarations.len()];
+        let resolve = |names: &Names, origin| {
+            let lexical = Lexical {
+                current: names,
+                outer,
+            };
+            world.imports.resolve_leaf(
+                world,
+                &declarations[origin],
+                Some(origin),
+                Some(&lexical),
+                &mut Vec::new(),
+            )
+        };
+        for _ in 0..=declarations.len().saturating_mul(2) {
+            let next: Vec<_> = (0..declarations.len())
+                .map(|origin| {
+                    resolve(&scope.names, origin).map_or_else(|_| Vec::new(), |ok| ok.imports)
+                })
+                .collect();
+            if next == previous {
+                break;
+            }
+            for (origin, leaf) in declarations.iter().enumerate() {
+                if next[origin] != previous[origin] {
+                    replace_bindings(
+                        &mut scope.names,
+                        origin,
+                        leaf.glob,
+                        &previous[origin],
+                        &next[origin],
+                    );
+                }
+            }
+            previous = next;
+        }
+        for (origin, leaf) in declarations.iter().enumerate() {
+            let result = match resolve(&scope.names, origin) {
+                Ok(result) if result.imports == previous[origin] => result,
+                Err(err) if previous[origin].is_empty() => {
+                    output.diags.push(err.diagnostic(world, leaf));
+                    continue;
+                }
+                _ => {
+                    output.diags.push(unstable_import(leaf.span()));
+                    continue;
+                }
+            };
+            output.uses.extend(result.uses);
+            if !leaf.glob
+                && let Some(import) = result.imports.iter().filter(|i| i.name != "_").find(|i| {
+                    nested
+                        .iter()
+                        .any(|(name, local)| *name == i.name && local.type_namespace == i.ty)
+                        || scope.names[&i.name][usize::from(i.ty)]
+                            .named
+                            .iter()
+                            .any(|(other, _)| *other < origin)
+                })
+            {
+                output.diags.push(
+                    Diagnostic::new(
+                        codes::IMPORT_CLASH,
+                        format!("`{}` is already a name in this block", import.name),
+                        leaf.span(),
+                        "a second binding in this namespace",
+                    )
+                    .help("Choose a different import alias or use the item through its module."),
+                );
+            }
+        }
+        (scope, output)
+    }
+}
+
+fn unstable_import(span: Span) -> Diagnostic {
+    Diagnostic::new(
+        codes::BAD_IMPORT,
+        "these imports change which paths they select",
+        span,
+        "no stable resolution for this import",
+    )
+    .help("Use an explicit crate or dependency anchor to select the intended target.")
 }
 
 impl ImportError {
