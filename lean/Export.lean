@@ -18,7 +18,11 @@ def jstr (s : String) : String :=
   let esc := s.toList.map fun c =>
     if c == '"' then "\\\"" else if c == '\\' then "\\\\"
     else if c == '\n' then "\\n" else if c == '\t' then "\\t"
-    else if c.toNat < 32 then " " else String.singleton c
+    else if c.toNat < 32 then
+      let low := c.toNat % 16
+      let hex := Char.ofNat (if low < 10 then 48 + low else 87 + low)
+      "\\u00" ++ toString (c.toNat / 16) ++ String.singleton hex
+    else String.singleton c
   "\"" ++ String.join esc ++ "\""
 
 def jarr (xs : List String) : String := "[" ++ ",".intercalate xs ++ "]"
@@ -63,6 +67,7 @@ partial def ty : Ty → String
   | .perm k i => con "Perm" [jstr k, term i]
   | .array t n => con "Array" [ty t, toString n]
   | .slice t => con "Slice" [ty t]
+  | .str => jstr "Str"
   | .fnPtr ps r => con "FnPtr" [jarr (ps.map fun (m, t) => jarr [mode m, ty t]), ty r]
   | .externFn ps r => con "ExternFn" [jarr (ps.map ty), ty r]
 

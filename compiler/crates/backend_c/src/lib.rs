@@ -301,6 +301,11 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             .iter()
             .map(|o| match o {
                 Operand::U32(n) => format!("UINT32_C({n})"),
+                Operand::Integer {
+                    bits: 8,
+                    signed: false,
+                    value,
+                } => format!("UINT8_C({value})"),
                 Operand::Bool(b) => b.to_string(),
                 _ => unreachable!(),
             })

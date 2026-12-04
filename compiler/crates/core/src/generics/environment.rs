@@ -503,7 +503,7 @@ impl<'p> Environment<'p> {
                     ..Classes::default()
                 },
                 Ty::Array(u, _) => this.classes(scope, u)?,
-                Ty::Slice(_) => Classes::default(),
+                Ty::Slice(_) | Ty::Str => Classes::default(),
                 Ty::Ref(_, exclusive, _) => Classes {
                     copy: !*exclusive,
                     discard: true,
@@ -720,7 +720,7 @@ impl<'p> Environment<'p> {
                     return Err("unsupported fixed integer width".into());
                 }
             }
-            Ty::Bool | Ty::Unit => {}
+            Ty::Bool | Ty::Unit | Ty::Str => {}
         }
         Ok(())
     }

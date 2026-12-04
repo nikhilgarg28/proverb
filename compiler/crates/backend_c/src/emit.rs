@@ -84,8 +84,8 @@ impl Emit<'_> {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            Value::Range(id, lo, hi) => {
-                let root = self.f.locals[id.0].ty;
+            Value::Range(place, lo, hi) => {
+                let root = self.operand_ty(Operand::Read(*place));
                 let t = match self.p.types[root.0] {
                     Type::Array(t, _) | Type::Slice(t) => t,
                     _ => unreachable!(),
@@ -95,7 +95,13 @@ impl Emit<'_> {
                 let address = if self.p.zero_sized(t) || self.p.zero_sized(root) {
                     "((void *)0)".into()
                 } else {
-                    let data = format!("{}.data", self.local(*id));
+                    let data = format!("({}).data", self.place(*place));
+                    // Checked Core only lends immutable statics by shared reference.
+                    let data = if matches!(place, Place::Static(_)) {
+                        format!("(({} *){data})", c_type(t))
+                    } else {
+                        data
+                    };
                     // An empty slice may carry a null data pointer.
                     format!("({lo} == 0 ? {data} : {data} + {lo})")
                 };

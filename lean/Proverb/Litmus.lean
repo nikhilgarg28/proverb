@@ -1358,7 +1358,17 @@ def booleanTests : List Test := [false,true].flatMap fun x =>
       prog := prog .bool [letv "b" .bool (.prim "lt" (.bool x) (.bool y)),
         prove (eq (tv "b") (.bool (!x && y))), .ret (cp "b") []] }
 
-def tests : List Test := previousTests ++ decisionTests ++ stateTests ++ linearTests ++ naturalTests ++ booleanTests
+def textTests : List Test :=
+  let text : StaticDecl := { name := "TEXT", ty := .str, init := .const ("é" ++ String.singleton (Char.ofNat 0) ++ "🙂") }
+  [
+    { name := "a text literal length counts UTF-8 bytes", rule := "text.str", accept := true,
+      run := some (.returned "7"), prog := withCore u32 [
+        letv "n" u32 (.len (.stat text.name)), prove (eq (tv "n") (.nat 7)), .ret (mv "n") [] ] [text] },
+    { name := "a text literal is immutable", rule := "text.static", accept := false,
+      prog := withCore .unit [retU] [{text with isMut := true}] }
+  ]
+
+def tests : List Test := textTests ++ previousTests ++ decisionTests ++ stateTests ++ linearTests ++ naturalTests ++ booleanTests
 
 structure Report where
   test : Test

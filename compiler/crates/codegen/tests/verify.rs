@@ -419,14 +419,22 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
         (
             Stmt::Assign(
                 Place::Local(LocalId(5)),
-                Value::Range(LocalId(4), Index::Literal(0), Index::Literal(3)),
+                Value::Range(
+                    Place::Local(LocalId(4)),
+                    Index::Literal(0),
+                    Index::Literal(3),
+                ),
             ),
             "out of bounds",
         ),
         (
             Stmt::Assign(
                 Place::Local(LocalId(5)),
-                Value::Range(LocalId(4), Index::Literal(2), Index::Literal(1)),
+                Value::Range(
+                    Place::Local(LocalId(4)),
+                    Index::Literal(2),
+                    Index::Literal(1),
+                ),
             ),
             "reversed literal range",
         ),

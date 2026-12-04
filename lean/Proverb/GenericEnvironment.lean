@@ -184,7 +184,7 @@ partial def classes (p : Program) (s : Scope) (seen : List Ty) (t : Ty) : Except
   | .int _ | .sint _ | .targetInt .. | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => pure atomicClasses
   | .perm name _ => return {discard := !(p.perms.lookup name).getD true}
   | .array u _ => classes p s seen u
-  | .slice _ => return {}
+  | .slice _ | .str => return {}
   | .named n | .indexed n _ =>
     if let some d := p.struct? n then
       return {copy := d.copy,discard := d.plain,plain := d.plain}
@@ -303,7 +303,7 @@ partial def wellFormed (p : Program) (s : Scope) (t : Ty) : Except String Unit :
     if ![32,64].contains n then throw "unsupported resolved pointer width"
   | .perm n _ =>
     if (p.perms.lookup n).isNone then throw s!"unknown permission type {n}"
-  | .unit | .bool => pure ()
+  | .unit | .bool | .str => pure ()
 
 partial def applicationWellFormed (p : Program) (s : Scope) (a : TraitApplication) : Except String Unit := do
   let some d := p.traits.find? (·.name == a.name) | throw s!"unknown trait {a.name}"

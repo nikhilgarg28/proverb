@@ -23,6 +23,7 @@ functions are declared with their bodies still to be written
 | Surface | Core |
 |---|---|
 | Fixed-width 8/16/32/64/128-bit integers, `bool`, `()`; a struct or enum of the program with no generic parameters | `int(width)` or `sint(width)`, `bool`, `()`, the named type. A struct or enum is `plain` when it is not declared `!Discard`, does not implement `Drop`, and every part is plain |
+| Borrowed str, ordinary and raw text literals, and text length | An unsized UTF-8 type with immutable literal storage. A shared text literal can be passed with or without an explicit borrow. Length counts bytes and is available to simple contracts |
 | An extern declaration | Preserve private C versus unrestricted public export linkage. Extern structs retain qualification and publication. Resolved extern aliases publish target typedefs only when unrestricted public |
 | A function, an associated function, a method | A core function. One in the root module of the first package keeps its name; any other is named by its module's path, `a::b::name`; a method by its type, `Type::name`. File-private duplicates and block-local functions have internal declaration suffixes so their identities survive removal of lexical scopes. Noncapturing block-local functions are collected before their bodies, so forward calls lower normally. A receiver is the parameter `self`, with its mode |
 | `let x = e;`, `let x;` | `var x: T;` and, with a value, the statements computing `e` into `x` |
@@ -145,7 +146,7 @@ emission cover both target widths; native execution uses the host target.
 
 Reported as P0300, the function or declaration left out:
 
-- pointer-width integers without a chosen target, floats, `char`, `str`, nonempty tuples, `Ptr`, `Option` and `Result`;
+- pointer-width integers without a chosen target, floats, `char`, nonempty tuples, `Ptr`, `Option` and `Result`;
 - proof and permission fields in source structs (reported instead of silently erased);
 - accessors, functions that return by `&` or `&mut`;
 - a call of a function of the standard library other than `assert`;

@@ -359,10 +359,10 @@ impl Verify<'_> {
                 self.expect(self.operand(*o)?, t)?;
                 Ok(expected)
             }
-            Value::Range(l, lo, hi) => {
+            Value::Range(p, lo, hi) => {
                 self.index(*lo)?;
                 self.index(*hi)?;
-                let t = match self.p.types[self.local(*l)?.0] {
+                let t = match self.p.types[self.place(*p)?.0] {
                     Type::Array(t, n) => {
                         if matches!(hi, Index::Literal(i) if *i > n)
                             || matches!(lo, Index::Literal(i) if *i > n)

@@ -138,7 +138,7 @@ pub enum Value {
     PointerCast(Operand, TypeId),
     Array(Vec<Operand>),
     ArrayRepeat(Operand),
-    Range(LocalId, Index, Index),
+    Range(Place, Index, Index),
     Len(Place, u32),
     CallPtr(Operand, Vec<Arg>),
 }

@@ -482,8 +482,9 @@ impl Lower<'_> {
                     v: ptr,
                 }
             }
-            Value::Range(l, lo, hi) => {
-                let (base, _) = self.element(&self.locals[l.0].clone(), self.f.locals[l.0].ty, *lo);
+            Value::Range(place, lo, hi) => {
+                let (ptr, ty) = self.place(*place);
+                let (base, _) = self.element(&ptr, ty, *lo);
                 let a = self.index(*lo);
                 let b = self.index(*hi);
                 let n = self.expr(format!("sub i64 {b}, {a}"));

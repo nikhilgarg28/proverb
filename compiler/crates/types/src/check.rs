@@ -1380,6 +1380,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// or one this stage knows nothing of.
     fn is_place(&self, e: Node<'r>) -> bool {
         match e.kind() {
+            K::Lit => e.child(K::Str).is_some_and(|token| {
+                let text = token.text(self.text);
+                text.starts_with('"') || text.starts_with("r\"")
+            }),
             K::PathExpr | K::FieldExpr | K::IndexExpr => true,
             // `e # (p)` is `e`, given what it needs
             K::ParenExpr | K::WithPerms => first_expr(e).is_some_and(|i| self.is_place(i)),
@@ -1858,7 +1862,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if text.starts_with("b\"") {
                     let u8_ty = self.mk(Kind::Int(IntTy::U8));
                     self.mk(Kind::Slice(u8_ty))
-                } else if text.starts_with('"') {
+                } else if text.starts_with('"') || text.starts_with("r\"") {
                     self.mk(Kind::Str)
                 } else {
                     // a C string, `c".."`: the library's type
@@ -3021,7 +3025,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let name = name_tok.text(self.text).to_string();
         match self.kind(rty) {
-            Kind::Array(..) | Kind::Slice(_) if name == "len" && args.is_empty() => {
+            Kind::Array(..) | Kind::Slice(_) | Kind::Str if name == "len" && args.is_empty() => {
                 self.mk(Kind::Int(IntTy::Usize))
             }
             kind @ (Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Tuple(_)) => {

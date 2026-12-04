@@ -121,6 +121,7 @@ def projOf (f : String) : Term → Term
 /-- The length of a sequence, simplified through updates, ranges and
 literals. -/
 def lenOf : Term → Term
+  | app (app (const "text") _) n => n
   | app (app (app (const "update") t) _) _ => lenOf t
   | app (app (app (app (const "splice") t) _) _) _ => lenOf t
   | app (app (app (const "slice") _) lo) hi =>
@@ -547,6 +548,7 @@ inductive Ty where
   | array (t : Ty) (n : Nat)
   /-- `[T]`: unsized, only behind a borrow (core.ctx.unsized) -/
   | slice (t : Ty)
+  | str
   /-- `fn(M T, ..) -> T` -/
   | fnPtr (params : List (Mode × Ty)) (ret : Ty)
   /-- `extern fn(T, ..) -> T` -/
@@ -571,7 +573,7 @@ def isPerm : Ty → Bool
   | perm _ _ => true
   | _ => false
 def isUnsized : Ty → Bool
-  | slice _ => true
+  | slice _ | str => true
   | _ => false
 /-- The declaration a named or indexed type refers to. -/
 def declName? : Ty → Option String
