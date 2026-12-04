@@ -177,8 +177,18 @@ fn build_cfg(
     for (flag, active) in [
         ("debug_assertions", !options.release),
         ("test", options.test_build),
-        ("unix", cfg!(unix)),
-        ("windows", cfg!(windows)),
+        (
+            "unix",
+            env!("PROVERB_CFG_TARGET_FAMILY")
+                .split(',')
+                .any(|f| f == "unix"),
+        ),
+        (
+            "windows",
+            env!("PROVERB_CFG_TARGET_FAMILY")
+                .split(',')
+                .any(|f| f == "windows"),
+        ),
     ] {
         if active {
             configuration.enabled.insert(Atom::Flag(flag.into()));
@@ -195,25 +205,68 @@ fn build_cfg(
         ("target_pointer_width", pointer.as_str(), &["32", "64"][..]),
         (
             "target_arch",
-            std::env::consts::ARCH,
+            env!("PROVERB_CFG_TARGET_ARCH"),
             &["x86", "x86_64", "arm", "aarch64", "riscv64", "wasm32"][..],
         ),
         (
             "target_os",
-            std::env::consts::OS,
+            env!("PROVERB_CFG_TARGET_OS"),
             &[
                 "linux", "macos", "windows", "freebsd", "android", "ios", "none",
             ][..],
         ),
         (
             "target_family",
-            std::env::consts::FAMILY,
+            env!("PROVERB_CFG_TARGET_FAMILY"),
             &["unix", "windows", "wasm"][..],
         ),
+        (
+            "target_env",
+            env!("PROVERB_CFG_TARGET_ENV"),
+            &["", "gnu", "musl", "msvc", "sgx", "uclibc", "newlib", "ohos"][..],
+        ),
+        (
+            "target_abi",
+            env!("PROVERB_CFG_TARGET_ABI"),
+            &[
+                "", "eabi", "eabihf", "ilp32", "abi64", "macabi", "sim", "llvm",
+            ][..],
+        ),
+        (
+            "target_vendor",
+            env!("PROVERB_CFG_TARGET_VENDOR"),
+            &["unknown", "pc", "apple", "uwp", "fortanix", "nvidia", "sun"][..],
+        ),
+        (
+            "target_feature",
+            env!("PROVERB_CFG_TARGET_FEATURE"),
+            &[
+                "fxsr", "sse", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "avx", "avx2",
+                "avx512f", "neon", "fp16", "aes", "crc", "simd128",
+            ][..],
+        ),
+        (
+            "target_has_atomic",
+            env!("PROVERB_CFG_TARGET_HAS_ATOMIC"),
+            &["8", "16", "32", "64", "128", "ptr"][..],
+        ),
     ] {
-        let active = Atom::Value(key.into(), value.into());
-        configuration.declared.insert(active.clone());
-        configuration.enabled.insert(active);
+        for value in value
+            .split(',')
+            .filter(|v| !v.is_empty() || matches!(key, "target_env" | "target_abi"))
+        {
+            // Pointer-model overrides select their own atomic width.
+            let active = Atom::Value(key.into(), value.into());
+            configuration.declared.insert(active.clone());
+            if !(key == "target_has_atomic" && value == "ptr") {
+                configuration.enabled.insert(active);
+            }
+        }
+        if key == "target_has_atomic" && value.split(',').any(|width| width == pointer) {
+            configuration
+                .enabled
+                .insert(Atom::Value(key.into(), "ptr".into()));
+        }
         configuration
             .declared
             .extend(allowed.iter().map(|v| Atom::Value(key.into(), (*v).into())));

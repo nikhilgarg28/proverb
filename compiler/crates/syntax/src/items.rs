@@ -678,9 +678,10 @@ impl P<'_> {
             Gt,
             Generics,
             "the generic parameters",
-            |p| p.at_any(&[Ident, Const]),
+            |p| p.at_any(&[Ident, Const]) || p.at_attribute(),
             |p| {
                 let m = p.open();
+                p.attributes();
                 if p.eat(Const) {
                     p.expect(Ident, "the name of the constant parameter");
                     p.expect(Colon, "`:` and the parameter's type");
@@ -830,8 +831,8 @@ impl P<'_> {
                             RParen,
                             TupleType,
                             "the variant's contents",
-                            P::at_type_start,
-                            P::ty,
+                            P::at_type_element,
+                            P::type_element,
                         );
                     }
                     p.close(m, Variant);

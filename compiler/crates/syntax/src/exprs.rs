@@ -77,7 +77,8 @@ impl P<'_> {
             Ident, Int, Float, Str, Char, Underscore, LParen, LBrace, LBracket, Minus, Bang, Star,
             Amp, Pipe, DotDot, True, False, If, Match, While, Loop, For, Return, Break, Continue,
             Move, Forall, Exists, Prove, Unfold, Using, SelfLower, SelfUpper, Lt,
-        ]) || (self.explicit_modules && self.at(ColonColon) && self.nth(1) == Ident)
+        ]) || (self.explicit_modules
+            && (self.at_attribute() || self.at(ColonColon) && self.nth(1) == Ident))
     }
 
     /// An expression that is complete at its closing brace when it starts a
@@ -107,6 +108,12 @@ impl P<'_> {
     }
 
     fn expr_bp(&mut self, min: u8) -> Option<Closed> {
+        if self.explicit_modules && self.at_attribute() {
+            let attributed = self.open();
+            self.attributes();
+            self.expr_bp(min);
+            return Some(self.close(attributed, AttributedForm));
+        }
         let mut lhs = self.prefix_expr()?;
         let mut compared: Option<Span> = None;
         while let Some(op) = self.infix() {
@@ -662,14 +669,21 @@ impl P<'_> {
 
     /// `|x, y: T|`, with the current token the first `|`.
     fn closure_params(&mut self) {
-        self.list(Pipe, Params, "the parameters", P::at_pat_start, |p| {
-            let m = p.open();
-            p.pat();
-            if p.eat(Colon) {
-                p.ty();
-            }
-            p.close(m, ClosureParam);
-        });
+        self.list(
+            Pipe,
+            Params,
+            "the parameters",
+            |p| p.at_pat_start() || p.at_attribute(),
+            |p| {
+                let m = p.open();
+                p.attributes();
+                p.pat();
+                if p.eat(Colon) {
+                    p.ty();
+                }
+                p.close(m, ClosureParam);
+            },
+        );
     }
 
     /// A path, then perhaps the fields of a struct literal.

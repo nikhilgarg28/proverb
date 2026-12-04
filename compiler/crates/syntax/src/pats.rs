@@ -31,6 +31,21 @@ impl P<'_> {
         }
     }
 
+    fn at_pattern_element(&self) -> bool {
+        self.at_pat_start() || (self.explicit_modules && self.at_attribute())
+    }
+
+    fn pattern_element(&mut self) {
+        if self.explicit_modules && self.at_attribute() {
+            let attributed = self.open();
+            self.attributes();
+            self.pat();
+            self.close(attributed, AttributedForm);
+        } else {
+            self.pat();
+        }
+    }
+
     fn pat_inner(&mut self) -> Closed {
         let m = self.open();
         let pattern_kind = if self.anchored_pattern() {
@@ -63,7 +78,12 @@ impl P<'_> {
                 RefPat
             }
             LParen => {
-                self.list_here(RParen, "the patterns of a tuple", P::at_pat_start, P::pat);
+                self.list_here(
+                    RParen,
+                    "the patterns of a tuple",
+                    P::at_pattern_element,
+                    P::pattern_element,
+                );
                 TuplePat
             }
             Ident | SelfUpper => {
@@ -82,7 +102,12 @@ impl P<'_> {
                     }
                     match self.nth(0) {
                         LParen => {
-                            self.list_here(RParen, "the patterns", P::at_pat_start, P::pat);
+                            self.list_here(
+                                RParen,
+                                "the patterns",
+                                P::at_pattern_element,
+                                P::pattern_element,
+                            );
                             TupleStructPat
                         }
                         LBrace => {

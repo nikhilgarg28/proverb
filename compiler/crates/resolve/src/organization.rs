@@ -27,6 +27,7 @@ struct Loader<'a> {
     ancestors: Vec<PathBuf>,
     definitions: BTreeSet<Vec<String>>,
     texts: BTreeMap<PathBuf, String>,
+    parse: &'a mut dyn FnMut(&Path, &str) -> Parsed,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -77,7 +78,7 @@ impl Loader<'_> {
                 text
             }
         };
-        let parsed = select(parse_module(&text), &text, self.configuration);
+        let parsed = select((self.parse)(&canonical, &text), &text, self.configuration);
         self.ancestors.push(canonical);
         let result = self.items(
             &text,
@@ -256,6 +257,16 @@ pub fn read_crate(
     name: &str,
     cfg: &Configuration,
 ) -> io::Result<OrganizedCrate> {
+    read_crate_with_parser(package, root, name, cfg, |_, text| parse_module(text))
+}
+
+pub fn read_crate_with_parser(
+    package: &Path,
+    root: &Path,
+    name: &str,
+    cfg: &Configuration,
+    mut parse: impl FnMut(&Path, &str) -> Parsed,
+) -> io::Result<OrganizedCrate> {
     let package = package.canonicalize()?;
     let root = package.join(root);
     let mut loader = Loader {
@@ -274,6 +285,7 @@ pub fn read_crate(
         ancestors: vec![],
         definitions: BTreeSet::new(),
         texts: BTreeMap::new(),
+        parse: &mut parse,
     };
     loader.file(
         &root,
