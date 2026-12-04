@@ -1946,6 +1946,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 self.never()
             }
+            K::AbortExpr => self.never(),
             K::ReturnExpr => {
                 let f = self.f;
                 let exp = Exp {

@@ -396,6 +396,14 @@ impl P<'_> {
                 }
                 CfgExpr
             }
+            Ident if self.nth(1) == Bang && self.at_word(0, "abort") => {
+                self.bump();
+                self.bump();
+                if self.expect(LParen, "`(` after `abort!`") {
+                    self.expect(RParen, "`)` because `abort!()` takes no arguments");
+                }
+                AbortExpr
+            }
             ColonColon if self.explicit_modules && self.nth(1) == Ident => {
                 self.bump();
                 return Some(self.path_expr(m));

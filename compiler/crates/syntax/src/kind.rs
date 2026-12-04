@@ -163,6 +163,7 @@ kinds! {
         // items
         Attr,
         CfgExpr,
+        AbortExpr,
         ModItem,
         Vis,
         UseItem,
