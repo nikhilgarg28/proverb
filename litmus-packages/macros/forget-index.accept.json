@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nfn text_of(e: Expr) -> str { e.source }\n\nmacro fn show(e: Expr<i64>) -> Expr<str> { `$(text_of(e))` }\n\nfn f() -> str { show!(1 + 2) }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nfn text_of(e: Expr) -> str { e.source }\n\nmacro fn show(e: Expr<i64>) -> Expr<str> { `$(text_of(e))` }\n\nfn f() -> str { show!(1 + 2) }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

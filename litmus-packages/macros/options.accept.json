@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\n#[derive(Default, Literal)]\nstruct Opts { prefix: str, upper: bool }\n\nmacro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> {\n    let mut gs: Items = ``;\n    for f in s.fields { gs += `fn $(o.prefix + f.name)(&self) -> &$(f.ty) { &self.$f }`; }\n    `impl S { $gs }`\n}\n\n#[getters(prefix = \"get_\")]\nstruct P { x: u32 }\n\nfn f(p: &P) -> &u32 { p.get_x() }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\n#[derive(Default, Literal)]\nstruct Opts { prefix: str, upper: bool }\n\nmacro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> {\n    let mut gs: Items = ``;\n    for f in s.fields { gs += `fn $(o.prefix + f.name)(&self) -> &$(f.ty) { &self.$f }`; }\n    `impl S { $gs }`\n}\n\n#[getters(prefix = \"get_\")]\nstruct P { x: u32 }\n\nfn f(p: &P) -> &u32 { p.get_x() }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

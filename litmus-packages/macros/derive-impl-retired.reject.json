@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nuse std::shape::{Shaped, ShapeOf};\n\ntrait Count { fn count(&self) -> usize; }\n\nderive impl<T: Shaped> Count for T where ShapeOf<T>: Count {\n    fn count(&self) -> usize { self.shape().count() }\n}\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nuse std::shape::{Shaped, ShapeOf};\n\ntrait Count { fn count(&self) -> usize; }\n\nderive impl<T: Shaped> Count for T where ShapeOf<T>: Count {\n    fn count(&self) -> usize { self.shape().count() }\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

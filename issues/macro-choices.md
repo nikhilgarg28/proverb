@@ -813,3 +813,40 @@ The owner went through the ten working positions one by one. Decided:
 
 The chapter and its cases are regenerated to these decisions: 34 rules,
 121 package cases. The RFC is still `draft` until an adversarial review.
+
+### 2026-12-03, fifth review: consistency pass for handover
+
+The owner supplied a fifth review, of 7ddf59f, which judged the design
+ready and asked for a consistency pass first. Done:
+
+- **Hygiene in examples.** `vec`, the options-after-variadic case, the
+  cloner, the misplaced `Clone` derive, `join` and the RFC's `serialize`
+  connected separately written templates by spelling (`v`, `self`, `out`).
+  Each now uses a `Var`. The two remaining fragments that do so are
+  deliberate rejections.
+- **The proposition example** promised `self.len > 0` from a body that
+  returned `true`. It is replaced by a generated constructor whose
+  precondition is the proposition, with argument code naming the fields
+  through exposed variables, and two rejections: a call that does not meet
+  the precondition, and a generated postcondition the body does not
+  establish. Hand-written expansions of all three give the stated verdicts
+  in the current compiler.
+- **Composition.** `macro.fn` now allows a macro's ordinary code to call
+  another macro as a function: its result is a value, its `require`s are
+  obligations of the outer use, and its `Err` is handled or returned. Two
+  cases test the propagation.
+- **Options are never positional.** `literal-placed` now gives its options
+  by name, and a positional use is a new rejection.
+- **Bare `Expr` results** are rejected by `macro.use.call` (M6), with a
+  case.
+- **Fragment sequence types** are listed by name: `Fields`, `Inits`,
+  `Variants`, `Arms`, `Stmts`, `Items`, `Elems`, `Params`, `Args`,
+  `Generics`, `Bounds`. Struct-expression fields are `Inits`, separate
+  from declared `Fields`.
+- **Prerequisites** are explicit in the implementation guide, and the
+  evaluator issue has an initial specification for eligibility, budget
+  and determinism.
+- **Audit by hand-written expansion.** Eleven cases were written out and
+  checked; see the RFC's evidence section. Two borrow cases assumed a
+  reference held in a local, which Proverb does not have, and were
+  replaced by ownership cases whose verdicts the compiler confirms.

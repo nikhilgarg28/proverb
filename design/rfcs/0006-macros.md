@@ -42,7 +42,7 @@ generic parameters, and a rule for which expressions may be generic
 arguments (both tracked on the RFC 0003 branch).
 
 Its proposed rules are [chapter 19](../../spec/19-macros.md) of the
-specification, with 121 package cases as paper examples. No part of the
+specification, with 127 package cases as paper examples. No part of the
 compiler implements it. What has been run is four
 spikes on toy languages, under [spikes/macros](../../spikes/macros/README.md).
 The repository uses "package" for the unit of compilation; the owner
@@ -132,7 +132,11 @@ macro fn builder<S>(s: Struct<S>) -> Struct {
 }
 ```
 
-A macro function has two kinds of code (`macro.fn`).
+A macro function has two kinds of code (`macro.fn`). Macros compose: the
+ordinary code of one macro may call another as a function, getting its
+result as a value. The inner macro's `require`s become obligations of the
+outer use, and its `Err` is a value the caller handles or returns with
+`?`.
 
 - **Ordinary code** is everything outside backticks. It is Proverb, run by
   the compile-time evaluator, with no I/O, no foreign or trusted calls and
@@ -152,7 +156,7 @@ the module `macros`, so the compiler needs nothing from `std` for them.
 | Code | `Expr<T>`, `Pat<T>`, `Type<T>`, `Prop` | Place in a template; read `source`, and `ty` of an `Expr`. Nothing else about their structure (`macro.value.code`) |
 | Variables | `Var<T>` | `Var::new`, `Var::exposed`, `Var::receiver`; placed in a binding position to declare, elsewhere to refer (`macro.value.var`) |
 | Signatures | `f.sig` | Opaque and complete. `named(n)` with fresh `params`; `args()` forwards them (`macro.value.sig`) |
-| Fragments | `Fields`, `Arms`, `Stmts`, `Items` and one per repeated position | Start empty with ``` `` ```, grow with `+=`, place in order (`macro.template.fragment`) |
+| Fragments | `Fields`, `Inits`, `Variants`, `Arms`, `Stmts`, `Items`, `Elems`, `Params`, `Args`, `Generics`, `Bounds`: one per repeated position | Start empty with ``` `` ```, grow with `+=`, place in order (`macro.template.fragment`) |
 | Sequences | `ConstArray<T>` | Immutable, value semantics: `len`, indexing, iteration, `map`, `filter`, `zip`, `concat`, `sum`. Exists only in macro code (`macro.value.array`) |
 | Constants | Types in the class `Literal` | Structural equality; placed as the literal that builds them (`macro.literal`) |
 
@@ -243,7 +247,8 @@ escape skips the check at uses.
   may be `..xs: ConstArray<X>`.
 - **Calls** (`macro.use.call`): a macro returning `Expr<T>` is checked at a
   use like a generic function with that signature, so the expected type
-  flows into its arguments.
+  flows into its arguments. A macro's result must name its type: a result
+  of bare `Expr` is rejected (M6).
 - **`needs`** on a macro states what its result takes from the use's
   scope (`macro.use.needs`).
 - **Data attributes** (`macro.attr`): `#[attr(v)]` on fields, variants,
@@ -420,6 +425,7 @@ struct Skip;
 struct Rename { to: str }
 
 macro fn serialize<S>(s: Struct<S>) -> TraitImpl<S, Serialize> {
+    let me: Var<S> = Var::receiver();
     let w: Var<Writer> = Var::new("w");
     let mut fields: Stmts = ``;
     let mut n = 0;
@@ -427,11 +433,11 @@ macro fn serialize<S>(s: Struct<S>) -> TraitImpl<S, Serialize> {
         if f.attrs.has<Skip>() { continue; }
         f.ty.require(Serialize, "mark the field Skip to leave it out");
         let key = f.attrs.get<Rename>().map(|r| r.to).unwrap_or(f.name);
-        fields += `$w.field($key, &self.$f);`;
+        fields += `$w.field($key, &$me.$f);`;
         n = n + 1;
     }
     `impl Serialize for S {
-        fn serialize(&self, $w: &mut Writer) { $w.begin($(s.name), $n); $fields $w.end(); }
+        fn serialize(&$me, $w: &mut Writer) { $w.begin($(s.name), $n); $fields $w.end(); }
     }`
 }
 
@@ -444,9 +450,10 @@ known.
 
 ```proverb
 macro fn vec<T>(..elems: ConstArray<Expr<T>>) -> Expr<Vec<T>> {
+    let v: Var<Vec<T>> = Var::new("v");
     let mut pushes: Stmts = ``;
-    for e in elems { pushes += `v.push($e);`; }
-    `{ let mut v = Vec::new(); $pushes v }`
+    for e in elems { pushes += `$v.push($e);`; }
+    `{ let mut $v = Vec::new(); $pushes $v }`
 }
 ```
 
@@ -468,7 +475,10 @@ macro fn instrument(f: &mut Fn, opts: InstrumentOpts) -> Result<(), Error> {
 The assignment to `f.body` precedes the `Err`; the function keeps its
 original body.
 
-A macro that wants an argument's value twice binds it first:
+A macro that wants an argument's value twice binds it first. (On the
+current base, `*` is checked and aborts on overflow. Under RFC 0003, as
+drafted, bare `*` is proved, and this macro would need the assurance
+written or a bound on its argument.)
 
 ```proverb
 macro fn square(e: Expr<i64>) -> Expr<i64> { `{ let x = $e; x * x }` }
@@ -529,14 +539,14 @@ implementer to extend.
 
 | Rule | Examples |
 |---|---|
-| `macro.fn` | `litmus-packages/macros/square.accept.json`, `litmus-packages/macros/macro-as-value.reject.json` |
+| `macro.fn` | `litmus-packages/macros/square.accept.json`, `litmus-packages/macros/composed-requirement-unmet.reject.json`, `litmus-packages/macros/composed-error-propagated.reject.json`, `litmus-packages/macros/macro-as-value.reject.json` |
 | `macro.fn.code` | `litmus-packages/macros/helper-call.accept.json`, `litmus-packages/macros/trusted-call.reject.json`, `litmus-packages/macros/unbounded.reject.json` |
 | `macro.fn.no-macro` | `litmus-packages/macros/macro-in-template.reject.json`, `litmus-packages/macros/plain-fn-in-template.accept.json` |
 | `macro.value.decl` | `litmus-packages/macros/read-declaration.accept.json`, `litmus-packages/macros/write-declaration.reject.json`, `litmus-packages/macros/param-mode.accept.json`, `litmus-packages/macros/bind-variant.accept.json` |
-| `macro.value.code` | `litmus-packages/macros/expr-source.accept.json`, `litmus-packages/macros/expr-structure.reject.json`, `litmus-packages/macros/prop-argument.accept.json` |
+| `macro.value.code` | `litmus-packages/macros/expr-source.accept.json`, `litmus-packages/macros/expr-structure.reject.json`, `litmus-packages/macros/prop-argument.accept.json`, `litmus-packages/macros/prop-precondition-unmet.reject.json`, `litmus-packages/macros/prop-postcondition-unproved.reject.json` |
 | `macro.value.any` | `litmus-packages/macros/forget-index.accept.json`, `litmus-packages/macros/assume-index.reject.json`, `litmus-packages/macros/typed-check.accept.json` |
 | `macro.value.identity` | `litmus-packages/macros/local-does-not-capture.accept.json`, `litmus-packages/macros/argument-names-template-local.reject.json`, `litmus-packages/macros/definition-site-name.accept.json`, `litmus-packages/macros/field-of-other-type.reject.json`, `litmus-packages/macros/unshared-name.reject.json` |
-| `macro.value.var` | `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/unshared-name.reject.json`, `litmus-packages/macros/var-wrong-type.reject.json`, `litmus-packages/macros/var-never-declared.reject.json`, `litmus-packages/macros/exposed-var.accept.json`, `litmus-packages/macros/hidden-var.reject.json` |
+| `macro.value.var` | `litmus-packages/macros/prop-argument.accept.json`, `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/unshared-name.reject.json`, `litmus-packages/macros/var-wrong-type.reject.json`, `litmus-packages/macros/var-never-declared.reject.json`, `litmus-packages/macros/exposed-var.accept.json`, `litmus-packages/macros/hidden-var.reject.json` |
 | `macro.value.generated` | `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/impl-for-other-type.reject.json`, `litmus-packages/macros/macro-on-generated.accept.json` |
 | `macro.value.sig` | `litmus-packages/macros/forward-signature.accept.json`, `litmus-packages/macros/body-in-other-fn.reject.json`, `litmus-packages/macros/signature-as-expression.reject.json` |
 | `macro.value.type` | `litmus-packages/macros/type-decides-member.reject.json`, `litmus-packages/macros/size-in-body.accept.json`, `litmus-packages/macros/size-of-open-type.reject.json` |
@@ -547,18 +557,18 @@ implementer to extend.
 | `macro.template.fragment` | `litmus-packages/macros/bind-variant.accept.json`, `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/empty-sequence.accept.json`, `litmus-packages/macros/conditional-member.accept.json`, `litmus-packages/macros/skipped-member-absent.reject.json`, `litmus-packages/macros/wrong-sequence.reject.json`, `litmus-packages/macros/sequence-in-wrong-position.reject.json`, `litmus-packages/macros/fragment-from-helper.accept.json` |
 | `macro.template.scope` | `litmus-packages/macros/body-in-other-fn.reject.json`, `litmus-packages/macros/used-in-scope.accept.json`, `litmus-packages/macros/escapes-scope.reject.json` |
 | `macro.use.params` | `litmus-packages/macros/prop-argument.accept.json`, `litmus-packages/macros/vec-parameter.reject.json`, `litmus-packages/macros/options-with-code.reject.json` |
-| `macro.use.call` | `litmus-packages/macros/square.accept.json`, `litmus-packages/macros/expected-type-flows.accept.json`, `litmus-packages/macros/pattern-argument.accept.json`, `litmus-packages/macros/wrong-position.reject.json`, `litmus-packages/macros/argument-type.reject.json`, `litmus-packages/macros/mixed-element-types.reject.json` |
+| `macro.use.call` | `litmus-packages/macros/square.accept.json`, `litmus-packages/macros/result-type-unnamed.reject.json`, `litmus-packages/macros/expected-type-flows.accept.json`, `litmus-packages/macros/pattern-argument.accept.json`, `litmus-packages/macros/wrong-position.reject.json`, `litmus-packages/macros/argument-type.reject.json`, `litmus-packages/macros/mixed-element-types.reject.json` |
 | `macro.use.attribute` | `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/wrong-subject.reject.json`, `litmus-packages/macros/macro-on-field.reject.json`, `litmus-packages/macros/derive-wrong-subject.reject.json`, `litmus-packages/macros/derive-macro-by-name.accept.json` |
 | `macro.use.subject-mut` | `litmus-packages/macros/wrap-body.accept.json`, `litmus-packages/macros/assign-name.reject.json`, `litmus-packages/macros/new-body-type.reject.json`, `litmus-packages/macros/successful-use-changes-body.accept.json` |
 | `macro.use.variadic` | `litmus-packages/macros/expected-type-flows.accept.json`, `litmus-packages/macros/no-variadic-arguments.accept.json`, `litmus-packages/macros/variadic-not-last.reject.json`, `litmus-packages/macros/mixed-element-types.reject.json`, `litmus-packages/macros/options-after-variadic.accept.json` |
-| `macro.use.options` | `litmus-packages/macros/literal-struct.accept.json`, `litmus-packages/macros/options-with-code.reject.json`, `litmus-packages/macros/options.accept.json`, `litmus-packages/macros/unknown-option.reject.json`, `litmus-packages/macros/option-required.reject.json`, `litmus-packages/macros/options-after-variadic.accept.json`, `litmus-packages/macros/assignment-needs-braces.reject.json`, `litmus-packages/macros/assignment-in-braces.accept.json` |
+| `macro.use.options` | `litmus-packages/macros/literal-struct.accept.json`, `litmus-packages/macros/literal-placed.accept.json`, `litmus-packages/macros/positional-options.reject.json`, `litmus-packages/macros/options-with-code.reject.json`, `litmus-packages/macros/options.accept.json`, `litmus-packages/macros/unknown-option.reject.json`, `litmus-packages/macros/option-required.reject.json`, `litmus-packages/macros/options-after-variadic.accept.json`, `litmus-packages/macros/assignment-needs-braces.reject.json`, `litmus-packages/macros/assignment-in-braces.accept.json` |
 | `macro.use.needs` | `litmus-packages/macros/expr-source.accept.json`, `litmus-packages/macros/needs-missing.reject.json` |
-| `macro.use.expansion` | `litmus-packages/macros/new-body-type.reject.json`, `litmus-packages/macros/bound-once.accept.json`, `litmus-packages/macros/placed-twice.reject.json`, `litmus-packages/macros/borrow-across-argument.reject.json`, `litmus-packages/macros/borrow-ends-first.accept.json`, `litmus-packages/macros/argument-returns.accept.json` |
+| `macro.use.expansion` | `litmus-packages/macros/prop-precondition-unmet.reject.json`, `litmus-packages/macros/prop-postcondition-unproved.reject.json`, `litmus-packages/macros/new-body-type.reject.json`, `litmus-packages/macros/bound-once.accept.json`, `litmus-packages/macros/placed-twice.reject.json`, `litmus-packages/macros/held-across-argument.reject.json`, `litmus-packages/macros/held-then-unrelated.accept.json`, `litmus-packages/macros/argument-returns.accept.json` |
 | `macro.derive` | `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/macro-on-generated.accept.json`, `litmus-packages/macros/derive-by-macro.accept.json`, `litmus-packages/macros/no-way-to-derive.reject.json`, `litmus-packages/macros/two-derive-macros.reject.json`, `litmus-packages/macros/derive-macro-elsewhere.reject.json`, `litmus-packages/macros/derive-wrong-subject.reject.json`, `litmus-packages/macros/derive-macro-wrong-result.reject.json`, `litmus-packages/macros/derive-macro-by-name.accept.json`, `litmus-packages/macros/derive-through-shape.accept.json`, `litmus-packages/macros/requirement-met.accept.json` |
 | `macro.attr` | `litmus-packages/macros/conditional-member.accept.json`, `litmus-packages/macros/skipped-member-absent.reject.json`, `litmus-packages/macros/macro-on-field.reject.json`, `litmus-packages/macros/attribute-value.accept.json`, `litmus-packages/macros/attribute-unknown-type.reject.json`, `litmus-packages/macros/attribute-twice.reject.json`, `litmus-packages/macros/error-at-field.reject.json`, `litmus-packages/macros/names-from-attributes.accept.json` |
-| `macro.require` | `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/requirement-unmet.reject.json`, `litmus-packages/macros/requirement-message.reject.json`, `litmus-packages/macros/requirement-as-test.reject.json` |
+| `macro.require` | `litmus-packages/macros/composed-requirement-unmet.reject.json`, `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/requirement-unmet.reject.json`, `litmus-packages/macros/requirement-message.reject.json`, `litmus-packages/macros/requirement-as-test.reject.json` |
 | `macro.require.bounds` | `litmus-packages/macros/bound-written.accept.json`, `litmus-packages/macros/bound-missing.reject.json` |
-| `macro.error` | `litmus-packages/macros/typed-check.accept.json`, `litmus-packages/macros/template-ok-result.accept.json`, `litmus-packages/macros/error-returned.reject.json`, `litmus-packages/macros/error-not-returned.accept.json`, `litmus-packages/macros/error-at-field.reject.json`, `litmus-packages/macros/err-without-result.reject.json`, `litmus-packages/macros/helper-error-handled.accept.json` |
+| `macro.error` | `litmus-packages/macros/composed-error-propagated.reject.json`, `litmus-packages/macros/typed-check.accept.json`, `litmus-packages/macros/template-ok-result.accept.json`, `litmus-packages/macros/error-returned.reject.json`, `litmus-packages/macros/error-not-returned.accept.json`, `litmus-packages/macros/error-at-field.reject.json`, `litmus-packages/macros/err-without-result.reject.json`, `litmus-packages/macros/helper-error-handled.accept.json` |
 | `macro.error.atomic` | `litmus-packages/macros/failed-use-adds-nothing.reject.json`, `litmus-packages/macros/successful-use-changes-body.accept.json` |
 | `macro.stage` | `litmus-packages/macros/type-decides-member.reject.json`, `litmus-packages/macros/names-from-body.reject.json`, `litmus-packages/macros/names-from-attributes.accept.json`, `litmus-packages/macros/order-of-items.accept.json` |
 | `macro.ready` | `litmus-packages/macros/order-of-items.accept.json`, `litmus-packages/macros/same-package.accept.json`, `litmus-packages/macros/needs-generated-name.accept.json`, `litmus-packages/macros/needs-own-output.reject.json`, `litmus-packages/macros/needs-each-other.reject.json`, `litmus-packages/macros/later-macro-collides.reject.json` |
@@ -684,6 +694,17 @@ implementation guide:
   result.
 - What the definition proves assumes its place arguments do not overlap.
 
+Hand-written expansions of eleven package cases were given to the
+current compiler. It confirmed the verdicts of the three proposition
+cases (`prop-argument`, `prop-precondition-unmet`,
+`prop-postcondition-unproved`), `assignment-in-braces`, and the two
+ownership cases now named `held-across-argument` and
+`held-then-unrelated`. The rest stopped at P0300 (`i64` operators,
+`Option` of a non-struct), which says nothing about their verdicts.
+Writing them out also found two cases whose premise Proverb does not
+have: they held a reference in a local, as in Rust, where `&` is a mode
+here. They were replaced by the ownership cases.
+
 Not established anywhere: the cost of any of this in the compiler; the
 effect of the compiler's joins on what facts survive; proofs for derived
 implementations; and the combination of resources with facts, for example
@@ -702,18 +723,35 @@ The order below builds the meaning first and the savings last. Steps 1 to
 and checked in full. That implementation is the reference: steps 5 and 6
 must agree with it, and are tested against it.
 
-Before any of it: the rules in [chapter 19](../../spec/19-macros.md),
-reviewed and accepted (the repository does not implement a draft);
-generic parameter defaults; and a decision on M3's evaluator. The package
-cases under `litmus-packages/macros/` are the first tests: each step
-below names the rules whose cases it should make pass.
+**Prerequisites**, each its own piece of work, before step 0:
 
-**Step 0. The evaluator.** Run checked core of a marked subset of
-ordinary functions: integers, `bool`, `str`, `List`, `Option`, structs,
-enums, closures, local mutation. Bounded. No I/O, foreign or trusted
-calls. Every read it performs is recorded (step 4 needs this).
-*Done when* a test suite of pure functions gives the same results
-evaluated and compiled.
+1. This RFC accepted, so that chapter 19 binds.
+2. The generic declarations build
+   ([core-generics-build](../../issues/core-generics-build.md), RFC 0007):
+   generated implementations are often generic, and macro code calls
+   generic functions. It also brings trait methods to the core, which the
+   derive cases need end to end; today they stop at P0300.
+3. Defaults for generic parameters, for `Expr<T = Any>` and the other
+   indexed values; and a generic parameter whose argument is a `Trait`,
+   for `TraitImpl<S, X>`. Both are tracked as issues on the RFC 0003 branch
+   and are not decided. If either is late, the `macros` module may declare
+   these types with compiler-known parameters, invisible to programs,
+   until the general feature lands.
+4. The evaluator's initial specification, in
+   [macro-evaluator](../../issues/macro-evaluator.md). Written; only its
+   sharing with constant functions is left open.
+
+The package cases under `litmus-packages/macros/` are the first tests:
+each step below names the rules whose cases it should make pass. They are
+paper source; each step turns the cases it covers into executed ones.
+Before that, a case's verdict can be checked by writing its expansion by
+hand; the evidence section lists those already checked.
+
+**Step 0. The evaluator**, as specified in the evaluator issue: checked
+core of eligible functions, deterministic, within its budget, recording
+every read (step 4 needs this). *Done when* a test suite of pure
+functions gives the same results evaluated and compiled, and each limit
+of the budget has a case that exceeds it.
 
 **Step 1. Expression macros, by expansion.** Rules `macro.fn*`,
 `macro.value.code`, `.any`, `.identity`, `.var`, `.array`,
@@ -722,7 +760,9 @@ evaluated and compiled.
 templates parsed in the category their context expects; `$( .. )`;
 `name!(..)` with arguments kept as balanced text until `name` resolves,
 then parsed by parameter type; hygiene by identity (M22). A use is
-expanded to ordinary syntax with identities attached, then resolved,
+expanded to a syntax tree with identities attached, spliced as a node and
+never re-parsed as text, so that a block placed as an operand stays an
+expression, then resolved,
 type-checked, elaborated and core-checked as if written.
 *Done when* `vec`, `matches`, `square` and `assert` work; an argument
 placed twice is evaluated twice; a template local cannot be named by an
@@ -846,7 +886,7 @@ which has the reasoning for each. Status here: **decided** by the owner;
 | M3 | The compile-time evaluator | A marked subset of ordinary functions, shared with constants, built for macros first | decided |
 | M4 | Core-checking generated instances | Always, in every build; revisit only if profiling shows it | decided |
 | M5 | Sharing one body in development builds | Later | open |
-| M6 | Results of undeclared type | Not in the first build | open |
+| M6 | Results of undeclared type | Rejected (`macro.use.call`); reconsider later | decided for now |
 | M7 | Code escaping a template's variable | Static rule at the definition (storing such code where it could escape), dynamic check at uses, skipped when the static rule proves no escape | decided |
 | M8 | Errors | `Result<T, Error>`; `Error::at(value, msg)` only; the compiler builds the diagnostic; obligations not observable; a failed use publishes nothing | decided |
 | M9 | Options and parameters | One `Literal` struct, last, filled by `key = value` after positional and variadic arguments; `Default` optional; the class `Literal`; `ConstArray` | decided |

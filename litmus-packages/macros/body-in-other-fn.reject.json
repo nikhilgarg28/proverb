@@ -7,7 +7,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nmacro fn copied(f: Fn) -> Fn {\n    let s = f.sig.named(\"copy_\" + f.name);\n    `fn $s { $(f.body) }`\n}\n\n#[copied]\nfn twice(n: u32) -> u32 { n + n }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn copied(f: Fn) -> Fn {\n    let s = f.sig.named(\"copy_\" + f.name);\n    `fn $s { $(f.body) }`\n}\n\n#[copied]\nfn twice(n: u32) -> u32 { n + n }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

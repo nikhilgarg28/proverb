@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nfn note(what: str) {}\n\nmacro fn logged(f: Fn) -> Fn {\n    let s = f.sig.named(\"logged_\" + f.name);\n    `fn $s { note($(f.name)); $f($(s.args())) }`\n}\n\n#[logged]\nfn take(p: &mut u32, by: u32) needs Panic { *p = *p - by; }\n\nfn g(p: &mut u32) needs Panic { logged_take(p, 1u32); }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nfn note(what: str) {}\n\nmacro fn logged(f: Fn) -> Fn {\n    let s = f.sig.named(\"logged_\" + f.name);\n    `fn $s { note($(f.name)); $f($(s.args())) }`\n}\n\n#[logged]\nfn take(p: &mut u32, by: u32) needs Panic { *p = *p - by; }\n\nfn g(p: &mut u32) needs Panic { logged_take(p, 1u32); }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

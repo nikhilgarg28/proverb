@@ -7,7 +7,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\ntrait Describe { fn describe(&self) -> str; }\n\n#[derive(Describe)]\nstruct P { x: u32 }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\ntrait Describe { fn describe(&self) -> str; }\n\n#[derive(Describe)]\nstruct P { x: u32 }\n"
   },
   "error": {
     "path": "app/main.prvb",

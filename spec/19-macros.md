@@ -9,12 +9,16 @@ in that RFC.
 r[macro.fn]
 `macro fn` declares a macro: a function the compiler runs while it compiles a
 program. Outside backticks its body is ordinary code. Code between backticks
-is a template: code the macro generates. A macro is not a value. It is used
-only in the forms of `macro.use.call`, `macro.use.attribute` and
-`macro.derive`; it has no address, is not called at run time and leaves
-nothing in the compiled program but the code it generated. The types a macro
-works with (`Struct`, `Expr`, `Var`, `ConstArray` and the others of this
-chapter) are declared by the compiler in the module `macros`.
+is a template: code the macro generates. A macro is not a value. It is used in
+the forms of `macro.use.call`, `macro.use.attribute` and `macro.derive`, and
+the ordinary code of another macro may call it as a function. Such a call
+gives the macro's result as a value and adds nothing to the program by itself;
+the `require`s it states are obligations of the use being evaluated, and an
+`Err` it returns is a value its caller handles or returns. A macro has no
+address, is not called at run time and leaves nothing in the compiled program
+but the code it generated. The types a macro works with (`Struct`, `Expr`,
+`Var`, `ConstArray` and the others of this chapter) are declared by the
+compiler in the module `macros`.
 
 r[macro.fn.code]
 The ordinary code of a macro, and every function it calls, is evaluated by the
@@ -74,7 +78,8 @@ a name in such code is resolved to an exposed variable in scope where the code
 is placed before it is resolved where the macro is used. `Var::receiver()`
 creates the receiver of a method. Placed in a binding position, a variable is
 declared there, with its type; placed elsewhere, it refers to that
-declaration. A variable placed where it is not declared is rejected.
+declaration. A `Var<Any>` takes its type from the position that declares it. A
+variable placed where it is not declared is rejected.
 
 r[macro.value.generated]
 A template that declares an item gives a declaration value for it. Its parts
@@ -145,12 +150,13 @@ r[macro.template.fragment]
 A fragment is a template for one entry of a repeated position of the grammar:
 a field of a struct, a field of a struct expression, a variant, a match arm, a
 statement, an item, an element of an array or tuple, a parameter, an argument,
-a generic parameter or argument, or a `where` bound. Each such position has a
-fragment sequence type (`Fields`, `Arms`, `Stmts`, `Items` and the others). An
-empty template of that type is the empty sequence, and `q += t` appends the
-fragment `t`. A fragment includes its separator. A fragment is checked where
-it is written, and a sequence placed in a position of its kind gives its
-fragments there in order.
+a generic parameter or argument, or a `where` bound. The sequence types for
+these positions are, in that order, `Fields`, `Inits`, `Variants`, `Arms`,
+`Stmts`, `Items`, `Elems`, `Params`, `Args`, `Generics` and `Bounds`. An empty
+template of that type is the empty sequence, and `q += t` appends the fragment
+`t`. A fragment includes its separator. A fragment is checked where it is
+written, and a sequence placed in a position of its kind gives its fragments
+there in order.
 
 r[macro.template.scope]
 Code that mentions a variable a template declares, or a `Var` declared in a
@@ -179,7 +185,9 @@ positional argument is parsed by its parameter's type: an expression for
 a constant expression, evaluated where the macro is used, for a `Literal`
 type. A macro whose result is `Expr<T>` is checked at a use as a generic
 function with that signature would be: the expected type of the use determines
-`T`, and `T` is the expected type of each `Expr<T>` argument.
+`T`, and `T` is the expected type of each `Expr<T>` argument. A macro's result
+names its type: a result of `Expr`, which is `Expr<Any>`, is rejected where
+the macro is declared.
 
 r[macro.use.attribute]
 `#[name( args )]` on an item uses a macro whose first parameter is a
@@ -206,9 +214,10 @@ must be `Literal`. In a use, the options are given by `key = value` arguments
 after all positional ones, each key a field of the struct and each value a
 constant expression evaluated where the macro is used. A field not given takes
 its value from the struct's `Default` implementation; a struct without one
-must have every field given. Options come after a variadic parameter. In the
-arguments of a use, `name = e` at the top level is always an option; an
-assignment passed as an expression is written in braces.
+must have every field given. Options are never given positionally. Options
+come after a variadic parameter. In the arguments of a use, `name = e` at the
+top level is always an option; an assignment passed as an expression is
+written in braces.
 
 r[macro.use.needs]
 A macro's `needs` clause names what the code it generates takes from the scope

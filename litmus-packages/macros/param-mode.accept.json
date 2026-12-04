@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nuse macros::Mode;\n\nmacro fn count_borrowed(f: Fn) -> Fn {\n    let n = f.params.filter(|p| p.mode == Mode::Ref).len();\n    `fn $(f.name + \"_borrowed\")() -> usize { $n }`\n}\n\n#[count_borrowed]\nfn both(a: &u32, b: u32) -> u32 { b }\n\nfn g() -> usize { both_borrowed() }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nuse macros::Mode;\n\nmacro fn count_borrowed(f: Fn) -> Fn {\n    let n = f.params.filter(|p| p.mode == Mode::Ref).len();\n    `fn $(f.name + \"_borrowed\")() -> usize { $n }`\n}\n\n#[count_borrowed]\nfn both(a: &u32, b: u32) -> u32 { b }\n\nfn g() -> usize { both_borrowed() }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
