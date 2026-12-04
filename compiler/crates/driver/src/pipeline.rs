@@ -38,6 +38,8 @@ pub type Result<T> = std::result::Result<T, Failure>;
 pub struct SourceFile {
     pub path: String,
     pub text: String,
+    /// the text as written, when macros were expanded in it
+    pub shown: Option<proverb_syntax::Shown>,
     tree: proverb_syntax::Tree,
 }
 pub struct Location {
@@ -81,7 +83,7 @@ impl Loaded {
 }
 
 pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
-    let source = Source::new(&file.path, &file.text);
+    let source = Source::expanded(&file.path, &file.text, file.shown.as_ref());
     if json {
         println!("{}", proverb_syntax::render_json(&source, d));
     } else {
@@ -90,7 +92,7 @@ pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
 }
 fn report_source(resolved: &proverb_resolve::Resolved, file: usize, d: &Diagnostic, json: bool) {
     let f = &resolved.world.files[file];
-    let source = Source::new(&f.path, &f.text);
+    let source = f.source();
     if json {
         println!("{}", proverb_syntax::render_json(&source, d));
     } else {
@@ -233,8 +235,9 @@ pub fn load(
         proverb_resolve::parse_all(&sources, options.threads)
     });
     let resolved = timings.measure("resolve", || {
-        proverb_resolve::resolve_parsed(sources, parsed, options.threads)
+        proverb_comptime::resolve_parsed(sources, parsed, options.threads)
     });
+    timings.record("expand-macros (in resolve)", resolved.expansion_time);
     for (i, f) in resolved.files.iter().enumerate() {
         for d in &f.diags {
             report_source(&resolved, i, d, options.json);
@@ -277,6 +280,8 @@ pub fn load(
     }
     let locations = elaborated
         .source_declarations()
+        // a macro's definition check is no declaration of the source
+        .filter(|(name, _, _)| !proverb_macros::is_definition(name))
         .filter_map(|(name, file, node)| {
             let decl = resolved.world.file(file).parsed.tree.node(node);
             Some(Location {
@@ -294,6 +299,7 @@ pub fn load(
         .map(|f| SourceFile {
             path: f.path,
             text: f.text,
+            shown: f.shown,
             tree: f.parsed.tree,
         })
         .collect();

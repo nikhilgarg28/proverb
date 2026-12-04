@@ -1,0 +1,3 @@
+use macros::Expr;
+
+macro fn odd() -> Expr<u32> { `struct S {}` }

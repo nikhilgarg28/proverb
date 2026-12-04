@@ -116,7 +116,7 @@ fn corpus(root: &Path) -> Vec<Case> {
         });
     }
     // the test cases of the stages, each a directory of packages
-    for stage in ["resolve", "types", "elab"] {
+    for stage in ["macros", "resolve", "types", "elab"] {
         let ui = root.join(format!("compiler/crates/{stage}/tests/ui"));
         let mut dirs: Vec<_> = fs::read_dir(&ui)
             .map(|d| {
@@ -225,7 +225,45 @@ impl Stage {
 /// compiler's resolver made of every file of it, the standard library's
 /// included: each stage's reference reads the compiler's output of the
 /// stage before.
-fn input(cases: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
+/// The names of the macros a case declares.
+fn macro_names(c: &Case) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in c.packages.iter().filter(|p| !p.standard) {
+        for (_, text) in &p.files {
+            let parsed = proverb_syntax::parse(text);
+            for item in parsed.tree.root().children() {
+                if item.kind() == proverb_syntax::Kind::MacroFnItem
+                    && let Some(name) = item
+                        .children()
+                        .skip_while(|c| c.kind() != proverb_syntax::Kind::Fn)
+                        .find(|c| c.kind() == proverb_syntax::Kind::Ident)
+                {
+                    out.push(name.text(text).to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A case with each file's text as the compiler resolved it: after its
+/// macro uses are expanded.
+fn expanded(c: &Case, r: &Resolved) -> Case {
+    let mut c = c.clone();
+    let mut files = r.world.files.iter();
+    for p in &mut c.packages {
+        for (_, text) in &mut p.files {
+            if let Some(f) = files.next()
+                && f.shown.is_some()
+            {
+                *text = f.text.clone();
+            }
+        }
+    }
+    c
+}
+
+fn input(cases: &[Case], resolved: &[Resolved], macros: &[Vec<String>], stage: Stage) -> Value {
     let mut kinds: Vec<(&'static str, bool)> = Vec::new();
     let standard_for = |bits| {
         proverb_resolve::with_std_for_target(
@@ -249,7 +287,8 @@ fn input(cases: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
     let cases: Vec<Value> = cases
         .iter()
         .zip(resolved)
-        .map(|(c, r)| {
+        .enumerate()
+        .map(|(i, (c, r))| {
             let packages: Vec<Value> = c
                 .packages
                 .iter()
@@ -263,6 +302,9 @@ fn input(cases: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
                 .collect();
             let mut case =
                 json!({ "name": c.name, "packages": packages, "pointer_bits": c.pointer_bits, "alone": c.packages.is_empty() || c.packages.iter().all(|p| p.standard) });
+            if let Some(m) = macros.get(i).filter(|m| !m.is_empty()) {
+                case["macros"] = json!(m);
+            }
             if stage == Stage::Types {
                 let names: Vec<Value> = answer_of(r, true)
                     .files
@@ -657,9 +699,18 @@ fn compare_target(
     // each case resolved once, by the compiler
     let resolved: Vec<Resolved> = cases
         .iter()
-        .map(|c| proverb_resolve::resolve(c.packages.clone()))
+        .map(|c| proverb_comptime::resolve(c.packages.clone()))
         .collect();
-    if let Err(e) = fs::write(&inp, input(&cases, &resolved, stage).to_string()) {
+    // the reference reads what the compiler's resolution read: each file
+    // after the uses of macros in it are expanded (RFC 0006), and the names
+    // of the macros
+    let macros: Vec<Vec<String>> = cases.iter().map(macro_names).collect();
+    let cases: Vec<Case> = cases
+        .iter()
+        .zip(&resolved)
+        .map(|(c, r)| expanded(c, r))
+        .collect();
+    if let Err(e) = fs::write(&inp, input(&cases, &resolved, &macros, stage).to_string()) {
         eprintln!("error: cannot write {}: {e}", inp.display());
         return false;
     }
@@ -801,7 +852,7 @@ mod tests {
             packages: vec![custom.clone()],
         }];
         let resolved = vec![proverb_resolve::resolve(vec![custom])];
-        let serialized = input(&cases, &resolved, Stage::Types);
+        let serialized = input(&cases, &resolved, &[], Stage::Types);
         assert_eq!(
             serialized["cases"][0]["packages"].as_array().unwrap().len(),
             1

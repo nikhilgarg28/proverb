@@ -1,0 +1,6 @@
+use macros::Expr;
+
+macro fn halve(e: Expr<u32>) -> Expr<u32> { `{ let x = $e; x / 2u32 }` }
+
+// the template's `x` is not the caller's
+fn f(x: u32) -> u32 { halve!(x / 2u32) / 2u32 + x / 2u32 }

@@ -273,6 +273,40 @@ fn run_program_c(
     sanitize: bool,
     portable_int128: bool,
 ) -> Result<String> {
+    let native = run_program_native_c(p, optimized, sanitize, portable_int128)?;
+    // Every program the tests compile also runs in the compile-time
+    // evaluator, which must agree with the compiled code.
+    let evaluated = run_eval(p);
+    if evaluated != native {
+        return Err(format!(
+            "the compile-time evaluator disagrees: native {native:?}, evaluator {evaluated:?}"
+        ));
+    }
+    Ok(native)
+}
+
+/// Run a program's `main` with the compile-time evaluator, on a thread whose
+/// stack is deep enough for the evaluator's call depth budget.
+pub fn run_eval(p: &proverb_core::Program) -> String {
+    let p = p.clone();
+    std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(move || {
+            proverb_eval::run_main(&p, proverb_eval::Limits::default())
+                .outcome
+                .show()
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+fn run_program_native_c(
+    p: &proverb_core::Program,
+    optimized: bool,
+    sanitize: bool,
+    portable_int128: bool,
+) -> Result<String> {
     proverb_core::foreign::check_test_entry(p)?;
     let checked = Checked::new(p).map_err(|e| e.to_string())?;
     let erased = erase(&checked, 1).map_err(|e| e.to_string())?;

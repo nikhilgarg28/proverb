@@ -1,0 +1,12 @@
+== expanded app/main.prvb
+
+== reported
+error[P0406]: expected an expression in this template
+ --> app/main.prvb:3:31
+  |
+3 | macro fn odd() -> Expr<u32> { `struct S {}` }
+  |                               ^^^^^^^^^^^^^ not an expression
+  |
+  = a template is parsed as what the type expected of it names; here that is an expression
+  = reading it: expected an expression, found `struct`
+

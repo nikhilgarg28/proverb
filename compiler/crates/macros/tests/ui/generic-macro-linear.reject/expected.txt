@@ -1,0 +1,25 @@
+== expanded app/main.prvb
+
+
+#[derive(!Discard)]
+struct Token { id: u32 }
+
+// fine for u32; at `Token` the second value is left unspent
+
+
+fn f(a: Token, b: Token) -> Token { (firstꞏdef((a), (b))) }
+
+fn firstꞏdef<T>(aꞏp0: T, bꞏp1: T) -> T { ({ let x = (aꞏp0); let y = (bꞏp1); x }) }
+== reported
+error[P0225]: `Token` does not satisfy `Discard` required by `first`
+ --> app/main.prvb:9:37
+  |
+7 | macro fn first<T>(a: Expr<T>, b: Expr<T>) -> Expr<T> { `{ let x = $a; let y = $b; x }` }
+  |          ----- `T` requires `Discard` by default
+...
+9 | fn f(a: Token, b: Token) -> Token { first!(a, b) }
+  |                                     ^^^^^^^^^^^^ `Token` is not known to satisfy `Discard`
+  |
+  = this is in the code that `first!` generates for this use
+help: use a type with `Discard` evidence, or change the function's declared requirements and check its body again
+

@@ -238,7 +238,7 @@ impl Context<'_> {
             let f = &self.checked.sigs.fns[owner.0 as usize];
             let file = world.file(f.file);
             d = d.related(
-                &proverb_syntax::Source::new(&file.path, &file.text),
+                &file.source(),
                 f.name_span,
                 format!(
                     "`{}` is defined in module `{}`",

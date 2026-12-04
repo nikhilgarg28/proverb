@@ -119,6 +119,10 @@ impl P<'_> {
                 self.qualified_path();
                 QualifiedType
             }
+            Ident if self.at_macro_call() => {
+                self.macro_call();
+                MacroType
+            }
             Ident | SelfUpper => {
                 self.path_type_here();
                 PathType

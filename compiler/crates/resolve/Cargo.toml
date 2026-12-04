@@ -7,4 +7,5 @@ publish = false
 [dependencies]
 proverb-target = { path = "../target_config" }
 proverb-syntax = { path = "../syntax" }
+proverb-macros = { path = "../macros" }
 proverb-std = { path = "../std" }

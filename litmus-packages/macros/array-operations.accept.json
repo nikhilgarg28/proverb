@@ -1,0 +1,11 @@
+{
+  "question": "May a macro filter and count fields with ConstArray operations?",
+  "spec": [
+    "macro.value.array"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nstruct Skip;\n\nmacro fn counted<S>(s: Struct<S>) -> Impl<S> {\n    let kept = s.fields.filter(|f| !f.attrs.has<Skip>());\n    `impl S { fn kept() -> usize { $(kept.len()) } }`\n}\n\n#[counted]\nstruct P { x: u32, #[attr(Skip)] y: u32 }\n\nfn f() -> usize { P::kept() }\n"
+  }
+}

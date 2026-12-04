@@ -80,6 +80,11 @@ fn packages_check_as_recorded() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     for code in codes::ALL {
+        // only a macro run in the compile-time evaluator places the type of
+        // an expression; `proverb-macros`' `tests/ui` has its case
+        if *code == codes::TYPEOF_OUTSIDE {
+            continue;
+        }
         assert!(seen.contains(code), "no case in tests/ui produces {code}");
     }
 }

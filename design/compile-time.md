@@ -30,8 +30,8 @@ Each need is met separately:
 | Derivation, printing, hashing, serialization | Structural representation ([derivation](derivation.md)) |
 | Generic code | Traits |
 
-What is given up: generating code or types from arbitrary computation, and
-checking a format string against its arguments.
+Generating code from computation, and checking a format string against its
+arguments, are the subject of [RFC 0006](rfcs/0006-macros.md), a draft.
 
 ## Constants
 

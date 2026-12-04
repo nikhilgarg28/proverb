@@ -1,0 +1,32 @@
+== expanded app/main.prvb
+
+
+
+
+
+
+
+
+
+struct P { x: u32, y: bool }
+impl Pꞏd221032 { fn x(&self) -> u32 { self.x }fn y(&self) -> bool { self.y } }
+
+fn f(p: P) -> u32 { if p.y() { p.x() } else { 0u32 } }
+
+// an enum's variants, counted where the macro runs
+
+
+
+
+
+
+
+enum E { A, B(u32) }
+impl Eꞏd310711 { fn variants() -> u32 { 2u32 } }
+
+fn g() -> u32 { E::variants() }
+
+use app::P as Pꞏd221032;
+use app::E as Eꞏd310711;
+== reported
+the core checker accepts the program

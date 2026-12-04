@@ -1,0 +1,1 @@
+fn f() -> u32 { value!(Meters { v: 4u32 }) }

@@ -106,6 +106,19 @@ partial def zonk (t : Ty) : B Ty := do
 def bind (i : Nat) (t : Ty) : B Unit :=
   modify fun s => { s with vars := s.vars.set! i (some t) }
 
+/-- Each number in `t` whose type nothing fixed yet given its default, as a
+function's end gives it (`types.primitive`). -/
+partial def defaults (t : Ty) : B Unit := do
+  match ← shallow t with
+  | .var i =>
+    match (← get).vkinds[i]! with
+    | .int => bind i (.int "i32")
+    | .float => bind i (.float 64)
+    | .any => pure ()
+  | .tuple ts => for u in ts do defaults u
+  | .array e _ | .slice e => defaults e
+  | _ => pure ()
+
 def isInt : Ty → Bool | .int _ => true | _ => false
 def isFloat : Ty → Bool | .float _ => true | _ => false
 
@@ -508,6 +521,19 @@ partial def block (n : Nat) (exp : Option Ty) (res : Bool := false) : B Ty := do
   expect (f.elems[n]!.next - 1) t exp
   return t
 
+/-- The type a `let` names: `ꞏtypeof(e)`, which a macro places, is the type
+of `e` alone, with its numbers given their defaults, and `e` is not
+evaluated; any other is read as written. -/
+partial def annotation (a : Nat) : B Ty := do
+  let f ← file
+  let cx ← read
+  match typeofOperand f a with
+  | some e =>
+    let t ← expr e none
+    defaults t
+    zonk t
+  | none => pure (readTy cx.w cx.sc a)
+
 /-- Whether evaluating this binding prevents the following statement from
 running. The annotation classifies the bound value, not initializer control. -/
 partial def letStmt (n : Nat) : B Bool := do
@@ -517,9 +543,10 @@ partial def letStmt (n : Nat) : B Bool := do
   let pat := parts.find? (fun c => isPatternKind (f.kind c))
   let ann := parts.find? (fun c => isType (f.kind c))
   let init := parts.find? (fun c => some c != pat && some c != ann && f.kind c != "PermBinds")
-  let annTy := ann.map (readTy cx.w cx.sc ·)
+  let annTy ← ann.mapM annotation
   if let some a := ann then
-    for tok in notTypes cx.w cx.fi a do report "P0209" tok
+    if (typeofOperand f a).isNone then
+      for tok in notTypes cx.w cx.fi a do report "P0209" tok
   let mut t := Ty.unknown
   let mut mode := Mode.val
   let mut diverges := false

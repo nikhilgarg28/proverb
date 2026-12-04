@@ -1,0 +1,7 @@
+use macros::{Expr, Pat};
+
+enum Light { Red, Green }
+
+macro fn matches<T>(e: Expr<T>, p: Pat<T>) -> Expr<bool> { `match $e { $p => true, _ => false }` }
+
+fn go(l: Light) -> bool { matches!(l, Light::Green) }

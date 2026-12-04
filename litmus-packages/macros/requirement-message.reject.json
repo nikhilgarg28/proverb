@@ -1,0 +1,15 @@
+{
+  "question": "Is the macro's message added to an unmet requirement?",
+  "spec": [
+    "macro.require"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\ntrait Show { fn show(&self) -> str; }\nimpl Show for u32 { fn show(&self) -> str { \"n\" } }\n\nmacro fn join(..args: ConstArray<Expr>) -> Expr<str> {\n    let out: Var<str> = Var::new(\"out\");\n    let mut parts: Stmts = ``;\n    for a in args {\n        a.ty.require(Show, \"join shows each argument\");\n        parts += `$out = $out + Show::show(&$a);`;\n    }\n    `{ let mut $out = \"\"; $parts $out }`\n}\n\nfn f() -> str { join!(1u32, true) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "join shows each argument"
+  }
+}

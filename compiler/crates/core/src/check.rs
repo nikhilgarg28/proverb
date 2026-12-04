@@ -3334,7 +3334,7 @@ pub(crate) fn check_program_with_sources(
                 _ => Err("source fact scope: template in an ordinary program".to_string()),
             })
             .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-        check_prepared(prog, threads, &[], &[], &scoped)
+        check_prepared(prog, prog, threads, &[], &[], &scoped)
     } else {
         for prepared in crate::generics::prepare::prepare(prog)? {
             let mut scoped = std::collections::BTreeMap::new();
@@ -3353,6 +3353,7 @@ pub(crate) fn check_program_with_sources(
             }
             check_prepared(
                 &prepared.program,
+                prog,
                 threads,
                 &prepared.abstract_types,
                 &prepared.discard_types,
@@ -3365,13 +3366,16 @@ pub(crate) fn check_program_with_sources(
 
 fn check_prepared(
     prog: &Program,
+    // the program as given, whose generic declarations give the classes
+    // of the generic types `prog` mentions
+    generic: &Program,
     threads: usize,
     abstract_types: &[crate::syntax::TypeParameter],
     discard_types: &[(String, bool)],
     sources: &std::collections::BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
 ) -> Chk<()> {
     crate::generics::declarations::target_widths(prog)?;
-    let d = Decls::with_generic_evidence(prog, abstract_types, discard_types);
+    let d = Decls::with_generic_evidence(prog, generic, abstract_types, discard_types);
     // static.class: a static holds no permission and no linear value
     for (s, sd) in d.statics.iter().zip(&prog.statics) {
         if sd.ty == crate::Ty::Str {

@@ -1,0 +1,11 @@
+// A type declared `Literal` whose field is not a member, and a macro whose
+// options are of a type that is not `Literal` (`macro.literal`,
+// `macro.use.options`), each rejected where it is written.
+use macros::{Struct, Impl};
+
+#[derive(Literal)]
+struct Ratio { r: f64 }
+
+struct Plain { n: u32 }
+
+macro fn plain<S>(s: Struct<S>, o: Plain) -> Impl<S> { `impl S {}` }

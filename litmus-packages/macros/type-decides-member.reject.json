@@ -1,0 +1,16 @@
+{
+  "question": "May a field's type decide whether a member is generated?",
+  "spec": [
+    "macro.value.type",
+    "macro.stage"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn int_getters<S>(s: Struct<S>) -> Impl<S> {\n    let int: Type = `u32`;\n    let mut gs: Items = ``;\n    for f in s.fields {\n        if f.ty == int { gs += `fn $(\"get_\" + f.name)(&self) -> u32 { self.$f }`; }\n    }\n    `impl S { $gs }`\n}\n\n#[int_getters]\nstruct P { x: u32, name: str }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a type cannot be inspected when deciding what is generated"
+  }
+}

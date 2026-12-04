@@ -1,0 +1,15 @@
+== expanded app/main.prvb
+
+
+
+
+fn f() -> u32 { (with_tmpꞏdef((tmp))) }
+
+fn with_tmpꞏdef(eꞏp0: u32) -> u32 { ({ let tmp = 1u32; (eꞏp0) }) }
+== reported
+error[P0100]: nothing named `tmp` is in scope
+ --> app/main.prvb:5:27
+  |
+5 | fn f() -> u32 { with_tmp!(tmp) }
+  |                           ^^^ not found
+

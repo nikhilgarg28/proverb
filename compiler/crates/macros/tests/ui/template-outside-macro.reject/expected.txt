@@ -1,0 +1,11 @@
+== expanded app/main.prvb
+fn f() -> u32 { ꞏfailed }
+== reported
+error[P0406]: a template is written only in a macro
+ --> app/main.prvb:1:17
+  |
+1 | fn f() -> u32 { `1u32` }
+  |                 ^^^^^^ not in the body of a `macro fn`
+  |
+  = code between backticks is a template: code a macro generates
+

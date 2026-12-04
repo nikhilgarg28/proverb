@@ -1,0 +1,10 @@
+use macros::{Pat, Type};
+
+enum Light { Red, Green }
+
+macro fn count() -> Type { `u32` }
+macro fn stop() -> Pat<Light> { `Light::Red` }
+
+fn wait(l: Light) -> count!() {
+    match l { stop!() => 1u32, Light::Green => 0u32 }
+}

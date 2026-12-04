@@ -1,0 +1,16 @@
+{
+  "question": "Does an Err from a macro called by another macro reject the outer use when propagated?",
+  "spec": [
+    "macro.fn",
+    "macro.error"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn nonempty<S>(s: Struct<S>) -> Result<Impl<S>, Error> {\n    if s.fields.is_empty() { return Err(Error::at(s, \"nonempty needs at least one field\")); }\n    Ok(`impl S {}`)\n}\n\nmacro fn both<S>(s: Struct<S>) -> Result<Impl<S>, Error> {\n    let first: Impl<S> = nonempty(s)?;\n    Ok(first)\n}\n\n#[both]\nstruct Unit {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "nonempty needs at least one field"
+  }
+}

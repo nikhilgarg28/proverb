@@ -1,0 +1,5 @@
+use macros::Expr;
+
+macro fn run(e: Expr<()>) -> Expr<()> { `$e` }
+
+fn f() -> u32 { let mut x = 0u32; run!(x = 1u32); x }

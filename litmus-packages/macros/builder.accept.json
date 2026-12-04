@@ -1,0 +1,13 @@
+{
+  "question": "Does a macro generate a second struct with computed members?",
+  "spec": [
+    "macro.value.generated",
+    "macro.use.attribute",
+    "macro.template.fragment"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn builder<S>(s: Struct<S>) -> Struct {\n    let mut fields: Fields = ``;\n    let mut setters: Items = ``;\n    for f in s.fields {\n        fields += `$(f.name): Option<$(f.ty)>,`;\n        setters += `fn $(\"with_\" + f.name)(mut self, v: $(f.ty)) -> Self { self.$(f.name) = Some(v); self }`;\n    }\n    let mut b: Struct = `struct $(s.name + \"Builder\") { $fields }`;\n    b.add_impl(`impl $(b.ty) { $setters }`);\n    b\n}\n\n#[builder]\nstruct Request { url: u32, retries: u32 }\n\nfn f(b: RequestBuilder) -> RequestBuilder { b.with_url(1u32).with_retries(3u32) }\n"
+  }
+}

@@ -9,6 +9,7 @@ proverb-backend-llvm = { path = "../backend_llvm" }
 proverb-backend-cranelift = { path = "../backend_cranelift" }
 proverb-core = { path = "../core" }
 proverb-erase = { path = "../erase" }
+proverb-eval = { path = "../eval" }
 proverb-backend-c = { path = "../backend_c" }
 serde_json = "1"
 

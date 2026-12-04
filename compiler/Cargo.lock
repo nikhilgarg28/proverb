@@ -416,6 +416,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-comptime"
+version = "0.0.0"
+dependencies = [
+ "proverb-core",
+ "proverb-elab",
+ "proverb-eval",
+ "proverb-macros",
+ "proverb-resolve",
+ "proverb-syntax",
+ "proverb-types",
+ "serde_json",
+]
+
+[[package]]
 name = "proverb-core"
 version = "0.0.0"
 dependencies = [
@@ -434,9 +448,11 @@ dependencies = [
  "proverb-backend-cranelift",
  "proverb-backend-llvm",
  "proverb-codegen",
+ "proverb-comptime",
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-macros",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-target",
@@ -449,6 +465,7 @@ name = "proverb-elab"
 version = "0.0.0"
 dependencies = [
  "proverb-core",
+ "proverb-macros",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-target",
@@ -467,9 +484,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-eval"
+version = "0.0.0"
+dependencies = [
+ "proverb-core",
+ "proverb-elab",
+ "proverb-resolve",
+ "proverb-types",
+]
+
+[[package]]
+name = "proverb-macros"
+version = "0.0.0"
+dependencies = [
+ "proverb-comptime",
+ "proverb-elab",
+ "proverb-resolve",
+ "proverb-syntax",
+ "proverb-types",
+ "serde_json",
+]
+
+[[package]]
 name = "proverb-resolve"
 version = "0.0.0"
 dependencies = [
+ "proverb-macros",
  "proverb-std",
  "proverb-syntax",
  "proverb-target",
@@ -503,6 +543,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-eval",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-target",
@@ -651,9 +692,11 @@ dependencies = [
  "proverb-backend-cranelift",
  "proverb-backend-llvm",
  "proverb-codegen",
+ "proverb-comptime",
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-macros",
  "proverb-resolve",
  "proverb-std",
  "proverb-syntax",

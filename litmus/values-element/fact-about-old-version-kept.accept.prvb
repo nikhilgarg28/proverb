@@ -1,5 +1,5 @@
 //~ question: After a field is passed by &mut, does a fact about the earlier version still hold of that version?
-//~ spec: core.check.call.part, core.ctx.read
+//~ spec: core.check.call.part, core.ctx.read, logic.forms
 
 struct Point { x: u32, y: u32 }
 

@@ -1,0 +1,18 @@
+== expanded app/main.prvb
+
+
+
+
+
+
+
+fn oddꞏdef() -> u32 { (nꞏv + 1u32) }
+== reported
+error[P0100]: nothing named `n` is in scope
+ --> app/main.prvb:5:5
+  |
+5 |     `$n + 1u32`
+  |     ^^^^^^^^^^^ not found
+  |
+  = in the template of `odd`, checked where the macro is declared
+

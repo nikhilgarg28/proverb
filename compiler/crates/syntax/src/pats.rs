@@ -55,6 +55,10 @@ impl P<'_> {
                 self.list_here(RParen, "the patterns of a tuple", P::at_pat_start, P::pat);
                 TuplePat
             }
+            Ident if self.at_macro_call() => {
+                self.macro_call();
+                MacroPat
+            }
             Ident | SelfUpper => {
                 let single = !matches!(self.nth(1), ColonColon | LParen | LBrace);
                 self.bump();

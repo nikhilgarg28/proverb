@@ -1,0 +1,12 @@
+{
+  "question": "Is the change kept when the same macro succeeds?",
+  "spec": [
+    "macro.error.atomic",
+    "macro.use.subject-mut"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nstruct NoTrace;\n\nfn note(what: str) {}\n\nmacro fn traced(f: &mut Fn) -> Result<(), Error> {\n    f.body = `{ note($(f.name)); $(f.body) }`;\n    if f.attrs.has<NoTrace>() { return Err(Error::at(f, \"traced on a function marked NoTrace\")); }\n    Ok(())\n}\n\n#[traced]\nfn one() -> u32 { 1u32 }\n"
+  }
+}

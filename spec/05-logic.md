@@ -369,4 +369,4 @@ r[logic.forms]
 forms with call syntax ([logic.prove](#propositions-and-proofs) for the last). They are not functions: the first two read a place
 without moving it, and `final` names a value that does not exist yet.
 `held(x)` consumes the owned value `x` and yields its `Held`; it compiles to
-nothing and runs no destructor. Proverb has no macros.
+nothing and runs no destructor.

@@ -1,0 +1,10 @@
+== expanded app/main.prvb
+
+
+
+
+fn f() -> u32 { let mut x = 0u32; (runꞏdef(({ x = 1u32; }))); x }
+
+fn runꞏdef(eꞏp0: ()) -> () { ((eꞏp0)) }
+== reported
+the core checker accepts the program

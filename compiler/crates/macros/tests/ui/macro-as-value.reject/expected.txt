@@ -1,0 +1,18 @@
+== expanded app/main.prvb
+
+
+
+
+fn pick() -> fn(u32) -> u32 { halve }
+
+fn halveꞏdef(eꞏp0: u32) -> u32 { ((eꞏp0) / 2u32) }
+== reported
+error[P0403]: `halve` is a macro and is not a value
+ --> app/main.prvb:5:31
+  |
+5 | fn pick() -> fn(u32) -> u32 { halve }
+  |                               ^^^^^ a macro is used, not passed or called as a function
+  |
+  = a macro has no address and is not called at run time
+help: use it as `halve!( .. )`
+

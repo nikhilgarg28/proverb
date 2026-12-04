@@ -1,0 +1,15 @@
+== expanded app/main.prvb
+
+
+enum Light { Red, Green }
+
+// a generic template, checked once; each use's code is made at its types
+
+
+fn f(a: u32, b: u32) -> u32 { (firstꞏdef((a), (b))) }
+
+fn g() -> Light { (firstꞏdef((Light::Green), (Light::Red))) }
+
+fn firstꞏdef<T>(aꞏp0: T, bꞏp1: T) -> T { ({ let x = (aꞏp0); let y = (bꞏp1); x }) }
+== reported
+the core checker accepts the program

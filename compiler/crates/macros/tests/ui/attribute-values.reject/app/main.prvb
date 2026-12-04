@@ -1,0 +1,14 @@
+use macros::{Struct, Impl};
+
+struct Rename { to: u32 }
+
+macro fn mark<S>(s: Struct<S>) -> Impl<S> { let n = 1u32; `impl S { fn marked() -> u32 { $n } }` }
+
+// an attribute of a type that is not declared
+struct A { #[attr(Renam { to: 1u32 })] a: u32 }
+
+// two of one type on a field
+struct B { #[attr(Rename { to: 1u32 })] #[attr(Rename { to: 2u32 })] b: u32 }
+
+// a macro is used on an item, not on a field
+struct C { #[mark] c: u32 }
