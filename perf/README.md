@@ -418,3 +418,10 @@ and +0.009% elaboration instructions; the unchanged mixed package changes
 cost is not equivalent work. Exact sources, hashes, verdicts and raw samples
 remain; no precise wall-time or runtime-speed claim is made. Long-loop stress
 was not repeated.
+
+`generic-proof-explicit-model.json` pairs frozen 12fabf2 with explicit model
+captures. Existing accepted workloads change -0.0315% to +0.0089% elaboration
+instructions. The mixed package changes +0.436% with identical diagnostics,
+and small-core checking changes -0.0024%. The new fixture accepts at head and
+rejects at baseline. Exact sources, hashes, verdicts and samples are retained.
+Long-loop stress and generated-runtime speed were not measured.

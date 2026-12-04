@@ -79,6 +79,91 @@ fn resolved_at(resolved: &Resolved, file: FileId, token: u32) -> Option<Def> {
         .map(|i| uses[i].def)
 }
 
+/// Recognize a capture by its declaration, including through import aliases.
+pub(super) fn capture_builtin(
+    resolved: &Resolved,
+    file: FileId,
+    target: Node<'_>,
+) -> Option<&'static str> {
+    if target.kind() != K::PathExpr {
+        return None;
+    }
+    let segment = target
+        .children()
+        .filter(|n| n.kind() == K::PathSeg)
+        .last()?;
+    let Def::Builtin(id) = resolved_at(resolved, file, segment.child(K::Ident)?.index())? else {
+        return None;
+    };
+    let name = proverb_resolve::names::BUILTIN[id as usize].0;
+    matches!(name, "model" | "final").then_some(name)
+}
+
+pub(super) fn model_argument<'a>(call: Node<'a>, target: Node<'a>) -> Result<Node<'a>> {
+    let args = call.child(K::Args).map(children).unwrap_or_default();
+    let &[mut arg] = args.as_slice() else {
+        return Err(Box::new(Diagnostic::new(
+            proverb_types::codes::WRONG_COUNT,
+            "`model` takes one place",
+            call.span(),
+            format!("{} arguments supplied", args.len()),
+        )));
+    };
+    if target
+        .children()
+        .any(|seg| seg.child(K::GenericArgs).is_some() || seg.child(K::ValueArgs).is_some())
+    {
+        return Err(unsupported(
+            target,
+            "explicit type or index arguments to `model`",
+        ));
+    }
+    while arg.kind() == K::ParenExpr {
+        arg = one(arg)?;
+    }
+    Ok(arg)
+}
+
+pub(super) fn model_place(resolved: &Resolved, file: FileId, place: Node<'_>) -> Result<()> {
+    use proverb_resolve::LocalKind::{Field, Held, Let, Param, Result, SelfValue};
+    if place.kind() == K::PathExpr
+        && let Some(segment) = place.children().filter(|n| n.kind() == K::PathSeg).last()
+        && let Some(token) = segment
+            .children()
+            .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))
+        && let Some(Def::Local(local)) = resolved_at(resolved, file, token.index())
+        && matches!(local.kind, Let | Param | Field | Held | Result | SelfValue)
+    {
+        return Ok(());
+    }
+    match place.kind() {
+        K::FieldExpr | K::ParenExpr => model_place(resolved, file, one(place)?),
+        K::CallExpr
+            if place
+                .children()
+                .any(|n| capture_builtin(resolved, file, n) == Some("final")) =>
+        {
+            Ok(())
+        }
+        K::PrefixExpr if place.child(K::Star).is_some() => {
+            Err(unsupported(place, "a dereference in a model capture"))
+        }
+        K::IndexExpr | K::CallExpr | K::MethodCall => Err(unsupported(
+            place,
+            "this projected place in a model capture",
+        )),
+        _ => Err(Box::new(
+            Diagnostic::new(
+                proverb_types::codes::NOT_A_PLACE,
+                "`model` reads a place",
+                place.span(),
+                "this is not a place",
+            )
+            .help("bind the value first, then capture the binding"),
+        )),
+    }
+}
+
 fn logical_carrier(resolved: &Resolved, file: FileId, parameter: &proverb_types::Generic) -> bool {
     parameter.bound_nodes.iter().any(|node| {
         let bound = resolved.world.file(file).parsed.tree.node(*node);
@@ -727,6 +812,11 @@ impl<'a> Context<'a> {
                     .into_iter()
                     .find(|n| n.kind() != K::Args)
                     .ok_or_else(|| unsupported(n, "this logical call"))?;
+                if capture_builtin(self.resolved, self.file, target) == Some("model") {
+                    let argument = model_argument(n, target)?;
+                    model_place(self.resolved, self.file, argument)?;
+                    return self.expr(argument);
+                }
                 let args = n.child(K::Args).map(children).unwrap_or_default();
                 if let Some(value) = self.logical_variant(target, &args)? {
                     return Ok(value);
@@ -1085,6 +1175,13 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     }
     let file = resolved.world.file(f.file);
     let decl = file.parsed.tree.node(f.node);
+    let supports_typed_capture = decl.child(K::Needs).is_none()
+        && f.params
+            .iter()
+            .all(|p| p.mode != proverb_types::items::Mode::Mut)
+        && !f
+            .receiver
+            .is_some_and(|(mode, _)| mode == proverb_types::items::Mode::Mut);
     let logical_use = |n: Node<'_>| {
         let span = n.span();
         resolved.files[f.file.0 as usize].uses.iter().any(|u| {
@@ -1099,10 +1196,13 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
                     .fn_of_item
                     .get(&item)
                     .is_some_and(|id| checked.sigs.fns[id.0 as usize].logic),
-                Def::Builtin(i) => matches!(
-                    proverb_resolve::names::BUILTIN[i as usize].0,
-                    "True" | "False"
-                ),
+                Def::Builtin(i) => {
+                    matches!(
+                        proverb_resolve::names::BUILTIN[i as usize].0,
+                        "True" | "False"
+                    ) || (supports_typed_capture
+                        && proverb_resolve::names::BUILTIN[i as usize].0 == "model")
+                }
                 _ => false,
             }
         })
@@ -1149,6 +1249,18 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     let Some(gives) = decl.child(K::Gives) else {
         return false;
     };
+    if supports_typed_capture
+        && any_descendant(gives, &mut |n| {
+            n.kind() == K::CallExpr
+                && n.children()
+                    .find(|c| !c.is_token() && c.kind() != K::Args)
+                    .is_some_and(|target| {
+                        capture_builtin(resolved, f.file, target) == Some("model")
+                    })
+        })
+    {
+        return true;
+    }
     // An equality between aggregate/generic captures must use their real model
     // types even when there is no explicit proof statement in the body. Routing
     // follows resolved declaration identity, not the spelling of a variable.

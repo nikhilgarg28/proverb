@@ -209,3 +209,8 @@ corpora. The independent frontend checks all functions of the new UI case at
 both target widths, supplemented by native source-tree tests and mutation
 controls. This adds represented frontend type coverage, not a general
 control-flow inference algorithm or a source-to-core preservation theorem.
+
+Explicit structural model reads contribute source certificates and source
+scope checks through `generic-explicit-model.prvb`. Independent Lean plan
+cases check readability and versioned values at exact core boundaries. The
+source frontend comparison does not model the explicit capture's elaboration.

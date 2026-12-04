@@ -1,0 +1,12 @@
+fn too_many(x: u32) -> (r: u32) gives(@(r === model(x, x))) { x }
+fn temporary(x: u32) -> (r: u32) gives(@(r === model(x + 0))) { x }
+fn moved<T: ?Discard>(x: T) -> T {
+    let y = x;
+    prove(model(x) === model(y));
+    y
+}
+fn uninitialized() -> u32 {
+    let n: u32;
+    prove(model(n) === model(n));
+    42
+}

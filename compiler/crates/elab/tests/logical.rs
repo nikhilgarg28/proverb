@@ -2,6 +2,28 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn explicit_models_use_the_resolved_place_and_current_version() {
+    let source = include_str!("generic-explicit-model.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let stale = source.replace(
+        "prove(capture(before) === before) by old",
+        "prove(capture(n) === before) by old",
+    );
+    let (_, diagnostics) = elaborate(&stale);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+
+    let alias = "logic fn model(x: Nat) -> Nat { x + 1 } logic fn check(x: Nat) -> @(model(x + 1) === x + 2) { rewrite model(x + 1) => (x + 2) using unfold!(model(x + 1)); _ }";
+    let (_, diagnostics) = elaborate(alias);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+
+    let private = "// file: library/store/value.prvb\npub struct Value { n: u32 }\n// file: library/client.prvb\nuse library::store::Value; fn bad(x: &Value) -> (r: u32) gives(@(r === model(x.n))) { 0 }";
+    let (_, diagnostics) = elaborate(private);
+    assert!(diagnostics.contains("P0204"), "{diagnostics}");
+}
+
+#[test]
 fn diverging_initializers_preserve_control_independently_of_binding_types() {
     let source = include_str!("generic-diverging-initializers.prvb");
     let (core, diagnostics) = elaborate(source);

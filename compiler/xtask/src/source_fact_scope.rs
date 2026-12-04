@@ -360,6 +360,7 @@ fn source_core_cases(root: &Path) -> Result<Vec<ComparisonCase>, String> {
         "generic-logical-forall.prvb",
         "generic-overwrite.prvb",
         "generic-diverging-initializers.prvb",
+        "generic-explicit-model.prvb",
         "logical-struct-models.prvb",
     ] {
         let source = std::fs::read_to_string(root.join("compiler/crates/elab/tests").join(fixture))
