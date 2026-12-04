@@ -164,7 +164,7 @@ types-class/class-after-colon.reject.prvb:4 P0017: reported
 types-class/linear-field-undeclared.reject.prvb:7 P0216: reported
 types-class/not-discard-dropped.reject.prvb:7 P0311: core rejects
 types-class/use-handle-after-remove.reject.prvb:7 P0310: stopped: P0100 on line 4
-types-float/float-arithmetic-fact.reject.prvb:6 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+types-float/float-arithmetic-fact.reject.prvb:6 P0312: not yet: an operator on a type other than an integer or `bool`
 types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 types-param/generic-discards-param.reject.prvb:5 P0311: core rejects
 types-param/linear-in-unmarked-param.reject.prvb:8 P0225: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums

@@ -126,7 +126,7 @@ def Env.modeOf (env : Env) (s : Sym) (x : String) : Option Mode :=
   | none => (holdOf s x).map (·.mode)
 
 partial def isCopy (prog : Program) : Ty → Bool
-  | .int _ | .sint _ | .targetInt .. | .char | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
+  | .int _ | .sint _ | .targetInt .. | .char | .float _ | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
   | .named n | .indexed n _ =>
       match prog.struct? n, prog.enum? n with
       | some d, _ => d.copy
@@ -139,7 +139,7 @@ partial def isCopy (prog : Program) : Ty → Bool
 
 /-- core.ctx.own.cell: a type whose values may be discarded with no action. -/
 partial def isPlain (prog : Program) : Ty → Bool
-  | .int _ | .sint _ | .targetInt .. | .char | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
+  | .int _ | .sint _ | .targetInt .. | .char | .float _ | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
   | .named n | .indexed n _ =>
       match prog.struct? n, prog.enum? n with
       | some d, _ => d.plain
@@ -630,6 +630,24 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
             (ok (Term.mk2 "le" x (.nat 0x10FFFF)) &&
               (ok (Term.mk2 "lt" x (.nat 0xD800)) || ok (Term.mk2 "le" (.nat 0xE000) x)))
           if valid then pure (x, .char, next, a) else err "cannot prove the character code is a Unicode scalar value"
+      | .floatFromBits =>
+        match ty with
+        | .int w =>
+          if w == 32 || w == 64 then
+            let f := match x with
+              | .app (.const n) x => if n == s!"bits{w}" then x else .app (.const s!"float{w}") x
+              | _ => .app (.const s!"float{w}") x
+            pure (f, .float w, next, a)
+          else err "float_from_bits requires u32 or u64"
+        | _ => err "float_from_bits requires u32 or u64"
+      | .floatToBits =>
+        match ty with
+        | .float w =>
+          let bits := match x with
+            | .app (.const n) b => if n == s!"float{w}" then b else .app (.const s!"bits{w}") x
+            | _ => .app (.const s!"bits{w}") x
+          pure (bits, .int w, next, a)
+        | _ => err "float_to_bits requires a float"
   | .prim op x y => do
       let (tx, tyx, s1) ← evalOp env s x
       let (ty_, tyy, s2) ← evalOp env s1 y

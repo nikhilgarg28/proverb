@@ -2278,6 +2278,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.payload_args(n, &args, &[u32_ty], "`char::from`", None);
                     return self.mk(Kind::Char);
                 }
+                if name == "from_bits"
+                    && let Some((name, _, _)) = std_name(base)
+                    && matches!(name, "f32" | "f64")
+                {
+                    let (int, width) = if name == "f32" {
+                        (IntTy::U32, 32)
+                    } else {
+                        (IntTy::U64, 64)
+                    };
+                    let bits_ty = self.mk(Kind::Int(int));
+                    self.payload_args(n, &args, &[bits_ty], "`from_bits`", None);
+                    return self.mk(Kind::Float(width));
+                }
                 if let Some(t) = std_name(base).and_then(|(name, _, _)| IntTy::from_name(name)) {
                     return match self.find_primitive_method(Kind::Int(t), t.name(), &name, last) {
                         Method::Fn(fid, owner) => {
@@ -3048,6 +3061,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match self.kind(rty) {
             Kind::Array(..) | Kind::Slice(_) | Kind::Str if name == "len" && args.is_empty() => {
                 self.mk(Kind::Int(IntTy::Usize))
+            }
+            Kind::Float(w) if name == "to_bits" => {
+                self.payload_args(n, &args, &[], "`to_bits`", None);
+                self.mk(Kind::Int(if w == 32 { IntTy::U32 } else { IntTy::U64 }))
             }
             kind @ (Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Tuple(_)) => {
                 let shown = self.show(rty);

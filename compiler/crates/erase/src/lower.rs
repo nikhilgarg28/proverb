@@ -42,6 +42,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             | Type::Integer { .. }
             | Type::Bool
             | Type::Char
+            | Type::Float(_)
             | Type::Unit
             | Type::Pointer(_)
             | Type::FnPtr(..) => true,
@@ -318,11 +319,27 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::RVal::Unary(op, a) => {
                 let operand = self.operand(a)?;
-                let result = self.type_id(match op {
-                    c::UnaryOp::CharCode => Type::U32,
-                    c::UnaryOp::CharFrom => Type::Char,
-                })?;
-                (Value::CharConversion(operand), result)
+                let (value, result) = match op {
+                    c::UnaryOp::CharCode => (Value::CharConversion(operand), Type::U32),
+                    c::UnaryOp::CharFrom => (Value::CharConversion(operand), Type::Char),
+                    c::UnaryOp::FloatFromBits | c::UnaryOp::FloatToBits => {
+                        let result = match self.node(self.operand_ty(operand)) {
+                            Type::U32 => Type::Float(32),
+                            Type::Integer {
+                                bits: 64,
+                                signed: false,
+                            } => Type::Float(64),
+                            Type::Float(32) => Type::U32,
+                            Type::Float(64) => Type::Integer {
+                                bits: 64,
+                                signed: false,
+                            },
+                            _ => return Err(Error::new("invalid float bit conversion")),
+                        };
+                        (Value::FloatBitConversion(operand), result)
+                    }
+                };
+                (value, self.type_id(result)?)
             }
             c::RVal::Prim(op, a, b) => {
                 let op = match proverb_core::intern::integer_op(op)

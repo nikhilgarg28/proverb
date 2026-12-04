@@ -620,7 +620,8 @@ impl Lower<'_, '_> {
                 }
             }
             proverb_erase::Value::Use(o) => self.operand(*o),
-            proverb_erase::Value::CharConversion(o) => Value {
+            proverb_erase::Value::CharConversion(o)
+            | proverb_erase::Value::FloatBitConversion(o) => Value {
                 ty: expected,
                 value: self.operand(*o).value,
             },

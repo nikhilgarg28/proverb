@@ -537,6 +537,7 @@ inductive Ty where
   /-- Resolved usize/isize: concrete width with distinct source identity. -/
   | targetInt (bits : Nat) (signed : Bool)
   | char
+  | float (width : Nat)
   | bool
   | unit
   | ptr (t : Ty)
@@ -687,6 +688,8 @@ inductive LArg where
 inductive UnaryOp where
   | charCode
   | charFrom
+  | floatFromBits
+  | floatToBits
   deriving Repr, BEq, Inhabited
 
 inductive RVal where

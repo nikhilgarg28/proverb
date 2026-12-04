@@ -486,6 +486,7 @@ impl<'p> Environment<'p> {
                 | Ty::TargetInt(..)
                 | Ty::Bool
                 | Ty::Char
+                | Ty::Float(_)
                 | Ty::Unit
                 | Ty::Ptr(_)
                 | Ty::FnPtr(..)
@@ -722,6 +723,11 @@ impl<'p> Environment<'p> {
                 }
             }
             Ty::Bool | Ty::Unit | Ty::Str | Ty::Char => {}
+            Ty::Float(w) => {
+                if !matches!(w, 32 | 64) {
+                    return Err("unsupported floating-point width".into());
+                }
+            }
         }
         Ok(())
     }

@@ -25,6 +25,7 @@ pub fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Patt
         Ty::SInt(n) => (format!("i{n}"), vec![]),
         Ty::TargetInt(n, signed) => (format!("target:{signed}:{n}"), vec![]),
         Ty::Char => ("char".into(), vec![]),
+        Ty::Float(w) => (format!("f{w}"), vec![]),
         Ty::Bool => ("bool".into(), vec![]),
         Ty::Str => ("str".into(), vec![]),
         Ty::Unit => ("unit".into(), vec![]),

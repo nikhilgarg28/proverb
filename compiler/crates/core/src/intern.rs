@@ -249,6 +249,10 @@ known! {
     BXOR_I128 = 130 "bxor_i128",
     ARR_REPEAT = 131 "arrRepeat",
     UNICODE_SCALAR = 132 "unicodeScalar",
+    FLOAT_32 = 133 "float32",
+    FLOAT_64 = 134 "float64",
+    BITS_32 = 135 "bits32",
+    BITS_64 = 136 "bits64",
 
 }
 

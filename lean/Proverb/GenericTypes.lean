@@ -195,6 +195,7 @@ partial def pattern (parameters : List String) : Ty → Option GenericHead.Patte
   | .char => some (.node "char" [])
   | .bool => some (.node "bool" [])
   | .str => some (.node "str" [])
+  | .float w => some (.node s!"f{w}" [])
   | .unit => some (.node "unit" [])
   | .ptr t => do return .node "ptr" [← pattern parameters t]
   | .array t n => do return .node s!"array:{n}" [← pattern parameters t]

@@ -25,6 +25,7 @@ fn representation(p: &Program, ty: TypeId) -> String {
         Type::U32 => "uint32_t".into(),
         Type::Bool => "bool".into(),
         Type::Char => "uint32_t".into(),
+        Type::Float(w) => format!("uint{w}_t"),
         Type::Unit => "pv_unit".into(),
         Type::Struct(i) => format!("pv_s{i}"),
         Type::Enum(i) => format!("pv_e{i}"),
@@ -119,6 +120,7 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
         | Type::Integer { .. }
         | Type::Bool
         | Type::Char
+        | Type::Float(_)
         | Type::Unit => (),
     }
     state[ty.0] = 2;
@@ -173,7 +175,12 @@ fn signature_uses_wide_integer(p: &Program, f: &Function) -> bool {
                 todo.extend(params.iter().map(|(_, ty)| *ty));
                 todo.push(*ret);
             }
-            Type::U32 | Type::Integer { .. } | Type::Bool | Type::Char | Type::Unit => (),
+            Type::U32
+            | Type::Integer { .. }
+            | Type::Bool
+            | Type::Char
+            | Type::Float(_)
+            | Type::Unit => (),
         }
     }
     false
