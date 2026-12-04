@@ -36,3 +36,9 @@ LLVM tests require the LLVM 19 shared library (see the backend README).
 Generic execution tests compare LLVM at O0 and O3 for both dictionary and
 specialized inputs, alongside C and Cranelift. Native ABI and visibility tests
 use separate C translation units with each native backend.
+
+Wide integer fixtures also run with `PROVERB_FORCE_PORTABLE_INT128` in both
+optimization modes under sanitizers. Source tests exercise carry and borrow,
+wide products and division, signed rounding, and shifts across the two-word
+boundary. The C observer prints high and low words for Rust to decode,
+independently of the generated wide division routine.

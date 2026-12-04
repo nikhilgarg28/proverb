@@ -19,6 +19,10 @@ fn elaborate(text: &str) -> proverb_core::Program {
 }
 
 fn compare(source: &str, expected: &str) {
+    compare_with_c_portable(source, expected, false);
+}
+
+fn compare_with_c_portable(source: &str, expected: &str, portable_int128: bool) {
     let original = elaborate(source);
     let specialized = Specialized::new(&original).unwrap();
     for program in [&original, specialized.program()] {
@@ -28,6 +32,13 @@ fn compare(source: &str, expected: &str) {
                 expected,
                 "C optimize={optimize}"
             );
+            if portable_int128 {
+                assert_eq!(
+                    proverb_testkit::run_program_portable_int128(program, optimize, true).unwrap(),
+                    expected,
+                    "portable C optimize={optimize}"
+                );
+            }
             assert_eq!(
                 proverb_testkit::run_cranelift(program, optimize).unwrap(),
                 expected,
@@ -237,11 +248,12 @@ fn main() -> u32 {{
 
 #[test]
 fn wide_integer_arithmetic_preserves_both_limbs() {
-    compare(
+    compare_with_c_portable(
         "fn main() -> bool { 18446744073709551616u128 < 18446744073709551617u128 }",
         "returns true",
+        true,
     );
-    compare(
+    compare_with_c_portable(
         r#"
 struct Wide { n: u128 }
 fn from_copy<T: Copy>(n: T) -> T { n }
@@ -273,6 +285,7 @@ fn main() -> u128 {
 }
 "#,
         "returns 340282366920938463463374607431768211455",
+        true,
     );
 }
 
@@ -297,11 +310,137 @@ fn wide_checked_operations_abort_without_wrapping() {
         ),
     ] {
         let guard = if op == "/" { "assert(b != 0);" } else { "" };
-        compare(
+        compare_with_c_portable(
             &format!(
                 "fn f(a: {ty}, b: {ty}) -> {ty} {{ {guard} a {op} b }} fn main() -> {ty} {{ f({lhs}, {rhs}) }}"
             ),
             "aborts",
+            true,
         );
     }
+}
+
+#[test]
+fn portable_wide_arithmetic_matches_full_width_oracles() {
+    use std::fmt::Write;
+    let mut source = String::from(
+        r#"
+fn unsigned_div(a: u128, b: u128, quotient: u128, remainder: u128) {
+    assert(b != 0);
+    assert(a / b == quotient);
+    assert(a % b == remainder);
+}
+fn signed_div(a: i128, b: i128, quotient: i128, remainder: i128) {
+    assert(b != 0);
+    assert(b != -1);
+    assert(a / b == quotient);
+    assert(a % b == remainder);
+}
+fn product(a: u128, b: u128, expected: u128) { assert(a * b == expected); }
+fn shifts(a: u128, b: i128, n: u32, left: u128, right: u128, arithmetic: i128) {
+    assert(n < 128);
+    assert(a << n == left);
+    assert(a >> n == right);
+    assert(b >> n == arithmetic);
+}
+fn main() -> u32 {
+"#,
+    );
+    let mut seed = 127_841u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for i in 0..36 {
+        let a = (u128::from(next()) << 64) | u128::from(next());
+        let b = match i % 3 {
+            0 => u128::from(next() | 1),
+            1 => (u128::from(next()) << 64) | u128::from(next() | 1),
+            _ => 1,
+        };
+        writeln!(source, "    unsigned_div({a}, {b}, {}, {});", a / b, a % b).unwrap();
+        let b = if i % 2 == 0 {
+            b as i128
+        } else {
+            (b as i128).wrapping_neg()
+        };
+        let a_signed = a as i128;
+        if b != -1 {
+            writeln!(
+                source,
+                "    signed_div({a_signed}, {b}, {}, {});",
+                a_signed / b,
+                a_signed % b
+            )
+            .unwrap();
+        }
+        let a_word = u128::from(next());
+        let b_word = u128::from(next());
+        writeln!(
+            source,
+            "    product({a_word}, {b_word}, {});",
+            a_word * b_word
+        )
+        .unwrap();
+        let n = [0, 1, 63, 64, 65, 127][i % 6];
+        writeln!(
+            source,
+            "    shifts({a}, {a_signed}, {n}, {}, {}, {});",
+            a << n,
+            a >> n,
+            a_signed >> n
+        )
+        .unwrap();
+    }
+    source.push_str("    42\n}\n");
+    let program = elaborate(&source);
+    for optimize in [false, true] {
+        assert_eq!(
+            proverb_testkit::run_program_portable_int128(&program, optimize, true).unwrap(),
+            "returns 42"
+        );
+    }
+}
+
+#[test]
+fn public_headers_and_trusted_bindings_keep_wide_layouts_private() {
+    let source = elaborate(
+        r#"
+fn wide() -> u128 { 18446744073709551616u128 }
+pub extern fn answer() -> u32 { if wide() == 18446744073709551616u128 { 42 } else { 0 } }
+"#,
+    );
+    let mut ir = proverb_erase::erase(&proverb_erase::Checked::new(&source).unwrap(), 1).unwrap();
+    let header = proverb_backend_c::header(&ir).unwrap();
+    assert!(header.contains("uint32_t answer(void)"));
+    for private in ["pv_i128", "pv_u128", "PROVERB_FORCE_PORTABLE_INT128"] {
+        assert!(!header.contains(private), "{header}");
+    }
+    let c = proverb_backend_c::emit(&ir, &proverb_backend_c::Options::default()).unwrap();
+    let c = format!(
+        r#"
+#undef __SIZEOF_INT128__
+{c}
+#ifdef PV_HAS_NATIVE_INT128
+#error "private selection macro escaped"
+#endif
+int main(void) {{ puts(answer() == 42 ? "correct" : "incorrect"); return 0; }}
+"#
+    );
+    assert_eq!(proverb_testkit::run_c(&c, true, true).unwrap(), "correct");
+    let wide = ir.functions.iter_mut().find(|f| f.name == "wide").unwrap();
+    wide.body = None;
+    wide.statements.clear();
+    let mut options = proverb_backend_c::Options::default();
+    options.bindings.insert(
+        "wide".into(),
+        proverb_backend_c::Binding::External("host_wide".into()),
+    );
+    let err = proverb_backend_c::emit(&ir, &options).unwrap_err();
+    assert!(
+        err.contains("private 128-bit integer representation"),
+        "{err}"
+    );
 }
