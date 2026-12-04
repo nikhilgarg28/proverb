@@ -1,0 +1,8 @@
+error[P0312]: cannot prove `d != 0`
+ --> integers/main.prvb:1:37
+  |
+1 | fn rem(x: u32, d: u32) -> u32 { x % d }
+  |                                     ^ this divisor must be nonzero
+  |
+  = the facts available at this remainder do not establish that the divisor is nonzero
+help: require `d != 0` with `needs`, or establish it in a branch or with `assert(d != 0)`

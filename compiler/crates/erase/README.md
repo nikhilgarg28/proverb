@@ -12,7 +12,9 @@ are interned per function and merged deterministically after workers finish.
 The supported input includes resolved 8/16/32/64-bit integer constants,
 bool, unit, pointers, structs, enums, fixed arrays, slices, indirect calls,
 immutable scalar/array statics, structured control flow and holds. Integer
-arithmetic remains the model's u32 fragment. Direct holds become aliases;
+arithmetic remains the model's u32 fragment, including remainder, shifts,
+and bitwise operators. Boolean bitwise operators retain boolean results.
+Shift counts and nonzero divisors have been proved before erasure. Direct holds become aliases;
 the model's trusted monomorphic lifetime declarations use the same
 one-pointer representation as legacy references. Logical keys and tokens
 never become pointer fields. General accessor bodies, arbitrary trusted

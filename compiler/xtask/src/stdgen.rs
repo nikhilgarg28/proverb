@@ -27,11 +27,13 @@ const INTS: &[(&str, u32, bool)] = &[
     ("u16", 16, false),
     ("u32", 32, false),
     ("u64", 64, false),
+    ("u128", 128, false),
     ("usize", 64, false),
     ("i8", 8, true),
     ("i16", 16, true),
     ("i32", 32, true),
     ("i64", 64, true),
+    ("i128", 128, true),
     ("isize", 64, true),
 ];
 

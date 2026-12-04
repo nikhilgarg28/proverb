@@ -302,6 +302,16 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let t := Ty.array elem (some parts.size)
     expect n t exp
     return t
+  | "RepeatExpr" =>
+    let elem ← expr parts[0]! none
+    let length := parts[1]!
+    let _ ← expr length (some (.int "usize"))
+    let nElems := if f.kind length == "Lit" then
+      ((f.children length)[0]?).bind (intValue ∘ f.text)
+      else none
+    let t := Ty.array elem nElems
+    expect n t exp
+    return t
   | "IfExpr" => ifExpr n exp res
   | "WhileExpr" =>
     let _ ← expr parts[0]! (some .bool)
@@ -362,6 +372,13 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       | .slice e => pure (Ty.int "usize", e)
       | .error => pure (Ty.unknown, Ty.error)
       | _ => pure (Ty.unknown, Ty.unknown)
+    let i := parts[1]!
+    if f.kind i == "RangeExpr" && idx == .int "usize" then
+      for endpoint in f.nodes i do
+        let _ ← expr endpoint (some idx)
+      let result := Ty.slice t
+      expect n result exp
+      return result
     let _ ← expr parts[1]! (some idx)
     expect n t exp
     return t
@@ -401,7 +418,7 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
       | some _ => pure (Ty.float 64)
       | none => fresh .float
     | "True" | "False" => pure Ty.bool
-    | "Char" => pure Ty.char
+    | "Char" => pure (if (f.text tok).startsWith "b'" then .int "u8" else .char)
     | "Str" => pure Ty.str
     | _ => pure Ty.unknown
   expect n t exp
@@ -760,6 +777,10 @@ partial def placeRoot (n : Nat) : B (Option (Option Nat)) := do
 /-- A place changed: assigned, or borrowed by `&mut`. It is changed only
 through `mut` or `&mut` (`values.local`, `P0210`). -/
 partial def changeable (place : Nat) (at_ : Nat) : B Unit := do
+  let f ← file
+  if f.kind place == "Lit" && (f.child place "Str").isSome then
+    report "P0210" place
+    return
   match ← placeRoot place with
   | some (some d) =>
     match (← get).locals[d]? with
@@ -801,6 +822,8 @@ partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
       let (written, inner) :=
         if f.kind g == "RefExpr" then
           (if f.has g "Mut" then Mode.mut else .shr, (f.nodes g)[0]!)
+        else if m == .shr && t == .str && f.kind g == "Lit" && (f.child g "Str").isSome then
+          (.shr, g)
         else (.val, g)
       if written != m then report "P0202" g
       if written == .mut then changeable inner g
@@ -940,6 +963,18 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       -- `Type::f(..)`: a declared associated function; a primitive's
       -- concrete trait implementations participate in the same lookup.
       if toks.size == 2 then
+        if f.text last == "from" then
+          if let .builtin "prim" "char" := ← nameOf toks[0]! then
+            args n #[(.val, .int "u32")]
+            expect n .char exp
+            return .char
+        if f.text last == "from_bits" then
+          if let .builtin "prim" name := ← nameOf toks[0]! then
+            if name == "f32" || name == "f64" then
+              let r := Ty.float (if name == "f32" then 32 else 64)
+              args n #[(.val, .int (if name == "f32" then "u32" else "u64"))]
+              expect n r exp
+              return r
         let sc := (← read).sc
         let abstractReceiver := match ← nameOf toks[0]! with
           | .loc d "generic" => sc.generics.findIdx? (·.decl == d) |>.map Ty.param
@@ -1092,6 +1127,19 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let rt ← expr recv none
   let rt ← resolvedType rt
   let name := ((f.children n).find? (fun c => f.kind c == "Ident")).map f.text |>.getD ""
+  let hasLength := match ← shallow rt with
+    | .array .. | .slice _ | .str => true
+    | _ => false
+  if hasLength && name == "len" && ((f.child n "Args").map (fun a => (f.nodes a).isEmpty)).getD false then
+    let result := Ty.int "usize"
+    expect n result exp
+    return result
+  if name == "to_bits" then
+    if let .float w := ← shallow rt then
+      args n #[]
+      let r := Ty.int (if w == 32 then "u32" else "u64")
+      expect n r exp
+      return r
   let abstract := match ← shallow rt with
     | .param _ | .assoc .. => true
     | _ => false

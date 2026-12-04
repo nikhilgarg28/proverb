@@ -113,7 +113,7 @@ fn rval(r: &RVal, out: &mut Vec<Query>) {
             });
             args(as_, out);
         }
-        RVal::Use(o) => operand(o, out),
+        RVal::Use(o) | RVal::Unary(_, o) => operand(o, out),
         RVal::Prim(_, a, b) => {
             operand(a, out);
             operand(b, out);
@@ -140,6 +140,8 @@ fn rval(r: &RVal, out: &mut Vec<Query>) {
                 operand(o, out);
             }
         }
+        RVal::EmptyArray(t) => types(t, out),
+        RVal::ArrayRepeat(o, _) => operand(o, out),
         RVal::CallPtr(o, as_) => {
             operand(o, out);
             args(as_, out);

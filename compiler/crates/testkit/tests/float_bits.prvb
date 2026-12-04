@@ -1,0 +1,14 @@
+#[derive(Copy)]
+struct Pair { left: f32, right: f64 }
+fn bits(p: &Pair) -> bool {
+    p.left.to_bits() == 0x7fc12345u32 && p.right.to_bits() == 0x7ff8_0000_0000_0042u64
+}
+fn main() -> u32 {
+    let pair = Pair { left: f32::from_bits(0x7fc12345), right: f64::from_bits(0x7ff8_0000_0000_0042) };
+    assert(bits(&pair));
+    let pos = 1.0f32;
+    let neg = -0.0f64;
+    assert(pos.to_bits() == 0x3F800000u32);
+    assert(neg.to_bits() == 0x8000_0000_0000_0000u64);
+    42
+}

@@ -89,6 +89,7 @@ impl Substitution {
     pub fn rval(&self, r: &RVal) -> RVal {
         match r {
             RVal::Use(o) => RVal::Use(self.operand(o)),
+            RVal::Unary(op, o) => RVal::Unary(*op, self.operand(o)),
             RVal::Prim(n, a, b) => RVal::Prim(n.clone(), self.operand(a), self.operand(b)),
             RVal::Call(n, args, ls, bs) => RVal::Call(
                 n.clone(),
@@ -128,6 +129,8 @@ impl Substitution {
             RVal::CallPtr(o, args) => {
                 RVal::CallPtr(self.operand(o), args.iter().map(|a| self.arg(a)).collect())
             }
+            RVal::EmptyArray(t) => RVal::EmptyArray(self.ty(t)),
+            RVal::ArrayRepeat(o, n) => RVal::ArrayRepeat(self.operand(o), *n),
             RVal::Len(_) | RVal::Deref(..) => r.clone(),
         }
     }

@@ -100,6 +100,9 @@ impl Ren<'_> {
         match r {
             RVal::Use(o) => RVal::Use(self.op(o)),
             RVal::Prim(n, a, b) => RVal::Prim(n.clone(), self.op(a), self.op(b)),
+            RVal::Unary(u, o) => RVal::Unary(*u, self.op(o)),
+            RVal::EmptyArray(t) => RVal::EmptyArray(t.clone()),
+            RVal::ArrayRepeat(o, n) => RVal::ArrayRepeat(self.op(o), *n),
             RVal::Call(f, a, l, b) => RVal::Call(f.clone(), args(a), largs(l), self.names(b)),
             RVal::Instance(t, a, l, b) => {
                 RVal::Instance(t.clone(), args(a), largs(l), self.names(b))
@@ -223,6 +226,8 @@ fn reads_here(s: &Stmt, x: &str) -> bool {
     let rval = |r: &RVal| match r {
         RVal::Use(o) => op(o),
         RVal::Prim(_, a, b) => op(a) || op(b),
+        RVal::Unary(_, o) | RVal::ArrayRepeat(o, _) => op(o),
+        RVal::EmptyArray(_) => false,
         RVal::Call(_, a, _, _) | RVal::Instance(_, a, _, _) | RVal::CallPtr(_, a) => {
             a.iter().any(arg)
         }

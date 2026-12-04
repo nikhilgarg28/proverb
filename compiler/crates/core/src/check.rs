@@ -18,8 +18,9 @@
 
 use crate::decls::{Decls, Sig, StaticD, StructD};
 use crate::intern::{
-    ADD, ALIVE, ARR, DIV, EQ, FALSE, FINAL_RESULT, FN, HOLE, LE, LEN, LT, MUL, NE, NONE, Name,
-    RESULT, SLICE, SPLICE, STATE, SUB, Scope, TRUE, UNIT, UPDATE,
+    ADD, ALIVE, ARR, BAND, BOR, BXOR, DIV, EQ, FALSE, FINAL_RESULT, FN, HOLE, LE, LEN, LT, MOD,
+    MUL, NE, NONE, Name, RESULT, SHL32, SHR32, SLICE, SPLICE, STATE, SUB, Scope, TRUE, UNIT,
+    UPDATE,
 };
 use crate::ir::{IArg, IArm, IIx, IOperand, IPlace, IRVal, IRoot, IStmt, Lists, Lower, Part};
 use crate::search::Search;
@@ -343,6 +344,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             Node::Var(x) | Node::Const(x) => self.n(x),
             Node::Nat(n) => n.to_string(),
             Node::BigNat(i) => self.st.big_nat_text(i),
+            Node::Bytes(i) => format!("{:?}", self.st.byte_string(i)),
             Node::Bool(b) => b.to_string(),
             Node::App(..) => {
                 // an application is written with its head first
@@ -369,6 +371,8 @@ impl<'a, 'p> Cx<'a, 'p> {
                 format!("{}size ({} bits)", if signed { "i" } else { "u" }, w)
             }
             TyNode::Bool => "bool".to_string(),
+            TyNode::Char => "char".to_string(),
+            TyNode::Float(w) => format!("f{w}"),
             TyNode::Unit => "()".to_string(),
             TyNode::Ptr(u) => format!("Ptr<{}>", self.ty(u)),
             TyNode::Named(n) => self.n(n),
@@ -381,6 +385,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             TyNode::Ref(k, true, u) => format!("RefMut<{}, {}>", self.term(k), self.ty(u)),
             TyNode::Array(u, n) => format!("[{}; {}]", self.ty(u), self.term(n)),
             TyNode::Slice(u) => format!("[{}]", self.ty(u)),
+            TyNode::Str => "str".into(),
             TyNode::FnPtr(ps, r) => {
                 let ps: Vec<String> = self
                     .st
@@ -592,7 +597,10 @@ impl<'a, 'p> Cx<'a, 'p> {
             IIx::Lit(n) => Ok(self.st.nat(n)),
             IIx::Loc(y) => {
                 let l = self.local(s, y)?;
-                if self.st.ty_node(l.ty) != TyNode::Int(32) {
+                if !matches!(
+                    self.st.ty_node(l.ty),
+                    TyNode::Int(32) | TyNode::TargetInt(32 | 64, false)
+                ) {
                     return Err(format!("the index {} is not an integer", self.n(y)));
                 }
                 l.c.whole()
@@ -605,7 +613,7 @@ impl<'a, 'p> Cx<'a, 'p> {
     fn len_term(&mut self, ty: TyId, t: TermId) -> Chk<TermId> {
         match self.st.ty_node(ty) {
             TyNode::Array(_, n) => Ok(n),
-            TyNode::Slice(_) => {
+            TyNode::Slice(_) | TyNode::Str => {
                 let len = self.st.konst(LEN);
                 Ok(self.st.app(len, t))
             }
@@ -765,6 +773,15 @@ impl<'a, 'p> Cx<'a, 'p> {
     fn update_part(&mut self, s: &mut Sym, p: IPlace, v: TermId) -> Chk<()> {
         match p {
             IPlace::Loc(x) => {
+                let local = self.local(s, x)?;
+                // A mutable borrow keeps its extent (core.ctx.unsized).
+                if self.st.is_unsized(local.ty)
+                    && let Some(old) = local.c.whole()
+                {
+                    let before = self.len_term(local.ty, old)?;
+                    let after = self.len_term(local.ty, v)?;
+                    s.facts.push(self.st.mk2(EQ, after, before));
+                }
                 s.set_local(x, Content::Flat(FC::Whole(v)));
                 Ok(())
             }
@@ -956,6 +973,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             IOperand::Int(t, ty) => Ok((t, ty)),
             IOperand::BadInt(true) => Err("invalid resolved integer literal".into()),
             IOperand::BadInt(false) => Err("integer literal is outside its resolved type".into()),
+            IOperand::InvalidChar => Err("character literal is not a Unicode scalar value".into()),
             IOperand::Bool(b) => Ok((self.st.boolean(b), TY_BOOL)),
             IOperand::Unit => Ok((self.st.konst(UNIT), TY_UNIT)),
             IOperand::FnAddr(f) => {
@@ -1425,36 +1443,163 @@ impl<'a, 'p> Cx<'a, 'p> {
         Ok(())
     }
 
+    fn float_bits(&mut self, op: crate::UnaryOp, value: TermId, ty: TyId) -> Chk<(TermId, TyId)> {
+        use crate::intern::{BITS_32, BITS_64, FLOAT_32, FLOAT_64};
+        let from = op == crate::UnaryOp::FloatFromBits;
+        let bits = match (from, self.st.ty_node(ty)) {
+            (true, TyNode::Int(bits @ (32 | 64))) | (false, TyNode::Float(bits @ (32 | 64))) => {
+                bits
+            }
+            (true, _) => return Err("float_from_bits requires u32 or u64".into()),
+            (false, _) => return Err("float_to_bits requires a float".into()),
+        };
+        let (float, integer) = if bits == 32 {
+            (FLOAT_32, BITS_32)
+        } else {
+            (FLOAT_64, BITS_64)
+        };
+        let (wrap, unwrap, result) = if from {
+            (float, integer, TyNode::Float(bits))
+        } else {
+            (integer, float, TyNode::Int(bits))
+        };
+        let term = match self.st.node(value) {
+            Node::App(f, v) if self.st.node(f) == Node::Const(unwrap) => v,
+            _ => {
+                let f = self.st.konst(wrap);
+                self.st.app(f, value)
+            }
+        };
+        Ok((term, self.st.ty(result)))
+    }
+
     fn eval_r(&mut self, s: &mut Sym, r: &IRVal) -> Chk<(TermId, TyId)> {
         let lists = self.lists;
         match r {
             IRVal::UnpreparedGeneric => Err("generic operation has no checked instance".into()),
             IRVal::Use(o) => self.eval_op(s, *o),
+            IRVal::Unary(op, value) => {
+                let (tx, tyx) = self.eval_op(s, *value)?;
+                if matches!(
+                    op,
+                    crate::UnaryOp::FloatFromBits | crate::UnaryOp::FloatToBits
+                ) {
+                    return self.float_bits(*op, tx, tyx);
+                }
+                use crate::intern::UNICODE_SCALAR;
+                if *op == crate::UnaryOp::CharCode {
+                    if self.st.ty_node(tyx) != TyNode::Char {
+                        return Err("char_code requires a character".into());
+                    }
+                    let scalar = self.st.konst(UNICODE_SCALAR);
+                    s.facts.push(self.st.app(scalar, tx));
+                    let max = self.st.nat(0x10ffff);
+                    s.facts.push(self.st.mk2(LE, tx, max));
+                    return Ok((tx, TY_U32));
+                }
+                if tyx != TY_U32 {
+                    return Err("char_from requires u32".into());
+                }
+                let scalar = self.st.konst(UNICODE_SCALAR);
+                let scalar = self.st.app(scalar, tx);
+                if !self.provable(&s.facts, scalar) {
+                    let max = self.st.nat(0x10ffff);
+                    let first_surrogate = self.st.nat(0xd800);
+                    let past_surrogates = self.st.nat(0xe000);
+                    let in_range = self.st.mk2(LE, tx, max);
+                    let before = self.st.mk2(LT, tx, first_surrogate);
+                    let after = self.st.mk2(LE, past_surrogates, tx);
+                    if !(self.provable(&s.facts, in_range)
+                        && (self.provable(&s.facts, before) || self.provable(&s.facts, after)))
+                    {
+                        return Err(
+                            "cannot prove the character code is a Unicode scalar value".into()
+                        );
+                    }
+                }
+                Ok((tx, self.st.ty(TyNode::Char)))
+            }
             IRVal::Prim(op, x, y) => {
                 let (tx, tyx) = self.eval_op(s, *x)?;
                 let (ty_, tyy) = self.eval_op(s, *y)?;
-                if tyx != tyy {
+                let typed = op.integer_op();
+                let (base, bits, signed) = typed.unwrap_or((*op, 32, false));
+                let shift = matches!(base, SHL32 | SHR32);
+                if if shift && typed.is_some() {
+                    tyy != TY_U32
+                } else {
+                    tyx != tyy
+                } {
                     return Err(format!("{}: operands differ in type", self.n(*op)));
                 }
-                let res = match (*op, self.st.ty_node(tyx)) {
-                    (ADD | SUB | MUL | DIV, TyNode::Int(32)) => tyx,
-                    (EQ | LT | NE, TyNode::Int(32) | TyNode::Bool) => TY_BOOL,
-                    _ => {
-                        return Err(format!(
-                            "{}: unsupported primitive or operand type",
-                            self.n(*op)
-                        ));
+                let node = self.st.ty_node(tyx);
+                let numeric = match node {
+                    TyNode::Int(w) | TyNode::SInt(w) => [8, 16, 32, 64, 128].contains(&w),
+                    TyNode::TargetInt(w, _) => [32, 64].contains(&w),
+                    _ => false,
+                };
+                let res = if matches!(*op, EQ | LT | NE)
+                    && (numeric || matches!(node, TyNode::Bool | TyNode::Char))
+                {
+                    TY_BOOL
+                } else if typed.is_some()
+                    && (node
+                        == (if signed {
+                            TyNode::SInt(bits)
+                        } else {
+                            TyNode::Int(bits)
+                        })
+                        || node == TyNode::TargetInt(bits, signed))
+                {
+                    tyx
+                } else {
+                    match (*op, node) {
+                        (ADD | SUB | MUL | DIV | MOD | SHL32 | SHR32, TyNode::Int(32)) => tyx,
+                        (BAND | BOR | BXOR, TyNode::Int(32) | TyNode::Bool) => tyx,
+                        _ => {
+                            return Err(format!(
+                                "{}: unsupported primitive or operand type",
+                                self.n(*op)
+                            ));
+                        }
                     }
                 };
-                // a proved operation: the obligation is discharged here
-                if *op == DIV {
+                if matches!(base, DIV | MOD) {
                     let zero = self.st.nat(0);
                     let goal = self.st.mk2(NE, ty_, zero);
                     if !self.provable(&s.facts, goal) {
-                        return Err("division: the divisor is not known to be non-zero".to_string());
+                        return Err("division: the divisor is not known to be non-zero".into());
                     }
                 }
-                Ok((self.st.mk2(*op, tx, ty_), res))
+                if base == MOD && signed {
+                    let min = self.st.integer_term(crate::IntegerValue::signed_min(bits));
+                    let minus_one = self.st.integer_term(-1);
+                    let x_ok = self.st.mk2(NE, tx, min);
+                    let y_ok = self.st.mk2(NE, ty_, minus_one);
+                    if !self.provable(&s.facts, x_ok) && !self.provable(&s.facts, y_ok) {
+                        return Err(
+                            "remainder: cannot exclude signed minimum with divisor minus one"
+                                .into(),
+                        );
+                    }
+                }
+                if shift {
+                    let width = self.st.nat(u64::from(bits));
+                    let goal = self.st.mk2(LT, ty_, width);
+                    if !self.provable(&s.facts, goal) {
+                        return Err(format!(
+                            "shift: the count is not known to be less than {bits}"
+                        ));
+                    }
+                }
+                let result = self.st.mk2(*op, tx, ty_);
+                if base == MOD && !signed {
+                    s.facts.push(self.st.mk2(LT, result, ty_));
+                }
+                if base == SUB && !signed {
+                    s.facts.push(self.st.mk2(LE, result, tx));
+                }
+                Ok((result, res))
             }
             IRVal::Call {
                 f,
@@ -1530,14 +1675,36 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let n = self.st.nat(ops.len() as u64);
                 Ok((t, self.st.ty(TyNode::Array(ty, n))))
             }
+            IRVal::EmptyArray(t) => {
+                let n = self.st.nat(0);
+                Ok((self.st.konst(ARR), self.st.ty(TyNode::Array(*t, n))))
+            }
+            IRVal::ArrayRepeat(o, n) => {
+                if *n == 0 {
+                    return Err("array repetition needs a positive count".into());
+                }
+                let (v, ty) = self.eval_op(s, *o)?;
+                if *n > 1 && !self.is_copy(ty) {
+                    return Err("a repeated element is not Copy".into());
+                }
+                let n = self.st.nat(*n);
+                let term = self.st.mk2(crate::intern::ARR_REPEAT, v, n);
+                Ok((term, self.st.ty(TyNode::Array(ty, n))))
+            }
             IRVal::Len(p) => {
-                // core.check.len
+                // core.check.len: targetless core fixtures use the original u32 result.
+                let result = match self.d.target {
+                    Some(target) => self
+                        .st
+                        .ty(TyNode::TargetInt(target.pointer_width.bits(), false)),
+                    None => TY_U32,
+                };
                 let ty = self.place_ty(s, *p)?;
                 self.hold_check(s, *p, true)?;
                 match self.read_fc(s, *p)? {
                     FC::Whole(t) => {
                         let n = self.len_term(ty, t)?;
-                        Ok((n, TY_U32))
+                        Ok((n, result))
                     }
                     _ => Err(format!("len of {}: the place is not whole", self.place(*p))),
                 }
@@ -3015,7 +3182,14 @@ fn check_prepared(
     let d = Decls::with_generic_evidence(prog, abstract_types, discard_types);
     // static.class: a static holds no permission and no linear value
     for (s, sd) in d.statics.iter().zip(&prog.statics) {
-        if !d.is_plain(&d.store, s.ty.0) {
+        if sd.ty == crate::Ty::Str {
+            if sd.is_mut {
+                return Err("a text literal is immutable".into());
+            }
+            if !matches!(sd.init, crate::Term::Bytes(_)) {
+                return Err("a text static needs a UTF-8 literal".into());
+            }
+        } else if !d.is_plain(&d.store, s.ty.0) {
             return Err(format!("static {}: its type is not plain", sd.name));
         }
     }

@@ -43,12 +43,14 @@ private def rvalQueries : RVal → List Query
       let q := targetQuery t
       q :: q.arguments.flatMap typeQueries ++ args.flatMap argQueries
   | .call n args _ _ => ⟨.function n,[]⟩ :: args.flatMap argQueries
-  | .use o => operandQueries o
+  | .use o | .unary _ o => operandQueries o
   | .prim _ a b => operandQueries a ++ operandQueries b
   | .construct t fs => typeQueries t ++ fs.flatMap (fun (_,o) => operandQueries o)
   | .variant t _ os => typeQueries t ++ os.flatMap operandQueries
   | .struct _ fs => fs.flatMap (fun (_,o) => operandQueries o)
   | .enum _ _ os | .array os => os.flatMap operandQueries
+  | .emptyArray t => typeQueries t
+  | .arrayRepeat o _ => operandQueries o
   | .callPtr o args => operandQueries o ++ args.flatMap argQueries
   | _ => []
 mutual

@@ -123,7 +123,11 @@ impl Lower<'_> {
             Index::Literal(n) => n.to_string(),
             Index::Local(l) => {
                 let v = self.load(&self.locals[l.0].clone(), self.f.locals[l.0].ty);
-                self.expr(format!("zext i32 {} to i64", v.v))
+                if self.p.types[v.ty.0] == Type::U32 {
+                    self.expr(format!("zext i32 {} to i64", v.v))
+                } else {
+                    v.v
+                }
             }
         }
     }
@@ -194,6 +198,10 @@ impl Lower<'_> {
                     Type::Integer { bits, signed }
                 }),
                 v: value.to_string(),
+            },
+            Operand::Char(n) => Val {
+                ty: self.type_id(Type::Char),
+                v: n.to_string(),
             },
             Operand::Bool(b) => Val {
                 ty: self.type_id(Type::Bool),
@@ -319,6 +327,10 @@ impl Lower<'_> {
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
         match v {
             Value::Use(o) => self.operand(*o),
+            Value::CharConversion(o) | Value::FloatBitConversion(o) => Val {
+                ty: expected,
+                v: self.operand(*o).v,
+            },
             Value::PointerCast(o, t) => Val {
                 ty: *t,
                 v: self.operand(*o).v,
@@ -360,38 +372,64 @@ impl Lower<'_> {
             Value::Prim(op, a, b) => {
                 let a = self.operand(*a);
                 let b = self.operand(*b);
+                let ty = scalar(self.p, a.ty).unwrap();
+                let signed = matches!(self.p.types[a.ty.0], Type::Integer { signed: true, .. });
+                let bits = match self.p.types[a.ty.0] {
+                    Type::Integer { bits, .. } => bits,
+                    _ => 32,
+                };
+                let sign = if signed { "s" } else { "u" };
                 let v = match op {
                     Op::Add | Op::Sub | Op::Mul => {
-                        let op = match op {
-                            Op::Add => "uadd",
-                            Op::Sub => "usub",
-                            _ => "umul",
+                        let (inst, error) = match op {
+                            Op::Add => ("add", 0),
+                            Op::Sub => ("sub", 1),
+                            _ => ("mul", 2),
                         };
-                        let pair = self.expr(format!(
-                            "call {{ i32, i1 }} @llvm.{op}.with.overflow.i32(i32 {}, i32 {})",
-                            a.v, b.v
-                        ));
-                        let overflow = self.expr(format!("extractvalue {{ i32, i1 }} {pair}, 1"));
+                        let pair = self.expr(format!("call {{ {ty}, i1 }} @llvm.{sign}{inst}.with.overflow.{ty}({ty} {}, {ty} {})", a.v, b.v));
+                        let overflow = self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 1"));
                         let fits = self.expr(format!("xor i1 {overflow}, true"));
-                        self.require(
-                            &fits,
-                            match op {
-                                "uadd" => 0,
-                                "usub" => 1,
-                                _ => 2,
-                            },
-                        );
-                        self.expr(format!("extractvalue {{ i32, i1 }} {pair}, 0"))
+                        self.require(&fits, error);
+                        self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"))
                     }
-                    Op::Div => {
-                        // Core proves nonzero; retain a guard against LLVM poison.
-                        let valid = self.expr(format!("icmp ne i32 {}, 0", b.v));
+                    Op::Div | Op::Mod => {
+                        let valid = self.expr(format!("icmp ne {ty} {}, 0", b.v));
                         self.require(&valid, 8);
-                        self.expr(format!("udiv i32 {}, {}", a.v, b.v))
+                        if signed {
+                            let min = IntegerValue::signed_min(bits);
+                            let x = self.expr(format!("icmp ne {ty} {}, {min}", a.v));
+                            let y = self.expr(format!("icmp ne {ty} {}, -1", b.v));
+                            let valid = self.expr(format!("or i1 {x}, {y}"));
+                            self.require(&valid, 9);
+                        }
+                        let inst = if *op == Op::Div { "div" } else { "rem" };
+                        self.expr(format!("{sign}{inst} {ty} {}, {}", a.v, b.v))
+                    }
+                    Op::Shl | Op::Shr | Op::BitAnd | Op::BitOr | Op::BitXor => {
+                        let inst = match op {
+                            Op::Shl => "shl",
+                            Op::Shr if signed => "ashr",
+                            Op::Shr => "lshr",
+                            Op::BitAnd => "and",
+                            Op::BitOr => "or",
+                            Op::BitXor => "xor",
+                            _ => unreachable!(),
+                        };
+                        let count = if matches!(op, Op::Shl | Op::Shr) && bits != 32 {
+                            self.expr(format!(
+                                "{} i32 {} to {ty}",
+                                if bits < 32 { "trunc" } else { "zext" },
+                                b.v
+                            ))
+                        } else {
+                            b.v.clone()
+                        };
+                        self.expr(format!("{inst} {ty} {}, {count}", a.v))
                     }
                     Op::Eq | Op::Lt | Op::Ne => {
                         let op = match op {
                             Op::Eq => "eq",
+                            Op::Lt if signed => "slt",
                             Op::Lt => "ult",
                             _ => "ne",
                         };
@@ -427,8 +465,34 @@ impl Lower<'_> {
                     v: ptr,
                 }
             }
-            Value::Range(l, lo, hi) => {
-                let (base, _) = self.element(&self.locals[l.0].clone(), self.f.locals[l.0].ty, *lo);
+            Value::ArrayRepeat(o) => {
+                let Type::Array(t, count) = self.p.types[expected.0] else {
+                    unreachable!()
+                };
+                let ptr = self.stack(expected);
+                let stride = self.layouts[t.0].size;
+                if stride != 0 {
+                    let elem = self.operand(*o);
+                    self.store(&ptr, &elem);
+                    let mut filled = 1;
+                    while filled < count {
+                        let copy = filled.min(count - filled);
+                        let dst = self.offset(&ptr, filled as u32 * stride);
+                        let size = copy as u32 * stride;
+                        self.ins(format!(
+                            "call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {ptr}, i64 {size}, i1 false)"
+                        ));
+                        filled += copy;
+                    }
+                }
+                Val {
+                    ty: expected,
+                    v: ptr,
+                }
+            }
+            Value::Range(place, lo, hi) => {
+                let (ptr, ty) = self.place(*place);
+                let (base, _) = self.element(&ptr, ty, *lo);
                 let a = self.index(*lo);
                 let b = self.index(*hi);
                 let n = self.expr(format!("sub i64 {b}, {a}"));
@@ -442,12 +506,18 @@ impl Lower<'_> {
                     v: ptr,
                 }
             }
-            Value::Len(l) => {
-                let v = match self.p.types[self.f.locals[l.0].ty.0] {
+            Value::Len(p, bits) => {
+                let (address, ty) = self.place(*p);
+                let v = match self.p.types[ty.0] {
                     Type::Array(_, n) => n.to_string(),
                     Type::Slice(_) => {
-                        let p = self.offset(&self.locals[l.0].clone(), 8);
-                        self.expr(format!("load i32, ptr {p}, align 4"))
+                        let p = self.offset(&address, 8);
+                        let len = self.expr(format!("load i32, ptr {p}, align 4"));
+                        if *bits == 64 {
+                            self.expr(format!("zext i32 {len} to i64"))
+                        } else {
+                            len
+                        }
                     }
                     _ => unreachable!(),
                 };

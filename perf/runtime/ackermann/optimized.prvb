@@ -1,10 +1,5 @@
+// A(3,n) = 2^(n+3) - 3 for this benchmark's inputs.
 pub extern fn bench(n: u32) -> u32 {
-    assert(n <= 12);
-    let mut power = 8u32;
-    let mut remaining = n;
-    if remaining >= 8 { power = power * 256; remaining = remaining - 8; }
-    if remaining >= 4 { power = power * 16; remaining = remaining - 4; }
-    if remaining >= 2 { power = power * 4; remaining = remaining - 2; }
-    if remaining != 0 { power = power * 2; }
-    power - 3
+    assert(n < 13);
+    (8u32 << n) - 3
 }

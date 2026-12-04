@@ -11,7 +11,8 @@
 //! two cannot be confused.
 
 use crate::intern::{
-    ADD, ARR, DIV, EQ, FxMap, INDEX, LE, LEN, LT, MUL, NE, NONE, NOT, Name, SLICE, SUB, UPDATE,
+    ADD, ARR, BAND, BOR, BXOR, DIV, EQ, FxMap, INDEX, LE, LEN, LT, MOD, MUL, NE, NEG, NONE, NOT,
+    Name, SHL32, SHR32, SLICE, SUB, UPDATE,
 };
 use crate::syntax::{Mode, Term, Ty};
 use num_bigint::BigUint;
@@ -34,6 +35,7 @@ pub enum Node {
     BigNat(u32),
     Bool(bool),
     Const(Name),
+    Bytes(u32),
     App(TermId, TermId),
 }
 
@@ -50,6 +52,8 @@ pub enum TyNode {
     Int(u32),
     SInt(u32),
     TargetInt(u32, bool),
+    Char,
+    Float(u32),
     Bool,
     Unit,
     Ptr(TyId),
@@ -63,6 +67,7 @@ pub enum TyNode {
     /// `[T; n]`: the length is the term of a literal, `n`
     Array(TyId, TermId),
     Slice(TyId),
+    Str,
     /// `fn(M T, ..) -> T`: a list of a mode and a type for each parameter.
     FnPtr(ListId, TyId),
     /// `extern fn(T, ..) -> T`: a list of types.
@@ -119,30 +124,56 @@ pub const TY_U32: TyId = TyId(0);
 pub const TY_BOOL: TyId = TyId(1);
 pub const TY_UNIT: TyId = TyId(2);
 
+// Use distinct discriminants for the packed interning key.
+enum TyTag {
+    Int,
+    SInt,
+    Bool,
+    Unit,
+    Ptr,
+    Named,
+    Indexed,
+    Perm,
+    Ref,
+    Array,
+    Slice,
+    FnPtr,
+    ExternFn,
+    Param,
+    Generic,
+    TargetInt,
+    Str,
+    Char,
+    Float,
+}
+
 impl TyNode {
     /// The type as one number, to be hashed and compared cheaply: a tag and
     /// up to three words.
     #[inline]
     fn key(self) -> u128 {
-        let (tag, a, b, c): (u128, u32, u32, u32) = match self {
-            TyNode::Param(n) => (13, n.0, 0, 0),
-            TyNode::Generic(n) => (14, n, 0, 0),
-            TyNode::Int(w) => (0, w, 0, 0),
-            TyNode::SInt(w) => (1, w, 0, 0),
-            TyNode::TargetInt(w, signed) => (15, w, u32::from(signed), 0),
-            TyNode::Bool => (2, 0, 0, 0),
-            TyNode::Unit => (3, 0, 0, 0),
-            TyNode::Ptr(u) => (4, u.0, 0, 0),
-            TyNode::Named(n) => (5, n.0, 0, 0),
-            TyNode::Indexed(n, l) => (6, n.0, l.0, 0),
-            TyNode::Perm(k, i) => (7, k.0, i.0, 0),
-            TyNode::Ref(k, e, u) => (8, k.0, u32::from(e), u.0),
-            TyNode::Array(u, n) => (9, u.0, n.0, 0),
-            TyNode::Slice(u) => (10, u.0, 0, 0),
-            TyNode::FnPtr(l, r) => (11, l.0, r.0, 0),
-            TyNode::ExternFn(l, r) => (12, l.0, r.0, 0),
+        let (tag, a, b, c): (TyTag, u32, u32, u32) = match self {
+            TyNode::Param(n) => (TyTag::Param, n.0, 0, 0),
+            TyNode::Generic(n) => (TyTag::Generic, n, 0, 0),
+            TyNode::Int(w) => (TyTag::Int, w, 0, 0),
+            TyNode::SInt(w) => (TyTag::SInt, w, 0, 0),
+            TyNode::TargetInt(w, signed) => (TyTag::TargetInt, w, u32::from(signed), 0),
+            TyNode::Bool => (TyTag::Bool, 0, 0, 0),
+            TyNode::Unit => (TyTag::Unit, 0, 0, 0),
+            TyNode::Ptr(u) => (TyTag::Ptr, u.0, 0, 0),
+            TyNode::Named(n) => (TyTag::Named, n.0, 0, 0),
+            TyNode::Indexed(n, l) => (TyTag::Indexed, n.0, l.0, 0),
+            TyNode::Perm(k, i) => (TyTag::Perm, k.0, i.0, 0),
+            TyNode::Ref(k, e, u) => (TyTag::Ref, k.0, u32::from(e), u.0),
+            TyNode::Array(u, n) => (TyTag::Array, u.0, n.0, 0),
+            TyNode::Slice(u) => (TyTag::Slice, u.0, 0, 0),
+            TyNode::Float(w) => (TyTag::Float, w, 0, 0),
+            TyNode::Char => (TyTag::Char, 0, 0, 0),
+            TyNode::Str => (TyTag::Str, 0, 0, 0),
+            TyNode::FnPtr(l, r) => (TyTag::FnPtr, l.0, r.0, 0),
+            TyNode::ExternFn(l, r) => (TyTag::ExternFn, l.0, r.0, 0),
         };
-        tag << 96 | u128::from(a) << 64 | u128::from(b) << 32 | u128::from(c)
+        (tag as u128) << 96 | u128::from(a) << 64 | u128::from(b) << 32 | u128::from(c)
     }
 }
 
@@ -150,6 +181,8 @@ pub struct Store {
     generic_types: Vec<Ty>,
     nodes: Vec<Node>,
     big_nats: Vec<BigUint>,
+    byte_strings: Vec<String>,
+    byte_ids: FxMap<String, u32>,
     big_nat_ids: FxMap<BigUint, u32>,
     ids: FxMap<Node, u32>,
     tys: Vec<TyNode>,
@@ -166,6 +199,8 @@ impl Default for Store {
             generic_types: Vec::new(),
             nodes: Vec::new(),
             big_nats: Vec::new(),
+            byte_strings: Vec::new(),
+            byte_ids: FxMap::default(),
             big_nat_ids: FxMap::default(),
             ids: FxMap::default(),
             tys: Vec::new(),
@@ -220,6 +255,8 @@ impl Store {
         self.generic_types.clear();
         self.nodes.clear();
         self.big_nats.clear();
+        self.byte_strings.clear();
+        self.byte_ids.clear();
         self.big_nat_ids.clear();
         self.ids.clear();
         self.tys.clear();
@@ -333,7 +370,7 @@ impl Store {
 
     pub fn target_widths_valid(&self, t: TyId) -> bool {
         match self.ty_node(t) {
-            TyNode::TargetInt(w, _) => matches!(w, 32 | 64),
+            TyNode::TargetInt(w, _) | TyNode::Float(w) => matches!(w, 32 | 64),
             TyNode::Ptr(t) | TyNode::Ref(_, _, t) | TyNode::Array(t, _) | TyNode::Slice(t) => {
                 self.target_widths_valid(t)
             }
@@ -354,7 +391,7 @@ impl Store {
 
     /// `[T]`: a type whose values are only behind a borrow.
     pub fn is_unsized(&self, t: TyId) -> bool {
-        matches!(self.ty_node(t), TyNode::Slice(_))
+        matches!(self.ty_node(t), TyNode::Slice(_) | TyNode::Str)
     }
 
     /// The declaration a named or indexed type refers to.
@@ -448,6 +485,23 @@ impl Store {
     }
 
     /// Read a term of the serialized form. `name` numbers a name.
+    fn bytes(&mut self, text: &str) -> TermId {
+        let id = match self.byte_ids.get(text).copied() {
+            Some(id) => id,
+            None => {
+                let id = self.byte_strings.len() as u32;
+                self.byte_strings.push(text.into());
+                self.byte_ids.insert(text.into(), id);
+                id
+            }
+        };
+        self.term(Node::Bytes(id))
+    }
+
+    pub(crate) fn byte_string(&self, id: u32) -> &str {
+        &self.byte_strings[id as usize]
+    }
+
     pub fn lower_term<'p>(
         &mut self,
         t: &'p Term,
@@ -460,6 +514,7 @@ impl Store {
             }
             Term::Nat(n) => self.nat(*n),
             Term::BigNat(n) => self.big_nat(n.clone()),
+            Term::Bytes(text) => self.bytes(text),
             Term::Bool(b) => self.boolean(*b),
             Term::Const(c) => {
                 let c = name(c);
@@ -481,6 +536,8 @@ impl Store {
             Ty::SInt(w) => TyNode::SInt(*w),
             Ty::TargetInt(w, signed) => TyNode::TargetInt(*w, *signed),
             Ty::Bool => TyNode::Bool,
+            Ty::Char => TyNode::Char,
+            Ty::Float(w) => TyNode::Float(*w),
             Ty::Unit => TyNode::Unit,
             Ty::Ptr(u) => TyNode::Ptr(self.lower_ty(u, name)),
             Ty::Named(n) => TyNode::Named(name(n)),
@@ -502,6 +559,7 @@ impl Store {
                 TyNode::Array(u, self.nat(*n))
             }
             Ty::Slice(u) => TyNode::Slice(self.lower_ty(u, name)),
+            Ty::Str => TyNode::Str,
             Ty::FnPtr(ps, r) => {
                 let ps: Vec<(Mode, TyId)> = ps
                     .iter()
@@ -546,6 +604,7 @@ impl Store {
     ) -> TermId {
         match from.node(t.0) {
             Node::BigNat(i) => self.big_nat(from.big_nats[i as usize].clone()),
+            Node::Bytes(i) => self.bytes(from.byte_string(i)),
             Node::Var(y) => match f(y) {
                 Some(u) => u,
                 None => self.var(y),
@@ -726,6 +785,98 @@ impl Store {
     /// Evaluate what is closed: arithmetic and comparison of literals, and
     /// the element, field and length of a value built by an update or a
     /// literal (`eval` of the model).
+    pub fn integer_term(&mut self, n: i128) -> TermId {
+        let magnitude = self.unsigned_term(n.unsigned_abs());
+        if n < 0 {
+            let neg = self.konst(NEG);
+            self.app(neg, magnitude)
+        } else {
+            magnitude
+        }
+    }
+
+    pub fn unsigned_term(&mut self, n: u128) -> TermId {
+        if let Ok(n) = u64::try_from(n) {
+            self.nat(n)
+        } else {
+            self.big_nat(n.into())
+        }
+    }
+
+    fn signed_term(&mut self, n: num_bigint::BigInt) -> TermId {
+        let magnitude = self.big_nat(n.magnitude().clone());
+        if n.sign() == num_bigint::Sign::Minus {
+            let neg = self.konst(NEG);
+            self.app(neg, magnitude)
+        } else {
+            magnitude
+        }
+    }
+
+    fn signed_value(&self, t: TermId) -> Option<num_bigint::BigInt> {
+        if let Node::App(f, x) = self.node(t)
+            && self.node(f) == Node::Const(NEG)
+        {
+            return Some(-num_bigint::BigInt::from(self.natural(x)?));
+        }
+        self.natural(t).map(num_bigint::BigInt::from)
+    }
+
+    fn eval_integer(&mut self, op: Name, x: TermId, y: TermId) -> Option<TermId> {
+        use num_bigint::BigInt;
+        let typed = op.integer_op();
+        if typed.is_none() && !matches!(op, EQ | NE | LT | LE) {
+            return None;
+        }
+        let (x, y) = (self.signed_value(x)?, self.signed_value(y)?);
+        let Some((base, bits, signed)) = typed else {
+            return Some(self.boolean(match op {
+                EQ => x == y,
+                NE => x != y,
+                LT => x < y,
+                _ => x <= y,
+            }));
+        };
+        let zero = BigInt::from(0);
+        let modulus = BigInt::from(1) << bits;
+        let (low, high) = if signed {
+            let high = BigInt::from(1) << (bits - 1);
+            (-&high, high)
+        } else {
+            (zero.clone(), modulus.clone())
+        };
+        if x < low || x >= high {
+            return None;
+        }
+        let count = if matches!(base, SHL32 | SHR32) {
+            y.to_u32().filter(|n| *n < bits)?
+        } else {
+            if y < low || y >= high {
+                return None;
+            }
+            0
+        };
+        let mask = &modulus - 1;
+        let decode = |z: BigInt| {
+            let z = z & &mask;
+            if signed && z >= high { z - &modulus } else { z }
+        };
+        let n = match base {
+            ADD => x + y,
+            SUB => x - y,
+            MUL => x * y,
+            DIV if y != zero => x / y,
+            MOD if y != zero => x % y,
+            SHL32 => decode(x << count),
+            SHR32 => x >> count,
+            BAND => decode(x & y),
+            BOR => decode(x | y),
+            BXOR => decode(x ^ y),
+            _ => return None,
+        };
+        Some(self.signed_term(n))
+    }
+
     pub fn eval(&mut self, t: TermId, ops: &Ops) -> TermId {
         if let Some((op, x, y)) = self.as_binary(t) {
             let (x, y) = (self.eval(x, ops), self.eval(y, ops));
@@ -735,6 +886,13 @@ impl Store {
                     MUL => m.checked_mul(n).map(Node::Nat),
                     SUB => (n <= m).then(|| Node::Nat(m - n)),
                     DIV => (n != 0).then(|| Node::Nat(m / n)),
+                    MOD => (n != 0).then(|| Node::Nat(m % n)),
+                    SHL32 => (m <= u64::from(u32::MAX) && n < 32)
+                        .then(|| Node::Nat((m << n) & u64::from(u32::MAX))),
+                    SHR32 => (m <= u64::from(u32::MAX) && n < 32).then(|| Node::Nat(m >> n)),
+                    BAND => Some(Node::Nat(m & n)),
+                    BOR => Some(Node::Nat(m | n)),
+                    BXOR => Some(Node::Nat(m ^ n)),
                     LT => Some(Node::Bool(m < n)),
                     LE => Some(Node::Bool(m <= n)),
                     NE => Some(Node::Bool(m != n)),
@@ -743,6 +901,9 @@ impl Store {
                 },
                 (Node::Bool(m), Node::Bool(n)) => match op {
                     EQ => Some(Node::Bool(m == n)),
+                    BAND => Some(Node::Bool(m & n)),
+                    BOR => Some(Node::Bool(m | n)),
+                    BXOR => Some(Node::Bool(m ^ n)),
                     LT => Some(Node::Bool(!m && n)),
                     NE => Some(Node::Bool(m != n)),
                     _ => None,
@@ -752,6 +913,9 @@ impl Store {
             };
             return match value {
                 Some(v) => self.term(v),
+                None if op.integer_op().is_some() => self
+                    .eval_integer(op, x, y)
+                    .unwrap_or_else(|| self.mk2(op, x, y)),
                 None if (matches!(op, ADD | MUL)
                     || matches!(self.node(x), Node::BigNat(_))
                     || matches!(self.node(y), Node::BigNat(_)))
@@ -761,7 +925,9 @@ impl Store {
                     self.eval_big(op, x, y)
                 }
                 None if op == INDEX => self.index_of(x, y),
-                None => self.mk2(op, x, y),
+                None => self
+                    .eval_integer(op, x, y)
+                    .unwrap_or_else(|| self.mk2(op, x, y)),
             };
         }
         match self.node(t) {
@@ -801,6 +967,10 @@ impl Store {
             MUL => self.big_nat(m * n),
             SUB if n <= m => self.big_nat(m - n),
             DIV if n != BigUint::default() => self.big_nat(m / n),
+            MOD if n != BigUint::default() => self.big_nat(m % n),
+            BAND => self.big_nat(m & n),
+            BOR => self.big_nat(m | n),
+            BXOR => self.big_nat(m ^ n),
             LT => self.boolean(m < n),
             LE => self.boolean(m <= n),
             NE => self.boolean(m != n),
@@ -864,6 +1034,12 @@ impl Store {
                 _ => self.mk2(INDEX, t, i),
             };
         }
+        if let Some((crate::intern::ARR_REPEAT, v, n)) = self.as_binary(t)
+            && let (Node::Nat(i), Node::Nat(n)) = (self.node(i), self.node(n))
+            && i < n
+        {
+            return v;
+        }
         let mut es = Vec::new();
         if self.arr_elems(t, &mut es)
             && let Node::Nat(k) = self.node(i)
@@ -877,7 +1053,15 @@ impl Store {
     /// The length of a sequence, simplified through updates, ranges and
     /// literals.
     fn len_of(&mut self, t: TermId) -> TermId {
+        if let Node::Bytes(i) = self.node(t) {
+            return self.nat(self.byte_string(i).len() as u64);
+        }
         if let Some((u, _, _)) = self.as_ternary(t, UPDATE) {
+            return self.len_of(u);
+        }
+        if let Node::App(f, _) = self.node(t)
+            && let Some((u, _, _)) = self.as_ternary(f, crate::intern::SPLICE)
+        {
             return self.len_of(u);
         }
         if let Some((_, lo, hi)) = self.as_ternary(t, SLICE) {
@@ -887,6 +1071,9 @@ impl Store {
                 (Node::Nat(0), _) => hi,
                 _ => self.mk2(SUB, hi, lo),
             };
+        }
+        if let Some((crate::intern::ARR_REPEAT, _, n)) = self.as_binary(t) {
+            return n;
         }
         let mut es = Vec::new();
         if self.arr_elems(t, &mut es) {
@@ -983,6 +1170,31 @@ mod tests {
         let u = st.mk2(ADD, a, b);
         assert_eq!(t, u);
         assert_ne!(t, st.mk2(ADD, b, a));
+    }
+
+    #[test]
+    fn character_string_and_float_types_have_distinct_ids() {
+        let mut st = Store::default();
+        let kinds = [
+            TyNode::Char,
+            TyNode::Str,
+            TyNode::Float(32),
+            TyNode::Float(64),
+        ];
+        let ids = kinds.map(|kind| st.ty(kind));
+        for (kind, id) in kinds.into_iter().zip(ids) {
+            assert_eq!(st.ty_node(id), kind);
+        }
+    }
+
+    #[test]
+    fn literal_bytes_do_not_intern_as_symbols() {
+        let mut st = Store::default();
+        let mut names = Names::default();
+        let eq = st.konst(names.intern("eq"));
+        let bytes = st.bytes("eq");
+        assert_ne!(bytes, eq);
+        assert_eq!(bytes, st.bytes("eq"));
     }
 
     #[test]

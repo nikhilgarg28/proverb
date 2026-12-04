@@ -1,0 +1,8 @@
+error[P0312]: cannot exclude signed remainder overflow
+ --> integers/main.prvb:1:29
+  |
+1 | fn rem(x: i64) -> i64 { x % -1 }
+  |                             ^^ the dividend may be its type's minimum and the divisor may be -1
+  |
+  = signed remainder requires a proof excluding this pair, even though its mathematical result is zero
+help: establish that the dividend is not its type's minimum, or that the divisor is not -1, using a contract, branch or assert

@@ -11,6 +11,43 @@ import Proverb.ProofKernel
 
 namespace Proverb
 
+/-- Width-tagged runtime operations. Old unsuffixed operations retain u32 semantics. -/
+def integerOp (name : String) : Option (String × Nat × Bool) := do
+  let [op, ty] := name.splitOn "_" | none
+  if !["add", "sub", "mul", "div", "mod", "shl", "shr", "band", "bor", "bxor"].contains op then none else do
+  let signed := ty.startsWith "i"
+  if !signed && !ty.startsWith "u" then none else do
+  let bits ← (String.ofList (ty.toList.drop 1)).toNat?
+  if ![8,16,32,64,128].contains bits || ty != (if signed then "i" else "u") ++ toString bits then none
+  else some (op, bits, signed)
+
+/-- Mathematical result; callers separately enforce checked overflow. -/
+def integerEval (op : String) (bits : Nat) (signed : Bool) (x y : Int) : Option Int := Id.run do
+  let modulus : Int := 2 ^ bits
+  let low : Int := if signed then -(2 ^ (bits - 1)) else 0
+  let high : Int := if signed then 2 ^ (bits - 1) else modulus
+  if x < low || x >= high then return none
+  if op == "shl" || op == "shr" then
+    if y < 0 || y >= bits then return none
+  else if y < low || y >= high then return none
+  let decode := fun (n : Nat) =>
+    let z : Int := n % modulus.toNat
+    if signed && z >= high then z - modulus else z
+  let a := (x % modulus).toNat
+  let b := (y % modulus).toNat
+  return match op with
+    | "add" => some (x + y)
+    | "sub" => some (x - y)
+    | "mul" => some (x * y)
+    | "div" => if y == 0 then none else some (x.tdiv y)
+    | "mod" => if y == 0 then none else some (x.tmod y)
+    | "shl" => some (decode (a <<< y.toNat))
+    | "shr" => some (x / (2 ^ y.toNat))
+    | "band" => some (decode (a &&& b))
+    | "bor" => some (decode (a ||| b))
+    | "bxor" => some (decode (a ^^^ b))
+    | _ => none
+
 inductive Mode where
   | val | shr | mut
   deriving Repr, BEq, DecidableEq, Inhabited
@@ -22,6 +59,7 @@ inductive Term where
   | nat (n : Nat)
   | bool (b : Bool)
   | const (c : String)
+  | bytes (text : String)
   | app (f : Term) (a : Term)
   deriving Repr, BEq, DecidableEq, Inhabited
 
@@ -66,6 +104,8 @@ def indexOf : Term → Term → Term
       | nat l, nat k => indexOf t (nat (l + k))
       | nat 0, _ => indexOf t i
       | _, _ => mk2 "index" (app (app (app (const "slice") t) lo) hi) i
+  | app (app (const "arrRepeat") e) (nat n), nat i =>
+      if i < n then e else mk2 "index" (mk2 "arrRepeat" e (nat n)) (nat i)
   | t, i =>
       match arrElems t, i with
       | some es, nat k => es.getD k (mk2 "index" t i)
@@ -82,14 +122,25 @@ def projOf (f : String) : Term → Term
 /-- The length of a sequence, simplified through updates, ranges and
 literals. -/
 def lenOf : Term → Term
+  | bytes text => nat text.utf8ByteSize
   | app (app (app (const "update") t) _) _ => lenOf t
+  | app (app (app (app (const "splice") t) _) _) _ => lenOf t
   | app (app (app (const "slice") _) lo) hi =>
       match lo, hi with
       | nat l, nat h => if l ≤ h then nat (h - l) else mk2 "sub" hi lo
       | _, _ => if lo == nat 0 then hi else mk2 "sub" hi lo
+  | app (app (const "arrRepeat") _) (nat n) => nat n
   | t => match arrElems t with
     | some es => nat es.length
     | none => app (const "len") t
+
+def ofInt (n : Int) : Term :=
+  if n < 0 then app (const "neg") (nat n.natAbs) else nat n.toNat
+
+def asInt : Term → Option Int
+  | nat n => some n
+  | app (const "neg") (nat n) => some (-(Int.ofNat n))
+  | _ => none
 
 /-- Evaluate what is closed: arithmetic and comparison of literals, and the
 element, field and length of a value built by an update or a literal. This
@@ -106,6 +157,17 @@ def eval : Term → Term
       | "mul", nat m, nat n => nat (m * n)
       | "sub", nat m, nat n => if n ≤ m then nat (m - n) else mk2 op x' y'
       | "div", nat m, nat n => if n == 0 then mk2 op x' y' else nat (m / n)
+      | "mod", nat m, nat n => if n == 0 then mk2 op x' y' else nat (m % n)
+      | "shl32", nat m, nat n =>
+          if m < 4294967296 && n < 32 then nat ((m <<< n) % 4294967296) else mk2 op x' y'
+      | "shr32", nat m, nat n =>
+          if m < 4294967296 && n < 32 then nat (m >>> n) else mk2 op x' y'
+      | "band", nat m, nat n => nat (m &&& n)
+      | "bor", nat m, nat n => nat (m ||| n)
+      | "bxor", nat m, nat n => nat (m ^^^ n)
+      | "band", bool m, bool n => bool (m && n)
+      | "bor", bool m, bool n => bool (m || n)
+      | "bxor", bool m, bool n => bool (m != n)
       | "lt", nat m, nat n => bool (m < n)
       | "le", nat m, nat n => bool (m ≤ n)
       | "ne", nat m, nat n => bool (m != n)
@@ -113,9 +175,25 @@ def eval : Term → Term
       | "eq", bool m, bool n => bool (m == n)
       | "lt", bool m, bool n => bool (!m && n)
       | "ne", bool m, bool n => bool (m != n)
-      | "eq", a, b => if a == b then bool true else mk2 "eq" a b
+      | "eq", a, b => if a == b then bool true else
+          match a.asInt, b.asInt with
+          | some x, some y => bool (x == y)
+          | _, _ => mk2 "eq" a b
       | "index", t, i => indexOf t i
-      | _, _, _ => mk2 op x' y'
+      | _, _, _ =>
+          match x'.asInt, y'.asInt with
+          | some x, some y =>
+            if op == "lt" then bool (x < y)
+            else if op == "le" then bool (x ≤ y)
+            else if op == "ne" then bool (x != y)
+            else if op == "eq" then bool (x == y)
+            else match integerOp op with
+              | some (base, bits, signed) =>
+                match integerEval base bits signed x y with
+                | some n => ofInt n
+                | none => mk2 op x' y'
+              | none => mk2 op x' y'
+          | _, _ => mk2 op x' y'
   | app (const "not") x =>
       match eval x with
       | bool b => bool (!b)
@@ -458,6 +536,8 @@ inductive Ty where
   | sint (bits : Nat)
   /-- Resolved usize/isize: concrete width with distinct source identity. -/
   | targetInt (bits : Nat) (signed : Bool)
+  | char
+  | float (width : Nat)
   | bool
   | unit
   | ptr (t : Ty)
@@ -471,6 +551,7 @@ inductive Ty where
   | array (t : Ty) (n : Nat)
   /-- `[T]`: unsized, only behind a borrow (core.ctx.unsized) -/
   | slice (t : Ty)
+  | str
   /-- `fn(M T, ..) -> T` -/
   | fnPtr (params : List (Mode × Ty)) (ret : Ty)
   /-- `extern fn(T, ..) -> T` -/
@@ -495,7 +576,7 @@ def isPerm : Ty → Bool
   | perm _ _ => true
   | _ => false
 def isUnsized : Ty → Bool
-  | slice _ => true
+  | slice _ | str => true
   | _ => false
 /-- The declaration a named or indexed type refers to. -/
 def declName? : Ty → Option String
@@ -583,6 +664,7 @@ inductive Operand where
   | nat (n : Nat)
   | integer (bits : Nat) (signed : Bool) (value : Int)
   | targetInteger (bits : Nat) (signed : Bool) (value : Int)
+  | char (scalar : Nat)
   | bool (b : Bool)
   | unit
   /-- `fn g`: the address of a function -/
@@ -603,7 +685,15 @@ inductive LArg where
   | mut (k : String)
   deriving Repr, BEq, Inhabited
 
+inductive UnaryOp where
+  | charCode
+  | charFrom
+  | floatFromBits
+  | floatToBits
+  deriving Repr, BEq, Inhabited
+
 inductive RVal where
+  | unary (op : UnaryOp) (value : Operand)
   | use (o : Operand)
   | prim (op : String) (a b : Operand)
   | call (f : String) (args : List Arg) (largs : List LArg) (binds : List String)
@@ -615,6 +705,8 @@ inductive RVal where
   /-- `[o, ..]` -/
   | array (elems : List Operand)
   /-- `len(&p)` -/
+  | emptyArray (elem : Ty)
+  | arrayRepeat (elem : Operand) (count : Nat)
   | len (p : Place)
   /-- `call o(args)`: a call through a function pointer -/
   | callPtr (o : Operand) (args : List Arg)
@@ -823,6 +915,7 @@ structure StaticDecl where
   deriving Repr, Inhabited
 
 structure Program where
+  pointerBits : Option Nat := none
   /-- Independently checked pure logical definitions; never runtime entries. -/
   logicalDefinitions : List ProofKernel.Definition := []
   genericFns : List GenericFnDecl := []

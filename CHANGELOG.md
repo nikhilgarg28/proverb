@@ -27,6 +27,11 @@ are chapter 19, not yet accepted.
   `types.class.derive.compiler` says no derive macro, not no `derive impl`,
   gives a class.
 
+### 128-bit runtime integers (RFC 0009)
+
+- Add `i128` and `u128` with the existing fixed-width literal, arithmetic,
+  bitwise, and proof rules.
+
 ### Explicit logical equations (RFC 0008, proposed)
 
 - Generalize explicit body access to inherent and trait implementations sharing

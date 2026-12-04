@@ -33,7 +33,7 @@ pub fn specialize(files: &mut [(String, String)], target: proverb_target::Target
             let Some(w) = name
                 .get(1..)
                 .and_then(|s| s.parse::<u32>().ok())
-                .filter(|w| [8, 16, 32, 64].contains(w))
+                .filter(|w| [8, 16, 32, 64, 128].contains(w))
             else {
                 continue;
             };

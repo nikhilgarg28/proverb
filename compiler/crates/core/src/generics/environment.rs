@@ -485,6 +485,8 @@ impl<'p> Environment<'p> {
                 | Ty::SInt(_)
                 | Ty::TargetInt(..)
                 | Ty::Bool
+                | Ty::Char
+                | Ty::Float(_)
                 | Ty::Unit
                 | Ty::Ptr(_)
                 | Ty::FnPtr(..)
@@ -503,7 +505,7 @@ impl<'p> Environment<'p> {
                     ..Classes::default()
                 },
                 Ty::Array(u, _) => this.classes(scope, u)?,
-                Ty::Slice(_) => Classes::default(),
+                Ty::Slice(_) | Ty::Str => Classes::default(),
                 Ty::Ref(_, exclusive, _) => Classes {
                     copy: !*exclusive,
                     discard: true,
@@ -716,11 +718,16 @@ impl<'p> Environment<'p> {
                 }
             }
             Ty::Int(n) | Ty::SInt(n) => {
-                if !matches!(n, 8 | 16 | 32 | 64) {
+                if !matches!(n, 8 | 16 | 32 | 64 | 128) {
                     return Err("unsupported fixed integer width".into());
                 }
             }
-            Ty::Bool | Ty::Unit => {}
+            Ty::Bool | Ty::Unit | Ty::Str | Ty::Char => {}
+            Ty::Float(w) => {
+                if !matches!(w, 32 | 64) {
+                    return Err("unsupported floating-point width".into());
+                }
+            }
         }
         Ok(())
     }

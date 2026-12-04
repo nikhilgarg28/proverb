@@ -84,6 +84,19 @@ fn harness(p: &Program) -> Result<String> {
     out.push_str("int main(void) {\n");
     let call = format!("{}()", c_function(id));
     match p.types[f.result.0] {
+        Type::Integer { bits: 128, signed } => {
+            // Print the actual result bits. Rust formats the result afterward;
+            // the C observer neither requires __int128 nor divides using the
+            // wide arithmetic helpers it is testing.
+            let bits = if signed {
+                format!("pv_i128_bits({call})")
+            } else {
+                call
+            };
+            out.push_str(&format!(
+                "  pv_u128 bits = {bits};\n  printf(\"wide %016\" PRIx64 \"%016\" PRIx64 \"\\n\", pv_u128_hi(bits), pv_u128_lo(bits));\n"
+            ));
+        }
         Type::Integer { signed, .. } => out.push_str(&format!(
             "  printf(\"returns %\" PRI{}64 \"\\n\", ({}int64_t){call});\n",
             if signed { "i" } else { "u" },
@@ -101,6 +114,23 @@ fn harness(p: &Program) -> Result<String> {
     out.push_str("  return 0;\n}\n");
     Ok(out)
 }
+
+// Wide observations preserve both limbs. The native adapter passes a
+// pointer to avoid introducing a public C ABI for wide scalar arguments.
+const WIDE_OBSERVER: &str = r#"
+__extension__ typedef unsigned __int128 test_u128;
+__extension__ typedef __int128 test_i128;
+static void test_print_wide(test_u128 n, bool negative) {
+    char text[40];
+    char *p = text + sizeof(text);
+    *--p = '\0';
+    do {
+        *--p = (char)('0' + (unsigned)(n % 10));
+        n /= 10;
+    } while (n != 0);
+    printf("returns %s%s\n", negative ? "-" : "", p);
+}
+"#;
 
 /// Run test tooling with a deadline and retained output files.
 pub fn run_bounded(
@@ -225,13 +255,46 @@ pub fn run_c_with_objects(
 }
 
 pub fn run_program(p: &proverb_core::Program, optimized: bool, sanitize: bool) -> Result<String> {
+    run_program_c(p, optimized, sanitize, false)
+}
+
+/// Compile the same generated C with its portable wide representation forced.
+pub fn run_program_portable_int128(
+    p: &proverb_core::Program,
+    optimized: bool,
+    sanitize: bool,
+) -> Result<String> {
+    run_program_c(p, optimized, sanitize, true)
+}
+
+fn run_program_c(
+    p: &proverb_core::Program,
+    optimized: bool,
+    sanitize: bool,
+    portable_int128: bool,
+) -> Result<String> {
     proverb_core::foreign::check_test_entry(p)?;
     let checked = Checked::new(p).map_err(|e| e.to_string())?;
     let erased = erase(&checked, 1).map_err(|e| e.to_string())?;
-    let mut source = proverb_backend_c::emit(&erased, &test_options())?;
+    let mut source = String::new();
+    if portable_int128 {
+        source.push_str("#define PROVERB_FORCE_PORTABLE_INT128 1\n");
+    }
+    source.push_str(&proverb_backend_c::emit(&erased, &test_options())?);
     source.push_str(&proverb_backend_c::namespace_types(
         &erased,
         &harness(&erased)?,
     ));
-    run_c(&source, optimized, sanitize)
+    let output = run_c(&source, optimized, sanitize)?;
+    if let Some(hex) = output.strip_prefix("wide ") {
+        let bits =
+            u128::from_str_radix(hex, 16).map_err(|_| format!("invalid wide result: {output}"))?;
+        let result = p.fn_("main").unwrap();
+        return match result.ret {
+            proverb_core::Ty::Int(128) => Ok(format!("returns {bits}")),
+            proverb_core::Ty::SInt(128) => Ok(format!("returns {}", bits as i128)),
+            _ => Err(format!("unexpected wide result: {output}")),
+        };
+    }
+    Ok(output)
 }

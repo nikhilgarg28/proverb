@@ -181,10 +181,10 @@ partial def classes (p : Program) (s : Scope) (seen : List Ty) (t : Ty) : Except
     let some tr := p.traits.find? (·.name == name) | throw s!"unknown trait {name}"
     let some a := tr.associated.find? (·.name == member) | throw s!"unknown associated type {member}"
     return {copy := a.copy,discard := a.discard,plain := false}
-  | .int _ | .sint _ | .targetInt .. | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => pure atomicClasses
+  | .int _ | .sint _ | .targetInt .. | .char | .float _ | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => pure atomicClasses
   | .perm name _ => return {discard := !(p.perms.lookup name).getD true}
   | .array u _ => classes p s seen u
-  | .slice _ => return {}
+  | .slice _ | .str => return {}
   | .named n | .indexed n _ =>
     if let some d := p.struct? n then
       return {copy := d.copy,discard := d.plain,plain := d.plain}
@@ -298,12 +298,14 @@ partial def wellFormed (p : Program) (s : Scope) (t : Ty) : Except String Unit :
   | .named n | .indexed n _ =>
     if (p.struct? n).isNone && (p.enum? n).isNone then throw s!"unknown type {n}"
   | .int n | .sint n =>
-    if ![8,16,32,64].contains n then throw "unsupported fixed integer width"
+    if ![8,16,32,64,128].contains n then throw "unsupported fixed integer width"
   | .targetInt n _ =>
     if ![32,64].contains n then throw "unsupported resolved pointer width"
   | .perm n _ =>
     if (p.perms.lookup n).isNone then throw s!"unknown permission type {n}"
-  | .unit | .bool => pure ()
+  | .float w =>
+    if ![32,64].contains w then throw "unsupported floating-point width"
+  | .unit | .bool | .str | .char => pure ()
 
 partial def applicationWellFormed (p : Program) (s : Scope) (a : TraitApplication) : Except String Unit := do
   let some d := p.traits.find? (·.name == a.name) | throw s!"unknown trait {a.name}"

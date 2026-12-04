@@ -240,7 +240,7 @@ impl Search {
                 self.index(st, f, fact);
                 self.index(st, x, fact);
             }
-            Node::Var(_) | Node::Const(_) => {}
+            Node::Var(_) | Node::Const(_) | Node::Bytes(_) => {}
         }
         let last = slot(&mut self.occ_last, t);
         self.occ.push((fact, *last));

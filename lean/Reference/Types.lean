@@ -53,7 +53,7 @@ inductive Ty where
 def unit : Ty := .tuple []
 
 def intNames : List String :=
-  ["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize"]
+  ["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize"]
 
 def signed (n : String) : Bool := n.startsWith "i"
 
@@ -64,6 +64,7 @@ def width (n : String) (pointerBits : Nat := 64) : Nat :=
   | "i8" | "u8" => 8
   | "i16" | "u16" => 16
   | "i32" | "u32" => 32
+  | "i128" | "u128" => 128
   | "isize" | "usize" => pointerBits
   | _ => 64
 

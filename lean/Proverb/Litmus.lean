@@ -194,7 +194,104 @@ def fail : FnDecl := { name := "fail", params := [⟨"t", .val, Ticket⟩], ret 
   letv "r" Res (.enum "Res" "Err" [mv "t"]),
   .ret (mv "r") [] ]) }
 
-def primitiveTests : List Test := [
+/-- Finite u32 bits and proved shift/remainder boundaries (ops.int.bits, ops.split). -/
+def integerTests : List Test :=
+  let values : List (String × String × Nat × Nat × Nat) := [
+    ("remainder of the largest u32", "mod", 4294967295, 31, 3),
+    ("remainder by one", "mod", 4294967295, 1, 0),
+    ("left shift discards high bits", "shl32", 4294967295, 1, 4294967294),
+    ("left shift into the top bit", "shl32", 1, 31, 2147483648),
+    ("left shift can discard every bit", "shl32", 2147483648, 1, 0),
+    ("right shift inserts zero bits", "shr32", 2147483648, 31, 1),
+    ("left shift by zero", "shl32", 4294967295, 0, 4294967295),
+    ("right shift by zero", "shr32", 4294967295, 0, 4294967295),
+    ("integer bitwise and", "band", 2863311530, 1431655765, 0),
+    ("integer bitwise or", "bor", 2863311530, 1431655765, 4294967295),
+    ("integer bitwise xor", "bxor", 4294967295, 2147483648, 2147483647)]
+  let good := values.map fun (name,op,x,y,want) =>
+    { name, rule := if op == "mod" then "ops.split" else "ops.int.bits", accept := true, run := some (.returned (toString want)),
+      prog := prog u32 [letv "r" u32 (.prim op (.nat x) (.nat y)),
+        prove (eq (tv "r") (.nat want)), .ret (cp "r") []] : Test }
+  let bad := [("mod",0), ("shl32",32), ("shr32",32), ("shl32",33), ("shr32",4294967295)] |>.map fun (op,count) =>
+    { name := s!"{op} rejects count {count}", rule := "ops.split", accept := false,
+      prog := prog u32 [letv "r" u32 (.prim op (.nat 1) (.nat count)), .ret (cp "r") []] : Test }
+  let bools := ["band", "bor", "bxor"].flatMap fun op =>
+    [false,true].flatMap fun x => [false,true].map fun y =>
+      let want := if op == "band" then x && y else if op == "bor" then x || y else x != y
+      { name := s!"{op} on bool {x} {y}", rule := "ops.int.bits", accept := true,
+        run := some (.returned (toString want)),
+        prog := prog .bool [letv "r" .bool (.prim op (.bool x) (.bool y)),
+          prove (eq (tv "r") (.bool want)), .ret (cp "r") []] : Test }
+  let bounds := [32,33].map fun divisor =>
+    { name := s!"remainder by {divisor} supplies its exact result bound", rule := "ops.result-facts",
+      accept := divisor == 32, run := if divisor == 32 then some (.returned "2147483648") else none,
+      prog := withFns [
+        { name := "shiftRemainder", params := [⟨"x", .val, u32⟩], ret := u32,
+          body := some (blk [letv "count" u32 (.prim "mod" (cp "x") (.nat divisor)),
+            letv "r" u32 (.prim "shl32" (.nat 1) (cp "count")), .ret (cp "r") []]) },
+        mainFn u32 [letv "r" u32 (call "shiftRemainder" [.val (.nat 63)]), .ret (cp "r") []]] : Test }
+  good ++ bad ++ bools ++ bounds ++ [
+    { name := "a shift proof describes the count before mutation", rule := "ops.split", accept := false,
+      prog := prog u32 [letv "n" u32 (.use (.nat 31)),
+        letv "ok" .bool (.prim "lt" (cp "n") (.nat 32)), assertS (cp "ok"),
+        .assign (.loc "n") (.use (.nat 32)),
+        letv "r" u32 (.prim "shl32" (.nat 1) (cp "n")), .ret (cp "r") []] },
+    { name := "a shift requires the strict bound", rule := "ops.split", accept := false,
+      prog := prog u32 [letv "n" u32 (.use (.nat 32)),
+        letv "ok" .bool (.prim "lt" (cp "n") (.nat 33)), assertS (cp "ok"),
+        letv "r" u32 (.prim "shr32" (.nat 1) (cp "n")), .ret (cp "r") []] },
+    { name := "bitwise integer result cannot be a bool", rule := "core.check.prim", accept := false,
+      prog := prog .bool [letv "r" .bool (.prim "band" (.nat 1) (.nat 1)), .ret (cp "r") []] },
+    { name := "bool operands cannot be shifted", rule := "core.check.prim", accept := false,
+      prog := prog .bool [letv "r" .bool (.prim "shl32" (.bool true) (.bool false)), .ret (cp "r") []] }]
+
+/-- Every width/sign, including resolved target widths, with boundary mistakes. -/
+def wideIntegerTests : List Test :=
+  [8,16,32,64,128].flatMap fun bits => [false,true].flatMap fun signed =>
+  (if bits == 32 || bits == 64 then [false,true] else [false]).flatMap fun target =>
+    let ty := if target then Ty.targetInt bits signed else if signed then .sint bits else .int bits
+    let operand := if target then Operand.targetInteger bits signed else Operand.integer bits signed
+    let suffix := s!"{if signed then "i" else "u"}{bits}"
+    let low : Int := if signed then -(2 ^ (bits-1)) else 0
+    let high : Int := (if signed then 2 ^ (bits-1) else 2 ^ bits) - 1
+    let samples : List (String × Int × Int × Int) := [
+      ("add", 20, 22, 42), ("sub", high, 1, high-1), ("mul", 6, 7, 42),
+      ("div", if signed then -43 else 43, 2, if signed then -21 else 21),
+      ("mod", if signed then -43 else 43, 2, if signed then -1 else 1),
+      ("shl", high, 1, if signed then -2 else high-1),
+      ("shr", if signed then -3 else high, 1, if signed then -2 else high/2),
+      ("band", high, 1, 1), ("bor", low, high, if signed then -1 else high),
+      ("bxor", high, high, 0)]
+    let good := samples.map fun (op,x,y,want) =>
+      { name := s!"wide {suffix} target {target} {op}", rule := "ops.int.bits", accept := true,
+        run := some (.returned (toString want)),
+        prog := prog ty [letv "r" ty (.prim (op ++ "_" ++ suffix) (operand x)
+          (if op == "shl" || op == "shr" then .nat y.toNat else operand y)),
+          prove (eq (tv "r") (Term.ofInt want)), .ret (cp "r") []] : Test }
+    let overflow := [("add",high,1),("sub",low,1),("mul",high,2)] ++
+      (if signed then [("div",low,-1)] else [])
+    let aborts := overflow.map fun (op,x,y) =>
+      { name := s!"wide {suffix} target {target} {op} overflow", rule := "ops.split", accept := true,
+        run := some .aborted,
+        prog := prog ty [letv "r" ty (.prim (op ++ "_" ++ suffix) (operand x) (operand y)), .ret (cp "r") []] : Test }
+    let bad := [("mod",low,0),("shl",1,Int.ofNat bits),("shr",1,Int.ofNat bits)] ++
+      (if signed then [("mod",low,-1)] else [])
+    good ++ aborts ++ bad.map fun (op,x,y) =>
+      { name := s!"wide {suffix} target {target} rejects {op} {y}", rule := "ops.split", accept := false,
+        prog := prog ty [letv "r" ty (.prim (op ++ "_" ++ suffix) (operand x)
+          (if op == "shl" || op == "shr" then .nat y.toNat else operand y)), .ret (cp "r") []] : Test }
+
+def integerSignatureTests : List Test :=
+  [ ("add_i8", Operand.integer 8 false 1, Operand.integer 8 false 1, Ty.int 8),
+    ("add_u8", .integer 16 false 1, .integer 16 false 1, .int 16),
+    ("add_i64", .integer 64 true 1, .integer 64 false 1, .sint 64),
+    ("shl_i8", .integer 8 true 1, .integer 8 true 1, .sint 8),
+    ("shr_u64", .integer 64 false 1, .integer 64 false 1, .int 64),
+    ("shl_u08", .integer 8 false 1, .nat 1, .int 8) ].map fun (op,x,y,ty) =>
+      { name := s!"integer tag rejects mismatched operands {op}", rule := "core.check.prim", accept := false,
+        prog := prog ty [letv "r" ty (.prim op x y), .ret (cp "r") []] : Test }
+
+def primitiveTests : List Test := integerSignatureTests ++ wideIntegerTests ++ integerTests ++ [
   { name := "arithmetic on bool is not a primitive", rule := "core.check.prim", accept := false,
     prog := prog .bool [letv "x" .bool (.prim "add" (.bool true) (.bool false)), .ret (cp "x") []] },
   { name := "an unknown runtime primitive", rule := "core.check.prim", accept := false,
@@ -508,6 +605,31 @@ def partTests : List Test := [
 ]
 
 def elementTests : List Test := [
+  { name := "a target width array index proved by the length", rule := "core.check.element", accept := true,
+    run := some (.returned "2"), prog := { (prog u32 [
+      arr3,
+      letv "n" (.targetInt 64 false) (.len (.loc "a")),
+      letv "i" (.targetInt 64 false) (.use (.targetInteger 64 false 1)),
+      letv "ok" .bool (.prim "lt" (cp "i") (cp "n")),
+      ite (cp "ok") (.ret (.copy (el "a" (.loc "i"))) []) (.ret (.nat 0) []) ]) with pointerBits := some 64 } },
+  { name := "a repeated array evaluates to copies of the element", rule := "core.check.element", accept := true,
+    run := some (.returned "42"), prog := withCore u32 [
+      letv "a" (.array u32 5) (.arrayRepeat (.nat 42) 5),
+      .ret (.copy (el "a" (.lit 4))) [] ] },
+  { name := "array repetition cannot duplicate a linear element", rule := "core.check.element", accept := false,
+    prog := withCore .unit [
+      letv "t" Ticket (call "mint" []),
+      letv "a" (.array Ticket 2) (.arrayRepeat (mv "t") 2),
+      .abort ] },
+  { name := "a typed empty array has length zero", rule := "core.check.len", accept := true,
+    run := some (.returned "0"), prog := withCore u32 [
+      letv "a" (.array u32 0) (.emptyArray u32),
+      letv "n" u32 (.len (.loc "a")), .ret (mv "n") [] ] },
+  { name := "a signed target index is rejected", rule := "core.check.element", accept := false,
+    prog := withCore u32 [
+      arr3,
+      letv "i" (.targetInt 64 true) (.use (.targetInteger 64 true 1)),
+      .ret (.copy (el "a" (.loc "i"))) [] ] },
   { name := "an element read in bounds", rule := "core.check.element", accept := true,
     run := some (.returned "3"), prog := withCore u32 [arr3, .ret (.copy (el "a" (.lit 2))) []] },
   { name := "an element read out of bounds", rule := "core.check.element", accept := false,
@@ -1076,7 +1198,7 @@ def decisionTests : List Test :=
     { name := "a linear parent cannot be consumed twice", rule := "core.check.destruct", accept := false,
       prog := prog .unit [letv "t" Ticket (.struct "Ticket" []),.destruct "t",.destruct "t",retU] }
   ] ++
-  ([8,16,32,64].flatMap fun w =>
+  ([8,16,32,64,128].flatMap fun w =>
     [ { name := s!"the maximum u{w} literal retains its width", rule := "core.check.literal", accept := true,
         run := some (.returned (toString (2^w-1))), prog := prog (.int w) [.ret (.integer w false (Int.ofNat (2^w-1))) []] },
       { name := s!"the minimum i{w} literal is one value", rule := "core.check.literal", accept := true,
@@ -1236,7 +1358,49 @@ def booleanTests : List Test := [false,true].flatMap fun x =>
       prog := prog .bool [letv "b" .bool (.prim "lt" (.bool x) (.bool y)),
         prove (eq (tv "b") (.bool (!x && y))), .ret (cp "b") []] }
 
-def tests : List Test := previousTests ++ decisionTests ++ stateTests ++ linearTests ++ naturalTests ++ booleanTests
+def textTests : List Test :=
+  let text : StaticDecl := { name := "TEXT", ty := .str, init := .bytes ("é" ++ String.singleton (Char.ofNat 0) ++ "🙂") }
+  [
+    { name := "a text literal length counts UTF-8 bytes", rule := "text.str", accept := true,
+      run := some (.returned "7"), prog := withCore u32 [
+        letv "n" u32 (.len (.stat text.name)), prove (eq (tv "n") (.nat 7)), .ret (mv "n") [] ] [text] },
+    { name := "a text literal is immutable", rule := "text.static", accept := false,
+      prog := withCore .unit [retU] [{text with isMut := true}] }
+  ]
+
+def charTests : List Test := [
+  { name := "a character converts to its scalar code", rule := "text.char", accept := true,
+    run := some (.returned "128512"), prog := prog u32 [
+      letv "c" .char (.use (.char 0x1F600)),
+      letv "n" u32 (.unary .charCode (cp "c")),
+      prove (Term.mk2 "le" (tv "n") (.nat 0x10FFFF)),
+      .ret (mv "n") [] ] },
+  { name := "a character from a proved scalar code", rule := "text.char", accept := true,
+    run := some (.returned "42"), prog := prog u32 [
+      letv "c" .char (.unary .charFrom (.nat 42)),
+      letv "n" u32 (.unary .charCode (mv "c")),
+      .ret (mv "n") [] ] },
+  { name := "a surrogate is not a character literal", rule := "text.char", accept := false,
+    prog := prog .unit [letv "c" .char (.use (.char 0xD800)), retU] },
+  { name := "a surrogate cannot be converted to a character", rule := "text.char", accept := false,
+    prog := prog .unit [letv "c" .char (.unary .charFrom (.nat 0xD800)), retU] }
+]
+
+def floatTests : List Test := [
+  { name := "a float preserves a NaN payload in a bit round trip", rule := "ops.float.bits", accept := true,
+    run := some (.returned "2143363909"), prog := prog u32 [
+      letv "x" (.float 32) (.unary .floatFromBits (.nat 0x7FC12345)),
+      letv "bits" u32 (.unary .floatToBits (mv "x")),
+      prove (eq (tv "bits") (.nat 0x7FC12345)),
+      .ret (mv "bits") [] ] },
+  { name := "a float is not an integer arithmetic operand", rule := "types.float.opaque", accept := false,
+    prog := prog .unit [
+      letv "x" (.float 32) (.unary .floatFromBits (.nat 0)),
+      letv "wrong" u32 (.prim "add" (cp "x") (cp "x")),
+      retU ] }
+]
+
+def tests : List Test := floatTests ++ charTests ++ textTests ++ previousTests ++ decisionTests ++ stateTests ++ linearTests ++ naturalTests ++ booleanTests
 
 structure Report where
   test : Test

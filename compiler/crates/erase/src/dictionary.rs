@@ -99,7 +99,10 @@ fn roots_args(args: &[c::Arg], out: &mut Vec<String>) {
 }
 fn roots_rval(r: &c::RVal, out: &mut Vec<String>) {
     match r {
-        c::RVal::Use(o) => roots_operand(o, out),
+        c::RVal::Use(o) | c::RVal::ArrayRepeat(o, _) | c::RVal::Unary(_, o) => {
+            roots_operand(o, out)
+        }
+        c::RVal::EmptyArray(_) => {}
         c::RVal::Prim(_, a, b) => {
             roots_operand(a, out);
             roots_operand(b, out);
@@ -130,7 +133,13 @@ fn roots_rval(r: &c::RVal, out: &mut Vec<String>) {
 fn scalar(t: &c::Ty) -> bool {
     matches!(
         t,
-        c::Ty::Int(_) | c::Ty::SInt(_) | c::Ty::TargetInt(..) | c::Ty::Bool | c::Ty::Unit
+        c::Ty::Int(_)
+            | c::Ty::SInt(_)
+            | c::Ty::TargetInt(..)
+            | c::Ty::Bool
+            | c::Ty::Char
+            | c::Ty::Float(_)
+            | c::Ty::Unit
     )
 }
 
@@ -212,6 +221,7 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
             }
             let r = match r {
                 c::RVal::Use(o) => c::RVal::Use(operand(o, &rename)?),
+                c::RVal::Unary(op, o) => c::RVal::Unary(*op, operand(o, &rename)?),
                 c::RVal::Prim(n, a, b) => {
                     c::RVal::Prim(n.clone(), operand(a, &rename)?, operand(b, &rename)?)
                 }
@@ -255,6 +265,8 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
                         .map(|o| operand(o, &rename))
                         .collect::<Result<_>>()?,
                 ),
+                c::RVal::EmptyArray(t) => c::RVal::EmptyArray(t.clone()),
+                c::RVal::ArrayRepeat(o, n) => c::RVal::ArrayRepeat(operand(o, &rename)?, *n),
                 c::RVal::Len(p) => c::RVal::Len(place(p, &rename)?),
                 c::RVal::Deref(n, k) => c::RVal::Deref(rename(n)?, k.clone()),
             };
@@ -379,6 +391,7 @@ impl Plan {
         let p = match o {
             c::Operand::Copy(p) | c::Operand::Move(p) => p,
             c::Operand::Bool(_) => return Ok(c::Ty::Bool),
+            c::Operand::Char(_) => return Ok(c::Ty::Char),
             _ => return Err(err("case operand has no enum place")),
         };
         let ty = self
@@ -672,6 +685,7 @@ impl<'p> Builder<'p> {
                 )
             }
             c::RVal::Use(o) => c::RVal::Use(self.operand(o)?),
+            c::RVal::Unary(op, o) => c::RVal::Unary(*op, self.operand(o)?),
             c::RVal::Prim(n, a, b) => c::RVal::Prim(n.clone(), self.operand(a)?, self.operand(b)?),
             c::RVal::Call(n, args, ls, gs) => {
                 c::RVal::Call(n.clone(), self.args(args)?, ls.clone(), gs.clone())
@@ -688,6 +702,8 @@ impl<'p> Builder<'p> {
                 v.clone(),
                 os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?,
             ),
+            c::RVal::EmptyArray(t) => c::RVal::EmptyArray(self.layouts.ty(t).map_err(err)?),
+            c::RVal::ArrayRepeat(o, n) => c::RVal::ArrayRepeat(self.operand(o)?, *n),
             c::RVal::Array(os) => {
                 c::RVal::Array(os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?)
             }
@@ -1011,6 +1027,8 @@ impl Runtime<'_> {
                 signed: true,
             },
             c::Ty::Bool => Type::Bool,
+            c::Ty::Char => Type::Char,
+            c::Ty::Float(w) => Type::Float(*w),
             c::Ty::Unit => Type::Unit,
             _ => return Err(err("a shared scalar operation depends on a generic layout")),
         }))
@@ -1062,7 +1080,8 @@ impl Runtime<'_> {
                 Operand::Integer {
                     bits: *bits,
                     signed: *signed,
-                    value: n.parse().map_err(|_| err("invalid integer literal"))?,
+                    value: IntegerValue::parse(n, *signed)
+                        .ok_or_else(|| err("invalid integer literal"))?,
                 }
             }
             c::Operand::Bool(b) => Operand::Bool(*b),
@@ -1078,11 +1097,19 @@ impl Runtime<'_> {
         let value = match r {
             c::RVal::Use(o) => Value::Use(self.scalar_operand(plan, f, o, &mut ss)?),
             c::RVal::Prim(op, a, b) => {
-                let op = match op.as_str() {
+                let op = match proverb_core::intern::integer_op(op)
+                    .map_or(op.as_str(), |(base, _, _)| base)
+                {
                     "add" => Op::Add,
                     "sub" => Op::Sub,
                     "mul" => Op::Mul,
                     "div" => Op::Div,
+                    "mod" => Op::Mod,
+                    "shl32" | "shl" => Op::Shl,
+                    "shr32" | "shr" => Op::Shr,
+                    "band" => Op::BitAnd,
+                    "bor" => Op::BitOr,
+                    "bxor" => Op::BitXor,
                     "eq" => Op::Eq,
                     "lt" => Op::Lt,
                     "ne" => Op::Ne,

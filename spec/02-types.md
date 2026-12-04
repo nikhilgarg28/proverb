@@ -3,8 +3,9 @@
 ## Runtime types
 
 r[types.primitive]
-The primitive runtime types are the fixed-width integers `i8` to `i64`,
-`u8` to `u64`, `isize`, `usize`; `bool`; the floats `f32`, `f64`; and
+The primitive runtime types are signed and unsigned 8-, 16-, 32-, 64-,
+and 128-bit integers (`i8` through `i128` and `u8` through `u128`);
+`isize`, `usize`; `bool`; the floats `f32`, `f64`; and
 `char` ([text.char](15-text.md)). `str` is a built-in unsized type
 ([text.str](15-text.md)). A number written with a suffix, `5u8` or
 `2.5f32`, has that type. One written without has the type its uses in the

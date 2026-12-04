@@ -126,27 +126,27 @@ def Env.modeOf (env : Env) (s : Sym) (x : String) : Option Mode :=
   | none => (holdOf s x).map (·.mode)
 
 partial def isCopy (prog : Program) : Ty → Bool
-  | .int _ | .sint _ | .targetInt .. | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
+  | .int _ | .sint _ | .targetInt .. | .char | .float _ | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
   | .named n | .indexed n _ =>
       match prog.struct? n, prog.enum? n with
       | some d, _ => d.copy
       | _, some d => d.copy
       | _, _ => false
   | .array t _ => isCopy prog t
-  | .perm _ _ | .slice _ => false
+  | .perm _ _ | .slice _ | .str => false
   | .param _ | .assoc .. => false
   | t@(.apply ..) => ((Generics.classes prog {} [] t).toOption.map (·.copy)).getD false
 
 /-- core.ctx.own.cell: a type whose values may be discarded with no action. -/
 partial def isPlain (prog : Program) : Ty → Bool
-  | .int _ | .sint _ | .targetInt .. | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
+  | .int _ | .sint _ | .targetInt .. | .char | .float _ | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
   | .named n | .indexed n _ =>
       match prog.struct? n, prog.enum? n with
       | some d, _ => d.plain
       | _, some d => d.plain
       | _, _ => false
   | .array t _ => isPlain prog t
-  | .perm _ _ | .slice _ => false
+  | .perm _ _ | .slice _ | .str => false
   | .param _ | .assoc .. => false
   | t@(.apply ..) => ((Generics.classes prog {} [] t).toOption.map (·.plain)).getD false
 
@@ -199,7 +199,9 @@ def ixTerm (s : Sym) : Ix → Chk Term
   | .lit n => pure (.nat n)
   | .loc y => do
       let (ty, c) ← getLocal s y
-      if ty != .int 32 then err s!"the index {y} is not an integer" else
+      if ty != .int 32 && ty != .targetInt 32 false && ty != .targetInt 64 false then
+        err s!"the index {y} is not an integer"
+      else
       match c.norm with
       | .flat (.whole t) => pure t
       | _ => err s!"the index {y} is not whole"
@@ -207,7 +209,7 @@ def ixTerm (s : Sym) : Ix → Chk Term
 /-- The length of an array or slice whose content is `t`. -/
 def lenTerm : Ty → Term → Chk Term
   | .array _ n, _ => pure (.nat n)
-  | .slice _, t => pure (Term.app (.const "len") t)
+  | .slice _, t | .str, t => pure (Term.app (.const "len") t)
   | _, _ => err "the length of a value that is not an array or a slice"
 
 def wholeRoot (prog : Program) (s : Sym) (r : Root) : Chk (Ty × Term) := do
@@ -302,7 +304,15 @@ def Ty.mentions (x : String) : Ty → Bool
 whole struct, an element and a range update the whole's term. -/
 def updatePart (prog : Program) (s : Sym) (p : Place) (v : Term) : Chk Sym :=
   match p with
-  | .loc x => pure (setLocal s x (.flat (.whole v)))
+  | .loc x => do
+      let (ty, content) ← getLocal s x
+      let mut next := setLocal s x (.flat (.whole v))
+      if let .flat (.whole old) := content then
+        if ty.isUnsized then
+          let before ← lenTerm ty old
+          let after ← lenTerm ty v
+          next := { next with facts := next.facts ++ [Term.mk2 "eq" after before] }
+      pure next
   | .field x f => do
       let (ty, c) ← getLocal s x
       match c with
@@ -364,7 +374,7 @@ def Env.paramMode (env : Env) (x : String) : Option Mode :=
 /-- core.check.move and core.check.copy. Returns the value's term and type. -/
 def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
   | .integer bits signed value =>
-      let widthOK := [8, 16, 32, 64].contains bits
+      let widthOK := [8, 16, 32, 64, 128].contains bits
       let low : Int := if signed then -(2 ^ (bits - 1) : Int) else 0
       let high : Int := if signed then 2 ^ (bits - 1) else 2 ^ bits
       if !widthOK || value < low || value >= high then err "integer literal is outside its resolved type" else
@@ -379,6 +389,9 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
       pure (t, .targetInt bits signed, s)
   | .nat n => if n < 4294967296 then pure (.nat n, .int 32, s)
       else err "runtime integer literal is outside u32"
+  | .char n =>
+      if n ≤ 0x10FFFF && (n < 0xD800 || 0xE000 ≤ n) then pure (.nat n, .char, s)
+      else err "character literal is not a Unicode scalar value"
   | .bool b => pure (.bool b, .bool, s)
   | .unit => pure (.const "()", .unit, s)
   | .fnAddr f => do
@@ -593,20 +606,82 @@ def evalOps (env : Env) : List Operand → Sym → Chk (List Term × List Ty × 
       let (ts, tys, s2) ← evalOps env os s1
       pure (t :: ts, ty :: tys, s2)
 
+private def evalLen (env : Env) (s : Sym) (a : Aux) (p : Place) (result : Ty) :
+    Chk (Term × Ty × Sym × Aux) := do
+  let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
+  holdCheck s p true
+  match ← readFC env.prog s p with
+  | .whole t => do let n ← lenTerm ty t; pure (n, result, s, a)
+  | _ => err s!"len of {repr p}: the place is not whole"
+
 def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × Aux)
   | .use o => do let (t, ty, s') ← evalOp env s o; pure (t, ty, s', a)
+  | .unary op value => do
+      let (x, ty, next) ← evalOp env s value
+      match op with
+      | .charCode =>
+          if ty != .char then err "char_code requires a character" else
+          let facts := next.facts ++ [Term.app (.const "unicodeScalar") x, Term.mk2 "le" x (.nat 0x10FFFF)]
+          pure (x, .int 32, { next with facts }, a)
+      | .charFrom =>
+          if ty != .int 32 then err "char_from requires u32" else
+          let ok := Term.provable next.facts
+          let valid := ok (Term.app (.const "unicodeScalar") x) ||
+            (ok (Term.mk2 "le" x (.nat 0x10FFFF)) &&
+              (ok (Term.mk2 "lt" x (.nat 0xD800)) || ok (Term.mk2 "le" (.nat 0xE000) x)))
+          if valid then pure (x, .char, next, a) else err "cannot prove the character code is a Unicode scalar value"
+      | .floatFromBits =>
+        match ty with
+        | .int w =>
+          if w == 32 || w == 64 then
+            let f := match x with
+              | .app (.const n) x => if n == s!"bits{w}" then x else .app (.const s!"float{w}") x
+              | _ => .app (.const s!"float{w}") x
+            pure (f, .float w, next, a)
+          else err "float_from_bits requires u32 or u64"
+        | _ => err "float_from_bits requires u32 or u64"
+      | .floatToBits =>
+        match ty with
+        | .float w =>
+          let bits := match x with
+            | .app (.const n) b => if n == s!"float{w}" then b else .app (.const s!"bits{w}") x
+            | _ => .app (.const s!"bits{w}") x
+          pure (bits, .int w, next, a)
+        | _ => err "float_to_bits requires a float"
   | .prim op x y => do
       let (tx, tyx, s1) ← evalOp env s x
       let (ty_, tyy, s2) ← evalOp env s1 y
-      if tyx != tyy then err s!"{op}: operands differ in type" else
-      let res ← match op, tyx with
-        | "add", .int 32 | "sub", .int 32 | "mul", .int 32 | "div", .int 32 => pure (.int 32)
-        | "eq", .int 32 | "eq", .bool | "lt", .int 32 | "lt", .bool | "ne", .int 32 | "ne", .bool => pure Ty.bool
-        | _, _ => err s!"{op}: unsupported primitive or operand type"
-      -- a proved operation (ops.split): the obligation is discharged here
-      if op == "div" && !Term.provable s2.facts (Term.mk2 "ne" ty_ (.nat 0)) then
+      let typed := integerOp op
+      let (base, bits, signed) := typed.getD (op, 32, false)
+      let shift := base == "shl" || base == "shr" || base == "shl32" || base == "shr32"
+      if (if shift && typed.isSome then tyy != .int 32 else tyx != tyy) then err s!"{op}: operands differ in type" else
+      let numeric := match tyx with
+        | .int w => [8,16,32,64,128].contains w
+        | .sint w => [8,16,32,64,128].contains w
+        | .targetInt w _ => [32,64].contains w
+        | _ => false
+      let res ← if ["eq", "lt", "ne"].contains op && (numeric || tyx == .bool || tyx == .char) then pure Ty.bool
+        else if typed.isSome then
+          if tyx == (if signed then .sint bits else .int bits) || tyx == .targetInt bits signed then pure tyx
+          else err s!"{op}: unsupported primitive or operand type"
+        else match op, tyx with
+          | "add", .int 32 | "sub", .int 32 | "mul", .int 32 | "div", .int 32
+          | "mod", .int 32 | "shl32", .int 32 | "shr32", .int 32 => pure (.int 32)
+          | "band", .int 32 | "bor", .int 32 | "bxor", .int 32 => pure (.int 32)
+          | "band", .bool | "bor", .bool | "bxor", .bool => pure Ty.bool
+          | _, _ => err s!"{op}: unsupported primitive or operand type"
+      if (base == "div" || base == "mod") && !Term.provable s2.facts (Term.mk2 "ne" ty_ (.nat 0)) then
         err "division: the divisor is not known to be non-zero" else
-      pure (.app (.app (.const op) tx) ty_, res, s2, a)
+      if base == "mod" && signed &&
+          !(Term.provable s2.facts (Term.mk2 "ne" tx (Term.ofInt (-(2 ^ (bits - 1) : Int)))) ||
+            Term.provable s2.facts (Term.mk2 "ne" ty_ (Term.ofInt (-1)))) then
+        err "remainder: cannot exclude signed minimum with divisor minus one" else
+      if shift && !Term.provable s2.facts (Term.mk2 "lt" ty_ (.nat bits)) then
+        err s!"shift: the count is not known to be less than {bits}" else
+      let result := Term.mk2 op tx ty_
+      let s2 := if base == "mod" && !signed then { s2 with facts := s2.facts ++ [Term.mk2 "lt" result ty_] } else s2
+      let s2 := if base == "sub" && !signed then { s2 with facts := s2.facts ++ [Term.mk2 "le" result tx] } else s2
+      pure (result, res, s2, a)
   | .call f args largs binds => do
       let (r, ty, s1, a1, _) ← checkCall env s a f args largs binds
       pure (r, ty, s1, a1)
@@ -660,13 +735,17 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       | t :: rest =>
           if rest.any (· != t) then err "the elements of an array value differ in type" else
           pure (ts.foldl Term.app (.const "arr"), .array t ts.length, s1, a)
-  | .len p => do
-      -- core.check.len
-      let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
-      holdCheck s p true
-      match ← readFC env.prog s p with
-      | .whole t => do let n ← lenTerm ty t; pure (n, .int 32, s, a)
-      | _ => err s!"len of {repr p}: the place is not whole"
+  | .emptyArray elem => do
+      let t ← Generics.normalize env.prog env.genericScope elem
+      pure (.const "arr", .array t 0, s, a)
+  | .arrayRepeat elem count => do
+      if count == 0 then err "array repetition needs a positive count"
+      let (v, t, s') ← evalOp env s elem
+      if count > 1 && !(← Generics.classes env.prog env.genericScope [] t).copy then err "a repeated element is not Copy"
+      pure (Term.mk2 "arrRepeat" v (.nat count), .array t count, s', a)
+  | .len p =>
+      let result := env.prog.pointerBits.map (Ty.targetInt · false) |>.getD (.int 32)
+      evalLen env s a p result
   | .callPtr o args => do
       -- core.check.call-pointer
       let (_, ty, s1) ← evalOp env s o
@@ -1164,7 +1243,11 @@ def checkFn (prog : Program) (f : FnDecl) (genericScope : Generics.Scope := {}) 
 def checkStatics (prog : Program) : Chk Unit := do
   for d in prog.statics do
     -- static.class: a static holds no permission and no linear value
-    if !isPlain prog d.ty then err s!"static {d.name}: its type is not plain"
+    if d.ty == .str then
+      match d.init with
+      | .bytes _ => if d.isMut then err "a text literal is immutable"
+      | _ => err "a text static needs a UTF-8 literal"
+    else if !isPlain prog d.ty then err s!"static {d.name}: its type is not plain"
 
 def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment := none) : Chk Unit := do
   if !prog.logicalDefinitions.isEmpty then

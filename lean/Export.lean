@@ -18,7 +18,11 @@ def jstr (s : String) : String :=
   let esc := s.toList.map fun c =>
     if c == '"' then "\\\"" else if c == '\\' then "\\\\"
     else if c == '\n' then "\\n" else if c == '\t' then "\\t"
-    else if c.toNat < 32 then " " else String.singleton c
+    else if c.toNat < 32 then
+      let low := c.toNat % 16
+      let hex := Char.ofNat (if low < 10 then 48 + low else 87 + low)
+      "\\u00" ++ toString (c.toNat / 16) ++ String.singleton hex
+    else String.singleton c
   "\"" ++ String.join esc ++ "\""
 
 def jarr (xs : List String) : String := "[" ++ ",".intercalate xs ++ "]"
@@ -45,6 +49,7 @@ partial def term : Term → String
   | .nat n => if n < 2^64 then con "Nat" [toString n] else con "BigNat" [jstr (toString n)]
   | .bool b => con "Bool" [jbool b]
   | .const c => con "Const" [jstr c]
+  | .bytes text => con "Bytes" [jstr text]
   | .app f a => con "App" [term f, term a]
 
 partial def ty : Ty → String
@@ -56,6 +61,8 @@ partial def ty : Ty → String
   | .sint b => con "SInt" [toString b]
   | .targetInt b sign => con "TargetInt" [toString b,jbool sign]
   | .bool => jstr "Bool"
+  | .char => jstr "Char"
+  | .float w => con "Float" [toString w]
   | .unit => jstr "Unit"
   | .ptr t => con "Ptr" [ty t]
   | .named n => con "Named" [jstr n]
@@ -63,6 +70,7 @@ partial def ty : Ty → String
   | .perm k i => con "Perm" [jstr k, term i]
   | .array t n => con "Array" [ty t, toString n]
   | .slice t => con "Slice" [ty t]
+  | .str => jstr "Str"
   | .fnPtr ps r => con "FnPtr" [jarr (ps.map fun (m, t) => jarr [mode m, ty t]), ty r]
   | .externFn ps r => con "ExternFn" [jarr (ps.map ty), ty r]
 
@@ -95,6 +103,7 @@ def operand : Operand → String
   | .nat n => con "Nat" [toString n]
   | .integer w sign n => con "Integer" [toString w, jbool sign, jstr (toString n)]
   | .targetInteger w sign n => con "TargetInteger" [toString w,jbool sign,jstr (toString n)]
+  | .char n => con "Char" [toString n]
   | .bool b => con "Bool" [jbool b]
   | .unit => jstr "Unit"
   | .fnAddr f => con "FnAddr" [jstr f]
@@ -112,7 +121,14 @@ def larg : LArg → String
 
 def strs (xs : List String) : String := jarr (xs.map jstr)
 
+def unary : UnaryOp → String
+  | .charCode => jstr "CharCode"
+  | .charFrom => jstr "CharFrom"
+  | .floatFromBits => jstr "FloatFromBits"
+  | .floatToBits => jstr "FloatToBits"
+
 def rval : RVal → String
+  | .unary op o => con "Unary" [unary op, operand o]
   | .use o => con "Use" [operand o]
   | .prim op a b => con "Prim" [jstr op, operand a, operand b]
   | .call f args largs binds => con "Call" [jstr f, jarr (args.map arg), jarr (largs.map larg), strs binds]
@@ -122,6 +138,8 @@ def rval : RVal → String
   | .struct n fields => con "Struct" [jstr n, jarr (fields.map fun (f, o) => jarr [jstr f, operand o])]
   | .enum n v args => con "Enum" [jstr n, jstr v, jarr (args.map operand)]
   | .array os => con "Array" [jarr (os.map operand)]
+  | .emptyArray t => con "EmptyArray" [ty t]
+  | .arrayRepeat o n => con "ArrayRepeat" [operand o, toString n]
   | .len p => con "Len" [place p]
   | .callPtr o args => con "CallPtr" [operand o, jarr (args.map arg)]
 
@@ -255,6 +273,9 @@ def program (p : Program) : String := jobj ([
     (if d.linkage == .internal then [] else [("linkage", linkage d.linkage)])))),
   ("perms", jarr (p.perms.map fun (k, l) => jarr [jstr k, jbool l])),
   ("fns", jarr (p.fns.map fnDecl))] ++
+  (match p.pointerBits with
+    | some bits => [("target", jobj [("pointer_width", jstr (if bits == 32 then "W32" else "W64")), ("endian", jstr "Little")])]
+    | none => []) ++
   (if p.logicalDefinitions.isEmpty then [] else
     [("logical_definitions", (Lean.toJson p.logicalDefinitions).compress)]) ++
   (if p.genericFns.isEmpty && p.genericStructs.isEmpty && p.genericEnums.isEmpty &&

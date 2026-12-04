@@ -410,6 +410,7 @@ impl<'p> Builder<'p> {
                 )
             }
             RVal::Use(o) => RVal::Use(self.operand(o)?),
+            RVal::Unary(op, o) => RVal::Unary(*op, self.operand(o)?),
             RVal::Prim(n, a, b) => RVal::Prim(n.clone(), self.operand(a)?, self.operand(b)?),
             RVal::Call(n, args, ls, gs) => {
                 RVal::Call(n.clone(), self.args(args)?, ls.clone(), gs.clone())
@@ -426,6 +427,8 @@ impl<'p> Builder<'p> {
                 v.clone(),
                 os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?,
             ),
+            RVal::EmptyArray(t) => RVal::EmptyArray(self.ty(t)?),
+            RVal::ArrayRepeat(o, n) => RVal::ArrayRepeat(self.operand(o)?, *n),
             RVal::Array(os) => {
                 RVal::Array(os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?)
             }

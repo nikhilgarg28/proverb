@@ -148,3 +148,16 @@ with ordinary type arguments during specialization. Each body obligation is
 derived independently, including generic calls. Unknown model parameters and
 unrepresented concrete model types reject; metadata never supplies an assumed
 carrier or proof. Current concrete models are unsigned integers and Boolean.
+
+## Finite integer primitives
+
+`Prim` names `add_u8`, `sub_i64`, `shl_i16`, etc. carry an explicit fixed
+width and sign. Supported bases are `add`, `sub`, `mul`, `div`, `mod`, `shl`,
+`shr`, `band`, `bor`, `bxor`; suffixes are u/i followed by 8/16/32/64/128.
+The tag must agree with the left operand's type (including resolved target
+integers). Both operands share that type except shift counts, which are u32.
+`eq`, `ne`, `lt` accept all represented integer types, with matching operands.
+Legacy unsuffixed arithmetic/bit primitives and `shl32`/`shr32` retain their
+u32 signatures; boolean bitwise operations also retain their old names.
+Arithmetic is checked at runtime. Core proves nonzero divisors and bounded
+counts; signed remainder additionally excludes the minimum/-1 pair.

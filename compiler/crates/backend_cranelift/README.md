@@ -43,6 +43,9 @@ abort never unwinds. It does not provide an incremental compilation cache or
 cross-compilation. The target ISA is selected from the host.
 
 Both profiles preserve overflow checks, assertions and explicit aborts.
+Remainder and shifts use unsigned instructions; the core proves nonzero
+divisors and counts below 32 before erasure. Bitwise instructions preserve
+the input width, including boolean values.
 Cranelift's own verifier runs in both profiles. The testkit compares every
 accepted fixture and random executions with Lean and sanitized C, observes
 expected aborts as SIGABRT, exercises separate C callers and shared libraries,
@@ -61,3 +64,15 @@ separately. The release default is LLVM at O3; C and Cranelift remain explicit o
 original core and adds a public host `main`; the Proverb definition remains
 local. Library emission never selects an entry from an erased signature.
 The CLI supplies this adapter for `build --emit exe` and `run`.
+
+Integer arithmetic uses signed/unsigned overflow instructions at the operand
+width, including 64-bit multiplication. Signed division guards MIN / -1
+before issuing the native instruction. Division/remainder truncate toward
+zero; signed right shift uses `sshr`, unsigned uses `ushr`. Core establishes
+nonzero divisors, bounded u32 shift counts and the signed remainder exclusion.
+
+The backend represents 128-bit scalars in Cranelift's I128 type. Checked
+multiplication accounts for both 64-bit limbs and cross-product carries.
+Wide division and remainder call the compiler runtime routines supplied
+by the system C linker driver. Wide values do not extend defined extern
+signature eligibility.

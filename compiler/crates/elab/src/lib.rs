@@ -38,6 +38,12 @@ pub struct Elaborated {
 }
 
 impl Elaborated {
+    pub fn source_declarations(&self) -> impl Iterator<Item = (&str, FileId, u32)> {
+        self.sources
+            .iter()
+            .map(|(name, file, node)| (name.as_str(), *file, *node))
+    }
+
     pub fn render(&self, resolved: &Resolved) -> String {
         let mut out = String::new();
         for (file, d) in &self.diags {
@@ -310,6 +316,20 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 }
                 for f in adt.fields.iter().filter(|f| !f.logical) {
                     match lw.core_ty(f.ty) {
+                        // Every named field type in an extern layout must itself
+                        // opt in. Check the float at its declaring field once,
+                        // regardless of how many outer interfaces use the struct.
+                        Some(proverb_core::Ty::Float(_)) if adt.foreign => {
+                            diags.push((
+                                adt.file,
+                                codes::not_yet(
+                                    f.span,
+                                    "this field uses a float in an extern layout",
+                                    "the floating-point C ABI",
+                                ),
+                            ));
+                            ok = false;
+                        }
                         Some(t) => fields.push((f.name.clone(), t)),
                         None => {
                             diags.push((
@@ -430,6 +450,17 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 parameters: &[],
             };
             match lw.core_ty(*ty) {
+                Some(proverb_core::Ty::Float(_)) => {
+                    diags.push((
+                        item.file,
+                        codes::not_yet(
+                            item.name_span,
+                            "this extern alias names a float",
+                            "the floating-point C ABI",
+                        ),
+                    ));
+                    continue;
+                }
                 Some(target) => {
                     if item.vis == proverb_resolve::Vis::Public {
                         program.type_exports.push((item.name.clone(), target));
@@ -507,7 +538,8 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             let core = names.fns[&FnId(i as u32)].clone();
             def_at.insert(core.clone(), (f.file, f.name_span));
             match r {
-                Some(Ok((decl, uses))) => {
+                Some(Ok((decl, literals, uses))) => {
+                    program.statics.extend(literals);
                     defs.insert(core, (decl, uses));
                 }
                 Some(Err(d)) => {
@@ -518,7 +550,8 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             continue;
         }
         match r {
-            Some(Ok((decl, uses))) => {
+            Some(Ok((decl, literals, uses))) => {
+                program.statics.extend(literals);
                 if !uses.is_empty() {
                     fn_uses.insert(decl.name.clone(), (f.file, f.name_span, uses));
                 }
@@ -919,45 +952,221 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     }
 }
 
+/// Function named in a Core bounds-check failure. Raw Core input does not
+/// use this source diagnostic.
+pub fn index_obligation_function(error: &str) -> Option<&str> {
+    let error = error
+        .strip_prefix("core rejected the program: ")
+        .unwrap_or(error);
+    let (name, detail) = error.split_once(": cannot prove the ")?;
+    (detail.starts_with("index ") || detail.starts_with("range ")).then_some(name)
+}
+
+/// Highlight an access only when it is the sole candidate in the function.
+pub fn index_obligation(
+    decl: proverb_syntax::Node<'_>,
+    text: &str,
+) -> Option<proverb_syntax::Diagnostic> {
+    use proverb_syntax::{Diagnostic, Kind};
+    fn collect<'a>(n: proverb_syntax::Node<'a>, sites: &mut Vec<proverb_syntax::Node<'a>>) {
+        if n.kind() == Kind::IndexExpr {
+            sites.push(n);
+        }
+        for child in n
+            .children()
+            .filter(|c| !c.is_token() && c.kind() != Kind::FnItem)
+        {
+            collect(child, sites);
+        }
+    }
+
+    let mut sites = Vec::new();
+    collect(decl.child(Kind::Block)?, &mut sites);
+    let diagnostic = match sites.as_slice() {
+        [] => return None,
+        [site] => Diagnostic::new(
+            codes::PROOF_NOT_FOUND,
+            format!("cannot prove that `{}` is in bounds", site.text(text)),
+            site.span(),
+            "a bounds proof is needed here",
+        ),
+        _ => Diagnostic::new(
+            codes::PROOF_NOT_FOUND,
+            "cannot prove an index or range is in bounds",
+            decl.span(),
+            "a bounds proof is missing in this function",
+        ),
+    };
+    Some(diagnostic.help("establish the bounds with a branch, `needs` contract or `assert`"))
+}
+
+/// Find the function whose character conversion lacks a scalar proof.
+pub fn unproved_character_function(error: &str) -> Option<&str> {
+    error
+        .strip_prefix("core rejected the program: ")
+        .unwrap_or(error)
+        .strip_suffix(": cannot prove the character code is a Unicode scalar value")
+}
+
+pub fn character_proof_diagnostic(
+    decl: proverb_syntax::Node<'_>,
+    text: &str,
+) -> Option<Diagnostic> {
+    use proverb_syntax::{Kind, Node};
+    fn find_calls<'a>(node: Node<'a>, text: &str, calls: &mut Vec<Node<'a>>) {
+        if node.kind() == Kind::CallExpr
+            && let Some(path) = node.child(Kind::PathExpr)
+        {
+            let parts: Vec<_> = path
+                .children()
+                .filter(|n| n.kind() == Kind::PathSeg)
+                .filter_map(|n| n.child(Kind::Ident))
+                .map(|n| n.text(text))
+                .collect();
+            if parts.as_slice() == ["char", "from"] {
+                calls.push(node);
+            }
+        }
+        for child in node
+            .children()
+            .filter(|n| !n.is_token() && n.kind() != Kind::FnItem)
+        {
+            find_calls(child, text, calls);
+        }
+    }
+    let mut calls = Vec::new();
+    find_calls(decl.child(Kind::Block)?, text, &mut calls);
+    let span = match calls.as_slice() {
+        [] => return None,
+        [call] => call.span(),
+        _ => decl.span(),
+    };
+    let diagnostic = Diagnostic::new(
+        codes::PROOF_NOT_FOUND,
+        "cannot prove the character code is a Unicode scalar value",
+        span,
+        "a scalar proof is needed",
+    )
+    .help("prove the code is at most 0x10FFFF and outside 0xD800..0xE000");
+    Some(diagnostic)
+}
+
 /// Whether the core checker accepts the program, as a diagnostic if not:
 /// where in the source it is cannot be said yet, so it is reported at the
 /// function the checker names, or at the start of the first file.
 pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileId, Diagnostic)> {
     let err = proverb_core::check_program(&elaborated.program).err()?;
-    if let Some(name) = err.strip_suffix(": division: the divisor is not known to be non-zero")
+    if let Some(name) = index_obligation_function(&err)
+        && let Some((_, file, node)) = elaborated.sources.iter().find(|(n, _, _)| n == name)
+    {
+        let source = resolved.world.file(*file);
+        if let Some(d) = index_obligation(source.parsed.tree.node(*node), &source.text) {
+            return Some((*file, d));
+        }
+    }
+    if let Some(name) = unproved_character_function(&err)
+        && let Some((_, file, node)) = elaborated.sources.iter().find(|(n, _, _)| n == name)
+    {
+        let f = resolved.world.file(*file);
+        if let Some(d) = character_proof_diagnostic(f.parsed.tree.node(*node), &f.text) {
+            return Some((*file, d));
+        }
+    }
+    let signed_remainder =
+        err.strip_suffix(": remainder: cannot exclude signed minimum with divisor minus one");
+    let obligation = err
+        .strip_suffix(": division: the divisor is not known to be non-zero")
+        .map(|name| (name, None))
+        .or_else(|| {
+            err.rsplit_once(": shift: the count is not known to be less than ")
+                .and_then(|(name, bits)| bits.parse::<u32>().ok().map(|bits| (name, Some(bits))))
+        })
+        .or_else(|| signed_remainder.map(|name| (name, None)));
+    if let Some((name, width)) = obligation
         && let Some((_, file, node)) = elaborated.sources.iter().find(|(n, _, _)| n == name)
     {
         let source = resolved.world.file(*file);
         let decl = source.parsed.tree.node(*node);
-        let mut divisions = vec![];
+        let shift = width.is_some();
+        let mut operands = vec![];
         fn collect<'a>(
             n: proverb_syntax::Node<'a>,
             text: &'a str,
-            out: &mut Vec<proverb_syntax::Node<'a>>,
+            shift: bool,
+            out: &mut Vec<(proverb_syntax::Node<'a>, bool)>,
         ) {
-            if n.kind() == proverb_syntax::Kind::BinExpr
-                && n.children().any(|c| c.is_token() && c.text(text) == "/")
-                && let Some(rhs) = n.children().filter(|c| !c.is_token()).nth(1)
-            {
-                out.push(rhs);
+            use proverb_syntax::Kind;
+            if matches!(n.kind(), Kind::BinExpr | Kind::AssignExpr) {
+                let op: String = n
+                    .children()
+                    .filter(|c| c.is_token())
+                    .map(|c| c.text(text))
+                    .collect();
+                let op = op.trim_end_matches('=');
+                let relevant = if shift {
+                    matches!(op, "<<" | ">>")
+                } else {
+                    matches!(op, "/" | "%")
+                };
+                if relevant && let Some(rhs) = n.children().filter(|c| !c.is_token()).nth(1) {
+                    out.push((rhs, op == "%"));
+                }
             }
             for child in n
                 .children()
-                .filter(|c| !c.is_token() && c.kind() != proverb_syntax::Kind::FnItem)
+                .filter(|c| !c.is_token() && c.kind() != Kind::FnItem)
             {
-                collect(child, text, out);
+                collect(child, text, shift, out);
             }
         }
         if let Some(body) = decl.child(proverb_syntax::Kind::Block) {
-            collect(body, &source.text, &mut divisions);
+            collect(body, &source.text, shift, &mut operands);
         }
-        // Do not guess which source operation failed if there is more than
-        // one. Statement-level provenance is still needed for that case.
-        if let [divisor] = divisions.as_slice() {
+        if let [(operand, remainder)] = operands.as_slice() {
             return Some((
                 *file,
-                codes::nonzero_proof(divisor.span(), divisor.text(&source.text)),
+                if signed_remainder.is_some() {
+                    codes::signed_remainder_proof(operand.span())
+                } else if let Some(bits) = width {
+                    codes::shift_proof(operand.span(), operand.text(&source.text), bits)
+                } else if *remainder {
+                    codes::remainder_proof(operand.span(), operand.text(&source.text))
+                } else {
+                    codes::nonzero_proof(operand.span(), operand.text(&source.text))
+                },
             ));
+        }
+        // Until statement provenance is retained, identify the function and
+        // every candidate rather than falsely blaming its first operation.
+        if !operands.is_empty() {
+            let (message, help) = if signed_remainder.is_some() {
+                (
+                    "cannot exclude signed remainder overflow",
+                    "exclude the signed minimum / -1 pair before each remainder",
+                )
+            } else if shift {
+                (
+                    "cannot prove every shift count is below its operand's bit width",
+                    "establish `count < bit_width` before each shift, with a contract, branch or assert",
+                )
+            } else {
+                (
+                    "cannot prove every divisor is nonzero",
+                    "establish `divisor != 0` before each division or remainder, with a contract, branch or assert",
+                )
+            };
+            let mut diagnostic = proverb_syntax::Diagnostic::new(
+                codes::PROOF_NOT_FOUND,
+                message,
+                decl.span(),
+                "a required proof is missing in this function",
+            )
+            .help(help);
+            for (operand, _) in operands {
+                diagnostic =
+                    diagnostic.also(operand.span(), "this operand requires a proof at its use");
+            }
+            return Some((*file, diagnostic));
         }
     }
     if let Some((_, file, node)) = elaborated
