@@ -34,6 +34,22 @@ def main : IO Unit := do
   require "projection retains the actual field value" (ProofKernel.check env {
     term := apps (.constant "Eq.refl" [1]) [c "Nat",.nat "7"]
     type := apps (.constant "Eq" [1]) [c "Nat",field,.nat "7"]}).isOk
+  let observed ← get (RuntimeModel.project fields tail (.bound 0) 0)
+  let observer := ProofKernel.Term.lam pair observed
+  require "an explicit model parameter supports a checked field observer" (ProofKernel.check env {
+    term := observer,type := .pi pair (c "Nat")}).isOk
+  for (expected,verdict) in [("7",true),("8",false)] do
+    require "observer application preserves the selected field" ((ProofKernel.check env {
+      term := apps (.constant "Eq.refl" [1]) [c "Nat",.nat expected]
+      type := apps (.constant "Eq" [1]) [c "Nat",.app observer value,.nat expected]}).isOk == verdict)
+  let (outer,outerFields) ← get (RuntimeModel.structModel program [] (.apply "Wrap" [.named "Pair"] []))
+  let (outerTail,outerMarker) := RuntimeModel.marker outer.origin
+  let outerValue ← get (RuntimeModel.productValue outerFields outerTail [value] outerMarker)
+  let inner ← get (RuntimeModel.project outerFields outerTail outerValue 0)
+  let nestedField ← get (RuntimeModel.project fields tail inner 0)
+  require "nested field observations use the declared model at each level" (ProofKernel.check env {
+    term := apps (.constant "Eq.refl" [1]) [c "Nat",.nat "7"]
+    type := apps (.constant "Eq" [1]) [c "Nat",nestedField,.nat "7"]}).isOk
   let inferred ← get (RuntimeModel.captured env [] [pair] [] (.named "Pair") (some (.bound 0)))
   require "source-point inference preserves the actual aggregate model" (equalTypes env inferred pair)
   require "source-point inference checks the supplied value and telescope"

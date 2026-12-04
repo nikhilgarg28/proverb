@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod control_sequence;
 mod equality;
 mod kept;
+mod model_values;
 mod opening;
 mod proof_exports;
 pub(crate) mod runtime;
@@ -207,6 +208,10 @@ struct Context<'a> {
     /// were checked. Substitution preserves ordinary let reduction during
     /// proof search instead of turning a known value into an arbitrary input.
     local_values: Vec<(u32, Term, usize)>,
+    /// Static source receiver provenance, keyed by declaration token. Retaining
+    /// it across scopes does not retain a value or a fact: expr still checks the
+    /// live binding and every projection checks its actual kernel model.
+    model_values: BTreeMap<u32, Receiver>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
     visible_facts: Option<(usize, Vec<Term>)>,
     join_conditions: Option<(usize, Vec<Term>)>,
@@ -240,6 +245,7 @@ impl<'a> Context<'a> {
             environment,
             rewrites: vec![],
             local_values: vec![],
+            model_values: BTreeMap::new(),
             runtime_values: BTreeMap::new(),
             visible_facts: None,
             join_conditions: None,
@@ -580,98 +586,7 @@ impl<'a> Context<'a> {
                 .method(self, n)?
                 .ok_or_else(|| unsupported(n, "this qualified logical member")),
             K::ParenExpr | K::ExprStmt => self.expr(one(n)?),
-            K::FieldExpr => {
-                let base = children(n)
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| unsupported(n, "this model field"))?;
-                let name = n
-                    .children()
-                    .skip_while(|c| c.kind() != K::Dot)
-                    .find(|c| c.kind() == K::Ident)
-                    .ok_or_else(|| unsupported(n, "this model field"))?;
-                let body = self.checked.bodies[self.current.0 as usize]
-                    .as_ref()
-                    .ok_or_else(|| unsupported(n, "this model field's source type"))?;
-                let ty = body
-                    .exprs
-                    .get(&base.index())
-                    .copied()
-                    .or_else(|| {
-                        let token = base.child(K::PathSeg)?.child(K::Ident)?;
-                        let Def::Local(local) =
-                            resolved_at(self.resolved, self.file, token.index())?
-                        else {
-                            return None;
-                        };
-                        body.locals.get(&local.decl).map(|local| local.ty)
-                    })
-                    .ok_or_else(|| unsupported(base, "this model field's source type"))?;
-                let view = proverb_types::View {
-                    global: &self.checked.sigs.interner,
-                    local: &body.local,
-                };
-                let receiver = Receiver::from_view(
-                    view,
-                    ty,
-                    &self.checked.sigs.fns[self.current.0 as usize].generics,
-                )
-                .ok_or_else(|| unsupported(base, "this model field's runtime receiver"))?;
-                let adt_id = match &receiver {
-                    Receiver::Item(id) | Receiver::Applied(id, _) => *id,
-                    _ => return Err(unsupported(base, "this structural model field receiver")),
-                };
-                let adt = &self.checked.sigs.adts[&adt_id];
-                let field = adt
-                    .fields
-                    .iter()
-                    .find(|f| f.name == name.text(self.text))
-                    .ok_or_else(|| unsupported(name, "this structural model field"))?;
-                let world = &self.resolved.world;
-                let here = world.file(self.file).module;
-                let there = world.file(adt.file).module;
-                let visible = adt.file == self.file
-                    || match field.vis {
-                        proverb_resolve::Vis::File => false,
-                        proverb_resolve::Vis::Module => here == there,
-                        proverb_resolve::Vis::Package => {
-                            world.module(here).package == world.module(there).package
-                        }
-                        proverb_resolve::Vis::Public => true,
-                    };
-                if !visible {
-                    return Err(Box::new(
-                        Diagnostic::new(
-                            proverb_types::codes::MEMBER_NOT_VISIBLE,
-                            format!(
-                                "the field `{}` of `{}` is visible only in {}",
-                                field.name,
-                                adt.name,
-                                field.vis.reach()
-                            ),
-                            name.span(),
-                            "used here, outside it",
-                        )
-                        .help("use a public operation or prove a fact about the whole model"),
-                    ));
-                }
-                let value = self.expr(base)?;
-                let available = self
-                    .runtime_models
-                    .iter()
-                    .map(|(r, position)| {
-                        (
-                            r.clone(),
-                            Term::Bound {
-                                index: (self.parameters.len() - 1 - position) as u32,
-                            },
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                self.traits
-                    .field_model(&receiver, &available, value, name.text(self.text))
-                    .ok_or_else(|| unsupported(n, "this structural model field"))
-            }
+            K::FieldExpr => self.model_field(n),
             K::UnfoldExpr => self.unfold(one(n)?),
             K::Block => self.inferred_block(n),
             K::ClosureExpr => self.logical_closure(n),
@@ -898,6 +813,7 @@ impl<'a> Context<'a> {
                     .skip_while(|n| n.kind() != K::Colon)
                     .skip(1)
                     .find(|n| !n.is_token());
+                let source_value = value;
                 let (ty, value) = if let Some(annotation) = annotation {
                     let ty = self.ty(annotation)?;
                     let value = self.logical_value(value, &ty, annotation)?;
@@ -907,6 +823,7 @@ impl<'a> Context<'a> {
                     let ty = self.infer(value_term.clone(), value)?;
                     (ty, value_term)
                 };
+                self.remember_model(name.index(), annotation, Some(source_value));
                 self.local_values
                     .push((name.index(), value.clone(), self.parameters.len()));
                 Ok((ty, value))
@@ -1579,7 +1496,9 @@ fn signature<'s>(
         let token = param
             .child(K::Ident)
             .ok_or_else(|| unsupported(param, "this logical parameter"))?;
-        let ty = cx.ty(one(param)?)?;
+        let annotation = one(param)?;
+        let ty = cx.ty(annotation)?;
+        cx.remember_model(token.index(), Some(annotation), None);
         cx.parameters.push((token.index(), ty));
     }
     let result = decl

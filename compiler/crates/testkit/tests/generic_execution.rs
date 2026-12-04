@@ -1087,3 +1087,28 @@ fn aggregate_generic_models_execute_with_dictionary_and_specialized_calls() {
         );
     }
 }
+
+#[test]
+fn explicit_model_observers_execute_after_checked_unfolding() {
+    let source = include_str!("../../elab/tests/logical-struct-models.prvb");
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    for release in [false, true] {
+        assert_eq!(
+            run_program(&elaborated.program, release, true).unwrap(),
+            "returns 42"
+        );
+        assert_eq!(
+            run_native(&elaborated.program, release).unwrap(),
+            "returns 42"
+        );
+    }
+}

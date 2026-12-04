@@ -822,3 +822,11 @@ represented struct declarations and constructor rvalues. Enums, associated and
 indexed models, recursive/custom models and partial resource availability remain
 unsupported. Fixed helper tests and source-certificate rechecking supplement
 the comparisons; no source-preservation theorem is claimed.
+
+Native structural model tests also admit field-observer functions over explicit
+model parameters and nested projections, and reject a different projected value.
+The source bridge retains declared model receivers through locals, annotated
+closures and named free-function results. These are source-type annotations,
+not facts supplied to the kernel: final definitions and runtime certificates
+still check using ordinary projections. Source field visibility and provenance
+construction remain outside the independent Lean parser comparison.

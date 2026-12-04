@@ -203,6 +203,7 @@ impl Context<'_> {
                         unsupported(param, "an unannotated logical closure parameter")
                     })?;
                 let ty = self.ty(annotation)?;
+                self.remember_model(name.index(), Some(annotation), None);
                 self.parameters.push((name.index(), ty));
             }
             let nodes = children(expression);

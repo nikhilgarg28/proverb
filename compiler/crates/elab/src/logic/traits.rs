@@ -315,7 +315,7 @@ impl Traits {
     }
 }
 impl Receiver {
-    fn from_type(
+    pub(super) fn from_type(
         checked: &Checked,
         ty: proverb_types::Ty,
         parameters: &[proverb_types::Generic],
@@ -383,7 +383,7 @@ impl Receiver {
             _ => self == actual,
         }
     }
-    fn substitute(&self, bindings: &BTreeMap<u32, Self>) -> Self {
+    pub(super) fn substitute(&self, bindings: &BTreeMap<u32, Self>) -> Self {
         match self {
             Self::Local(decl) => bindings.get(decl).cloned().unwrap_or_else(|| self.clone()),
             Self::Applied(id, args) => {
