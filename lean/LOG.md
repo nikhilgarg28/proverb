@@ -882,3 +882,41 @@ adapter still rejects enum matching in loop-bearing typed functions. Logical
 match expressions and automatic typed routing for bare aggregate-equality
 contracts remain open. This is neither a source-parser comparison nor a
 source-to-core preservation theorem.
+
+
+### Enum arm evidence through loop certificates
+
+Ordinary loop obligations and independent loop traces bind enum payloads and
+selected-constructor equations from the actual declaration. All model, input,
+postcondition and enclosing-invariant terms shift together. Effect analysis
+includes arm writes and moves while carrying only places that existed at the
+loop entry. Explicit end statements retain their ordinary cleanup meaning.
+
+Persistent source contexts now have explicit checked enum-arm entry: each
+payload binder, model and edge substitution is validated before the actual
+constructor premise becomes visible. Source advancement cannot cross an arm or
+completed match implicitly. This supports terminal matches, arm returns,
+breaks/continues and matches after loops. Continuing shared-value enum joins in
+loop-bearing source remain separate work; non-loop matching retains its existing
+path checking. Logical match expressions are also still unsupported.
+
+The new family contributes 54 fixed and 1,000 generated loop-cutpoint cases;
+all generated arms return. Actual generic source additionally exercises real
+backedges, zero iterations, breaks and two physical payload layouts, including
+a non-Copy struct. Native trace tests check every local's model and every point's
+telescope. Fixed native/Rust arm-transport tests reject wrong models, changed
+origins and invalid arm scopes. Source rejection tests cover overwritten enum
+values and anonymous facts escaping arm/loop scopes.
+
+Mutation testing initially found that the negative certificate builder embedded
+part of the correct obligation, hiding a broken admission rule. The builder now
+constructs its entire claimed handler and arm types independently. Substituting
+a different selected variant then falsely accepts the planted claim and fails
+both Rust and native rejection tests. Omitting the arm-scope gate also fails both
+sides' tests. All checks are restored. Comparison and source-certificate tests
+do not establish a source-to-core preservation theorem.
+
+Exact loop comparison additionally exposed an early return before recording the
+match's own entry point. The ordinary obligation was identical on both sides;
+the optional trace omitted only that boundary. The trace now retains it, and a
+native regression checks its telescope is still outside the payload scope.

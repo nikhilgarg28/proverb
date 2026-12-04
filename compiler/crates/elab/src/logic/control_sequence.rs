@@ -408,7 +408,10 @@ impl Replay<'_, '_> {
                                 ));
                             }
                             ProofEvent::Return => shared_return = shared,
-                            ProofEvent::Fork(_) | ProofEvent::Arm(..) | ProofEvent::Join(_) => {}
+                            ProofEvent::Fork(_)
+                            | ProofEvent::Arm(..)
+                            | ProofEvent::EnumArm(..)
+                            | ProofEvent::Join(_) => {}
                             ProofEvent::LoopEntry { .. }
                             | ProofEvent::LoopHead(_)
                             | ProofEvent::LoopExit(_) => {
@@ -820,15 +823,17 @@ impl Replay<'_, '_> {
                 ProofEvent::LoopExit(node) => controller
                     .exit(cx, node, points, &mut scopes, &mut branches)
                     .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?,
-                ProofEvent::Arm(id, tag) => {
-                    if points.iter().any(|p| {
-                        !p.state.binders.last().is_some_and(|b| {
-                            b.origin
-                                == proverb_core::typed_postcondition::control::Origin::BranchGuard(
-                                    tag,
-                                )
-                        })
-                    }) {
+                ProofEvent::Arm(id, _) | ProofEvent::EnumArm(id, _) => {
+                    use proverb_core::typed_postcondition::control::Origin;
+                    let expected = match event {
+                        ProofEvent::Arm(_, tag) => Origin::BranchGuard(*tag),
+                        ProofEvent::EnumArm(_, tag) => Origin::EnumGuard(tag.clone()),
+                        _ => unreachable!(),
+                    };
+                    if points
+                        .iter()
+                        .any(|p| !p.state.binders.last().is_some_and(|b| b.origin == expected))
+                    {
                         return Err(unsupported(
                             self.block,
                             "a source arm with the wrong control guard",
@@ -854,11 +859,13 @@ impl Replay<'_, '_> {
                     branch.started = true;
                     branch.saved.restore(cx);
                     scopes = branch.scopes.clone();
-                    branch
-                        .initial
-                        .clone()
-                        .enter_branch(&mut cx.environment, points)
-                        .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?
+                    let initial = branch.initial.clone();
+                    let entered = if matches!(event, ProofEvent::EnumArm(..)) {
+                        initial.enter_enum_branch(&mut cx.environment, points)
+                    } else {
+                        initial.enter_branch(&mut cx.environment, points)
+                    };
+                    entered.map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?
                 }
                 ProofEvent::Join(id) => {
                     let position = branches
@@ -944,6 +951,7 @@ impl Replay<'_, '_> {
             if matches!(
                 event,
                 ProofEvent::Arm(..)
+                    | ProofEvent::EnumArm(..)
                     | ProofEvent::Join(_)
                     | ProofEvent::LoopHead(_)
                     | ProofEvent::LoopExit(_)
@@ -970,7 +978,7 @@ impl Replay<'_, '_> {
                     arms: vec![],
                     started: false,
                 }),
-                ProofEvent::Arm(..) | ProofEvent::Join(_) => {}
+                ProofEvent::Arm(..) | ProofEvent::EnumArm(..) | ProofEvent::Join(_) => {}
                 ProofEvent::Enter { parent, scope } => {
                     current
                         .event(

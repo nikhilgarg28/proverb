@@ -1144,6 +1144,53 @@ impl FlowState {
         env: &mut CheckedLogicEnv,
         next: Vec<SourcePoint>,
     ) -> Result<Self> {
+        self.advance_runtime(env, next, false)
+    }
+
+    /// Transport exactly the actual payload binders and selected-variant
+    /// premise into the current shared source context.
+    pub fn enter_enum_branch(
+        self,
+        env: &mut CheckedLogicEnv,
+        next: Vec<SourcePoint>,
+    ) -> Result<Self> {
+        for (previous, following) in self.predecessors.iter().zip(&next) {
+            let suffix = following
+                .state
+                .binders
+                .get(previous.state.binders.len()..)
+                .ok_or("proof join: enum arm shortened its predecessor")?;
+            let guard = suffix
+                .last()
+                .ok_or("proof join: enum arm has no constructor premise")?;
+            let Origin::EnumGuard(tag) = &guard.origin else {
+                return Err("proof join: enum arm ends with a different premise".into());
+            };
+            if following.boundary.phase != control::Phase::Before
+                || !following.boundary.path.starts_with(&guard.path)
+                || following.boundary.path.len() <= guard.path.len()
+            {
+                return Err("proof join: enum entry is outside its actual arm".into());
+            }
+            let mut names = std::collections::BTreeSet::new();
+            for binder in &suffix[..suffix.len() - 1] {
+                let Origin::EnumPayload { variant, name, .. } = &binder.origin else {
+                    return Err("proof join: enum entry includes a non-payload binder".into());
+                };
+                if variant != tag || binder.path != guard.path || !names.insert(name) {
+                    return Err("proof join: enum payload origins differ or repeat".into());
+                }
+            }
+        }
+        self.advance_runtime(env, next, true)
+    }
+
+    fn advance_runtime(
+        self,
+        env: &mut CheckedLogicEnv,
+        next: Vec<SourcePoint>,
+        enum_arm: bool,
+    ) -> Result<Self> {
         if next.is_empty()
             || next.len() != self.predecessors.len()
             || next.len() != self.joined.edges.len()
@@ -1201,13 +1248,18 @@ impl FlowState {
                     .all(|p| p.source.facts.iter().any(|f| f.origin == fact.origin))
         });
         for (index, (path, origin)) in shape.iter().enumerate() {
-            if !matches!(
-                origin,
-                Origin::CallResult(_)
-                    | Origin::CallGuarantee
-                    | Origin::ComparisonResult(_)
-                    | Origin::ComparisonFacts
-            ) {
+            let allowed = if enum_arm {
+                matches!(origin, Origin::EnumPayload { .. } | Origin::EnumGuard(_))
+            } else {
+                matches!(
+                    origin,
+                    Origin::CallResult(_)
+                        | Origin::CallGuarantee
+                        | Origin::ComparisonResult(_)
+                        | Origin::ComparisonFacts
+                )
+            };
+            if !allowed {
                 return Err("proof join: continuing source branches are not represented by straight-line advance".into());
             }
             let domains = suffixes
@@ -1232,10 +1284,12 @@ impl FlowState {
                 path: (*path).clone(),
                 origin: (*origin).clone(),
             };
-            if matches!(origin, Origin::CallGuarantee | Origin::ComparisonFacts)
-                && next
-                    .iter()
-                    .all(|p| p.source.facts.iter().any(|f| f.origin == fact_origin))
+            if matches!(
+                origin,
+                Origin::CallGuarantee | Origin::ComparisonFacts | Origin::EnumGuard(_)
+            ) && next
+                .iter()
+                .all(|p| p.source.facts.iter().any(|f| f.origin == fact_origin))
             {
                 joined.point.source.facts.push(control::Fact {
                     origin: fact_origin,

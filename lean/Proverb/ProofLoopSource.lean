@@ -163,6 +163,9 @@ def Context.advance (context : Context) (env : Lean.Environment)
     if let .branchGuard path tag := origin then
       unless (path ++ [TypedPostcondition.PathStep.arm (if tag then "true" else "false")]).isPrefixOf next.boundary.path do
         throw "loop source: a completed conditional requires a shared source continuation"
+    if let .enumGuard path tag := origin then
+      unless (path ++ [TypedPostcondition.PathStep.arm tag]).isPrefixOf next.boundary.path do
+        throw "loop source: a completed match requires a shared source continuation"
     source := source.enterBinder {origin,domain := binder.domain}
     kept := kept.map fun binding => {binding with family := ProofLoop.shift 1 binding.family}
   unless next.state.entryInputs == context.point.state.entryInputs.map (fun (name,value) =>

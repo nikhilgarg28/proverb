@@ -193,20 +193,41 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
         unless (← state.operandType operand program) == state.resultType do throw "proof loop trace: return type mismatch"
         pure {goal := apply post (inputs ++ [← state.read operand program])}
       | .caseE operand arms => do
-        unless (← state.operandType operand program) == .bool do throw "proof loop trace: condition is not Bool"
-        let (yes,no) ← match arms with
-          | .cons "true" [] yes (.cons "false" [] no .nil)
-          | .cons "false" [] no (.cons "true" [] yes .nil) => pure (yes,no)
-          | _ => throw "proof loop trace: Boolean branch is incomplete"
-        let value ← state.read operand program
-        let consumed ← state.consume operand program
-        let arm (tag : Bool) (code : Stmt) := do
-          let guard := boolEq value (c (if tag then "Bool.true" else "Bool.false"))
-          let binders := telescope ++ [{origin := .ordinary (.branchGuard path tag),domain := guard}]
-          let report ← analyze requested program context (consumed.shift 1) binders (inputs.map (shift 1)) (shift 1 post)
-            (shiftFrames 1 frames) ((path ++ [.arm (if tag then "true" else "false")],some code)::(path,none)::rest)
-          pure (report.introduce [guard])
-        pure (together (← arm true yes) (← arm false no))
+        let ty ← state.operandType operand program
+        if ty != .bool then
+          let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms
+          let consumed ← state.consume operand program
+          let reports ← branches.mapM fun branch => do
+            unless branch.names.all (fun name => (state.types.lookup name).isNone) do
+              throw "proof loop trace: payload binding shadows an existing place"
+            let count := branch.names.length+1
+            let next := consumed.shift count
+            let next := {next with
+              types := next.types ++ branch.names.zip branch.types
+              locals := next.locals ++ branch.names.zip (branch.values.map some)}
+            let payloads := ((branch.names.zip branch.types).zip branch.domains).map fun ((name,ty),domain) =>
+              ({origin := .ordinary (.enumPayload path branch.tag name ty),domain} : Binder)
+            let added := payloads ++ [{origin := .ordinary (.enumGuard path branch.tag),domain := branch.equation}]
+            let report ← analyze requested program context next (telescope ++ added)
+              (inputs.map (shift count)) (shift count post) (shiftFrames count frames)
+              ((path ++ [.arm branch.tag],some branch.body)::(path,none)::rest)
+            pure (report.introduce (added.map (·.domain)))
+          pure <| reports.foldr (fun report rest => if let some rest := rest then some (together report rest) else some report) none
+            |>.getD {goal := c "True"}
+        else
+          let (yes,no) ← match arms with
+            | .cons "true" [] yes (.cons "false" [] no .nil)
+            | .cons "false" [] no (.cons "true" [] yes .nil) => pure (yes,no)
+            | _ => throw "proof loop trace: Boolean branch is incomplete"
+          let value ← state.read operand program
+          let consumed ← state.consume operand program
+          let arm (tag : Bool) (code : Stmt) := do
+            let guard := boolEq value (c (if tag then "Bool.true" else "Bool.false"))
+            let binders := telescope ++ [{origin := .ordinary (.branchGuard path tag),domain := guard}]
+            let report ← analyze requested program context (consumed.shift 1) binders (inputs.map (shift 1)) (shift 1 post)
+              (shiftFrames 1 frames) ((path ++ [.arm (if tag then "true" else "false")],some code)::(path,none)::rest)
+            pure (report.introduce [guard])
+          pure (together (← arm true yes) (← arm false no))
       | .cont label => do
         let (frame,_) ← target frames label
         let current ← values state frame.carried

@@ -50,6 +50,7 @@ pub(crate) enum ProofEvent {
     Return,
     Fork(u32),
     Arm(u32, bool),
+    EnumArm(u32, String),
     Join(u32),
     LoopEntry {
         node: u32,
@@ -334,6 +335,8 @@ struct Lw<'a> {
     proof_loops: Vec<u32>,
     proof_root: Option<u32>,
     typed_proofs: bool,
+    /// Loop replay uses a persistent source context and explicit enum arm entries.
+    loop_proofs: bool,
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
     discard_evidence: HashMap<Ty, bool>,
 }
@@ -525,6 +528,12 @@ pub(crate) fn function(
     let file = world.file(f.file);
     let tree = &file.parsed.tree;
     let decl = tree.node(f.node);
+    fn contains_loop(node: Node<'_>) -> bool {
+        matches!(node.kind(), K::LoopExpr | K::WhileExpr | K::ForExpr)
+            || (node.kind() != K::FnItem
+                && node.children().filter(|n| !n.is_token()).any(contains_loop))
+    }
+    let loop_proofs = typed_contract && decl.child(K::Block).is_some_and(contains_loop);
     let tys = Types {
         sigs: &checked.sigs,
         names,
@@ -621,6 +630,7 @@ pub(crate) fn function(
         proof_loops: vec![],
         proof_root: decl.child(K::Block).map(|n| n.index()),
         typed_proofs: typed_contract,
+        loop_proofs,
         proof_markers: proof_sites::Markers::default(),
         proof_origins: Vec::new(),
         discard_evidence: HashMap::default(),
@@ -3629,11 +3639,34 @@ impl<'a> Lw<'a> {
                 });
             }
         }
+        let continuing = !after.is_empty();
         self.deferred = meet(after).unwrap_or(before);
         self.opened = self.agree(last_token(e), open_after)?.unwrap_or(opened);
         // in the order the enum declares its variants
         arms.sort_by_key(|a| adt.variants.iter().position(|v| v.name == a.variant));
-        self.emit(Stmt::CaseE(o, arms));
+        if self.loop_proofs {
+            let branch = self
+                .proof_markers
+                .branch_id()
+                .map_err(|m| Box::new(crate::codes::core_rejected(e.span(), &m)))?;
+            self.proof_event(ProofEvent::Fork(branch), e.span())?;
+            for arm in &mut arms {
+                let marker = self
+                    .proof_markers
+                    .insert(
+                        ProofEvent::EnumArm(branch, arm.variant.clone()),
+                        &mut self.taken,
+                    )
+                    .map_err(|m| Box::new(crate::codes::core_rejected(e.span(), &m)))?;
+                arm.body = Stmt::Block(vec![marker, std::mem::replace(&mut arm.body, Stmt::Skip)]);
+            }
+            self.emit(Stmt::CaseE(o, arms));
+            if continuing {
+                self.proof_event(ProofEvent::Join(branch), e.span())?;
+            }
+        } else {
+            self.emit(Stmt::CaseE(o, arms));
+        }
         Ok(())
     }
 

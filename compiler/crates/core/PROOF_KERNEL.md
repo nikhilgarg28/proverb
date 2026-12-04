@@ -75,7 +75,7 @@ also preserve the existing ban on taking a contracted function's address.
 
 This fragment supports unsigned/signed integer, Boolean and nonrecursive
 struct/enum models, value/shared parameters, abstract generic model parameters,
-straight-line statements, Boolean branches, enum matches in non-loop functions
+straight-line statements, Boolean branches, enum matches (with explicit arm transport in loop-bearing source)
 and ordinary/direct generic/trait-member typed calls.
 It rejects mutable/resource contracts, mixed legacy contracts,
 unsupported statements and missing bodies. Source elaboration currently selects
@@ -172,8 +172,13 @@ declared payload models and an equation with its selected constructor. Coverage,
 arity and binder uniqueness are checked independently of candidate proofs.
 Payload cleanup follows explicit core end statements; source block facts remain
 lexical. The comparison checks terminal enum-arm contexts and actual emitted
-certificates. Matches in loop-bearing typed functions and logical match
-expressions remain separate work. Bare aggregate-equality contracts still need
+certificates. Loop derivation and its independent trace also support enum payload binders.
+Source loop replay explicitly enters actual arms and checks their payloads,
+constructor premise, backedges, returns and shared loop exits. Terminal matches
+and matches whose arms jump through break/continue are covered, including a
+match after a loop. A continuing enum match that creates a shared value in a
+loop-bearing function still needs general match joins; logical match expressions
+remain separate work. Bare aggregate-equality contracts still need
 explicit proof syntax to select the typed path; their automatic routing is open.
 
 Runtime certificates may request logical witnesses by full trait application.

@@ -169,8 +169,7 @@ private def effects : Stmt → Except String Effects
   | _ => throw "proof loop: statement effects are not represented"
 private def armEffects : Arms → Except String Effects
   | .nil => pure []
-  | .cons _ [] body rest => return mergeEffects (← effects body) (← armEffects rest)
-  | _ => throw "proof loop: pattern-bound effects are not represented"
+  | .cons _ _ body rest => return mergeEffects (← effects body) (← armEffects rest)
 end
 
 /-- Carry exactly the entry places whose contents or availability can change
@@ -445,7 +444,23 @@ private partial def body (program : Program) (context : Generics.Scope) (state :
       throw "proof loop: return has the wrong runtime type"
     return apply post (inputs ++ [← state.read operand program])
   | .caseE operand arms :: rest => do
-    unless (← state.operandType operand program) == .bool do throw "proof loop: branch condition is not Bool"
+    let ty ← state.operandType operand program
+    if ty != .bool then
+      let branches ← EnumBranch.derive program state.models ty (← state.read operand program) arms
+      let consumed ← state.consume operand program
+      let goals ← branches.mapM fun branch => do
+        unless branch.names.all (fun name => (state.types.lookup name).isNone) do
+          throw "proof loop: payload binding shadows an existing place"
+        let count := branch.names.length+1
+        let next := consumed.shift count
+        let next := {next with
+          types := next.types ++ branch.names.zip branch.types
+          locals := next.locals ++ branch.names.zip (branch.values.map some)}
+        let goal ← body program context next (inputs.map (shift count)) (shift count post)
+          (shiftFrames count frames) (branch.body::rest)
+        pure (branch.domains.foldr ProofKernel.Term.pi (.pi branch.equation goal))
+      return goals.foldr (fun goal rest => if let some rest := rest then some (conjunction goal rest) else some goal) none
+        |>.getD (c "True")
     let (yes,no) ← match arms with
       | .cons "true" [] yes (.cons "false" [] no .nil)
       | .cons "false" [] no (.cons "true" [] yes .nil) => pure (yes,no)

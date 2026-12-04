@@ -504,30 +504,38 @@ impl Engine<'_> {
                     &after,
                 )?,
                 Stmt::CaseE(test, arms) => {
-                    if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
-                        return Err("proof loop trace: only Boolean cases are represented".into());
+                    if d.operand_type(&state.locals, test)? != Ty::Bool {
+                        self.enum_match(
+                            d, state, inputs, frames, binders, path, test, arms, &after,
+                        )?
+                    } else {
+                        if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
+                            return Err(
+                                "proof loop trace: only Boolean cases are represented".into()
+                            );
+                        }
+                        let (yes, a) = arms
+                            .iter()
+                            .enumerate()
+                            .find(|(_, a)| a.variant == "true")
+                            .ok_or("proof loop trace: missing true arm")?;
+                        let (no, b) = arms
+                            .iter()
+                            .enumerate()
+                            .find(|(_, a)| a.variant == "false")
+                            .ok_or("proof loop trace: missing false arm")?;
+                        self.branch(
+                            d,
+                            state,
+                            inputs,
+                            frames,
+                            binders,
+                            path,
+                            test,
+                            [(yes, &a.body), (no, &b.body)],
+                            &after,
+                        )?
                     }
-                    let (yes, a) = arms
-                        .iter()
-                        .enumerate()
-                        .find(|(_, a)| a.variant == "true")
-                        .ok_or("proof loop trace: missing true arm")?;
-                    let (no, b) = arms
-                        .iter()
-                        .enumerate()
-                        .find(|(_, a)| a.variant == "false")
-                        .ok_or("proof loop trace: missing false arm")?;
-                    self.branch(
-                        d,
-                        state,
-                        inputs,
-                        frames,
-                        binders,
-                        path,
-                        test,
-                        [(yes, &a.body), (no, &b.body)],
-                        &after,
-                    )?
                 }
                 Stmt::Cont(label) | Stmt::Brk(label) => {
                     let index = frames
@@ -684,6 +692,78 @@ impl Engine<'_> {
                 report.point(self.requested, boundary, point)
             }))
     }
+    #[allow(clippy::too_many_arguments)]
+    fn enum_match<'a>(
+        &self,
+        d: &Derivation<'_>,
+        mut state: State,
+        inputs: Vec<Term>,
+        frames: &[Frame<'a>],
+        binders: &[Binder],
+        path: &[usize],
+        test: &Operand,
+        arms: &'a [crate::Arm],
+        rest: &[Work<'a>],
+    ) -> Result<Report> {
+        let program = d
+            .declarations
+            .program
+            .ok_or("proof loop trace: missing enum declarations")?;
+        let ty = d.operand_type(&state.locals, test)?;
+        let value = state.consume(d, test)?;
+        let branches = enum_branches::derive(program, &d.models, &ty, &value, arms)?;
+        let mut reports = Vec::new();
+        for branch in branches {
+            let mut bs = binders.to_vec();
+            for ((name, ty), domain) in branch
+                .arm
+                .binds
+                .iter()
+                .zip(&branch.types)
+                .zip(&branch.domains)
+            {
+                bs.push(Binder {
+                    path: path.to_vec(),
+                    domain: domain.clone(),
+                    origin: Origin::EnumPayload {
+                        variant: branch.arm.variant.clone(),
+                        name: name.clone(),
+                        ty: ty.clone(),
+                    },
+                });
+            }
+            bs.push(Binder {
+                path: path.to_vec(),
+                domain: branch.equation.clone(),
+                origin: Origin::EnumGuard(branch.arm.variant.clone()),
+            });
+            let count = bs.len() - binders.len();
+            let work =
+                std::iter::once(Work::Statement(child(path, branch.index), &branch.arm.body))
+                    .chain(rest.iter().cloned())
+                    .collect::<Vec<_>>();
+            reports.push(
+                self.analyze(
+                    &shift_derivation(d, count)?,
+                    state.enum_arm(&branch)?,
+                    inputs
+                        .iter()
+                        .map(|i| shifts(i, count))
+                        .collect::<Result<_>>()?,
+                    &shift_frames(frames, count)?,
+                    &bs,
+                    &work,
+                )?
+                .introduce(&bs[binders.len()..]),
+            );
+        }
+        Ok(reports
+            .into_iter()
+            .rev()
+            .reduce(|rest, report| Report::together(report, rest))
+            .unwrap_or_else(|| Report::terminal(c("True"))))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn branch<'a>(
         &self,

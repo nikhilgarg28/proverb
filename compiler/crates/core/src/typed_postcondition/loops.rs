@@ -135,9 +135,6 @@ fn effects(code: &Stmt) -> Result<Effects> {
             consumed(test, &mut writes)?;
             let mut paths = Effects::new();
             for arm in arms {
-                if !arm.binds.is_empty() {
-                    return Err("typed loop: payload effects are not represented".into());
-                }
                 merge_effects(&mut paths, effects(&arm.body)?);
             }
             for changed in paths.values_mut() {
@@ -188,6 +185,32 @@ struct State {
     order: Vec<String>,
 }
 impl State {
+    fn enum_arm(&self, branch: &enum_branches::Branch<'_>) -> Result<Self> {
+        if branch
+            .arm
+            .binds
+            .iter()
+            .any(|name| self.locals.contains_key(name))
+        {
+            return Err("typed loop: payload binding shadows an existing place".into());
+        }
+        let count = branch.arm.binds.len();
+        let mut next = self.shifted(count + 1)?;
+        for (index, (name, ty)) in branch.arm.binds.iter().zip(&branch.types).enumerate() {
+            next.order.push(name.clone());
+            next.locals.insert(
+                name.clone(),
+                Local {
+                    ty: ty.clone(),
+                    value: Some(Term::Bound {
+                        index: u32::try_from(count - index)
+                            .map_err(|_| "typed loop: too many enum payloads")?,
+                    }),
+                },
+            );
+        }
+        Ok(next)
+    }
     fn shifted(&self, n: usize) -> Result<Self> {
         let locals = (0..n).try_fold(self.locals.clone(), |ls, _| shifted(&ls))?;
         Ok(Self {
@@ -525,6 +548,9 @@ fn walk<'a>(
                 return branch(d, result_ty, state, inputs, frames, test, [yes, no], rest);
             }
             Stmt::CaseE(test, arms) => {
+                if d.operand_type(&state.locals, test)? != Ty::Bool {
+                    return enum_match(d, result_ty, state, inputs, frames, test, arms, rest);
+                }
                 if arms.len() != 2 || arms.iter().any(|arm| !arm.binds.is_empty()) {
                     return Err("typed loop: only Boolean cases are represented".into());
                 }
@@ -674,6 +700,50 @@ fn branch<'a>(
         goals.push(pi(guard, goal));
     }
     Ok(conjunction(goals.remove(0), goals.remove(0)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn enum_match<'a>(
+    d: &Derivation<'_>,
+    result_ty: &Ty,
+    mut state: State,
+    inputs: Vec<Term>,
+    frames: &[Frame<'a>],
+    test: &Operand,
+    arms: &'a [crate::Arm],
+    rest: &[&'a Stmt],
+) -> Result<Term> {
+    let program = d
+        .declarations
+        .program
+        .ok_or("typed loop: missing enum declarations")?;
+    let ty = d.operand_type(&state.locals, test)?;
+    let value = state.consume(d, test)?;
+    let branches = enum_branches::derive(program, &d.models, &ty, &value, arms)?;
+    let mut goals = Vec::new();
+    for branch in branches {
+        let count = branch.domains.len() + 1;
+        let code = std::iter::once(&branch.arm.body)
+            .chain(rest.iter().copied())
+            .collect::<Vec<_>>();
+        let goal = walk(
+            &shift_derivation(d, count)?,
+            result_ty,
+            state.enum_arm(&branch)?,
+            inputs
+                .iter()
+                .map(|i| shifts(i, count))
+                .collect::<Result<_>>()?,
+            &shifted_frames(frames, count)?,
+            &code,
+        )?;
+        goals.push(closed(&branch.domains, pi(branch.equation, goal), false));
+    }
+    Ok(goals
+        .into_iter()
+        .rev()
+        .reduce(|rest, goal| conjunction(goal, rest))
+        .unwrap_or_else(|| c("True")))
 }
 
 fn binder_map(term: &Term, depth: u32, f: &impl Fn(u32, u32) -> Result<Term>) -> Result<Term> {

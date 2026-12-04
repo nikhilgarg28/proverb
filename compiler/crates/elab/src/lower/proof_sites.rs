@@ -236,6 +236,7 @@ impl Markers {
                                     | ProofEvent::Export { .. }
                                     | ProofEvent::Fork(_)
                                     | ProofEvent::Arm(..)
+                                    | ProofEvent::EnumArm(..)
                                     | ProofEvent::Join(_)
                                     | ProofEvent::LoopEntry { .. }
                                     | ProofEvent::LoopHead(_)

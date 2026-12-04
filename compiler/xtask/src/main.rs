@@ -1186,6 +1186,7 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
     let aggregate_models = diff_evidence(root, &exporter, fuzz.min(1000), "aggregate-model");
     let enum_models = diff_evidence(root, &exporter, fuzz.min(1000), "enum-model");
     let enum_matches = diff_evidence(root, &exporter, fuzz.min(1000), "enum-match");
+    let enum_loops = diff_evidence(root, &exporter, fuzz.min(1000), "enum-loop");
     let signed_models = diff_evidence(root, &exporter, fuzz.min(1000), "signed-model");
 
     // the proof search alone, where random programs ask it little
@@ -1238,6 +1239,7 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         && aggregate_models
         && enum_models
         && enum_matches
+        && enum_loops
         && evidence
         && members
 }

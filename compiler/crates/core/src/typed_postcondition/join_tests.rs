@@ -706,3 +706,109 @@ fn historical_named_captures_preserve_models_and_never_retarget_current_places()
             .is_empty()
     );
 }
+
+#[test]
+fn enum_arm_transport_checks_payload_models_and_actual_scope() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../litmus-core/enum-match-0-certificate-fault-0.accept.json"
+    )))
+    .unwrap();
+    let program: Program = serde_json::from_value(fixture["program"].clone()).unwrap();
+    let mut function = program
+        .fns
+        .iter()
+        .find(|f| f.name == "restore")
+        .unwrap()
+        .clone();
+    let body = function.body.take().unwrap();
+    let Stmt::CaseE(_, arms) = &body else {
+        panic!("fixture must retain terminal enum arms")
+    };
+    let arm = arms.iter().position(|a| a.variant == "One").unwrap();
+    function.body = Some(Stmt::Block(vec![Stmt::Skip, body]));
+    let post = function.typed_postcondition.as_ref().unwrap();
+    let events = [vec![0], vec![1, arm]]
+        .into_iter()
+        .enumerate()
+        .map(|(id, path)| Event {
+            boundary: Boundary {
+                path,
+                phase: Phase::Before,
+            },
+            kind: EventKind::Site(id as u32),
+        })
+        .collect::<Vec<_>>();
+    let boundaries = events
+        .iter()
+        .map(|e| e.boundary.clone())
+        .collect::<Vec<_>>();
+    let raw = control::derive(&program, &function, post, &[], &[], &boundaries).unwrap();
+    let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+    let raw = control::with_events_mode(&mut env, raw, &events, true).unwrap();
+    let entry = raw.points.iter().find(|p| p.id == 0).unwrap().clone();
+    let arm = raw.points.iter().find(|p| p.id == 1).unwrap().clone();
+    let flow = FlowState {
+        joined: merge_common(&mut env, std::slice::from_ref(&entry)).unwrap(),
+        predecessors: vec![entry],
+    };
+    let entered = flow
+        .clone()
+        .enter_enum_branch(&mut env, vec![arm.clone()])
+        .unwrap();
+    assert_eq!(
+        entered.joined.point.state.locals["n"].value,
+        Some(Term::Bound { index: 1 })
+    );
+    assert_eq!(entered.joined.point.source.facts.len(), 1);
+    assert!(
+        flow.clone()
+            .advance_straight(&mut env, vec![arm.clone()])
+            .is_err()
+    );
+    let mut outside = arm.clone();
+    outside.boundary = Boundary {
+        path: vec![],
+        phase: Phase::After,
+    };
+    assert!(
+        flow.clone()
+            .enter_enum_branch(&mut env, vec![outside])
+            .is_err(),
+        "a completed match was accepted as its arm entry"
+    );
+    let mut wrong_model = arm.clone();
+    for (binder, domain) in wrong_model
+        .state
+        .binders
+        .iter_mut()
+        .zip(&mut wrong_model.state.domains)
+    {
+        if matches!(binder.origin, Origin::EnumPayload { .. }) {
+            binder.domain = c("Bool");
+            *domain = c("Bool");
+        }
+    }
+    assert!(
+        flow.clone()
+            .enter_enum_branch(&mut env, vec![wrong_model])
+            .is_err()
+    );
+    let mut wrong_tag = arm;
+    wrong_tag.state.binders.last_mut().unwrap().origin = Origin::EnumGuard("Other".into());
+    assert!(flow.enter_enum_branch(&mut env, vec![wrong_tag]).is_err());
+}
+
+#[test]
+fn loop_enum_premise_cannot_select_another_variant() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../litmus-core/enum-loop-0-certificate-fault-8.reject.json"
+    )))
+    .unwrap();
+    let program: Program = serde_json::from_value(fixture["program"].clone()).unwrap();
+    assert!(
+        crate::check_program(&program).is_err(),
+        "a forged loop variant premise accepted a changed tag"
+    );
+}

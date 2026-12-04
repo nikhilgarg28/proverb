@@ -1326,3 +1326,56 @@ changes 428,145,187 to 427,928,385 (-0.0506%), with the same 7,481 expected erro
 The new match fixture costs 1,776,828,641 instructions and 195.6 ms median;
 the baseline rejects it, so its cheaper failure is not equivalent checking work.
 Long-loop stress was not repeated. These are compiler costs, not runtime speed.
+
+### 2026-12-04, P2/P3 enum arm evidence in loop-bearing functions
+
+Typed loop obligations and independent traces now quantify actual enum payload
+models and selected-constructor equations. Explicit source arm entry validates
+payload origins, models, scope and each predecessor substitution. Arms can
+return, break or continue, and terminal matches can follow a loop. Effect
+analysis includes arm writes and moves but carries only places present at loop
+entry. Non-Copy payloads transfer without implicit cloning or runtime tracking.
+Continuing shared-value enum joins in loop-bearing source remain the next
+increment; this entry does not claim their support or logical match expressions.
+
+The source fixture exercises real backedges, zero iterations, breaks, terminal
+matches and distinct layouts, including a non-Copy struct payload. It executes
+through sanitized C, Cranelift and both LLVM optimization levels in development
+and release. Six positive core cases execute through the same matrix; forty-eight
+invalid cases reject. The independent generated family contains 1,000 cases;
+its arms all return, so it does not claim randomized backedge coverage.
+
+Adversarial validation found that the initial negative-certificate builder
+embedded part of the real obligation and concealed a weakened rule. Its full
+claimed handler is now independent. Substituting the wrong selected-variant
+premise makes Rust and native Lean rejection tests fail; omitting the explicit
+arm-scope gate also fails both. Checks are restored. Exact comparison then found
+an omitted match-entry point in Lean's optional trace; both ordinary obligations
+agreed, but the trace returned too early. The trace now records that point and a
+native regression requires it, including its pre-payload telescope.
+
+Full Rust workspace tests including docs, formatting and clippy pass, with 176
+logical tests, 36 generic execution tests and 38 core unit tests. The full Lean
+suite and core comparison cover 888 fixed programs, 20,000 random programs,
+eleven 1,000-case certificate families and 20,000 search questions. Plan
+comparison checks 2,010 requests/1,822 exact contexts; loop comparison now checks
+1,222/966 exact obligations and traces, including actual source enum matches;
+control comparison checks 5,012/2,962. Actual-kernel comparison checks 6,673 terms,
+2,312 accepted, and 284 direct contexts. All report zero disagreements. Focused
+native loop, trace, source and arm-transport tests pass after the trace repair.
+Repository checks retain 547 rules, 362 examples, 108 issues, zero errors and
+two existing warnings. The completion and parent reconciliation tasks stay open;
+differential agreement is not a source-to-core preservation theorem.
+
+`perf/generic-proof-enum-loops.json` retains frozen 8e99e1b/head binary hashes,
+exact sources, verdicts and raw same-machine samples. Eleven existing accepted
+workloads change -0.030% to +0.084% elaboration instructions. Small-core checking
+changes 13,909,981 to 13,902,806 (-0.052%). The paired 20-copy package changes
+427,897,102 to 428,545,330 (+0.151%), with the same 7,481 expected errors; wall
+medians are 228.3/142.0 ms, with no speedup claim from noisy timings. The new
+loop fixture costs 4,494,748,474 instructions and 582.6 ms median. Its baseline
+rejects, so that cheaper failure is not equivalent checking work. Long-loop
+stress was not repeated. These measure compiler costs, not generated runtime.
+
+Source-scope comparison also passes with 4,034 requests/2,019 accepted and zero
+disagreements. It retains the documented frontend scope-map preservation gap.
