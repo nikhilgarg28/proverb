@@ -15,6 +15,8 @@ Aliases: b = build, c = check, r = run.
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
   --core                      read core JSON instead of source (explicit file required)
   --manifest-path <path>      select an exact Proverb.toml
+  -p, --package <name>         select a workspace package (repeatable)
+  --workspace                 select every workspace package
   --lib / --bin <name>         select a manifest crate target
   --cfg <option>              select a declared exact flag/value
   --features <names>          enable package features (comma or space separated)
@@ -96,6 +98,8 @@ pub struct Options {
     pub target_given: bool,
     pub paths: Vec<PathBuf>,
     pub manifest: Option<PathBuf>,
+    pub packages: Vec<String>,
+    pub workspace: bool,
     pub lib: bool,
     pub bin: Option<String>,
     pub integration: Option<String>,
@@ -106,6 +110,7 @@ pub struct Options {
     pub release: bool,
     pub backend: Backend,
     pub emit: Emit,
+    pub emit_given: bool,
     pub output: Option<PathBuf>,
     pub core: bool,
     pub standard: Option<PathBuf>,
@@ -135,6 +140,8 @@ impl Options {
             target_given: false,
             paths: vec![],
             manifest: None,
+            packages: vec![],
+            workspace: false,
             lib: false,
             bin: None,
             integration: None,
@@ -145,6 +152,7 @@ impl Options {
             release: false,
             backend: Backend::C,
             emit: Emit::Exe,
+            emit_given: false,
             output: None,
             core: false,
             standard: None,
@@ -157,7 +165,6 @@ impl Options {
             json: false,
         };
         let mut backend = None;
-        let mut emit_given = false;
         let mut i = 0;
         while i < args.len() {
             let a = &args[i];
@@ -217,11 +224,13 @@ impl Options {
                             ));
                         }
                     };
-                    emit_given = true;
+                    result.emit_given = true;
                 }
                 "-o" | "--output" => result.output = Some(value()?.into()),
                 "--std" => result.standard = Some(value()?.into()),
                 "--manifest-path" => result.manifest = Some(value()?.into()),
+                "-p" | "--package" => result.packages.push(value()?.into()),
+                "--workspace" => result.workspace = true,
                 "--lib" => result.lib = true,
                 "--bin" => result.bin = Some(value()?.into()),
                 "--cfg" => result.cfg.push(value()?.into()),
@@ -259,11 +268,16 @@ impl Options {
         if result.lib && result.bin.is_some() {
             return Err("select --lib or --bin, not both".into());
         }
+        if result.workspace && !result.packages.is_empty() {
+            return Err("select packages with --workspace or --package".into());
+        }
         if result.manifest.is_some() && !result.paths.is_empty() {
             return Err("--manifest-path cannot be combined with loose source paths".into());
         }
         if result.core
             && (result.manifest.is_some()
+                || result.workspace
+                || !result.packages.is_empty()
                 || result.lib
                 || result.bin.is_some()
                 || !result.cfg.is_empty()
@@ -286,7 +300,7 @@ impl Options {
                 "--core takes one JSON file and cannot be combined with --std or --types".into(),
             );
         }
-        if mode != Mode::Build && (emit_given || result.output.is_some()) {
+        if mode != Mode::Build && (result.emit_given || result.output.is_some()) {
             return Err(
                 "--emit and --output belong to build; run always builds an executable".into(),
             );

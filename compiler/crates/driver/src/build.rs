@@ -1,6 +1,8 @@
 use crate::{
     build_options::{Backend, Emit, HELP, Mode, Options},
-    pipeline::{self, Failure, Loaded, Result},
+    manifest::Resolution,
+    package_graph::PackageGraph,
+    pipeline::{self, Failure, Loaded, PackageInput, Result},
     timings::Timings,
 };
 use std::{
@@ -410,6 +412,68 @@ pub fn command(mode: Mode, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let mut timings = Timings::new();
+    let fail = |error: Failure| {
+        pipeline::render_failure(&error, &options);
+        ExitCode::FAILURE
+    };
+    let resolution = match timings.measure("package-resolution", || Resolution::load(&options)) {
+        Ok(Some(resolution)) => resolution,
+        Ok(None) => return execute(&options, timings, None),
+        Err(error) => return fail(error),
+    };
+    let mut roots = match resolution.select_packages(&options) {
+        Ok(roots) => roots,
+        Err(error) => return fail(error),
+    };
+    if roots.len() > 1
+        && (mode == Mode::Run || options.output.is_some() || options.timings_json.is_some() || options.trust_report.is_some())
+    {
+        return fail(Failure::new(
+            903,
+            "this command needs a single selected package",
+            "Use --package NAME for run, --output, --timings-json, or --trust-report.",
+        ));
+    }
+    let graph = match timings.measure("package-graph", || PackageGraph::load(&roots)) {
+        Ok(graph) => graph,
+        Err(error) => return fail(error),
+    };
+    let mut outputs = std::collections::BTreeSet::new();
+    if mode == Mode::Build {
+        for (root, config) in roots.iter_mut().enumerate() {
+            if graph.units[root].library && !config.emit_given {
+                config.emit = Emit::Object;
+            }
+            if !outputs.insert(normalized(&config.artifact())) {
+                return fail(Failure::new(
+                    903,
+                    "selected packages would generate the same artifact path",
+                    "Build one package at a time with --package NAME and --output PATH.",
+                ));
+            }
+        }
+    }
+    for (root, config) in roots.iter().enumerate() {
+        let package = PackageInput {
+            resolution: &resolution,
+            graph: &graph,
+            root,
+        };
+        let status = execute(
+            config,
+            std::mem::replace(&mut timings, Timings::new()),
+            Some(package),
+        );
+        if status != ExitCode::SUCCESS {
+            return status;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput<'_>>) -> ExitCode {
+    let mode = options.mode;
     let reports = [&options.timings_json, &options.trust_report];
     let artifact = (mode != Mode::Check).then(|| normalized(&options.artifact()));
     let mut outputs = std::collections::BTreeSet::new();
@@ -425,23 +489,22 @@ pub fn command(mode: Mode, args: &[String]) -> ExitCode {
                 "reports and build artifacts must have distinct paths",
                 "Choose distinct paths for --output, --timings-json, and --trust-report.",
             ),
-            &options,
+            options,
         );
         return ExitCode::FAILURE;
     }
-    let mut timings = Timings::new();
     let mut inputs = options.paths.clone();
-    let loaded = pipeline::load(&options, &mut timings, &mut inputs);
+    let loaded = pipeline::load(options, &mut timings, &mut inputs, package);
     // Even a failed source check must not replace a source file with its timing
     // report. The loader records inputs before parsing or checking them.
     for path in reports.into_iter().flatten() {
         if let Err(failure) = protect(path, &inputs) {
-            pipeline::render_failure(&failure, &options);
+            pipeline::render_failure(&failure, options);
             return ExitCode::FAILURE;
         }
     }
     let result = match &loaded {
-        Ok(loaded) => build(loaded, &options, &mut timings),
+        Ok(loaded) => build(loaded, options, &mut timings),
         Err(_) => Err(Failure {
             code: 0,
             message: String::new(),
@@ -451,22 +514,22 @@ pub fn command(mode: Mode, args: &[String]) -> ExitCode {
         }),
     };
     if let Err(failure) = &loaded {
-        pipeline::render_failure(failure, &options);
+        pipeline::render_failure(failure, options);
     }
     if let Err(failure) = &result
         && let Ok(loaded) = &loaded
     {
-        loaded.render(failure, &options);
+        loaded.render(failure, options);
     }
     let artifact = result.as_ref().ok().and_then(|p| p.as_deref());
-    let report = timings.report(&options, result.is_ok(), artifact);
+    let report = timings.report(options, result.is_ok(), artifact);
     if options.timings {
         Timings::print(&report);
     }
     if let Some(path) = &options.timings_json
         && let Err(failure) = save_report(&report, path)
     {
-        pipeline::render_failure(&failure, &options);
+        pipeline::render_failure(&failure, options);
         return ExitCode::FAILURE;
     }
     let artifact = match result {
@@ -474,7 +537,14 @@ pub fn command(mode: Mode, args: &[String]) -> ExitCode {
         Err(_) => return ExitCode::FAILURE,
     };
     if mode == Mode::Check {
-        eprintln!("Checked {}", options.paths[0].display());
+        eprintln!(
+            "Checked {}",
+            options
+                .manifest
+                .as_ref()
+                .unwrap_or(&options.paths[0])
+                .display()
+        );
         return ExitCode::SUCCESS;
     }
     let artifact = artifact.unwrap();
@@ -490,7 +560,7 @@ pub fn command(mode: Mode, args: &[String]) -> ExitCode {
     let path = match artifact.canonicalize() {
         Ok(p) => p,
         Err(e) => {
-            pipeline::render_failure(&Failure::io(&artifact, e), &options);
+            pipeline::render_failure(&Failure::io(&artifact, e), options);
             return ExitCode::FAILURE;
         }
     };
@@ -516,7 +586,7 @@ pub fn command(mode: Mode, args: &[String]) -> ExitCode {
                     format!("cannot run {}: {e}", path.display()),
                     "Check the executable and host toolchain.",
                 ),
-                &options,
+                options,
             );
             ExitCode::FAILURE
         }

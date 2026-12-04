@@ -154,6 +154,52 @@ impl Workspace {
         Ok(members)
     }
 
+    pub(super) fn default_members(
+        &self,
+        members: &BTreeSet<PathBuf>,
+        root_package: bool,
+    ) -> Result<BTreeSet<PathBuf>> {
+        if !self.data.contains_key("default-members") {
+            return Ok(if root_package {
+                BTreeSet::from([self.manifest.clone()])
+            } else {
+                members.clone()
+            });
+        }
+        let mut declared = BTreeSet::new();
+        for entry in self.words("members")? {
+            for directory in self.expand(&entry)? {
+                if let Ok(dir) = directory.canonicalize() {
+                    declared.insert(dir);
+                }
+            }
+        }
+        let mut defaults = BTreeSet::new();
+        for entry in self.words("default-members")? {
+            for directory in self.expand(&entry)? {
+                let candidate = directory.join("Proverb.toml");
+                if let Ok(path) = candidate.canonicalize()
+                    && members.contains(&path)
+                {
+                    defaults.insert(path);
+                } else if !self.excludes(&candidate)?
+                    || !directory
+                        .canonicalize()
+                        .is_ok_and(|dir| declared.contains(&dir))
+                {
+                    return Err(bad(
+                        &self.manifest,
+                        format!(
+                            "default member `{}` is not a workspace member",
+                            directory.display()
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(defaults)
+    }
+
     pub(super) fn load(path: &Path, manifest: &Table, package: &Table) -> Result<Option<Self>> {
         let own = table(manifest, "workspace", path)?;
         let explicit = string(package, "workspace", path)?;

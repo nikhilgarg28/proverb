@@ -154,6 +154,18 @@ including members enrolled through unselected path dependencies. It retains
 off-platform edges and all root feature groups for metadata validation. Outside
 the workspace it follows normal library requirements and their requested
 features. Only active crates proceed to source and proof checking.
+From a workspace root, commands use `default-members`, the root package, or
+all members of a virtual workspace. From a member, commands select that
+member. Override the package selection with repeatable `-p NAME` or
+`--workspace`. A named crate target can limit this selection.
+
+Bare feature flags apply to selected packages declaring the feature.
+`--features a/trace` applies to the selected package named `a`. Active
+dependency requests combine across all selected packages in one build
+context. Production and test contexts compute their unions separately.
+Manifest builds produce an object for a selected library unless an explicit
+artifact kind is given. `run`, `--output` and `--timings-json` require one
+selected package.
 Library exposure checks follow public aliases and signature references into
 public fields and inherent methods of inferred types. Trait implementation
 ownership uses crate identities and normalized ordinary type heads. Exposure
@@ -173,8 +185,7 @@ proverb test --no-fail-fast -- --test-threads 2 --timeout 10s
 ```
 
 The current runner supports unit-returning tests without contracts. Termination
-and structured Result reports, remaining bang forms, workspace package selectors
-and virtual-root commands, remote candidate selection,
+and structured Result reports, remaining bang forms, remote candidate selection,
 Git and lock protocols, host tasks, and cross-invocation caches remain
 implementation work. Unsupported
 manifest behavior is diagnosed. Build progress is reviewed in PR #72.

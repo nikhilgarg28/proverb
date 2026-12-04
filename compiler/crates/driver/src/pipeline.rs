@@ -163,10 +163,17 @@ fn source_entry(
     }
     Ok(())
 }
+pub struct PackageInput<'a> {
+    pub resolution: &'a crate::manifest::Resolution,
+    pub graph: &'a crate::package_graph::PackageGraph,
+    pub root: usize,
+}
+
 pub fn load(
     options: &Options,
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
+    package: Option<PackageInput<'_>>,
 ) -> Result<Loaded> {
     if options.core {
         let path = &options.paths[0];
@@ -197,15 +204,7 @@ pub fn load(
             inputs: vec![path.clone()],
         });
     }
-    let selected = timings.measure("manifest", || crate::manifest::select(options))?;
-    if options.test_build && selected.is_none() {
-        return Err(Failure::new(
-            903,
-            "unit tests need Proverb.toml",
-            "Select a manifest package.",
-        ));
-    }
-    let (resolved, inputs) = if let Some(selected) = selected {
+    let (resolved, inputs) = if let Some(package) = package {
         if options.standard.is_some() {
             return Err(Failure::new(
                 903,
@@ -213,17 +212,13 @@ pub fn load(
                 "Use the compiler's standard library or select loose source inputs.",
             ));
         }
-        let metadata = timings.measure("package-resolution", || {
-            crate::manifest::Resolution::load(&selected, options)
-        })?;
-        let graph = timings.measure("package-graph", || {
-            crate::package_graph::PackageGraph::load(selected, options)
-        })?;
+        let (units, edges) = package.graph.reachable(package.root);
         let mut organization = Vec::new();
         let mut parsed = Vec::new();
         let mut sources = Vec::new();
-        let mut inputs: Vec<_> = metadata.inputs.into_iter().collect();
-        for (index, selected) in graph.units.into_iter().enumerate() {
+        let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
+        protected.extend(inputs.iter().cloned());
+        for (index, selected) in units.into_iter().enumerate() {
             let dir = selected
                 .manifest
                 .parent()
@@ -249,8 +244,8 @@ pub fn load(
                     .iter()
                     .map(|module| module.physical_path.clone()),
             );
-            inputs.extend(selected.workspace_manifest);
-            inputs.push(selected.manifest);
+            inputs.extend(selected.workspace_manifest.iter().cloned());
+            inputs.push(selected.manifest.clone());
             organization.extend(crate_input.modules.into_iter().map(Some));
             parsed.extend(crate_input.parsed);
             sources.push(crate_input.source);
@@ -270,7 +265,7 @@ pub fn load(
                 sources,
                 parsed,
                 organization,
-                graph.edges,
+                edges,
                 options.threads,
             )
         });
