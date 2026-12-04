@@ -1,0 +1,684 @@
+{
+  "base_revision": "4309e0681cbe0d61fa70fff1c63e611a3b94e66d",
+  "scope": "Frozen optimized same-host compilers. The unchanged package exercises ordinary name resolution, type checking and elaboration. The lifetime fixture changes from rejection to acceptance.",
+  "binaries": {
+    "before": {
+      "xtask": "ab2a5b605ead33b5b1bc999354c75928e81e9ac56e2b88e1eafaa8fa2f151e17",
+      "proverb": "d6da5904d1fa1f2e5acc59f3b1f5787ca652fb2d5d6ded6571dcb60452e8def4"
+    },
+    "after": {
+      "xtask": "71d8abd13b83d79dcb25ecc0c2f092b088cb64716150b07b7178aa4a6c59fe0d",
+      "proverb": "81ab1e79211d523116e3e4f57967348d0871c266ea3a66e69090240d8e4370c3"
+    }
+  },
+  "cases": [
+    {
+      "name": "ordinary",
+      "source": "fn identity0(x: u32) -> u32 { x }\nfn identity1(x: u32) -> u32 { x }\nfn identity2(x: u32) -> u32 { x }\nfn identity3(x: u32) -> u32 { x }\nfn identity4(x: u32) -> u32 { x }\nfn identity5(x: u32) -> u32 { x }\nfn identity6(x: u32) -> u32 { x }\nfn identity7(x: u32) -> u32 { x }\nfn identity8(x: u32) -> u32 { x }\nfn identity9(x: u32) -> u32 { x }\nfn identity10(x: u32) -> u32 { x }\nfn identity11(x: u32) -> u32 { x }\nfn identity12(x: u32) -> u32 { x }\nfn identity13(x: u32) -> u32 { x }\nfn identity14(x: u32) -> u32 { x }\nfn identity15(x: u32) -> u32 { x }\nfn identity16(x: u32) -> u32 { x }\nfn identity17(x: u32) -> u32 { x }\nfn identity18(x: u32) -> u32 { x }\nfn identity19(x: u32) -> u32 { x }\nfn identity20(x: u32) -> u32 { x }\nfn identity21(x: u32) -> u32 { x }\nfn identity22(x: u32) -> u32 { x }\nfn identity23(x: u32) -> u32 { x }\nfn identity24(x: u32) -> u32 { x }\nfn identity25(x: u32) -> u32 { x }\nfn identity26(x: u32) -> u32 { x }\nfn identity27(x: u32) -> u32 { x }\nfn identity28(x: u32) -> u32 { x }\nfn identity29(x: u32) -> u32 { x }\nfn identity30(x: u32) -> u32 { x }\nfn identity31(x: u32) -> u32 { x }\nfn identity32(x: u32) -> u32 { x }\nfn identity33(x: u32) -> u32 { x }\nfn identity34(x: u32) -> u32 { x }\nfn identity35(x: u32) -> u32 { x }\nfn identity36(x: u32) -> u32 { x }\nfn identity37(x: u32) -> u32 { x }\nfn identity38(x: u32) -> u32 { x }\nfn identity39(x: u32) -> u32 { x }\nfn identity40(x: u32) -> u32 { x }\nfn identity41(x: u32) -> u32 { x }\nfn identity42(x: u32) -> u32 { x }\nfn identity43(x: u32) -> u32 { x }\nfn identity44(x: u32) -> u32 { x }\nfn identity45(x: u32) -> u32 { x }\nfn identity46(x: u32) -> u32 { x }\nfn identity47(x: u32) -> u32 { x }\nfn identity48(x: u32) -> u32 { x }\nfn identity49(x: u32) -> u32 { x }\nfn identity50(x: u32) -> u32 { x }\nfn identity51(x: u32) -> u32 { x }\nfn identity52(x: u32) -> u32 { x }\nfn identity53(x: u32) -> u32 { x }\nfn identity54(x: u32) -> u32 { x }\nfn identity55(x: u32) -> u32 { x }\nfn identity56(x: u32) -> u32 { x }\nfn identity57(x: u32) -> u32 { x }\nfn identity58(x: u32) -> u32 { x }\nfn identity59(x: u32) -> u32 { x }\nfn identity60(x: u32) -> u32 { x }\nfn identity61(x: u32) -> u32 { x }\nfn identity62(x: u32) -> u32 { x }\nfn identity63(x: u32) -> u32 { x }\nfn identity64(x: u32) -> u32 { x }\nfn identity65(x: u32) -> u32 { x }\nfn identity66(x: u32) -> u32 { x }\nfn identity67(x: u32) -> u32 { x }\nfn identity68(x: u32) -> u32 { x }\nfn identity69(x: u32) -> u32 { x }\nfn identity70(x: u32) -> u32 { x }\nfn identity71(x: u32) -> u32 { x }\nfn identity72(x: u32) -> u32 { x }\nfn identity73(x: u32) -> u32 { x }\nfn identity74(x: u32) -> u32 { x }\nfn identity75(x: u32) -> u32 { x }\nfn identity76(x: u32) -> u32 { x }\nfn identity77(x: u32) -> u32 { x }\nfn identity78(x: u32) -> u32 { x }\nfn identity79(x: u32) -> u32 { x }\nfn identity80(x: u32) -> u32 { x }\nfn identity81(x: u32) -> u32 { x }\nfn identity82(x: u32) -> u32 { x }\nfn identity83(x: u32) -> u32 { x }\nfn identity84(x: u32) -> u32 { x }\nfn identity85(x: u32) -> u32 { x }\nfn identity86(x: u32) -> u32 { x }\nfn identity87(x: u32) -> u32 { x }\nfn identity88(x: u32) -> u32 { x }\nfn identity89(x: u32) -> u32 { x }\nfn identity90(x: u32) -> u32 { x }\nfn identity91(x: u32) -> u32 { x }\nfn identity92(x: u32) -> u32 { x }\nfn identity93(x: u32) -> u32 { x }\nfn identity94(x: u32) -> u32 { x }\nfn identity95(x: u32) -> u32 { x }\nfn identity96(x: u32) -> u32 { x }\nfn identity97(x: u32) -> u32 { x }\nfn identity98(x: u32) -> u32 { x }\nfn identity99(x: u32) -> u32 { x }\nfn identity100(x: u32) -> u32 { x }\nfn identity101(x: u32) -> u32 { x }\nfn identity102(x: u32) -> u32 { x }\nfn identity103(x: u32) -> u32 { x }\nfn identity104(x: u32) -> u32 { x }\nfn identity105(x: u32) -> u32 { x }\nfn identity106(x: u32) -> u32 { x }\nfn identity107(x: u32) -> u32 { x }\nfn identity108(x: u32) -> u32 { x }\nfn identity109(x: u32) -> u32 { x }\nfn identity110(x: u32) -> u32 { x }\nfn identity111(x: u32) -> u32 { x }\nfn identity112(x: u32) -> u32 { x }\nfn identity113(x: u32) -> u32 { x }\nfn identity114(x: u32) -> u32 { x }\nfn identity115(x: u32) -> u32 { x }\nfn identity116(x: u32) -> u32 { x }\nfn identity117(x: u32) -> u32 { x }\nfn identity118(x: u32) -> u32 { x }\nfn identity119(x: u32) -> u32 { x }\nfn identity120(x: u32) -> u32 { x }\nfn identity121(x: u32) -> u32 { x }\nfn identity122(x: u32) -> u32 { x }\nfn identity123(x: u32) -> u32 { x }\nfn identity124(x: u32) -> u32 { x }\nfn identity125(x: u32) -> u32 { x }\nfn identity126(x: u32) -> u32 { x }\nfn identity127(x: u32) -> u32 { x }\nfn identity128(x: u32) -> u32 { x }\nfn identity129(x: u32) -> u32 { x }\nfn identity130(x: u32) -> u32 { x }\nfn identity131(x: u32) -> u32 { x }\nfn identity132(x: u32) -> u32 { x }\nfn identity133(x: u32) -> u32 { x }\nfn identity134(x: u32) -> u32 { x }\nfn identity135(x: u32) -> u32 { x }\nfn identity136(x: u32) -> u32 { x }\nfn identity137(x: u32) -> u32 { x }\nfn identity138(x: u32) -> u32 { x }\nfn identity139(x: u32) -> u32 { x }\nfn identity140(x: u32) -> u32 { x }\nfn identity141(x: u32) -> u32 { x }\nfn identity142(x: u32) -> u32 { x }\nfn identity143(x: u32) -> u32 { x }\nfn identity144(x: u32) -> u32 { x }\nfn identity145(x: u32) -> u32 { x }\nfn identity146(x: u32) -> u32 { x }\nfn identity147(x: u32) -> u32 { x }\nfn identity148(x: u32) -> u32 { x }\nfn identity149(x: u32) -> u32 { x }\nfn identity150(x: u32) -> u32 { x }\nfn identity151(x: u32) -> u32 { x }\nfn identity152(x: u32) -> u32 { x }\nfn identity153(x: u32) -> u32 { x }\nfn identity154(x: u32) -> u32 { x }\nfn identity155(x: u32) -> u32 { x }\nfn identity156(x: u32) -> u32 { x }\nfn identity157(x: u32) -> u32 { x }\nfn identity158(x: u32) -> u32 { x }\nfn identity159(x: u32) -> u32 { x }\nfn identity160(x: u32) -> u32 { x }\nfn identity161(x: u32) -> u32 { x }\nfn identity162(x: u32) -> u32 { x }\nfn identity163(x: u32) -> u32 { x }\nfn identity164(x: u32) -> u32 { x }\nfn identity165(x: u32) -> u32 { x }\nfn identity166(x: u32) -> u32 { x }\nfn identity167(x: u32) -> u32 { x }\nfn identity168(x: u32) -> u32 { x }\nfn identity169(x: u32) -> u32 { x }\nfn identity170(x: u32) -> u32 { x }\nfn identity171(x: u32) -> u32 { x }\nfn identity172(x: u32) -> u32 { x }\nfn identity173(x: u32) -> u32 { x }\nfn identity174(x: u32) -> u32 { x }\nfn identity175(x: u32) -> u32 { x }\nfn identity176(x: u32) -> u32 { x }\nfn identity177(x: u32) -> u32 { x }\nfn identity178(x: u32) -> u32 { x }\nfn identity179(x: u32) -> u32 { x }\nfn identity180(x: u32) -> u32 { x }\nfn identity181(x: u32) -> u32 { x }\nfn identity182(x: u32) -> u32 { x }\nfn identity183(x: u32) -> u32 { x }\nfn identity184(x: u32) -> u32 { x }\nfn identity185(x: u32) -> u32 { x }\nfn identity186(x: u32) -> u32 { x }\nfn identity187(x: u32) -> u32 { x }\nfn identity188(x: u32) -> u32 { x }\nfn identity189(x: u32) -> u32 { x }\nfn identity190(x: u32) -> u32 { x }\nfn identity191(x: u32) -> u32 { x }\nfn main() -> u32 { identity191(42) }\n",
+      "stages": {
+        "resolve": {
+          "before": {
+            "instructions": 9935783,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 1.163354,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6240
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.9848089999999999,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6248
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.949497,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6184
+              }
+            ]
+          },
+          "after": {
+            "instructions": 9948178,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 1.74752,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6404
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.95802,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6704
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.952711,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6664
+              }
+            ]
+          }
+        },
+        "types": {
+          "before": {
+            "instructions": 32018356,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 30.365737,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9372
+              },
+              {
+                "accepted": true,
+                "check_ms": 3.583771,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9336
+              },
+              {
+                "accepted": true,
+                "check_ms": 8.500516,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9372
+              }
+            ]
+          },
+          "after": {
+            "instructions": 32033503,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 4.073967000000001,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 10100
+              },
+              {
+                "accepted": true,
+                "check_ms": 8.508047,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9916
+              },
+              {
+                "accepted": true,
+                "check_ms": 9.391296,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9644
+              }
+            ]
+          }
+        },
+        "elab": {
+          "before": {
+            "instructions": 4551904,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 2.709625,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12032
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.948024,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12112
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.010157,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12048
+              }
+            ]
+          },
+          "after": {
+            "instructions": 4607128,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 1.047693,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12964
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.905762,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12756
+              },
+              {
+                "accepted": true,
+                "check_ms": 2.022237,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12800
+              }
+            ]
+          }
+        }
+      },
+      "verdicts": {
+        "before": {
+          "exit_code": 0,
+          "stderr": "Checked /tmp/proverb-lifetime-perf/ordinary.prvb\n"
+        },
+        "after": {
+          "exit_code": 0,
+          "stderr": "Checked /tmp/proverb-lifetime-perf/ordinary.prvb\n"
+        }
+      }
+    },
+    {
+      "name": "lifetime",
+      "source": "use std::lifetime::Lifetime as Key;\n\nlogic fn keep<k: Key>(other: Key) -> Key { k }\n\nlogic fn law(k: Key, other: Key) -> @(keep<k>(other) === k) {\n    rewrite keep<k>(other) => k using unfold!(keep<k>(other));\n    _\n}\n",
+      "stages": {
+        "resolve": {
+          "before": {
+            "instructions": 8578878,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 1.1325580000000002,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6168
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.9453210000000001,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6044
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.910309,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6092
+              }
+            ]
+          },
+          "after": {
+            "instructions": 8626657,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 0.922818,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6632
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.835638,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6564
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.801157,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6508
+              }
+            ]
+          }
+        },
+        "types": {
+          "before": {
+            "instructions": 30314085,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 3.5832889999999997,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9376
+              },
+              {
+                "accepted": true,
+                "check_ms": 3.2281229999999996,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9432
+              },
+              {
+                "accepted": true,
+                "check_ms": 3.563761,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9312
+              }
+            ]
+          },
+          "after": {
+            "instructions": 30398396,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 5.755629,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9988
+              },
+              {
+                "accepted": true,
+                "check_ms": 4.427932,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9856
+              },
+              {
+                "accepted": true,
+                "check_ms": 4.296496,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9896
+              }
+            ]
+          }
+        },
+        "elab": {
+          "before": {
+            "instructions": 461765,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 0.37311300000000003,
+                "errors": 1,
+                "parse_ms": 0.0,
+                "rss_kb": 10740
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.422085,
+                "errors": 1,
+                "parse_ms": 0.0,
+                "rss_kb": 10860
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.39854,
+                "errors": 1,
+                "parse_ms": 0.0,
+                "rss_kb": 10936
+              }
+            ]
+          },
+          "after": {
+            "instructions": 9376602,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 1.703675,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12588
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.630957,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12652
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.8101619999999998,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12652
+              }
+            ]
+          }
+        }
+      },
+      "verdicts": {
+        "before": {
+          "exit_code": 1,
+          "stderr": "error[P0300]: the compiler cannot translate this logical generic requirement to the core yet\n --> /tmp/proverb-lifetime-perf/lifetime.prvb:3:18\n  |\n3 | logic fn keep<k: Key>(other: Key) -> Key { k }\n  |                  ^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\n"
+        },
+        "after": {
+          "exit_code": 0,
+          "stderr": "Checked /tmp/proverb-lifetime-perf/lifetime.prvb\n"
+        }
+      }
+    }
+  ],
+  "core_benchmarks": [
+    {
+      "commit": "4309e06+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Lifetime foundations baseline main 4309e06",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.894,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13912546,
+          "output_bytes": null,
+          "parse_ms": 15.596,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9316,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 3977026.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.255,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 14.068,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9736,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 5998689.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.277,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.183,
+          "prepare_ms": 1.89668,
+          "program": "small",
+          "rss_kb": 12068,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 5896478.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.917,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.305,
+          "prepare_ms": 1.60629,
+          "program": "small",
+          "rss_kb": 12616,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 8209794.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.166,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.32,
+          "prepare_ms": 1.700801,
+          "program": "small",
+          "rss_kb": 11824,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 45283995.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.367,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.143,
+          "prepare_ms": 1.502236,
+          "program": "small",
+          "rss_kb": 11644,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 20533080.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.182,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 2.948,
+          "prepare_ms": 1.433454,
+          "program": "small",
+          "rss_kb": 12284,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 6371237.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.732,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 4.141,
+          "prepare_ms": 1.503538,
+          "program": "small",
+          "rss_kb": 12340,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 10289587.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    },
+    {
+      "commit": "4309e06+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Lifetime foundations current head",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.534,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13914622,
+          "output_bytes": null,
+          "parse_ms": 2.918,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9948,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 4908994.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 4.122,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 2.983,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10084,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 1827098.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.277,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 42.526,
+          "prepare_ms": 3.8935,
+          "program": "small",
+          "rss_kb": 12472,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 5898977.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 3.86,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 2.762,
+          "prepare_ms": 2.1063509999999996,
+          "program": "small",
+          "rss_kb": 13328,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 1951041.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.157,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 7.023,
+          "prepare_ms": 25.734594,
+          "program": "small",
+          "rss_kb": 12496,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 48093134.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 2.354,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 6.919,
+          "prepare_ms": 4.206042999999999,
+          "program": "small",
+          "rss_kb": 12524,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 3199237.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.105,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 6.975,
+          "prepare_ms": 7.992493999999999,
+          "program": "small",
+          "rss_kb": 12856,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 6816760.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 3.347,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 2.926,
+          "prepare_ms": 3.992497,
+          "program": "small",
+          "rss_kb": 12440,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 2249839.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    }
+  ]
+}

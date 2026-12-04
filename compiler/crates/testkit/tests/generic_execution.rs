@@ -26,6 +26,45 @@ impl<'a> ExecutionProfiles<'a> {
 }
 
 #[test]
+fn reachable_standard_functions_compile_from_source_in_both_profiles() {
+    use proverb_resolve::{PackageSource, resolve};
+    let mut sources =
+        PackageSource::from_example(include_str!("../../elab/tests/source-std-functions.prvb"));
+    sources
+        .iter_mut()
+        .find(|p| p.name == "std")
+        .unwrap()
+        .standard = true;
+    let resolved = resolve(sources);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let lowered = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(lowered.diags.is_empty(), "{}", lowered.render(&resolved));
+    assert!(proverb_elab::check_core(&resolved, &lowered).is_none());
+    assert!(
+        lowered
+            .program
+            .fns
+            .iter()
+            .all(|f| !f.name.ends_with("::dormant"))
+    );
+    assert!(
+        lowered
+            .program
+            .generics
+            .functions
+            .iter()
+            .any(|f| f.definition.name.ends_with("::helper"))
+    );
+    let profiles = ExecutionProfiles::new(&lowered.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+}
+
+#[test]
 fn recursive_propositions_erase_in_both_profiles_and_all_backends() {
     let source = include_str!("../../elab/tests/generic-recursive-proposition.prvb");
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));

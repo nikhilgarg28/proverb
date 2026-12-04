@@ -32,6 +32,74 @@ fn logical_name(name: &str) -> String {
 fn c(name: &str) -> Term {
     cu(name, vec![])
 }
+
+/// A copyable, opaque logical struct with one scalar field has the field's
+/// representation inside its checked type definition. Clients see a distinct
+/// opaque type, and source construction and projections require their own rules.
+pub(crate) fn opaque_type(resolved: &Resolved, adt: &proverb_types::AdtSig) -> Option<Definition> {
+    let [field] = adt.fields.as_slice() else {
+        return None;
+    };
+    if !adt.logical
+        || !adt.copy
+        || adt.not_discard
+        || !adt.generics.is_empty()
+        || adt.foreign
+        || adt.kind != proverb_types::AdtKind::Struct
+        || field.vis != proverb_resolve::Vis::File
+    {
+        return None;
+    }
+    let item = resolved.world.item(adt.item);
+    let source = resolved.world.file(item.file);
+    let decl = source.parsed.tree.node(item.node);
+    if decl.child(K::WhereClause).is_some() || decl.child(K::Params).is_some() {
+        return None;
+    }
+    let builtin = |path: Node<'_>| {
+        if path.child(K::ValueArgs).is_some()
+            || path.children().any(|n| n.child(K::GenericArgs).is_some())
+        {
+            return None;
+        }
+        let token = path
+            .children()
+            .filter(|n| n.kind() == K::PathSeg)
+            .last()?
+            .child(K::Ident)?;
+        let Def::Builtin(i) = resolved_at(resolved, item.file, token.index())? else {
+            return None;
+        };
+        Some(proverb_resolve::names::BUILTIN[i as usize].0)
+    };
+    for bound in decl
+        .child(K::Bounds)?
+        .children()
+        .filter(|n| n.kind() == K::Bound)
+    {
+        if !matches!(builtin(bound.child(K::PathType)?)?, "Logical" | "Copy")
+            || bound.child(K::Bang).is_some()
+            || bound.child(K::Question).is_some()
+        {
+            return None;
+        }
+    }
+    let fields = children(decl.child(K::FieldList)?);
+    let [field] = fields.as_slice() else {
+        return None;
+    };
+    let representation = match builtin(field.child(K::PathType)?)? {
+        "Nat" => c("Nat"),
+        "Int" => c("Int"),
+        _ => return None,
+    };
+    Some(Definition {
+        name: format!("$source opaque type {}", adt.item.0),
+        r#type: Term::Sort { level: 1 },
+        value: representation,
+        opaque_body: true,
+    })
+}
 fn cu(name: &str, levels: Vec<u32>) -> Term {
     Term::Constant {
         name: name.into(),
@@ -720,11 +788,32 @@ impl<'a> Context<'a> {
                 if arguments.len() != f.generics.len() {
                     return Err(unsupported(
                         n,
-                        "inferred or mismatched logical type arguments",
+                        "inferred or mismatched arguments of a logical function",
                     ));
                 }
                 let mut actual = vec![];
                 for (parameter, a) in f.generics.iter().zip(arguments) {
+                    if parameter.kind == proverb_types::GenericKind::Logical {
+                        let parts = children(a);
+                        let [segment] = parts.as_slice() else {
+                            return Err(unsupported(a, "this logical value argument"));
+                        };
+                        if a.kind() != K::PathType
+                            || segment.kind() != K::PathSeg
+                            || !segment.child(K::Ident).is_some_and(|token| {
+                                matches!(resolved_at(self.resolved, self.file, token.index()),
+                                    Some(Def::Local(local)) if !local.type_namespace)
+                            })
+                            || segment.child(K::GenericArgs).is_some()
+                        {
+                            return Err(unsupported(
+                                a,
+                                "a logical value argument other than a named binding",
+                            ));
+                        }
+                        actual.push(self.path(a)?);
+                        continue;
+                    }
                     let required: Vec<_>=f.bounds.iter().filter(|b| self.traits.interfaces.contains_key(&b.interface)
                         && b.arguments.is_empty()
                         && matches!(self.checked.sigs.interner.global_kind(b.receiver),proverb_types::Kind::Param(i) if f.generics[i as usize].decl==parameter.decl))
@@ -791,7 +880,25 @@ impl<'a> Context<'a> {
     fn ty(&mut self, n: Node<'_>) -> Result<Term> {
         match n.kind() {
             K::ProofType => self.expr(one(n)?),
-            K::PathType => self.path(n),
+            K::PathType => {
+                let last = n.children().filter(|s| s.kind() == K::PathSeg).last();
+                if let Some(token) = last.and_then(|s| s.child(K::Ident))
+                    && let Some(Def::Item(id)) =
+                        resolved_at(self.resolved, self.file, token.index())
+                    && let Some(name) = self.names.logical_types.get(&id)
+                {
+                    if n.child(K::ValueArgs).is_some()
+                        || n.children().any(|s| s.child(K::GenericArgs).is_some())
+                    {
+                        return Err(unsupported(
+                            n,
+                            "arguments to an opaque logical type without parameters",
+                        ));
+                    }
+                    return Ok(c(name));
+                }
+                self.path(n)
+            }
             K::ArrowType => {
                 let parts = children(n);
                 let [domain, range] = parts.as_slice() else {
@@ -1843,6 +1950,28 @@ fn signature<'s>(
         let Some(token) = generic.child(K::Ident) else {
             return Err(unsupported(generic, "this logical generic parameter"));
         };
+        let f = &cx.checked.sigs.fns[cx.function_id().0 as usize];
+        if f.owner.is_none()
+            && f.trait_owner.is_none()
+            && f.generics
+                .iter()
+                .any(|p| p.decl == token.index() && p.kind == proverb_types::GenericKind::Logical)
+        {
+            let bounds = generic.child(K::Bounds).map(children).unwrap_or_default();
+            let [bound] = bounds.as_slice() else {
+                return Err(unsupported(
+                    generic,
+                    "a logical value parameter with multiple bounds",
+                ));
+            };
+            let annotation = bound
+                .child(K::PathType)
+                .filter(|_| bound.child(K::Question).is_none() && bound.child(K::Bang).is_none())
+                .ok_or_else(|| unsupported(*bound, "this logical value parameter type"))?;
+            let ty = cx.ty(annotation)?;
+            cx.parameters.push((token.index(), ty));
+            continue;
+        }
         let mut logical = false;
         let mut trait_bounds = vec![];
         let mut copy = false;

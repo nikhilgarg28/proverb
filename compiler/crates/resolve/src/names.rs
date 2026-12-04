@@ -150,7 +150,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("Block", "alloc", Standing::Family),
     ("Raw", "alloc", Standing::Type),
     ("aligned_alloc", "alloc", Standing::Function),
-    ("Lifetime", "lifetime", Standing::Type),
     ("Ref", "lifetime", Standing::Type),
     ("RefMut", "lifetime", Standing::Type),
     ("Lent", "lifetime", Standing::Type),

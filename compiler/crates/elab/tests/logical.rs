@@ -2,6 +2,71 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn logical_value_arguments_keep_their_binders() {
+    let source = include_str!("logical-value-parameters.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let wrong_key = source.replace("key_is_kept<key>(other)", "key_is_kept<other>(other)");
+    let (_, diagnostics) = elaborate(&wrong_key);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+    let wrong_type = source.replace("key_is_kept<key>(other)", "key_is_kept<unused>(other)");
+    let (_, diagnostics) = elaborate(&wrong_type);
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+}
+
+#[test]
+fn standard_lifetime_is_an_opaque_logical_value_type() {
+    let source = include_str!("opaque-lifetime.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    assert!(core.program.structs.is_empty());
+
+    for (bad, expected) in [
+        ("logic fn forge(n: Nat) -> Lifetime { n }", "P0200"),
+        (
+            "#[derive(Logical, Copy)] struct Key { n: Nat }
+          logic fn wrong(k: Lifetime) -> Key { k }",
+            "P0200",
+        ),
+        ("fn bad(k: Lifetime) -> Lifetime { k }", "P0300"),
+    ] {
+        let (_, diagnostics) = elaborate(bad);
+        assert!(diagnostics.contains(expected), "{bad}\n{diagnostics}");
+    }
+}
+
+#[test]
+fn importing_a_pending_standard_function_cannot_supply_an_executable_body() {
+    let source = include_str!("source-std-functions.prvb").replace("entry(42)", "pending()");
+    let mut sources = PackageSource::from_example(&source);
+    sources
+        .iter_mut()
+        .find(|p| p.name == "std")
+        .unwrap()
+        .standard = true;
+    let resolved = resolve(sources);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let lowered = proverb_elab::elaborate(&resolved, &checked, 1);
+    let report = lowered.render(&resolved);
+    assert!(
+        report.contains("P0300") && report.contains("pending()"),
+        "{report}"
+    );
+    assert!(
+        lowered
+            .program
+            .fns
+            .iter()
+            .all(|f| !f.name.ends_with("::pending"))
+    );
+}
+
+#[test]
 fn explicit_models_use_the_resolved_place_and_current_version() {
     let source = include_str!("generic-explicit-model.prvb");
     let (core, diagnostics) = elaborate(source);
