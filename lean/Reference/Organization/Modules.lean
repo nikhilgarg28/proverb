@@ -180,6 +180,19 @@ def selectMethods (scope evidence : List String) (candidates : List MethodCandid
   let inherent := visible.filter (fun c => c.traitId.isNone)
   if inherent.isEmpty then visible.eraseDups else inherent.eraseDups
 
+structure SignatureRef where
+  declaring : String
+  referenced : String
+  deriving BEq, Repr
+
+/-- Signatures supply the edges, while published paths supply the seeds.
+Ordinary bodies and private fields contribute no edges. -/
+def exposedDeclarations (roots : List String) (refs : List SignatureRef) : List String :=
+  (List.range refs.length).foldl (fun reached _ =>
+    (reached ++ (refs.filterMap fun ref =>
+      if reached.contains ref.declaring then some ref.referenced else none)).eraseDups
+  ) roots.eraseDups
+
 inductive ModuleFileError where
   | missing | ambiguous | packageBoundary | cycle
   deriving BEq, Repr
