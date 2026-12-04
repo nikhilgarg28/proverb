@@ -2,6 +2,63 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn explicit_struct_models_support_observers_aliases_and_nested_fields() {
+    let (core, diagnostics) = elaborate(include_str!("logical-struct-models.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn explicit_model_observers_cannot_change_fields_or_nominal_receivers() {
+    let prelude = "use std::logical::ModelOf; struct Pair { n:u32, other:u32 } struct Other { n:u32, other:u32 }";
+    for invalid in [
+        "logic fn bad(p:ModelOf<Pair>)->@(p.n === p.other) { _ }",
+        "logic fn bad(p:ModelOf<Pair>)->ModelOf<Other> { p }",
+        "logic fn bad(p:ModelOf<Pair>)->Nat { let q:ModelOf<Other>=p; q.n }",
+    ] {
+        let (core, diagnostics) = elaborate(&format!("{prelude} {invalid}"));
+        assert!(
+            !diagnostics.is_empty() || proverb_core::check_program(&core.program).is_err(),
+            "invalid model observer accepted: {invalid}"
+        );
+    }
+    let invalid = include_str!("logical-struct-models.prvb").replace(
+        "=> p.n using unfold!(number(p))",
+        "=> p.other using unfold!(number(p))",
+    );
+    let (_, diagnostics) = elaborate(&invalid);
+    assert!(
+        !diagnostics.is_empty(),
+        "a field equation cannot rewrite a different field"
+    );
+}
+
+#[test]
+fn explicit_model_observations_retain_visibility_through_aliases_and_nested_fields() {
+    for observe in [
+        "logic fn observe(p:ModelOf<Pair>)->Nat { p.n }",
+        "logic fn observe(p:ModelOf<Pair>)->Nat { let q=p; q.n }",
+        "logic fn identity(p:ModelOf<Pair>)->ModelOf<Pair> { p } logic fn observe(p:ModelOf<Pair>)->Nat { identity(p).n }",
+        "logic fn observe(p:ModelOf<Outer>)->Nat { p.inner.n }",
+    ] {
+        let source = format!(
+            "// file: library/definitions.prvb\npub struct Pair {{ n:u32 }}\npub struct Outer {{ pub inner:Pair }}\n// file: library/client.prvb\nuse std::logical::ModelOf; {observe}"
+        );
+        let (_, diagnostics) = elaborate(&source);
+        assert!(
+            diagnostics.contains("the field `n` of `Pair` is visible only in its file"),
+            "{observe}\n{diagnostics}"
+        );
+        let (core, diagnostics) = elaborate(&source.replace("{ n:u32 }", "{ pub n:u32 }"));
+        assert!(
+            diagnostics.is_empty(),
+            "public observation rejected: {diagnostics}"
+        );
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
 fn aggregate_models_support_generic_struct_contracts() {
     let (core, diagnostics) = elaborate(include_str!("generic-struct-models.prvb"));
     assert!(diagnostics.is_empty(), "{diagnostics}");

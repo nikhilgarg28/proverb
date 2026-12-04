@@ -1,0 +1,41 @@
+use std::logical::{ModelOf,congr,subst};
+#[derive(Copy)] struct Pair { n:u32, other:u32 }
+#[derive(Copy)] struct Wrap<T:Copy> { value:T }
+logic fn number(p:ModelOf<Pair>)->Nat { p.n }
+logic fn alias(p:ModelOf<Pair>)->Nat { let q=p; q.n }
+logic fn nested(p:ModelOf<Wrap<Pair>>)->Nat { p.value.n }
+logic fn identity(p:ModelOf<Pair>)->ModelOf<Pair> { p }
+logic fn called(p:ModelOf<Pair>)->Nat { identity(p).n }
+logic fn block_alias(p:ModelOf<Pair>)->Nat { let q={ let copy=p; copy }; q.n }
+logic fn annotated(p:ModelOf<Pair>)->Nat { let q:ModelOf<Pair>=p; q.n }
+logic fn outer(p:ModelOf<Pair>)->ModelOf<Wrap<Pair>> -> Nat { |w:ModelOf<Wrap<Pair>>| w.value.n }
+logic fn logical_id<A:Logical + Copy>(a:A)->A { a }
+logic fn generic_called(p:ModelOf<Pair>)->Nat { logical_id<ModelOf<Pair>>(p).n }
+logic fn exact(p:ModelOf<Pair>)->@(number(p) === p.n) { unfold!(number(p)) }
+struct Carrier<T> { value:T }
+trait View {
+    logic fn view(p:ModelOf<Self>)->ModelOf<Self>;
+}
+impl View for Pair { logic fn view(p:ModelOf<Pair>)->ModelOf<Pair> { p } }
+logic fn generic_field<T:View>(p:ModelOf<Carrier<T>>)->ModelOf<T> { p.value }
+logic fn forward<T:View>(p:ModelOf<T>)->ModelOf<T> { p }
+logic fn generic_result(p:ModelOf<Pair>)->Nat { forward<Pair>(p).n }
+logic fn field_congr(p:ModelOf<Pair>,q:ModelOf<Pair>,h:@(p === q))->@(p.n === q.n) {
+    congr(h, |s:ModelOf<Pair>| s.n)
+}
+logic fn field_subst(p:ModelOf<Pair>,q:ModelOf<Pair>,h:@(p === q))->@(p.n === q.n) {
+    subst(h, |s:ModelOf<Pair>| p.n === s.n, prove(p.n === p.n))
+}
+fn field(p:Pair)->(r:u32) gives(@(number(p) === r)) {
+  let n=p.n;
+  rewrite number(p) => p.n using unfold!(number(p));
+  n
+}
+fn wrapped(w:Wrap<Pair>)->(r:u32) gives(@(nested(w) === r)) {
+    let p=w.value;
+    let n=field(p);
+    rewrite nested(w) => w.value.n using unfold!(nested(w));
+    rewrite number(p) => p.n using unfold!(number(p));
+    n
+}
+fn main()->u32 { wrapped(Wrap { value:Pair { n:42, other:9 } }) }

@@ -1169,3 +1169,55 @@ are retained, including the initially slower ones. The long seven-loop stress
 case was not repeated. These measure compiler costs, not generated runtime
 speed. PR guards report 290 changed files, zero errors and zero expectation
 changes.
+
+### 2026-12-04, P3 explicit structural model values
+
+Logical parameters and local values of type ModelOf<Struct> now retain their
+source receiver for field observations. The same metadata follows local/block
+aliases, annotated closures, nested generic fields and named free-function
+results, including a logical identity instantiated with ModelOf<Pair>. Generic
+result substitution uses the callee's declaration and explicit arguments;
+unbound callee tokens cannot accidentally name caller parameters. Metadata
+retains no value or fact beyond a source scope, and does not authorize a
+projection: the resulting term still checks against its actual model type.
+
+Every field observation enforces the source declaration's visibility, including
+aliases, nested fields and returned models. An observer's explicit unfolding
+equation works with rewriting, congr and subst. The source fixture includes
+abstract model fields under declared trait evidence and a nested observer used
+to prove an actual runtime return guarantee. It executes through sanitized C,
+Cranelift and LLVM, in development and release. Native Lean tests check explicit
+observer functions, nested projections and wrong results before the frontend
+extension. Removing visibility checks or selecting another same-typed field
+makes the new Rust rejection tests fail; the original checks are restored.
+
+Full Rust workspace tests including docs pass, with 169 logical tests and 30
+generic execution tests. Formatting and workspace clippy pass. The final
+expanded observer fixture also passes focused source and backend tests.
+Actual-kernel comparison checks 6,619 terms/2,277 accepted plus 248 direct
+contexts; source-scope comparison checks 4,028 requests/2,016 accepted. Both
+report zero disagreements. Repository checks retain 547 rules, 362 examples,
+108 issues, zero errors and two existing warnings. Core/model production logic
+is unchanged from 1645103, where the full Lean and core randomized suites passed;
+the additional fixed native observer tests pass. Source field metadata and
+visibility still have no independent Lean source parser comparison. Certificate
+rechecking is not a source-to-core preservation theorem.
+
+P3 remains open for enum, associated/indexed/recursive/custom models and more
+general logical values. Model-returning trait members and arbitrary higher-order
+calls still need provenance beyond the represented named free-function path.
+Aliases in type annotations retain P5's separate task. No claim of general
+logical carrier, mutable resource or accessor support is added. P2 and P4–P9,
+and both completion tasks, remain open.
+
+`perf/generic-proof-model-observers.json` retains exact frozen binaries, sources,
+verdicts and raw same-machine samples. The eight existing accepted workloads
+change -0.066% to +0.018% elaboration instructions. The paired 20-copy package
+(7,240 files) changes 427,591,648 to 428,140,666 instructions (+0.128%), with the
+same 7,481 expected errors. Its wall medians are 254.7/163.0 ms; these noisy
+timings do not establish a speedup. The new observer fixture costs 145,834,373
+instructions and 28.8 ms median. The baseline rejects it, so its cheaper failure
+does not check equivalent work. Core and long-loop context code are unchanged;
+their benchmarks were not repeated. These measure compiler costs, not runtime
+speed. The first attempt to prepare the package with hard links crossed a
+filesystem boundary; ordinary file copies produced the complete paired corpus.

@@ -325,6 +325,15 @@ covered. Runtime field expressions obey source field visibility. Source helper
 points recover an aggregate's type by kernel inference on its actual captured
 value under the complete telescope; final admission still derives it from the
 runtime declaration. This introduces no assumption from helper metadata.
+Explicit logical `ModelOf<Struct>` parameters, locals, annotated closures and
+named free-function results retain their source receiver. Nested field observers
+substitute the declaration's actual type arguments. The source declaration's
+visibility applies at every projection, including through aliases and returned
+models. This metadata carries neither values nor proof facts; all generated
+projections still check against their actual model types. Unfolding an observer
+produces an ordinary equality usable by the existing rewrite helpers.
 Enums, indexed/associated/recursive models, custom `Model` implementations,
-field operations on arbitrary logical `ModelOf` parameters, and mutable/projected
-resource effects remain explicit integration work.
+general logical carrier values and mutable/projected resource effects remain
+explicit integration work. Model-returning trait members and arbitrary
+higher-order calls still need source provenance beyond the represented named
+free-function path.
