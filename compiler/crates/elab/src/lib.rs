@@ -900,17 +900,22 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
 /// function the checker names, or at the start of the first file.
 pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileId, Diagnostic)> {
     let err = proverb_core::check_program(&elaborated.program).err()?;
-    let obligation = [
-        (": division: the divisor is not known to be non-zero", false),
-        (": shift: the count is not known to be less than 32", true),
-    ]
-    .into_iter()
-    .find_map(|(suffix, shift)| err.strip_suffix(suffix).map(|name| (name, shift)));
-    if let Some((name, shift)) = obligation
+    let signed_remainder =
+        err.strip_suffix(": remainder: cannot exclude signed minimum with divisor minus one");
+    let obligation = err
+        .strip_suffix(": division: the divisor is not known to be non-zero")
+        .map(|name| (name, None))
+        .or_else(|| {
+            err.rsplit_once(": shift: the count is not known to be less than ")
+                .and_then(|(name, bits)| bits.parse::<u32>().ok().map(|bits| (name, Some(bits))))
+        })
+        .or_else(|| signed_remainder.map(|name| (name, None)));
+    if let Some((name, width)) = obligation
         && let Some((_, file, node)) = elaborated.sources.iter().find(|(n, _, _)| n == name)
     {
         let source = resolved.world.file(*file);
         let decl = source.parsed.tree.node(*node);
+        let shift = width.is_some();
         let mut operands = vec![];
         fn collect<'a>(
             n: proverb_syntax::Node<'a>,
@@ -948,8 +953,10 @@ pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileI
         if let [(operand, remainder)] = operands.as_slice() {
             return Some((
                 *file,
-                if shift {
-                    codes::shift_proof(operand.span(), operand.text(&source.text))
+                if signed_remainder.is_some() {
+                    codes::signed_remainder_proof(operand.span())
+                } else if let Some(bits) = width {
+                    codes::shift_proof(operand.span(), operand.text(&source.text), bits)
                 } else if *remainder {
                     codes::remainder_proof(operand.span(), operand.text(&source.text))
                 } else {
@@ -960,10 +967,15 @@ pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileI
         // Until statement provenance is retained, identify the function and
         // every candidate rather than falsely blaming its first operation.
         if !operands.is_empty() {
-            let (message, help) = if shift {
+            let (message, help) = if signed_remainder.is_some() {
                 (
-                    "cannot prove every shift count is less than 32",
-                    "establish `count < 32` before each shift, with a contract, branch or assert",
+                    "cannot exclude signed remainder overflow",
+                    "exclude the signed minimum / -1 pair before each remainder",
+                )
+            } else if shift {
+                (
+                    "cannot prove every shift count is below its operand's bit width",
+                    "establish `count < bit_width` before each shift, with a contract, branch or assert",
                 )
             } else {
                 (

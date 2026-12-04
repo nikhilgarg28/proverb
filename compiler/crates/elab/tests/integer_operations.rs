@@ -65,6 +65,8 @@ fn requires_current_strict_shift_bound_and_nonzero_divisor() {
 fn rendered_shift_and_remainder_diagnostics() {
     for (file, source) in [
         ("shift", "fn shift(x: u32, n: u32) -> u32 { x << n }"),
+        ("shift8", "fn shift(x: i8, n: u32) -> i8 { x << n }"),
+        ("signed-remainder", "fn rem(x: i64) -> i64 { x % -1 }"),
         ("remainder", "fn rem(x: u32, d: u32) -> u32 { x % d }"),
     ] {
         let (_, actual) = diagnose(source).unwrap();
@@ -74,5 +76,60 @@ fn rendered_shift_and_remainder_diagnostics() {
             std::fs::write(&path, &actual).unwrap();
         }
         assert_eq!(std::fs::read_to_string(path).unwrap(), actual);
+    }
+}
+
+#[test]
+fn full_width_shift_and_signed_remainder_proofs() {
+    for (ty, bits) in [
+        ("u8", 8),
+        ("i8", 8),
+        ("u16", 16),
+        ("i16", 16),
+        ("u32", 32),
+        ("i32", 32),
+        ("u64", 64),
+        ("i64", 64),
+        ("usize", 64),
+        ("isize", 64),
+    ] {
+        let bad = format!("fn f(x: {ty}, n: u32) -> {ty} {{ x << n }}");
+        let (_, message) = diagnose(&bad).unwrap();
+        assert!(message.contains(&format!("n < {bits}")), "{message}");
+        assert!(
+            diagnose(&format!(
+                "fn f(x: {ty}, n: u32) -> {ty} {{ assert(n < {bits}); x >> n }}"
+            ))
+            .is_none()
+        );
+        assert!(diagnose(&format!("fn f(x: {ty}) -> {ty} {{ x >> {bits} }}")).is_some());
+        if ty.starts_with('i') {
+            let min = -(1i128 << (bits - 1));
+            let bad = format!("fn f(x: {ty}) -> {ty} {{ x % -1 }}");
+            let (_, message) = diagnose(&bad).unwrap();
+            assert!(
+                message.contains("cannot exclude signed remainder overflow"),
+                "{message}"
+            );
+            assert!(
+                diagnose(&format!(
+                    "fn f(x: {ty}) -> {ty} {{ assert(x != {min}); x % -1 }}"
+                ))
+                .is_none()
+            );
+            assert!(diagnose(&format!("fn f(x: {ty}) -> {ty} {{ x % 2 }}")).is_none());
+        }
+    }
+}
+
+#[test]
+fn signed_remainder_proofs_cannot_be_reused_after_mutation() {
+    for source in [
+        "fn f(x: i8) -> i8 { let mut a = x; assert(a != -128); a = -128; a % -1 }",
+        "fn f(x: i8, d: i8) -> i8 { let mut b = d; assert(b != 0); assert(b != -1); b = -1; x % b }",
+    ] {
+        let (code, message) = diagnose(source).unwrap();
+        assert_eq!(code, proverb_elab::codes::PROOF_NOT_FOUND, "{message}");
+        assert!(message.contains("signed remainder overflow"), "{message}");
     }
 }

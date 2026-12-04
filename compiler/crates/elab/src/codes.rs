@@ -307,14 +307,21 @@ pub(crate) fn logical_cycle(at: Span) -> Diagnostic {
 }
 
 /// A proved shift has a finite count; losing high bits is not an error.
-pub(crate) fn shift_proof(at: Span, count: &str) -> Diagnostic {
-    Diagnostic::new(PROOF_NOT_FOUND, format!("cannot prove `{count} < 32`"), at, "this shift count must be less than 32")
+pub(crate) fn shift_proof(at: Span, count: &str, bits: u32) -> Diagnostic {
+    Diagnostic::new(PROOF_NOT_FOUND, format!("cannot prove `{count} < {bits}`"), at, format!("this shift count must be less than {bits}"))
         .note("the facts available at this shift do not establish the required count bound")
-        .help(format!("require `{count} < 32` with `needs`, or establish it in a branch or with `assert({count} < 32)`"))
+        .help(format!("require `{count} < {bits}` with `needs`, or establish it in a branch or with `assert({count} < {bits})`"))
 }
 
 pub(crate) fn remainder_proof(at: Span, divisor: &str) -> Diagnostic {
     Diagnostic::new(PROOF_NOT_FOUND, format!("cannot prove `{divisor} != 0`"), at, "this divisor must be nonzero")
         .note("the facts available at this remainder do not establish that the divisor is nonzero")
         .help(format!("require `{divisor} != 0` with `needs`, or establish it in a branch or with `assert({divisor} != 0)`"))
+}
+
+/// Signed remainder has a proof obligation, unlike checked signed division.
+pub(crate) fn signed_remainder_proof(at: Span) -> Diagnostic {
+    Diagnostic::new(PROOF_NOT_FOUND, "cannot exclude signed remainder overflow", at, "the dividend may be its type's minimum and the divisor may be -1")
+        .note("signed remainder requires a proof excluding this pair, even though its mathematical result is zero")
+        .help("establish that the dividend is not its type's minimum, or that the divisor is not -1, using a contract, branch or assert")
 }

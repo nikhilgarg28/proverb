@@ -34,8 +34,8 @@ functions are declared with their bodies still to be written
 | `let S { f, g: y, .. } = e;` | A temporary holding `e`, opened with `destruct`; each field named moved or copied into a local of its own. A linear struct is consumed this way: its place is never packed again |
 | A place used as a whole, by passing, borrowing, returning or replacing it, or read in a proposition | `pack p` first if it is open |
 | `a + b`, `-`, `*`, `/`, `%`, `==`, `!=`, `<` on the represented scalar fragment | `add`, `sub`, `mul`, `div`, `mod`, `eq`, `ne`, `lt` |
-| `u32` `<<`, `>>`, `&`, `\|`, `^`, and their compound assignments | `shl32`, `shr32`, `band`, `bor`, `bxor`; core proves nonzero remainder divisors and counts below 32 before erasure |
-| `!x` on `u32`; eager `bool` `&`, `\|`, `^` | `bxor(x, 4294967295)`; boolean `band`, `bor`, `bxor` with both operands evaluated |
+| Integer `<<`, `>>`, `&`, `\|`, `^`, and their compound assignments | Width/sign-tagged core primitives; counts are `u32` and must be below the left operand width |
+| Integer `!x`, signed `-x`; eager `bool` `&`, `\|`, `^` | XOR with all bits set, checked subtraction from zero; boolean primitives evaluate both operands |
 | `a > b`, `a <= b`, `a >= b` | `lt` with the operands swapped, or `lt` or `eq` and a negation |
 | `!c`, `a && b`, `a \|\| b` | A `case` on the operand; the right operand of `&&` and `\|\|` only in the branch that needs it |
 | `if`, with or without a value | `case` on the condition, each branch a block; the value assigned to a temporary in each branch that reaches its end |
@@ -142,7 +142,7 @@ emission cover both target widths; native execution uses the host target.
 
 Reported as P0300, the function or declaration left out:
 
-- pointer-width integers without a chosen target, floats, `char`, `str`, nonempty tuples, arrays, slices, `Ptr`, `Option` and `Result`; arithmetic beyond `u32`;
+- pointer-width integers without a chosen target, floats, `char`, `str`, nonempty tuples, arrays, slices, `Ptr`, `Option` and `Result`;
 - proof and permission fields in source structs (reported instead of silently erased);
 - accessors, functions that return by `&` or `&mut`;
 - a call of a function of the standard library other than `assert`;
@@ -350,16 +350,28 @@ entry-prefix proof-statement bridge.
 
 ### Basic integer operations
 
-Runtime remainder and shifts require their existing `ops.split` proofs.
-An explicit `assert` establishes the proof while retaining an input check;
-there are no implicit assertions. Shifted-out bits are discarded. This slice
-covers `u32` and boolean bitwise operations, not wider/signed arithmetic or
-integer library methods. Other widths continue to report P0300.
-The new binary and compound operations snapshot the left operand before
-right-operand effects. A `!=` uses the core's boolean `ne` directly, preserving
-the nonzero fact for a branch or assertion followed by division/remainder.
+Runtime arithmetic, comparisons, remainder, shifts, bitwise operations and
+compound assignments cover u8/u16/u32/u64, i8/i16/i32/i64, usize and isize.
+Target integers retain their source identity while operations use the selected
+32/64-bit width. Unary signed negation is checked subtraction from zero.
+Addition, subtraction and multiplication abort on overflow in both profiles.
 
-P0312 identifies missing shift/remainder bounds. Multiple candidate sites are
-labelled together until the core retains statement-level source provenance.
+Division/remainder require nonzero divisors; signed division checks MIN / -1,
+while signed remainder requires a proof excluding that pair. Signed division
+and remainder truncate toward zero. Shift counts are u32 and must be below
+the left operand's width. Left shifts discard high bits; signed right shifts
+sign-extend, including for negative odd values. Boolean bitwise operations
+remain eager. Library methods (rotations, counts, wrapping/saturating variants)
+are not implemented here.
+
+Core names encode width and sign for finite integer operations. Legacy u32
+names are unchanged. Both erasure paths discard this encoding only after core
+checking; verified IR operand types then select backend instructions.
+Binary and compound operations capture the left operand before possible
+right-operand effects. Source `!=` uses `ne`, preserving its fact.
+
+P0312 identifies missing shift/remainder proofs. Multiple candidate sites are
+labelled together until core retains statement-level source provenance.
 Existing source-to-core proof/certificate limitations still apply; this does
-not implement general logical bit functions or typed arithmetic certificates.
+not implement general logical bit functions or typed arithmetic certificates,
+nor the draft RFC 0003 assurance migration.

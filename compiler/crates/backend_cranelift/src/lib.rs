@@ -77,6 +77,7 @@ const MESSAGES: &[&str] = &[
     "proverb: allocation failed\n",
     "proverb: invalid enum tag\n",
     "proverb: core function reached its end\n",
+    "proverb: integer division overflow\n",
 ];
 
 pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Output> {

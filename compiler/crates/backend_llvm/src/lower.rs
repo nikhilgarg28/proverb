@@ -360,57 +360,64 @@ impl Lower<'_> {
             Value::Prim(op, a, b) => {
                 let a = self.operand(*a);
                 let b = self.operand(*b);
+                let ty = scalar(self.p, a.ty).unwrap();
+                let signed = matches!(self.p.types[a.ty.0], Type::Integer { signed: true, .. });
+                let bits = match self.p.types[a.ty.0] {
+                    Type::Integer { bits, .. } => bits,
+                    _ => 32,
+                };
+                let sign = if signed { "s" } else { "u" };
                 let v = match op {
                     Op::Add | Op::Sub | Op::Mul => {
-                        let op = match op {
-                            Op::Add => "uadd",
-                            Op::Sub => "usub",
-                            _ => "umul",
+                        let (inst, error) = match op {
+                            Op::Add => ("add", 0),
+                            Op::Sub => ("sub", 1),
+                            _ => ("mul", 2),
                         };
-                        let pair = self.expr(format!(
-                            "call {{ i32, i1 }} @llvm.{op}.with.overflow.i32(i32 {}, i32 {})",
-                            a.v, b.v
-                        ));
-                        let overflow = self.expr(format!("extractvalue {{ i32, i1 }} {pair}, 1"));
+                        let pair = self.expr(format!("call {{ {ty}, i1 }} @llvm.{sign}{inst}.with.overflow.{ty}({ty} {}, {ty} {})", a.v, b.v));
+                        let overflow = self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 1"));
                         let fits = self.expr(format!("xor i1 {overflow}, true"));
-                        self.require(
-                            &fits,
-                            match op {
-                                "uadd" => 0,
-                                "usub" => 1,
-                                _ => 2,
-                            },
-                        );
-                        self.expr(format!("extractvalue {{ i32, i1 }} {pair}, 0"))
+                        self.require(&fits, error);
+                        self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"))
                     }
                     Op::Div | Op::Mod => {
-                        // Core proves nonzero; retain a guard against LLVM poison.
-                        let valid = self.expr(format!("icmp ne i32 {}, 0", b.v));
+                        let valid = self.expr(format!("icmp ne {ty} {}, 0", b.v));
                         self.require(&valid, 8);
-                        let inst = if *op == Op::Div { "udiv" } else { "urem" };
-                        self.expr(format!("{inst} i32 {}, {}", a.v, b.v))
+                        if signed {
+                            let min = -(1i128 << (bits - 1));
+                            let x = self.expr(format!("icmp ne {ty} {}, {min}", a.v));
+                            let y = self.expr(format!("icmp ne {ty} {}, -1", b.v));
+                            let valid = self.expr(format!("or i1 {x}, {y}"));
+                            self.require(&valid, 9);
+                        }
+                        let inst = if *op == Op::Div { "div" } else { "rem" };
+                        self.expr(format!("{sign}{inst} {ty} {}, {}", a.v, b.v))
                     }
                     Op::Shl | Op::Shr | Op::BitAnd | Op::BitOr | Op::BitXor => {
-                        // Shift counts are proved in core; shl has no nuw/nsw flag,
-                        // because discarding high bits is defined, not overflow.
                         let inst = match op {
                             Op::Shl => "shl",
+                            Op::Shr if signed => "ashr",
                             Op::Shr => "lshr",
                             Op::BitAnd => "and",
                             Op::BitOr => "or",
                             Op::BitXor => "xor",
                             _ => unreachable!(),
                         };
-                        self.expr(format!(
-                            "{inst} {} {}, {}",
-                            scalar(self.p, a.ty).unwrap(),
-                            a.v,
-                            b.v
-                        ))
+                        let count = if matches!(op, Op::Shl | Op::Shr) && bits != 32 {
+                            self.expr(format!(
+                                "{} i32 {} to {ty}",
+                                if bits < 32 { "trunc" } else { "zext" },
+                                b.v
+                            ))
+                        } else {
+                            b.v.clone()
+                        };
+                        self.expr(format!("{inst} {ty} {}, {count}", a.v))
                     }
                     Op::Eq | Op::Lt | Op::Ne => {
                         let op = match op {
                             Op::Eq => "eq",
+                            Op::Lt if signed => "slt",
                             Op::Lt => "ult",
                             _ => "ne",
                         };

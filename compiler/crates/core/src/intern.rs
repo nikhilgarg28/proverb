@@ -147,6 +147,123 @@ known! {
     BAND = 28 "band",
     BOR = 29 "bor",
     BXOR = 30 "bxor",
+    ADD_U8 = 31 "add_u8",
+    SUB_U8 = 32 "sub_u8",
+    MUL_U8 = 33 "mul_u8",
+    DIV_U8 = 34 "div_u8",
+    MOD_U8 = 35 "mod_u8",
+    SHL_U8 = 36 "shl_u8",
+    SHR_U8 = 37 "shr_u8",
+    BAND_U8 = 38 "band_u8",
+    BOR_U8 = 39 "bor_u8",
+    BXOR_U8 = 40 "bxor_u8",
+    ADD_U16 = 41 "add_u16",
+    SUB_U16 = 42 "sub_u16",
+    MUL_U16 = 43 "mul_u16",
+    DIV_U16 = 44 "div_u16",
+    MOD_U16 = 45 "mod_u16",
+    SHL_U16 = 46 "shl_u16",
+    SHR_U16 = 47 "shr_u16",
+    BAND_U16 = 48 "band_u16",
+    BOR_U16 = 49 "bor_u16",
+    BXOR_U16 = 50 "bxor_u16",
+    ADD_U32 = 51 "add_u32",
+    SUB_U32 = 52 "sub_u32",
+    MUL_U32 = 53 "mul_u32",
+    DIV_U32 = 54 "div_u32",
+    MOD_U32 = 55 "mod_u32",
+    SHL_U32 = 56 "shl_u32",
+    SHR_U32 = 57 "shr_u32",
+    BAND_U32 = 58 "band_u32",
+    BOR_U32 = 59 "bor_u32",
+    BXOR_U32 = 60 "bxor_u32",
+    ADD_U64 = 61 "add_u64",
+    SUB_U64 = 62 "sub_u64",
+    MUL_U64 = 63 "mul_u64",
+    DIV_U64 = 64 "div_u64",
+    MOD_U64 = 65 "mod_u64",
+    SHL_U64 = 66 "shl_u64",
+    SHR_U64 = 67 "shr_u64",
+    BAND_U64 = 68 "band_u64",
+    BOR_U64 = 69 "bor_u64",
+    BXOR_U64 = 70 "bxor_u64",
+    ADD_I8 = 71 "add_i8",
+    SUB_I8 = 72 "sub_i8",
+    MUL_I8 = 73 "mul_i8",
+    DIV_I8 = 74 "div_i8",
+    MOD_I8 = 75 "mod_i8",
+    SHL_I8 = 76 "shl_i8",
+    SHR_I8 = 77 "shr_i8",
+    BAND_I8 = 78 "band_i8",
+    BOR_I8 = 79 "bor_i8",
+    BXOR_I8 = 80 "bxor_i8",
+    ADD_I16 = 81 "add_i16",
+    SUB_I16 = 82 "sub_i16",
+    MUL_I16 = 83 "mul_i16",
+    DIV_I16 = 84 "div_i16",
+    MOD_I16 = 85 "mod_i16",
+    SHL_I16 = 86 "shl_i16",
+    SHR_I16 = 87 "shr_i16",
+    BAND_I16 = 88 "band_i16",
+    BOR_I16 = 89 "bor_i16",
+    BXOR_I16 = 90 "bxor_i16",
+    ADD_I32 = 91 "add_i32",
+    SUB_I32 = 92 "sub_i32",
+    MUL_I32 = 93 "mul_i32",
+    DIV_I32 = 94 "div_i32",
+    MOD_I32 = 95 "mod_i32",
+    SHL_I32 = 96 "shl_i32",
+    SHR_I32 = 97 "shr_i32",
+    BAND_I32 = 98 "band_i32",
+    BOR_I32 = 99 "bor_i32",
+    BXOR_I32 = 100 "bxor_i32",
+    ADD_I64 = 101 "add_i64",
+    SUB_I64 = 102 "sub_i64",
+    MUL_I64 = 103 "mul_i64",
+    DIV_I64 = 104 "div_i64",
+    MOD_I64 = 105 "mod_i64",
+    SHL_I64 = 106 "shl_i64",
+    SHR_I64 = 107 "shr_i64",
+    BAND_I64 = 108 "band_i64",
+    BOR_I64 = 109 "bor_i64",
+    BXOR_I64 = 110 "bxor_i64",
+
+}
+
+impl Name {
+    /// Explicit width/sign encoding of a finite integer primitive.
+    pub fn integer_op(self) -> Option<(Name, u32, bool)> {
+        let i = self.0.checked_sub(31)?;
+        if i >= 80 {
+            return None;
+        }
+        let base = [ADD, SUB, MUL, DIV, MOD, SHL32, SHR32, BAND, BOR, BXOR][(i % 10) as usize];
+        Some((base, [8, 16, 32, 64][((i / 10) % 4) as usize], i >= 40))
+    }
+}
+
+/// Decode only canonical finite-integer primitive names.
+pub fn integer_op(name: &str) -> Option<(&str, u32, bool)> {
+    let (op, ty) = name.split_once('_')?;
+    if ![
+        "add", "sub", "mul", "div", "mod", "shl", "shr", "band", "bor", "bxor",
+    ]
+    .contains(&op)
+    {
+        return None;
+    }
+    let signed = ty.starts_with('i');
+    if !signed && !ty.starts_with('u') {
+        return None;
+    }
+    let bits = match &ty[1..] {
+        "8" => 8,
+        "16" => 16,
+        "32" => 32,
+        "64" => 64,
+        _ => return None,
+    };
+    Some((op, bits, signed))
 }
 
 /// The names of a program's declarations.

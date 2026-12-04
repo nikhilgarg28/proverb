@@ -247,7 +247,16 @@ def evalOperands (st : MState) : List Operand → Run (List Val)
 
 /-- Checked arithmetic on 32-bit unsigned integers (core.check.prim). -/
 def evalPrim (op : String) (a b : Val) : Run Val :=
-  match op, a, b with
+  match integerOp op, a, b with
+  | some (base, bits, signed), .int x, .int y =>
+      match integerEval base bits signed x y with
+      | none => stuck "invalid integer operands"
+      | some z =>
+          let low : Int := if signed then -(2 ^ (bits - 1)) else 0
+          let high : Int := if signed then 2 ^ (bits - 1) else 2 ^ bits
+          if base == "mod" && signed && x == low && y == -1 then stuck "signed remainder overflow"
+          else if z < low || z >= high then .error .abort else pure (.int z)
+  | _, _, _ => match op, a, b with
   | "add", .int x, .int y => if x + y < 4294967296 then pure (.int (x + y)) else .error .abort
   | "sub", .int x, .int y => if y ≤ x then pure (.int (x - y)) else .error .abort
   | "mul", .int x, .int y => if x * y < 4294967296 then pure (.int (x * y)) else .error .abort

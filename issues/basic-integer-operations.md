@@ -8,12 +8,13 @@
 
 ## Scope
 
-Implement the accepted RFC 0005 semantics for the current u32 execution
-fragment: `%`, `<<`, `>>`, `&`, `|`, `^`, unary `!`, and compound assignments.
+Implement the accepted RFC 0005 semantics for all represented integer types: `%`, `<<`, `>>`, `&`, `|`, `^`, unary `!`, and compound assignments.
 Boolean bitwise operations evaluate both operands and return bool.
-Wider/signed arithmetic and integer library methods remain separate work.
+Arithmetic/comparisons and signed runtime negation also cover every width.
+Integer library methods remain separate work.
 
-Remainder requires a nonzero divisor; shifts require a count below 32.
+Remainder requires a nonzero divisor; shifts require a u32 count below the operand width.
+Signed remainder also excludes MIN % -1.
 Discarding high bits in a left shift is defined. A written assertion can
 establish either precondition. No implicit assertions, new trusted bindings
 or foreign entry exceptions are introduced. Remainder supplies its strict
@@ -37,8 +38,8 @@ the left operand before right-hand effects. P0312 reports missing bounds,
 including multiple candidate sites without inventing statement provenance.
 
 Existing implementation snapshots advance one boolean-bitwise acceptance,
-replace a loop's branch-shaped inequality with `ne`, and clarify the remaining
-unsupported signed compound remainder. No decided source program or outcome
+replace a loop's branch-shaped inequality with `ne`, and advance the now
+implemented signed arithmetic examples. No decided source program or outcome
 changes; new core fixtures are exported from Lean.
 
 ## Validation
@@ -61,3 +62,15 @@ Owner requested a separate implementation PR after the runtime benchmark
 comparison. Read the accepted numeric RFC and the open contracts/generic PRs.
 The existing proof machinery supports this slice without temporary checked
 semantics or a specification change.
+
+### 2026-12-04
+
+Owner requested the extension to all supported fixed and target integer widths.
+The model, both checkers, elaboration, both erasure strategies and all backends
+now retain width/sign semantics. Tests include negative odd right shifts,
+signed remainder exclusions, runtime negation, overflow in both profiles,
+32/64-bit target selection, malformed operands and eager evaluation order.
+
+The extension's mutation checks independently remove the signed remainder
+exclusion in Lean and Rust, and break negative signed right shift in C.
+Each makes its regression suite fail; all are restored before validation.
