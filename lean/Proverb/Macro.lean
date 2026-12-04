@@ -67,6 +67,9 @@ def rTerm : Term → Term
   | t => t
 
 def rRVal : RVal → RVal
+  | .unary op o => .unary op (rOp f o)
+  | .emptyArray t => .emptyArray t
+  | .arrayRepeat o n => .arrayRepeat (rOp f o) n
   | .use o => .use (rOp f o)
   | .prim n a b => .prim n (rOp f a) (rOp f b)
   | .call g as ls bs => .call g (as.map (rArg f)) (ls.map (rLArg f)) (bs.map f)
@@ -155,6 +158,8 @@ def touches (caller : List String) : Stmt → List String
       | .val o => opTouches o
       | .shr p | .mut p => if caller.contains p.root then [p.root] else []
     rvalTouches : RVal → List String
+      | .unary _ o | .arrayRepeat o _ => opTouches o
+      | .emptyArray _ => []
       | .use o => opTouches o
       | .prim _ a b => opTouches a ++ opTouches b
       | .call _ as _ _ | .instance _ as _ _ | .callPtr _ as => as.flatMap argTouches
@@ -334,8 +339,18 @@ def cheap (m : Macro) (defOk : Bool) (u : Use) : Verdict :=
     .reject
   else if !defOk then .reject
   else
-  let impure := fun k => !(touches caller (blk (u.args.getD k default).body)).isEmpty
-  -- an argument that touches the caller's places must be placed exactly
+  -- the compiler's rule (`compiler/crates/macros`): an argument that names
+  -- anything, a local or a function, may touch the caller's places; only
+  -- an argument of literals may be placed any number of times. (A finer
+  -- rule, `touches`, would admit copies of the caller's plain locals too.)
+  let _ := touches caller
+  let literal : Stmt → Bool
+    | .seq (.var _ _) (.assign _ (.use o)) => match o with
+      | .copy _ | .move _ => false
+      | _ => true
+    | _ => false
+  let impure := fun k => !(u.args.getD k default).body.all literal
+  -- an argument that may touch the caller's places must be placed exactly
   -- once, unconditionally
   let placedOnce := fun k => (ps.filter (·.1 == k)).length == 1 && ps.all (fun p => p.1 != k || !p.2)
   -- a template that can leave the caller leaves the caller's places as they
