@@ -3424,14 +3424,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// used here.
     fn visible(&self, vis: Vis, file: FileId) -> bool {
         let w = &self.cx.reader.resolved.world;
-        let (here, there) = (w.file(self.file).module, w.file(file).module);
-        file == self.file
-            || match vis {
-                Vis::File => false,
-                Vis::Module => here == there,
-                Vis::Package => w.module(here).package == w.module(there).package,
-                Vis::Public => true,
-            }
+        w.visibility_permits(vis, file, self.file)
     }
 
     fn field_not_visible(&mut self, at: Node<'r>, adt: &AdtSig, field: usize) {

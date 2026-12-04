@@ -129,17 +129,25 @@ pub fn resolve_parsed(
     resolve_world(World::new(sources, parsed), threads)
 }
 
+/// Direct manifest aliases of a crate. The Boolean carries public exposure
+/// authorization for this edge, independently of source visibility.
+#[derive(Default)]
+pub struct CrateEdges {
+    pub library: bool,
+    pub aliases: std::collections::BTreeMap<String, (PackageId, bool)>,
+}
+
 /// Resolve module-indexed sources whose configuration was already selected.
 pub fn resolve_organized(
     sources: Vec<PackageSource>,
     parsed: Vec<Parsed>,
     organization: Vec<Option<organization::ModuleInput>>,
+    edges: Vec<CrateEdges>,
     threads: usize,
 ) -> Resolved {
-    resolve_world(
-        World::with_organizations(sources, parsed, organization),
-        threads,
-    )
+    let mut world = World::with_organizations(sources, parsed, organization);
+    world.crate_edges = edges;
+    resolve_world(world, threads)
 }
 
 fn resolve_world(world: World, threads: usize) -> Resolved {

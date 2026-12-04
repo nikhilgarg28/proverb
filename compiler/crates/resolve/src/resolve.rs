@@ -335,7 +335,7 @@ fn package_cycles(w: &World) -> Vec<(FileId, Diagnostic)> {
             let Some(first) = import.child(Kind::Ident) else {
                 continue;
             };
-            if let Some(to) = w.package_named(first.text(&file.text))
+            if let Some(to) = w.package_named_from(file.module, first.text(&file.text))
                 && to.0 as usize != from
                 && !uses[from].iter().any(|(t, _, _)| *t == to.0 as usize)
             {
@@ -693,7 +693,7 @@ impl<'w> R<'w> {
         let Some(first) = path.first().copied() else {
             return;
         };
-        let Some(package) = self.w.package_named(self.text(first)) else {
+        let Some(package) = self.w.package_named_from(self.f.module, self.text(first)) else {
             let known: Vec<String> = self
                 .w
                 .packages
@@ -734,11 +734,11 @@ impl<'w> R<'w> {
         };
         for seg in path.iter().take(count).skip(1) {
             match self.w.module(module).children.get(self.text(*seg)) {
-                Some(&child) => {
+                Some(&child) if self.w.module_visible(child, self.f.module) => {
                     module = child;
                     self.used(*seg, Def::Module(module));
                 }
-                None => {
+                _ => {
                     self.error(
                         Diagnostic::new(
                             codes::BAD_IMPORT,
@@ -794,7 +794,10 @@ impl<'w> R<'w> {
                 })
             {
                 defs.push(Def::Item(*id));
-            } else if ty && let Some(child) = m.children.get(self.text(name)) {
+            } else if ty
+                && let Some(child) = m.children.get(self.text(name))
+                && self.w.module_visible(*child, self.f.module)
+            {
                 defs.push(Def::Module(*child));
             } else if let Some(d) = self.w.std_by_rule(module, self.text(name))
                 && self.namespace(d) == ty
@@ -1240,6 +1243,28 @@ impl<'w> R<'w> {
             _ => return,
         };
         let item = self.w.item(id);
+        let from = self.w.module(self.f.module).package;
+        let to = self.w.module(item.module).package;
+        if vis == Vis::Public
+            && self.w.exported_module(self.f.module)
+            && self
+                .w
+                .crate_edges
+                .get(from.0 as usize)
+                .is_some_and(|e| e.library)
+            && !self.w.public_path(from, to)
+        {
+            self.error(
+                Diagnostic::new(
+                    codes::SIGNATURE_EXPOSES,
+                    format!("{owner} exposes `{}` from a private dependency", item.name),
+                    at.span(),
+                    "the public API exposes this declaration",
+                )
+                .help("Use a public dependency path to this crate or narrow the API."),
+            );
+            return;
+        }
         if item.vis >= vis {
             return;
         }
@@ -1299,7 +1324,15 @@ impl<'w> R<'w> {
                     .children
                     .get(text)
                     .copied()
-                    .map(Def::Module),
+                    .map(Def::Module)
+                    .or_else(|| {
+                        if self.existing(text, true).is_some() {
+                            return None;
+                        }
+                        self.w
+                            .package_named_from(self.f.module, text)
+                            .map(|id| Def::Module(self.w.packages[id.0 as usize].root))
+                    }),
             }
         } else {
             None

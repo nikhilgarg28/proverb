@@ -339,7 +339,13 @@ impl Selector<'_> {
         }
     }
 
-    fn node(&mut self, node: Node<'_>, parent_selected: bool) -> bool {
+    fn node(
+        &mut self,
+        node: Node<'_>,
+        parent_selected: bool,
+        parent: Option<Kind>,
+        grandparent: Option<Kind>,
+    ) -> bool {
         let i = self.elems.len();
         let span = node.span();
         self.elems.push(Elem {
@@ -349,6 +355,7 @@ impl Selector<'_> {
             next: 0,
         });
         let mut selected = parent_selected;
+        let mut test_marker = None;
         if node.kind() == Kind::CfgExpr {
             let text = node.text(self.text);
             let result = text
@@ -389,6 +396,7 @@ impl Selector<'_> {
                         tokens: &lexed.toks,
                         at: 0,
                     };
+                    let start = self.elems.len();
                     let result = (|| {
                         tokens.require(Kind::Hash)?;
                         tokens.require(Kind::LBracket)?;
@@ -397,6 +405,13 @@ impl Selector<'_> {
                         tokens.require(Kind::RBracket)?;
                         Ok::<_, String>(include)
                     })();
+                    if self.elems[start..].windows(2).any(|w| {
+                        w[0].kind == Kind::Attr
+                            && w[1].kind == Kind::Ident
+                            && &self.text[w[1].start as usize..w[1].end as usize] == "test"
+                    }) {
+                        test_marker = Some(attr_span);
+                    }
                     match result {
                         Ok(include) => selected &= include,
                         Err(error) => self.error(attr_span, error),
@@ -404,9 +419,20 @@ impl Selector<'_> {
                 } else if child.kind() == Kind::Comma && removed_child {
                     removed_child = false;
                 } else {
-                    removed_child = !self.node(child, selected);
+                    removed_child = !self.node(child, selected, Some(node.kind()), parent);
                 }
             }
+        }
+        if selected
+            && let Some(marker) = test_marker
+            && (node.kind() != Kind::FnItem
+                || !(parent == Some(Kind::File)
+                    || parent == Some(Kind::ItemList) && grandparent == Some(Kind::ModItem)))
+        {
+            self.error(
+                marker,
+                "#[test] requires a named module-level function".into(),
+            );
         }
         if !selected {
             self.elems.truncate(i);
@@ -426,7 +452,7 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
         elems: Vec::with_capacity(parsed.tree.len()),
         diags: parsed.diags,
     };
-    selector.node(parsed.tree.root(), true);
+    selector.node(parsed.tree.root(), true, None, None);
     selector.diags.sort_by_key(|d| d.primary.span.start);
     Parsed {
         tree: Tree {
