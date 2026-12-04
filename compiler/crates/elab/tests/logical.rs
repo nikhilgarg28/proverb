@@ -2,6 +2,80 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn unused_and_overridden_mutual_logical_defaults_are_rejected() {
+    let source = "trait Bad { logic fn first(n:Nat)->@(n === n) { Self::second(n) } logic fn second(n:Nat)->@(n === n) { <Self as Bad>::first(n) } }";
+    let (_, aliased) =
+        elaborate(&source.replace("Self::second(n)", "{ let call=Self::second; call(n) }"));
+    assert!(aliased.contains("P0300"), "{aliased}");
+    let (_, unused) = elaborate(
+        "trait Values { logic fn first(n:Nat)->Nat { let unused=Self::second; n } logic fn second(n:Nat)->Nat { let unused=Self::first; n } }",
+    );
+    assert!(unused.contains("P0300"), "{unused}");
+    assert!(
+        !unused.contains("P0312"),
+        "unused references are not proved recursive: {unused}"
+    );
+    for suffix in [
+        "",
+        "struct S {} impl Bad for S { logic fn first(n:Nat)->@(n === n) { _ } logic fn second(n:Nat)->@(n === n) { _ } }",
+    ] {
+        let (core, diagnostics) = elaborate(&format!("{source} {suffix}"));
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(
+            core.diags[0].1.code,
+            proverb_elab::codes::PROOF_NOT_FOUND,
+            "{diagnostics}"
+        );
+        assert!(
+            diagnostics.contains("logical defaults depend on one another"),
+            "{diagnostics}"
+        );
+        assert!(
+            diagnostics.contains("defaults in the cycle: first, second"),
+            "{diagnostics}"
+        );
+        assert!(core.program.logical_definitions.is_empty());
+    }
+}
+
+#[test]
+fn mutual_logical_default_components_report_once_and_invalidate_users() {
+    let source = "trait Bad {
+        logic fn first()->Nat { Self::second() }
+        logic fn second()->Nat { Self::third() }
+        logic fn third()->Nat { Self::first() }
+        logic fn tail()->Nat { Self::first() }
+        logic fn another()->Nat { Self::last() }
+        logic fn last()->Nat { Self::another() }
+    } struct S {} impl Bad for S {}";
+    let (core, diagnostics) = elaborate(source);
+    assert_eq!(core.diags.len(), 2, "{diagnostics}");
+    assert!(
+        diagnostics.contains("defaults in the cycle: first, second, third"),
+        "{diagnostics}"
+    );
+    assert!(
+        diagnostics.contains("defaults in the cycle: another, last"),
+        "{diagnostics}"
+    );
+    assert!(core.program.logical_definitions.is_empty());
+}
+
+#[test]
+fn a_required_member_breaks_the_default_declaration_cycle() {
+    let (core, diagnostics) = elaborate(
+        "trait Good { logic fn first(n:Nat)->@(n === n) { Self::second(n) } logic fn second(n:Nat)->@(n === n); } struct S {} impl Good for S { logic fn second(n:Nat)->@(n === n) { _ } }",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (aliased_core, diagnostics) = elaborate(
+        "trait Good { logic fn first(n:Nat)->@(n === n) { let call=Self::second; call(n) } logic fn second(n:Nat)->@(n === n); } struct S {} impl Good for S { logic fn second(n:Nat)->@(n === n) { _ } }",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&aliased_core.program).unwrap();
+}
+
+#[test]
 fn unused_and_overridden_logical_defaults_require_source_descent() {
     for (body, suffix) in [
         ("Self::law(n)", ""),

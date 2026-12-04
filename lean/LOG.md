@@ -998,3 +998,27 @@ does not decide that obligation merely from argument spelling. Mutual and
 helper-mediated declaration cycles remain follow-up work. This is a source
 policy check, not an extension to the mathematical kernel or a preservation
 proof, and does not close the general totality task.
+
+### 2026-12-04, direct mutual logical-default dependencies
+
+An independent finite transitive-closure check classifies all 64 directed
+three-member graphs (25 acyclic). The Rust checker uses iterative strongly
+connected components and matches the complete native verdict fingerprint. Its
+separate 10,000-node chain and disjoint-component tests check stack safety and
+exact component membership; these are not language depth limits.
+
+Elaboration builds the declaration graph from resolved Self-member references
+in logical default bodies, including references stored in local function values.
+Required declarations have no default body edge, and source identity rather
+than method spelling determines the target. Mutually dependent defaults reject
+whether unused, inherited or overridden. One diagnostic names each component;
+failed declaration identities invalidate dependent implementation witnesses.
+Self calls still use the separate structural/measure check. Generic helper
+expansion and full source totality remain unfinished, and source graph extraction
+is not independently parsed by Lean. No new core evidence or trust is added.
+
+The final classifier separates definite calls from possible function-value
+cycles. Only definite mutual-call cycles establish a language rejection.
+Reference-only cycles remain unsupported (P0300) until higher-order provenance
+is checked; storing an unused function is not itself proved to recurse. The
+native classifier and source controls cover this distinction.

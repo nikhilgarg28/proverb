@@ -95,3 +95,20 @@ Native and source mutations demonstrate that the direct rejection tests fail
 when weakened. This is partial P7 implementation: helper-mediated and mutual
 source declaration cycles, decreasing recursion and the remaining totality
 obligations stay open in the completion task. The accepted decision is unchanged.
+
+### 2026-12-04, direct mutual-default declaration cycles
+
+The completion branch also builds a graph of direct resolved member references
+between default bodies. Mutually dependent groups reject when unused or
+overridden, with one source diagnostic per group; required members have no
+body edge. References stored in local logical function values retain their
+identity. The independent Lean graph model and Rust component checker agree
+on all 64 three-member graphs. Helper-mediated declaration cycles and complete
+decreasing recursion remain implementation work; this does not change the
+owner's decision or claim full source totality.
+
+Before publication, review distinguished definite calls from stored function
+values. Only definite mutual-call cycles report P0312. A reference cycle through
+function values remains P0300 pending higher-order call provenance; unused
+references are not declared to violate totality. Acyclic function values remain
+supported. This narrows the partial implementation claim, not the owner rule.
