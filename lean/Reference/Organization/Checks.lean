@@ -56,6 +56,11 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard selectDebug false ⟨true, true, false⟩ == none
 #guard selectDebug false ⟨true, false, true⟩ == none
 
+#guard inheritMetadata [("readme", .text "docs.md")] "readme" matches .ok (.text "docs.md")
+#guard inheritMetadata [("name", .text "app")] "name" matches .error (.notInheritable "name")
+#guard inheritMetadata [("authors", .text "A")] "authors" matches .error (.invalidType "authors")
+#guard inheritMetadata [] "version" matches .error (.undefined "version")
+
 def app : ModuleId := ⟨"app", []⟩
 def a : ModuleId := ⟨"app", ["a"]⟩
 def child : ModuleId := ⟨"app", ["a", "child"]⟩
