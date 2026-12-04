@@ -124,6 +124,12 @@ def signatureChain : List SignatureRef :=
 #guard exposedDeclarations ["hidden-module-type"] signatureChain == ["hidden-module-type", "wire-type"]
 #guard exposedDeclarations [] signatureChain == []
 
+#guard qualifiedReceiverMatches .shr (some .shr)
+#guard qualifiedReceiverMatches .mut (some .mut)
+#guard qualifiedReceiverMatches .val none
+#guard !(qualifiedReceiverMatches .shr none)
+#guard !(qualifiedReceiverMatches .mut (some .shr))
+
 def traitMethod : MethodCandidate := ⟨"extension", some "T", true⟩
 def inherentMethod : MethodCandidate := ⟨"inherent", none, true⟩
 
