@@ -148,7 +148,7 @@ type-numeric/remainder-assignment.reject.prvb:7 P0312: reported
 type-numeric/remainder-min.reject.prvb:5 P0312: reported
 type-numeric/rotate.reject.prvb:5 P0312: not yet: a call of a function of the standard library
 type-numeric/shift-families.reject.prvb:6 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-type-numeric/signed-division.reject.prvb:6 P0312: core rejects
+type-numeric/signed-division.reject.prvb:6 P0312: reported
 type-numeric/signed-shift.reject.prvb:5 P0312: not yet: this part of a proposition
 type-numeric/signed-wrapping.reject.prvb:6 P0312: not yet: this part of a proposition
 type-numeric/statement-linear.reject.prvb:8 P0311: core rejects

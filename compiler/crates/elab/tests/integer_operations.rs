@@ -68,6 +68,10 @@ fn rendered_shift_and_remainder_diagnostics() {
         ("shift8", "fn shift(x: i8, n: u32) -> i8 { x << n }"),
         ("signed-remainder", "fn rem(x: i64) -> i64 { x % -1 }"),
         ("remainder", "fn rem(x: u32, d: u32) -> u32 { x % d }"),
+        (
+            "remainder-result",
+            "fn wrong() -> (r: i8) gives(@(r === 2)) {\n    -7i8 % 3i8\n}",
+        ),
     ] {
         let (_, actual) = diagnose(source).unwrap();
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

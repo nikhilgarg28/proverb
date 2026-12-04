@@ -531,3 +531,35 @@ joins, mixed exports and the previously recorded ownership representations.
 The complete task and parent reconciliation stay open. Main advanced with four
 integer-operation/runtime-benchmark commits during validation; the branch will
 be rebased while retaining that independent work.
+
+### 2026-12-03, integration with the integer implementation
+
+Rebased the eleven completion commits onto main c20969b, preserving the new
+full-width integer operations and both branches' append-only records. The loop
+trace increment remains separately reviewable. Two generated core snapshots now
+reflect both the operand-capture order and proof-return lowering. The existing
+signed-remainder rejection reaches P0312 at its actual straight-line return;
+a rendered diagnostic test covers that location. No decided example changed.
+
+On this integration tree, all 616 core fixtures, 20,000 random programs, six
+1,000-case certificate generators and 20,000 search questions agree. Loop
+comparison checks 1,232 requests / 968 exact accepted obligations and traces;
+actual-kernel comparison checks 6,436 terms / 2,165 accepted; source-scope
+comparison checks 8,008 requests / 4,004 accepted. All have zero disagreements.
+The full Lean suite passes. An initial comparison accidentally used the old
+unrebuilt debug executable and disagreed on the new integer primitives; the
+reported results use the freshly rebuilt, frozen release executable.
+
+`perf/generic-proof-integer-rebase.json` records eight unchanged source inputs
+before and after this rebase. Elaboration instructions decrease 0.63%–4.45%;
+small-core checking increases from 13,725,789 to 13,853,283 (+0.93%). These
+measure the integration including upstream integer changes, not a new proof
+feature or generated runtime performance. The diagnostic-only correction came
+after this frozen measurement. Further main changes and source loop replay
+remain separate work; P2–P9 are still open.
+
+The combined c20969b integration also passes the full Rust workspace,
+workspace clippy and formatting. Repository checks report 547 rules, 362 examples,
+105 issues, zero errors and two existing warnings; pr-check reports 140 changed
+files, zero errors and zero expectation changes. The inherited numeric fixture
+is now recorded as reporting its expected error on the expected line.
