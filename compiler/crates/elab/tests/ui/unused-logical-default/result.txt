@@ -1,0 +1,12 @@
+error[P0312]: logical default `law` calls itself without smaller arguments
+ --> app/main.prvb:3:9
+  |
+2 |     logic fn law(n: Nat) -> @(n === n) {
+  |              --- this default must terminate even when no implementation selects it
+3 |         Self::law(n)
+  |         ^^^^^^^^^^^^ the recursive call repeats the declaration's inputs
+  |
+  = overriding the default does not exempt its declaration from totality checking
+help: use a structurally smaller argument or establish a decreasing measure; decreasing logical recursion still needs compiler support
+
+the core checker accepts the program

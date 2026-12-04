@@ -24,7 +24,7 @@ This task does not reopen them or make pending proposals accepted.
 | P4: generic logical interfaces | Self-dependent interfaces, ordinary trait/member parameters, associated logical families, checked operations/laws/defaults and generic evidence composition | Open |
 | P5: frontend completeness | Ordinary transparent type-alias elaboration, parameterized/indexed/cross-module associated lookup, trait-import scope, complete represented requirements and exact source signature diagnostics | Open |
 | P6: ownership and resources | Generic mutable/resource contracts, lawful permission transfer, associated Copy/Discard rules, accessors/holds, memory operations, intrinsic binding identity and eligible function addresses across actual layouts | Open |
-| P7: termination and totality | Declared logical recursion/measure rules, default dependency checking, complete generic/bound-cycle diagnostics, and validation of the accepted size-change/finite-instantiation criteria without a depth-limit acceptance rule | Open; unused-default declaration rule decided |
+| P7: termination and totality | Declared logical recursion/measure rules, default dependency checking, complete generic/bound-cycle diagnostics, and validation of the accepted size-change/finite-instantiation criteria without a depth-limit acceptance rule | In progress; direct unused-default self calls checked |
 | P8: independent references and adversarial coverage | Independent Lean coverage for added frontend/elaboration behavior, exact contract/proposition comparisons, accepted/rejected source boundaries and mutations that detect weakened checks | Open; accompanies each task |
 | P9: integration and release checks | Cross-package/re-export integration under accepted organization rules, body-dependency invalidation across two builds, full source-to-execution matrix, compile-time/runtime measurements and clean CI | Open; accompanies each task |
 
@@ -1676,3 +1676,63 @@ quantified source costs 46,987,294 instructions, with an 11.4 ms elaboration
 median and 96.6 ms complete-check median. The baseline rejects it, so its
 cheaper failure is not equivalent checking. Long-loop stress was not repeated.
 These measure compiler costs, not generated runtime speed.
+
+### 2026-12-04, P7 direct logical-default self calls
+
+Direct recursive calls in logical defaults are checked at the declaration,
+including unused and overridden bodies. The check shares ordinary resolved
+method selection, then compares source parameter identities; it does not select
+by spelling, desired result or mathematical model equality. Unchanged inputs
+without a declared measure report P0312 at the call and label the declaration.
+Calls to a distinct required law remain valid. Changed inputs, declared measures
+and higher-order self references retain an explicit P0300 implementation gap.
+Measure obligations must eventually use their actual path premises; changed
+spelling alone is not decreasing evidence.
+
+The independent native regression first demonstrates that the old assumed-law
+identity template can pass the kernel, and then checks the separate source
+boundary. Thirty-two generated arities, ordinary/member identity controls and
+source qualification, parentheses, override and zero-argument cases pass.
+Removing the source guard and weakening the native classification each make
+their rejection test fail; both are restored. A rendered diagnostic fixture
+records the call/declaration labels and actionable help.
+
+The first whole-workspace run exposed a duplicate diagnostic: a failed default
+could also leave its implementation's cyclic witness unscheduled. The scheduler
+now propagates any failed prerequisite before considering unresolved cycle
+edges. The inherited-declaration regression still requires exactly one error
+at the original trait file. An earlier run also encountered the newly added UI
+fixture before its snapshot had been recorded; the snapshot is now present.
+These failures are not passing validation results.
+
+This increment does not complete totality: mutual and helper-mediated source
+declaration cycles, structural/measure recursion and the broader P7 obligations
+remain. No kernel primitive, unchecked recursion, runtime data or trust is added.
+
+After the diagnostic fix, the full Rust workspace and docs pass, including
+194 logical tests, 41 generic execution tests and 42 core unit tests; workspace
+clippy passes. Existing generic source still executes through sanitized C,
+Cranelift and LLVM O0/O3 in both profiles. The final native direct-totality test
+passes, including the declared-measure control. No unrelated source fixture or
+decided litmus outcome is weakened.
+
+`perf/generic-proof-default-totality.json` retains fresh paired frozen binaries,
+exact inputs, source verdicts and raw samples against 6fcf50c. Four existing
+accepted sources change -0.108% to +0.034% elaboration instructions. A separate
+sixteen-default workload changes 40,680,855 to 40,990,196 (+0.760%), measuring the
+new declaration scan. The unchanged mixed package changes 445,184,191 to
+444,911,854 (-0.061%), with the same 7,481 expected errors; noisy wall medians
+are 183.3/148.5 ms. Small-core instructions change 13,912,720 to 13,912,688
+(under -0.001%). No speedup is claimed. The invalid unused recursive default
+changes from accepted to rejected; its lower rejection cost is not equivalent
+checking work. Long-loop stress was not repeated. These are compiler costs,
+not generated runtime measurements.
+
+Final comparisons report zero disagreements: actual kernel 6,736 terms/2,352
+accepted and 318 direct contexts; source scope 4,044 requests/2,024 accepted.
+Repository checks retain 547 rules, 362 examples and 109 issues, zero errors
+and the same two warnings. Core/plan/control/loop algorithms and their corpora
+are unchanged from their previously recorded validation and were not re-compared
+in this increment. Native direct-default classification and emitted-term
+rechecking do not establish source-to-core preservation or cover omitted
+mutual/helper-mediated declaration checks.
