@@ -1658,7 +1658,11 @@ impl<'a> Lw<'a> {
         }
         let p = self.place(inner)?;
         if matches!(p, Place::Stat(_)) && mode == Mode::Mut {
-            return Err(Box::new(crate::codes::mut_text_literal(inner.span())));
+            return Err(ny(
+                inner.span(),
+                "the literal is immutable",
+                "a mutable borrow of text",
+            ));
         }
         let kind = if mode == Mode::Mut {
             Use::Change
