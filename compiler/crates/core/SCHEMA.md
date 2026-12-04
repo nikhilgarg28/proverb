@@ -153,7 +153,7 @@ carrier or proof. Current concrete models are unsigned integers and Boolean.
 
 `Prim` names `add_u8`, `sub_i64`, `shl_i16`, etc. carry an explicit fixed
 width and sign. Supported bases are `add`, `sub`, `mul`, `div`, `mod`, `shl`,
-`shr`, `band`, `bor`, `bxor`; suffixes are u/i followed by 8/16/32/64.
+`shr`, `band`, `bor`, `bxor`; suffixes are u/i followed by 8/16/32/64/128.
 The tag must agree with the left operand's type (including resolved target
 integers). Both operands share that type except shift counts, which are u32.
 `eq`, `ne`, `lt` accept all represented integer types, with matching operands.

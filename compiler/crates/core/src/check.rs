@@ -1446,7 +1446,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 }
                 let node = self.st.ty_node(tyx);
                 let numeric = match node {
-                    TyNode::Int(w) | TyNode::SInt(w) => [8, 16, 32, 64].contains(&w),
+                    TyNode::Int(w) | TyNode::SInt(w) => [8, 16, 32, 64, 128].contains(&w),
                     TyNode::TargetInt(w, _) => [32, 64].contains(&w),
                     _ => false,
                 };
@@ -1482,7 +1482,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     }
                 }
                 if base == MOD && signed {
-                    let min = self.st.integer_term(-(1i128 << (bits - 1)));
+                    let min = self.st.integer_term(crate::IntegerValue::signed_min(bits));
                     let minus_one = self.st.integer_term(-1);
                     let x_ok = self.st.mk2(NE, tx, min);
                     let y_ok = self.st.mk2(NE, ty_, minus_one);

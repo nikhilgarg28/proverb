@@ -54,6 +54,7 @@ struct Imports {
     abort: Decl,
     malloc: Decl,
     free: Decl,
+    wide_div_rem: Option<[Decl; 4]>,
     external: BTreeMap<usize, Decl>,
 }
 struct Shared<'a> {
@@ -115,6 +116,7 @@ fn emit_impl(
         ("opt_level", if native.optimize { "speed" } else { "none" }),
         ("is_pic", "true"),
         ("enable_verifier", "true"),
+        ("enable_llvm_abi_extensions", "true"),
         ("preserve_frame_pointers", "true"),
         ("unwind_info", "false"),
     ] {
@@ -204,12 +206,26 @@ fn emit_impl(
         };
         declare(&mut module, name, abi, NativeLinkage::Import)
     };
-    use ir::types::{I32, I64};
+    use ir::types::{I32, I64, I128};
     let mut imports = Imports {
         fputs: imported("fputs", &[I64, I64], Some(I32))?,
         abort: imported("abort", &[], None)?,
         malloc: imported("malloc", &[I64], Some(I64))?,
         free: imported("free", &[I64], None)?,
+        wide_div_rem: if p
+            .types
+            .iter()
+            .any(|t| matches!(t, Type::Integer { bits: 128, .. }))
+        {
+            Some([
+                imported("__udivti3", &[I128, I128], Some(I128))?,
+                imported("__divti3", &[I128, I128], Some(I128))?,
+                imported("__umodti3", &[I128, I128], Some(I128))?,
+                imported("__modti3", &[I128, I128], Some(I128))?,
+            ])
+        } else {
+            None
+        },
         external: BTreeMap::new(),
     };
     for &id in prepared.called() {
@@ -262,9 +278,9 @@ fn emit_impl(
         let stride = layouts[element.0].size as usize;
         for (i, value) in s.init.iter().enumerate() {
             let bits = match value {
-                proverb_erase::Operand::U32(n) => u64::from(*n),
-                proverb_erase::Operand::Integer { value, .. } => *value as u64,
-                proverb_erase::Operand::Bool(b) => u64::from(*b),
+                proverb_erase::Operand::U32(n) => u128::from(*n),
+                proverb_erase::Operand::Integer { value, .. } => value.bits(),
+                proverb_erase::Operand::Bool(b) => u128::from(*b),
                 proverb_erase::Operand::Unit => 0,
                 _ => return Err("unsupported native static initializer".into()),
             };

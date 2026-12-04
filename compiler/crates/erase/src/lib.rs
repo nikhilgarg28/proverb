@@ -308,7 +308,9 @@ impl<'p> LoweringInput<'p> {
                     )
                 })?)
             }
-            core::Ty::Int(bits) | core::Ty::SInt(bits) if matches!(bits, 8 | 16 | 32 | 64) => {
+            core::Ty::Int(bits) | core::Ty::SInt(bits)
+                if matches!(bits, 8 | 16 | 32 | 64 | 128) =>
+            {
                 Type::Integer {
                     bits: *bits,
                     signed: matches!(t, core::Ty::SInt(_)),
@@ -358,6 +360,18 @@ impl<'p> LoweringInput<'p> {
             core::Stmt::Var(_, core::Ty::Named(n)) if n == "_" => (),
             core::Stmt::Var(_, t) => {
                 self.add_type(t)?;
+            }
+            core::Stmt::Assign(_, core::RVal::Prim(_, a, b)) => {
+                // A comparison of literals declares only a Bool result.
+                // Prepare its wide operand types even without wide locals.
+                for operand in [a, b] {
+                    if let core::Operand::Integer(128, signed, _) = operand {
+                        self.intern(Type::Integer {
+                            bits: 128,
+                            signed: *signed,
+                        });
+                    }
+                }
             }
             core::Stmt::Block(ss) => {
                 for s in ss {

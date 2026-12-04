@@ -12,6 +12,7 @@ pub(crate) fn scalar(p: &Program, t: TypeId) -> Option<ir::Type> {
             16 => types::I16,
             32 => types::I32,
             64 => types::I64,
+            128 => types::I128,
             _ => unreachable!(),
         }),
         Type::Bool => Some(types::I8),

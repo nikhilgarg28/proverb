@@ -133,3 +133,15 @@ fn signed_remainder_proofs_cannot_be_reused_after_mutation() {
         assert!(message.contains("signed remainder overflow"), "{message}");
     }
 }
+
+#[test]
+fn wide_operations_require_their_exact_proofs() {
+    let (_, diagnostic) = diagnose("fn f(n: u128, k: u32) -> u128 { n << k }").unwrap();
+    assert!(diagnostic.contains("k < 128"), "{diagnostic}");
+    let (_, diagnostic) = diagnose("fn f(n: i128) -> i128 { n % -1 }").unwrap();
+    assert!(
+        diagnostic.contains("cannot exclude signed remainder overflow"),
+        "{diagnostic}"
+    );
+    assert!(diagnose("fn f(n: i128) -> i128 { assert(n != -170141183460469231731687303715884105728); n % -1 }").is_none());
+}

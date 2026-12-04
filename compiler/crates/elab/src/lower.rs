@@ -1133,7 +1133,7 @@ impl<'a> Lw<'a> {
             } else {
                 (10, digits)
             };
-            let n = i128::from_str_radix(digits, radix)
+            let n = u128::from_str_radix(digits, radix)
                 .map_err(|_| ny(e.span(), "here", "this integer literal"))?;
             let constructor = if matches!(t, IntTy::Usize | IntTy::Isize) {
                 Operand::TargetInteger
@@ -1143,7 +1143,7 @@ impl<'a> Lw<'a> {
             return Ok(constructor(
                 t.bits(self.checked.sigs.target),
                 t.signed(),
-                (-n).to_string(),
+                if n == 0 { "0".into() } else { format!("-{n}") },
             ));
         }
         if e.kind() == K::Lit {
@@ -1194,10 +1194,12 @@ impl<'a> Lw<'a> {
                 } else {
                     (10, digits)
                 };
-                let n = u64::from_str_radix(digits, radix)
+                let n = u128::from_str_radix(digits, radix)
                     .map_err(|_| ny(e.span(), "here", "this integer literal"))?;
                 if t == IntTy::U32 {
-                    Ok(Operand::Nat(n))
+                    Ok(Operand::Nat(n.try_into().map_err(|_| {
+                        ny(e.span(), "here", "this integer literal")
+                    })?))
                 } else {
                     let constructor = if matches!(t, IntTy::Usize | IntTy::Isize) {
                         Operand::TargetInteger
@@ -1252,9 +1254,9 @@ impl<'a> Lw<'a> {
                     Kind::Bool => Ok(RVal::Use(self.not(c))),
                     Kind::Int(t) => {
                         let all_bits = if t.signed() {
-                            -1
+                            "-1".into()
                         } else {
-                            (1i128 << t.bits(self.checked.sigs.target)) - 1
+                            t.max(self.checked.sigs.target).to_string()
                         };
                         Ok(RVal::Prim(
                             self.primitive_name("bxor", ty),
@@ -1283,7 +1285,7 @@ impl<'a> Lw<'a> {
                 let rhs = self.operand(inner)?;
                 Ok(RVal::Prim(
                     self.primitive_name("sub", ty),
-                    self.integer_operand(t, 0),
+                    self.integer_operand(t, "0".into()),
                     rhs,
                 ))
             }
@@ -1292,20 +1294,16 @@ impl<'a> Lw<'a> {
         }
     }
 
-    fn integer_operand(&self, ty: IntTy, value: i128) -> Operand {
+    fn integer_operand(&self, ty: IntTy, value: String) -> Operand {
         if ty == IntTy::U32 {
-            return Operand::Nat(value as u64);
+            return Operand::Nat(value.parse().expect("validated u32 operand"));
         }
         let make = if matches!(ty, IntTy::Usize | IntTy::Isize) {
             Operand::TargetInteger
         } else {
             Operand::Integer
         };
-        make(
-            ty.bits(self.checked.sigs.target),
-            ty.signed(),
-            value.to_string(),
-        )
+        make(ty.bits(self.checked.sigs.target), ty.signed(), value)
     }
 
     fn primitive_name(&self, name: &str, ty: Ty) -> String {
@@ -2218,8 +2216,12 @@ impl<'a> Lw<'a> {
                         } else {
                             (10, digits)
                         };
-                        u64::from_str_radix(digits, radix)
-                            .map(Term::Nat)
+                        u128::from_str_radix(digits, radix)
+                            .map(|n| {
+                                u64::try_from(n)
+                                    .map(Term::Nat)
+                                    .unwrap_or_else(|_| Term::BigNat(n.into()))
+                            })
                             .map_err(|_| ny(e.span(), "here", "this logical integer literal"))
                     }
                     _ => Err(ny(e.span(), "here", "this literal in a proposition")),

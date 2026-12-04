@@ -20,6 +20,7 @@ fn representation(p: &Program, ty: TypeId) -> String {
         return "void".into();
     }
     match p.types[ty.0] {
+        Type::Integer { bits: 128, signed } => if signed { "pv_i128" } else { "pv_u128" }.into(),
         Type::Integer { bits, signed } => format!("{}int{bits}_t", if signed { "" } else { "u" }),
         Type::U32 => "uint32_t".into(),
         Type::Bool => "bool".into(),
@@ -139,10 +140,49 @@ pub(crate) fn prototype(p: &Program, f: &Function, name: &str) -> String {
     )
 }
 
-fn trusted(p: &Program, id: usize, binding: &Binding) -> Result<String> {
+/// The selected wide layout is private even for explicit trusted C bindings.
+fn signature_uses_wide_integer(p: &Program, f: &Function) -> bool {
+    let mut todo: Vec<_> = f
+        .params
+        .iter()
+        .map(|arg| f.locals[arg.local.0].ty)
+        .collect();
+    todo.push(f.result);
+    let mut seen = vec![false; p.types.len()];
+    while let Some(t) = todo.pop() {
+        if std::mem::replace(&mut seen[t.0], true) {
+            continue;
+        }
+        match &p.types[t.0] {
+            Type::Integer { bits: 128, .. } => return true,
+            Type::Pointer(t) | Type::Array(t, _) | Type::Slice(t) => todo.push(*t),
+            Type::Struct(id) => todo.extend(p.structs[*id].fields.iter().map(|f| f.ty)),
+            Type::Enum(id) => todo.extend(
+                p.enums[*id]
+                    .variants
+                    .iter()
+                    .flat_map(|v| v.fields.iter().copied()),
+            ),
+            Type::FnPtr(params, ret) => {
+                todo.extend(params.iter().map(|(_, ty)| *ty));
+                todo.push(*ret);
+            }
+            Type::U32 | Type::Integer { .. } | Type::Bool | Type::Unit => (),
+        }
+    }
+    false
+}
+
+fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) -> Result<String> {
     let f = &p.functions[id];
     let mut out = String::new();
     if let Binding::External(symbol) = binding {
+        if has_wide_integer && signature_uses_wide_integer(p, f) {
+            return Err(format!(
+                "{}: a C binding cannot use a private 128-bit integer representation",
+                f.name
+            ));
+        }
         writeln!(out, "extern {};", prototype(p, f, symbol)).unwrap();
     }
     writeln!(out, "static inline {} {{", prototype(p, f, &c_function(id))).unwrap();
@@ -175,6 +215,30 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     let options = prepared.options();
     let mut out = String::from(RUNTIME);
     integer_helpers(p, &mut out);
+    let has_wide_integer = p
+        .types
+        .iter()
+        .any(|ty| matches!(ty, Type::Integer { bits: 128, .. }));
+    if has_wide_integer {
+        out.push_str(r#"
+#undef PV_HAS_NATIVE_INT128
+#if defined(__SIZEOF_INT128__) && !defined(PROVERB_FORCE_PORTABLE_INT128)
+# if defined(__has_builtin)
+#  if __has_builtin(__builtin_add_overflow) && __has_builtin(__builtin_sub_overflow) && __has_builtin(__builtin_mul_overflow)
+#   define PV_HAS_NATIVE_INT128
+#  endif
+# elif defined(__GNUC__) && __GNUC__ >= 5
+#  define PV_HAS_NATIVE_INT128
+# endif
+#endif
+#ifdef PV_HAS_NATIVE_INT128
+#undef PV_HAS_NATIVE_INT128
+"#);
+        out.push_str(include_str!("int128_native.c"));
+        out.push_str("#else\n");
+        out.push_str(include_str!("int128_portable.c"));
+        out.push_str("#endif\n");
+    }
     target_assertions(p, &mut out);
     for i in 0..p.structs.len() {
         if p.types
@@ -266,7 +330,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 .bindings
                 .get(&f.name)
                 .ok_or_else(|| format!("{}: no trusted runtime binding was supplied", f.name))?;
-            trusted(p, id, binding)
+            trusted(p, id, binding, has_wide_integer)
         } else {
             Ok(String::new())
         }

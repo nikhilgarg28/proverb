@@ -54,8 +54,16 @@ impl Emit<'_> {
                 signed,
                 value,
             } => {
-                if signed && value < 0 {
-                    format!("(-INT{bits}_C({}) - INT{bits}_C(1))", -(value + 1))
+                if bits == 128 {
+                    let raw = value.bits();
+                    let high = (raw >> 64) as u64;
+                    let low = raw as u64;
+                    let tag = if signed { "i128" } else { "u128" };
+                    format!("pv_from_bits_{tag}(UINT64_C({high}), UINT64_C({low}))")
+                } else if let IntegerValue::Signed(n) = value
+                    && n < 0
+                {
+                    format!("(-INT{bits}_C({}) - INT{bits}_C(1))", -(n + 1))
                 } else {
                     format!("{}INT{bits}_C({value})", if signed { "" } else { "U" })
                 }
@@ -116,7 +124,7 @@ impl Emit<'_> {
                 let ty = &self.p.types[self.operand_ty(*a).0];
                 let (a, b) = (self.operand(*a), self.operand(*b));
                 if let Type::Integer { bits, signed } = ty
-                    && !matches!(op, Op::Eq | Op::Lt | Op::Ne)
+                    && (*bits == 128 || !matches!(op, Op::Eq | Op::Lt | Op::Ne))
                 {
                     let op = match op {
                         Op::Add => "add",
@@ -129,7 +137,9 @@ impl Emit<'_> {
                         Op::BitAnd => "band",
                         Op::BitOr => "bor",
                         Op::BitXor => "bxor",
-                        _ => unreachable!(),
+                        Op::Eq => "eq",
+                        Op::Ne => "ne",
+                        Op::Lt => "lt",
                     };
                     return format!(
                         "pv_{op}_{}{bits}({a}, {b})",

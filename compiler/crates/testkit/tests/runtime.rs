@@ -29,6 +29,33 @@ fn compiled_programs_match_lean_with_and_without_optimization() {
 }
 
 #[test]
+fn portable_wide_integer_fixtures_match_lean() {
+    let mut checked = 0;
+    for (path, f) in fixtures() {
+        if f.expect != "accept"
+            || !matches!(
+                f.program.fn_("main").map(|f| &f.ret),
+                Some(proverb_core::Ty::Int(128) | proverb_core::Ty::SInt(128))
+            )
+        {
+            continue;
+        }
+        checked += 1;
+        for optimized in [false, true] {
+            let actual = run_program_portable_int128(&f.program, optimized, true)
+                .unwrap_or_else(|e| panic!("{} (optimized={optimized}): {e}", path.display()));
+            assert_eq!(
+                actual,
+                f.lean.outcome,
+                "{} (optimized={optimized})",
+                path.display()
+            );
+        }
+    }
+    assert!(checked >= 25);
+}
+
+#[test]
 fn erasure_and_generation_are_deterministic_and_remove_logical_fields() {
     for (_, f) in fixtures().into_iter().filter(|(_, f)| f.expect == "accept") {
         let checked = Checked::new(&f.program).unwrap();

@@ -314,26 +314,18 @@ impl<'p> Lower<'_, 'p> {
     /// An integer literal of a resolved type, checked here: whether it is
     /// one is known before the body is checked.
     fn integer(&mut self, w: u32, signed: bool, value: &str) -> IOperand {
-        let Ok(n) = value.parse::<i128>() else {
+        let Some(n) = crate::IntegerValue::parse(value, signed) else {
             return IOperand::BadInt(true);
         };
-        if !matches!(w, 8 | 16 | 32 | 64) || value != n.to_string() {
+        if !matches!(w, 8 | 16 | 32 | 64 | 128) || value != n.to_string() {
             return IOperand::BadInt(true);
         }
-        let (low, high) = if signed {
-            (-(1i128 << (w - 1)), 1i128 << (w - 1))
-        } else {
-            (0, 1i128 << w)
-        };
-        if n < low || n >= high {
+        if !n.fits(w, signed) {
             return IOperand::BadInt(false);
         }
-        let t = if n < 0 {
-            let neg = self.store.konst(crate::intern::NEG);
-            let m = self.store.nat((-n) as u64);
-            self.store.app(neg, m)
-        } else {
-            self.store.nat(n as u64)
+        let t = match n {
+            crate::IntegerValue::Signed(n) => self.store.integer_term(n),
+            crate::IntegerValue::Unsigned(n) => self.store.unsigned_term(n),
         };
         let ty = self.store.ty(if signed {
             TyNode::SInt(w)

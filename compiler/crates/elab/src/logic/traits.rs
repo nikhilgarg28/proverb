@@ -237,7 +237,7 @@ impl Interface {
 pub(super) fn concrete_model(receiver: &Receiver) -> Option<Term> {
     if let Receiver::Builtin(i) = receiver {
         return match proverb_resolve::names::BUILTIN[*i as usize].0 {
-            "u8" | "u16" | "u32" | "u64" | "usize" => Some(c("Nat")),
+            "u8" | "u16" | "u32" | "u64" | "u128" | "usize" => Some(c("Nat")),
             "bool" => Some(c("Bool")),
             _ => None,
         };

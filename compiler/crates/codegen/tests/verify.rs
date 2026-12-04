@@ -355,7 +355,7 @@ fn diagnoses_revised_runtime_representation_and_constants() {
                     Value::Use(Operand::Integer {
                         bits: 8,
                         signed: true,
-                        value,
+                        value: IntegerValue::Signed(value),
                     }),
                 )
             },
@@ -548,7 +548,7 @@ fn finite_integer_primitive_signatures_are_verified() {
     let a = Operand::Integer {
         bits: 64,
         signed: true,
-        value: -1,
+        value: IntegerValue::Signed(-1),
     };
     for op in [
         Op::Add,

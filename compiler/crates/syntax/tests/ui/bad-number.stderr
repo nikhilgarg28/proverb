@@ -16,5 +16,5 @@ error[P0004]: `abc` after the number `12` is not a type a number can have
   |
 4 |     let c = 12abc;
   |               ^^^ not a number's type
-help: the types are `u8`, `u16`, `u32`, `u64`, `usize`, `i8`, `i16`, `i32`, `i64`, `isize`, `f32` and `f64`
+help: the types are `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `f32` and `f64`
 

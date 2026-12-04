@@ -1,0 +1,57 @@
+/* Appended to generated C when the target compiler supports __int128. */
+__extension__ typedef unsigned __int128 pv_u128;
+__extension__ typedef __int128 pv_i128;
+#define PV_I128_MAX ((pv_i128)(((pv_u128)1 << 127) - 1))
+#define PV_I128_MIN (-PV_I128_MAX - 1)
+static inline pv_u128 pv_from_bits_u128(uint64_t hi, uint64_t lo) {
+    return ((pv_u128)hi << 64) | lo;
+}
+static inline uint64_t pv_u128_hi(pv_u128 x) { return (uint64_t)(x >> 64); }
+static inline uint64_t pv_u128_lo(pv_u128 x) { return (uint64_t)x; }
+static inline pv_u128 pv_i128_bits(pv_i128 x) { return (pv_u128)x; }
+static inline pv_i128 pv_decode_i128(pv_u128 x) {
+    return x <= (pv_u128)PV_I128_MAX ? (pv_i128)x : -1 - (pv_i128)(~x);
+}
+static inline pv_i128 pv_from_bits_i128(uint64_t hi, uint64_t lo) {
+    return pv_decode_i128(pv_from_bits_u128(hi, lo));
+}
+static inline bool pv_eq_u128(pv_u128 a, pv_u128 b) { return a == b; }
+static inline bool pv_ne_u128(pv_u128 a, pv_u128 b) { return a != b; }
+static inline bool pv_lt_u128(pv_u128 a, pv_u128 b) { return a < b; }
+static inline bool pv_eq_i128(pv_i128 a, pv_i128 b) { return a == b; }
+static inline bool pv_ne_i128(pv_i128 a, pv_i128 b) { return a != b; }
+static inline bool pv_lt_i128(pv_i128 a, pv_i128 b) { return a < b; }
+#define PV_WIDE_CHECKED(tag, ty) \
+static inline ty pv_add_##tag(ty a, ty b) { \
+    ty r; if (__builtin_add_overflow(a, b, &r)) pv_abort("integer addition overflow"); return r; \
+} \
+static inline ty pv_sub_##tag(ty a, ty b) { \
+    ty r; if (__builtin_sub_overflow(a, b, &r)) pv_abort("integer subtraction overflow"); return r; \
+} \
+static inline ty pv_mul_##tag(ty a, ty b) { \
+    ty r; if (__builtin_mul_overflow(a, b, &r)) pv_abort("integer multiplication overflow"); return r; \
+}
+PV_WIDE_CHECKED(u128, pv_u128)
+PV_WIDE_CHECKED(i128, pv_i128)
+#undef PV_WIDE_CHECKED
+static inline pv_u128 pv_div_u128(pv_u128 a, pv_u128 b) { return a / b; }
+static inline pv_i128 pv_div_i128(pv_i128 a, pv_i128 b) {
+    if (a == PV_I128_MIN && b == -1) pv_abort("integer division overflow");
+    return a / b;
+}
+static inline pv_u128 pv_mod_u128(pv_u128 a, pv_u128 b) { return a % b; }
+static inline pv_i128 pv_mod_i128(pv_i128 a, pv_i128 b) { return a % b; }
+static inline pv_u128 pv_shl_u128(pv_u128 a, uint32_t count) { return a << count; }
+static inline pv_u128 pv_shr_u128(pv_u128 a, uint32_t count) { return a >> count; }
+static inline pv_i128 pv_shl_i128(pv_i128 a, uint32_t count) { return pv_decode_i128((pv_u128)a << count); }
+static inline pv_i128 pv_shr_i128(pv_i128 a, uint32_t count) {
+    return a < 0 ? -1 - (pv_i128)((pv_u128)(-(a + 1)) >> count) : (pv_i128)((pv_u128)a >> count);
+}
+static inline pv_u128 pv_band_u128(pv_u128 a, pv_u128 b) { return a & b; }
+static inline pv_u128 pv_bor_u128(pv_u128 a, pv_u128 b) { return a | b; }
+static inline pv_u128 pv_bxor_u128(pv_u128 a, pv_u128 b) { return a ^ b; }
+static inline pv_i128 pv_band_i128(pv_i128 a, pv_i128 b) { return pv_decode_i128((pv_u128)a & (pv_u128)b); }
+static inline pv_i128 pv_bor_i128(pv_i128 a, pv_i128 b) { return pv_decode_i128((pv_u128)a | (pv_u128)b); }
+static inline pv_i128 pv_bxor_i128(pv_i128 a, pv_i128 b) { return pv_decode_i128((pv_u128)a ^ (pv_u128)b); }
+#undef PV_I128_MAX
+#undef PV_I128_MIN

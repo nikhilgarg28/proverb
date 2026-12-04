@@ -1062,7 +1062,8 @@ impl Runtime<'_> {
                 Operand::Integer {
                     bits: *bits,
                     signed: *signed,
-                    value: n.parse().map_err(|_| err("invalid integer literal"))?,
+                    value: IntegerValue::parse(n, *signed)
+                        .ok_or_else(|| err("invalid integer literal"))?,
                 }
             }
             c::Operand::Bool(b) => Operand::Bool(*b),
