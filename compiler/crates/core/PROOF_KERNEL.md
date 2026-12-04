@@ -287,3 +287,14 @@ lexical owner, while anonymous facts and rewrites still end with their blocks.
 Proof-valued alias tails without frontend metadata, further condition-fact forms
 and divergence propagation from let initializers retain the gaps tracked in
 `issues/generic-proof-completion.md`.
+
+
+Failed while conditions include Boolean conjunction/disjunction, negation and
+represented scalar comparisons. The implicit exit predicate is checked before
+cleanup and exported only if every continuing exit supplies it; explicit breaks
+suppress it. Short-circuit comparison facts can be private to intermediate
+control paths. In that case, each actual predecessor proves only the implicit
+condition predicate, and the join checks its common proposition over current
+values. This does not reopen user proof holes, export arbitrary branch facts or
+re-run effectful calls as logical expressions. Ordinary Or constructors supply
+disjunction introductions; final certificates use no extra kernel assumptions.

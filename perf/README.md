@@ -379,3 +379,12 @@ fixture costs 465,230,079 instructions and 106.8 ms median; the baseline rejects
 it, so its shorter failure is not equivalent work. All repeats, exact sources,
 whole-source verdicts and frozen binary hashes are retained. This measures
 compiler work, not generated runtime performance.
+
+
+`generic-proof-compound-conditions.json` compares six representative accepted
+workloads with frozen ae5ee84: -0.153% to +0.042% elaboration instructions and
++0.0035% small-core instructions. The long seven-loop case was not repeated;
+kernel context processing is unchanged. The new compound-condition fixture costs
+770,460,553 instructions and 125.8 ms median, while the baseline rejects it.
+Raw samples, whole-source verdicts, exact sources and binary hashes are retained;
+rejection is not equivalent work and no generated-runtime timing is claimed.

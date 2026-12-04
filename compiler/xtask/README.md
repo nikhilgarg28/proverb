@@ -137,3 +137,12 @@ requires every explicit result leaf exactly once, and verifies lexical ownership
 and early-return/loop composition. Actual source certificates are in `diff-proof`
 and the source-scope corpus. The adapter does not itself establish preservation
 of the source AST-to-boundary mapping.
+
+
+Compound-condition integration combines fixed independent loop-exit tests for
+checked alternative witnesses with actual source certificates in `diff-proof`.
+The generic fixture includes short-circuit Bool and unsigned comparison paths,
+zero/nonzero iterations and retained pre-loop proof values. Mutating the failure
+connective is detected; explicit-break, stale-value and lexical-scope rejections
+remain tested. Source predicate construction is still not independently parsed
+by the Lean frontend reference.

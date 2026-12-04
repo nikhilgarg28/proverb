@@ -209,7 +209,11 @@ impl Controller {
                 .and_then(|index| condition::failed(cx, index));
             cx.join_rewrites = old_equations;
             cx.join_conditions = old_conditions;
-            proof
+            proof.or_else(|| {
+                frame
+                    .condition
+                    .and_then(|index| condition::from_paths(replay, cx, &mut current, index))
+            })
         } else {
             None
         };

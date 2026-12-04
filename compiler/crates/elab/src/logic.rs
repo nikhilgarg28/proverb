@@ -890,6 +890,13 @@ impl<'a> Context<'a> {
                         candidates.push(apps(c("And.intro"), [left.clone(), right.clone(), l, r]));
                     }
                 }
+                ("Or", [left, right]) => {
+                    if let Some(proof) = self.proof(left) {
+                        candidates.push(apps(c("Or.inl"), [left.clone(), right.clone(), proof]));
+                    } else if let Some(proof) = self.proof(right) {
+                        candidates.push(apps(c("Or.inr"), [left.clone(), right.clone(), proof]));
+                    }
+                }
                 _ => {}
             }
         }

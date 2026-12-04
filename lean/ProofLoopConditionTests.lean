@@ -41,4 +41,37 @@ def main : IO Unit := do
     (!(ProofLoopCondition.retain env [] flow [facts[0]!,some (isFalse (.bound 2),.bound 0)]).isOk)
   require "a value cannot masquerade as an exit proposition"
     (!(ProofLoopCondition.retain env [] flow [some (c "Bool",.bound 1),some (c "Bool",.bound 1)]).isOk)
+  let either (a b : ProofKernel.Term) := .app (.app (c "Or") (isFalse a)) (isFalse b)
+  let bothPoint : ProofControl.SourcePoint := {
+    id := 11,boundary := {path := [],phase := .before}
+    kernel := {
+      telescope := [
+        {origin := .sourceJoinValue 11 "a",domain := c "Bool"},
+        {origin := .sourceJoinValue 11 "b",domain := c "Bool"}]
+      models := [],evidence := [],entryInputs := []
+      locals := [{name := "a",ty := .bool,value := some (.bound 1)},
+        {name := "b",ty := .bool,value := some (.bound 0)}],readable := ["a","b"]}
+    source := {scopes := [0,1]}}
+  let bothFlow : ProofJoin.FlowState := {
+    joined := {point := bothPoint,edges := [
+      {domains := [c "Bool",c "Bool",isFalse (.bound 1)],arguments := [.bound 2,.bound 1]},
+      {domains := [c "Bool",c "Bool",isFalse (.bound 0)],arguments := [.bound 2,.bound 1]}]}
+    predecessors := []}
+  let witness (left : Bool) := [isFalse (.bound 2),isFalse (.bound 1),.bound 0].foldl
+    ProofKernel.Term.app (c (if left then "Or.inl" else "Or.inr"))
+  let alternatives := [some (either (.bound 2) (.bound 1),witness true),
+    some (either (.bound 2) (.bound 1),witness false)]
+  let .ok compound := ProofLoopCondition.retain env [] bothFlow alternatives
+    | throw (IO.userError "short-circuit failure witnesses could not join")
+  require "either failing operand exports the same checked disjunction over current values"
+    (compound.joined.point.source.facts[0]!.type == either (.bound 2) (.bound 1) &&
+      (compound.joined.point.kernel.capture "a").toOption == some (.bound 2) &&
+      (compound.joined.point.kernel.capture "b").toOption == some (.bound 1))
+  require "a proof of the first failing operand cannot replace the second operand's witness"
+    (!(ProofLoopCondition.retain env [] bothFlow [alternatives[0]!,
+      some (either (.bound 2) (.bound 1),witness true)]).isOk)
+  require "one failed operand does not imply both operands failed"
+    (!(ProofLoopCondition.retain env [] bothFlow [
+      some (.app (.app (c "And") (isFalse (.bound 2))) (isFalse (.bound 1)),witness true),
+      some (.app (.app (c "And") (isFalse (.bound 2))) (isFalse (.bound 1)),witness false)]).isOk)
   IO.println "proof-loop-condition: common failed-condition evidence and rejection controls passed"

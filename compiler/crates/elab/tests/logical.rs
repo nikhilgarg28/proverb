@@ -2797,3 +2797,73 @@ fn conditional_proof_values_check_every_arm_and_export_only_the_result() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 }
+#[test]
+fn compound_loop_conditions_export_only_the_checked_failure_alternatives() {
+    for (condition, updates, proposition) in [
+        ("a && b", "a=false;", "a === false || b === false"),
+        ("a || b", "a=false; b=false;", "a === false && b === false"),
+        (
+            "(a && b) || c",
+            "a=false; c=false;",
+            "(a === false || b === false) && c === false",
+        ),
+        ("!(a || b)", "a=true;", "a === true || b === true"),
+        ("a && n < 7", "a=false;", "a === false || 7 <= n"),
+    ] {
+        let source = format!(
+            "logic fn same(a:bool,b:bool)->Prop {{ a === b }} fn f(a:bool,b:bool,c:bool,n:u32)->bool {{ let mut a=a; let mut b=b; let mut c=c; let h=unfold!(same(a,a)); while {condition} {{ {updates} }} prove({proposition}); a }}"
+        );
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{condition}\n{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+        for invalid in [
+            source.replace(
+                &format!("{{ {updates} }} prove"),
+                &format!("{{ {updates} break; }} prove"),
+            ),
+            source
+                .replace(
+                    &format!("while {condition}"),
+                    &format!("{{ while {condition}"),
+                )
+                .replace("} prove(", "} } prove("),
+        ] {
+            let (_, diagnostics) = elaborate(&invalid);
+            assert!(!diagnostics.is_empty(), "unexpectedly accepted {invalid}");
+        }
+    }
+    for conclusion in ["a === false", "b === false", "a === false && b === false"] {
+        let source = format!(
+            "logic fn same(a:bool,b:bool)->Prop {{ a === b }} fn f(a:bool,b:bool)->bool {{ let mut a=a; let h=unfold!(same(a,a)); while a && b {{ a=false; }} prove({conclusion}); a }}"
+        );
+        let (_, diagnostics) = elaborate(&source);
+        assert!(
+            !diagnostics.is_empty(),
+            "unexpectedly accepted {conclusion}"
+        );
+    }
+    let (_, diagnostics) = elaborate(
+        "logic fn same(a:bool,b:bool)->Prop { a === b } fn f(a:bool,b:bool)->bool { let mut a=a; let mut b=b; let h=unfold!(same(a,a)); while a && b { a=false; } a=true; b=true; prove(a === false || b === false); a }",
+    );
+    assert!(
+        !diagnostics.is_empty(),
+        "a loop's old failure cannot describe later mutations"
+    );
+}
+
+#[test]
+fn generic_compound_conditions_preserve_prior_named_values_and_check_ordinary_or_proofs() {
+    for source in [
+        include_str!("generic-compound-conditions.prvb"),
+        "logic fn left(p:Prop,q:Prop,h:@p)->@(p || q) { _ } logic fn right(p:Prop,q:Prop,h:@q)->@(p || q) { _ }",
+    ] {
+        let (core, diagnostics) = elaborate(source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+    let (_, diagnostics) = elaborate("logic fn no(p:Prop,q:Prop)->@(p || q) { _ }");
+    assert!(
+        !diagnostics.is_empty(),
+        "disjunction requires an actual witness"
+    );
+}

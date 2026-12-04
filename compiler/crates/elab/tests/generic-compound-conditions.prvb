@@ -1,0 +1,35 @@
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a:A,b:A)->Prop { a === b }
+fn both<T: ?Discard>(x:T,a:bool,b:bool)->(r:T)
+    gives(@(same<ModelOf<T>>(x,r))) {
+    let h=unfold!(same<ModelOf<T>>(x,x));
+    let mut a=a;
+    while a && b { a=false; }
+    prove(a === false || b === false);
+    rewrite same<ModelOf<T>>(x,x) => x === x using h;
+    x
+}
+fn either<T: ?Discard>(x:T,a:bool,b:bool)->(r:T)
+    gives(@(same<ModelOf<T>>(x,r))) {
+    let h=unfold!(same<ModelOf<T>>(x,x));
+    let mut a=a;
+    let mut b=b;
+    while a || b { a=false; b=false; }
+    prove(a === false && b === false);
+    rewrite same<ModelOf<T>>(x,x) => x === x using h;
+    x
+}
+fn mixed<T: ?Discard>(x:T,flag:bool,limit:u32)->(r:T)
+    gives(@(same<ModelOf<T>>(x,r))) {
+    let h=unfold!(same<ModelOf<T>>(x,x));
+    let mut count=0u32;
+    while flag && count < limit { count=limit; }
+    prove(flag === false || limit <= count);
+    rewrite same<ModelOf<T>>(x,x) => x === x using h;
+    x
+}
+fn main()->u32 {
+    let x=both<u32>(both<u32>(42,true,true),false,true);
+    let x=either<u32>(either<u32>(x,false,true),false,false);
+    mixed<u32>(mixed<u32>(x,true,3),false,7)
+}
