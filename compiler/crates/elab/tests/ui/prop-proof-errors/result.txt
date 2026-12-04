@@ -1,0 +1,24 @@
+error[P0312]: cannot prove the condition of `IsZero::At`
+ --> example/main.prvb:7:37
+  |
+7 |     IsZero::At(1, prove(1 === 1)) @ _
+  |                                     ^ the condition must hold for these witnesses
+ ::: example/main.prvb:2:37
+  |
+2 |     At(i: Nat, same: @(n === i)) => { i === 0 }
+  |                                     ----------- this is the constructor's condition
+help: give a proof of the condition, or choose witnesses for which it holds
+
+error[P0214]: the proof match on `IsZero` has no arm for `At`
+  --> example/main.prvb:11:5
+   |
+11 |     match h { IsZero::Direct @ zero => zero }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ a declared constructor is not matched
+
+error[P0200]: a match on a proof must produce a proof
+  --> example/main.prvb:15:5
+   |
+15 |     match h {
+   |     ^^^^^^^^^ this result is a value
+
+the core checker accepts the program

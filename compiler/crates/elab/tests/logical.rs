@@ -43,20 +43,45 @@ fn diverging_initializers_preserve_control_independently_of_binding_types() {
 }
 
 #[test]
-fn declared_proposition_constructors_report_the_gap_without_panicking() {
-    for (arm, construction) in [
-        ("Zero => { n === 0 }", "IsZero::Zero @ _"),
-        ("At(w: Nat) => { n === w }", "IsZero::At(0) @ _"),
+fn declared_propositions_construct_and_match_checked_proofs() {
+    let source = include_str!("generic-proposition-proofs.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let through_helper = "prop Through(n:Nat) { At => { condition(n) } } logic fn condition(n:Nat)->Prop { n===0 } logic fn build()->@Through(0) { rewrite condition(0) => (0===0) using unfold!(condition(0)); Through::At @ _ }";
+    let (core, diagnostics) = elaborate(through_helper);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+
+    let imported = "// file: lib/proofs/base.prvb
+pub prop P(n: Nat) { At => { n===0 } }
+// file: lib/client.prvb
+use lib::proofs::P as Alias; logic fn build()->@Alias(0) { Alias::At @ _ }";
+    let (core, diagnostics) = elaborate(imported);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn declared_propositions_check_arm_evidence_identity_and_elimination() {
+    let source = include_str!("generic-proposition-proofs.prvb");
+    for (bad, code) in [
+        (source.replace("Choice::At(1, 1) @ _", "Choice::At(1, 2) @ _"), "P0312"),
+        (source.replace("Choice::At(1, 1) @ _", "Choice::At(1) @ _"), "P0201"),
+        (source.replace("        Choice::Zero @ exact => Choice::Zero @ exact,\n", ""), "P0214"),
+        (source.replace("Choice::At(i, j) @ exact =>", "Choice::At(i) @ exact =>")
+            .replace("=> Choice::At(i, j) @ exact,", "=> Choice::At(i, i) @ exact,"), "P0201"),
+        ("prop A { C => { 0===0 } } prop B { C => { 0===0 } } logic fn f(h:@A)->@B { h }".into(), "P0200"),
+        ("prop A { C => { 0===0 } } prop B { C => { 0===0 } } logic fn real_b()->@B { B::C @ _ } logic fn f()->@B { A::C @ _ }".into(), "P0200"),
+        ("prop A { C => { 0===0 } D => { 0===0 } } logic fn f(h:@A)->@(0===0) { let A::C @ c = h; c }".into(), "P0214"),
+        ("prop A { At(i:Nat) => { i===i } } logic fn f(h:@A)->Nat { let A::At(i) @ _ = h; i }".into(), "P0200"),
+        ("prop A { At(i:Nat) => { i===i } } logic fn f(h:@A)->Nat { match h { A::At(i) @ _ => i } }".into(), "P0200"),
+        ("prop Recursive(n:Nat) { More => { Recursive(n) } }".into(), "P0300"),
     ] {
-        let source = format!(
-            "prop IsZero(n: Nat) {{ {arm} }}\nlogic fn zero() -> @IsZero(0) {{ {construction} }}"
-        );
-        let (core, diagnostics) = elaborate(&source);
-        assert!(diagnostics.contains("P0300"), "{diagnostics}");
-        // The declaration/signature may report the gap before the body is
-        // checked. Dependency discovery must not index enum-only metadata.
-        assert!(diagnostics.contains("a proposition"), "{diagnostics}");
-        assert!(core.program.logical_definitions.is_empty());
+        let (elaborated, diagnostics) = elaborate(&bad);
+        assert!(diagnostics.contains(code), "{bad}\n{diagnostics}");
+        assert!(elaborated.program.logical_definitions.is_empty());
     }
 }
 

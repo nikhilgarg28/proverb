@@ -90,7 +90,7 @@ impl Context<'_> {
     }
 
     fn runtime_receiver(&self, expression: Node<'_>) -> Option<Receiver> {
-        let body = self.checked.bodies[self.current.0 as usize].as_ref()?;
+        let body = self.checked.bodies[self.current?.0 as usize].as_ref()?;
         let ty = body.exprs.get(&expression.index()).copied().or_else(|| {
             let token = expression
                 .child(K::PathSeg)?
@@ -107,7 +107,7 @@ impl Context<'_> {
                 local: &body.local,
             },
             ty,
-            &self.checked.sigs.fns[self.current.0 as usize].generics,
+            &self.scope()?.generics,
         )
     }
 

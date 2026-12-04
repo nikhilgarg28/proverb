@@ -1,0 +1,107 @@
+# A public view of a declared proposition
+
+- **Kind:** design
+- **Status:** open
+- **Blocks:** automatic unfolding of declared proposition arms
+- **Rules:** `logic.prop.decl`, `logic.prop.build`, `logic.prop.match.proof`, `logic.rewrite`, `logic.unfold.application`
+
+## The reusable library shape
+
+A sorting signature can expose its quantified guarantee directly. A caller
+who holds its proof `h` specializes it by writing `h(i, j, bounds)`. Here
+`bounds` proves `i <= j && j < s.len()`. Using `<=` includes the same-index
+case, so this form assumes the comparison is reflexive. Use `i < j` if that
+extra guarantee is unnecessary or the relation is strict.
+
+A named `Sorted` is useful when many signatures talk about the same invariant,
+when an API needs to carry the invariant between calls, or when a library
+wants to expose selected ways to use it. One possible library spelling follows.
+These examples describe the interface under discussion, including features the
+compiler does not support together yet.
+
+```proverb
+pub prop Sorted<A: Logical + Copy>(s: Seq<A>, le: A -> A -> Prop) {
+    Ordered => {
+        forall |i: Nat, j: Nat| (i <= j && j < s.len()) ==> le(s[i], s[j])
+    }
+}
+
+pub logic fn sorted_pairs<A: Logical + Copy>(s: Seq<A>, le: A -> A -> Prop,
+    h: @Sorted<A>(s, le))
+    -> @(forall |i: Nat, j: Nat| (i <= j && j < s.len()) ==> le(s[i], s[j])) {
+    match h { Sorted::Ordered @ pairs => pairs }
+}
+
+pub logic fn sorted_from_pairs<A: Logical + Copy>(s: Seq<A>, le: A -> A -> Prop,
+    pairs: @(forall |i: Nat, j: Nat| (i <= j && j < s.len()) ==> le(s[i], s[j])))
+    -> @Sorted<A>(s, le) {
+    Sorted::Ordered @ pairs
+}
+```
+
+`sorted_pairs(s, le, sorted)(i, j, bounds)` gives the comparison at the two
+selected indices. The relation parameter lets the same proof interface work
+for ascending, descending or key order and keeps capture identity explicit.
+A proof for one relation does not transfer to a different relation unless the
+caller proves the required relationship. Algorithms that need transitivity or
+totality can take law evidence separately or use a trait that supplies it.
+
+A `logic fn sorted(...) -> Prop` is also enough when no constructor is needed.
+Returning a `Prop` chooses a predicate. It does not assert the predicate or
+make an ordinary call transparent. To give callers a proof they can apply,
+write the `forall` in the result proof type, or publish a checked lemma from
+`@sorted(s, le)` to that `forall`. The lemma can open the function's body in its
+own authorized context. A contract can use the named form or the explicit
+`forall`, depending on what clients need to see.
+
+## What opening an arm could expose
+
+For a concrete application, derive both directions between the proposition and
+the disjunction of its arms. Each alternative existentially binds that arm's
+witnesses in declaration order, with the condition in their scope. A single
+arm with no witnesses is just its condition. An empty declaration gives
+`False`. Derive the forward direction by exhaustive proof elimination, and
+the reverse by matching the alternatives and applying the selected constructor.
+The resulting value is a proof of `<==>`. Applying it never returns a witness
+as a value. For a recursive proposition, expose one layer and leave references
+to the original proposition in the arm conditions. That requires admitted
+positive recursion and the corresponding checked elimination, independently of
+any unfolding feature.
+
+For `Sorted`, the expanded side is exactly the quantified formula in `Ordered`.
+For a proposition with `At(i: Nat) => { i < s.len() && s[i] === x }`, the view
+has `exists |i: Nat| i < s.len() && s[i] === x`. The two arms of a proof may
+both hold, and this view does not tell a caller which witness its proof used.
+
+## Choices for later design
+
+- Export ordinary introduction and elimination lemmas, or an ordinary `iff`
+  lemma, as a library API. This is the smallest useful starting point and lets
+  the library choose exactly what it exposes. It adds some source boilerplate.
+- Provide a built-in expression to synthesize the same one-layer equivalence
+  when allowed. `unfold!(P(args))` is a possible spelling, but RFC 0008 currently
+  gives `unfold!` on functions the different result `===`. A distinct expression
+  would make the difference visible. The access rule needs a decision too.
+  One option is to require visibility of the full arm interface, and keep public
+  views of hidden structure as an explicit exported lemma.
+- Produce `===` at `Prop` for all propositions. Checked ordinary-function body
+  equations can use reflexivity inside their sealed definition package. The
+  general equivalence between a recursive inductive proposition and its one-step
+  view does not give that equality by reflexivity. Adopting a general conversion
+  from `<==>` to `===` would require its own trust and substitution decision.
+
+Start with library lemmas and, if automatic opening is added, return the checked
+one-layer `<==>`. Preserve exact type arguments, relation and captured values.
+Keep default logical comparison opaque, and use the resulting evidence explicitly
+through proof application or the proposition rewrite rule. Publishing a view
+need not publish unrelated helper bodies or enable arbitrary substitution in
+value indices. Proof production and application erase in both profiles.
+
+## Log
+
+### 2026-12-04, PR #66
+
+The owner asked how unfolding proposition arms could support generically
+reusable library predicates, and suggested exposing the sorted quantifier
+directly. Recorded both interfaces and the more general arm-view options.
+No new syntax, visibility rule or trust requirement is accepted by this sketch.

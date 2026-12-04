@@ -193,6 +193,7 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "generic-overwrite.prvb",
         "generic-diverging-initializers.prvb",
         "generic-explicit-model.prvb",
+        "generic-proposition-proofs.prvb",
         // Pure logical arms have no runtime source-fact map. Their scoped
         // evidence belongs in this kernel corpus, not the arithmetic adapter.
         "logical-enum-evidence.prvb",

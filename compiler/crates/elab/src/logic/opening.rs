@@ -319,9 +319,8 @@ impl Context<'_> {
                 Some(id),
             ));
         }
-        if let Some(owner) = f.owner {
-            let current = &self.checked.sigs.fns[self.current.0 as usize];
-            if !current.owner.is_some_and(|i| {
+        if let Some(owner) = f.owner
+            && !self.scope().and_then(|f| f.owner).is_some_and(|i| {
                 let caller = crate::logical_access::constructor(
                     self.checked,
                     self.checked.sigs.impls[i.0 as usize].self_ty,
@@ -342,13 +341,13 @@ impl Context<'_> {
                             receiver: owner,
                         },
                     )
-            }) {
-                return Err(self.denied(
-                    at,
-                    "opening a member requires an implementation of the same receiver constructor",
-                    Some(id),
-                ));
-            }
+            })
+        {
+            return Err(self.denied(
+                at,
+                "opening a member requires an implementation of the same receiver constructor",
+                Some(id),
+            ));
         }
         let equation = apps(c(&unfold::equation_name(name)), arguments);
         let equation_type = self.infer(equation.clone(), at).map_err(|_| {

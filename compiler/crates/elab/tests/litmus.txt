@@ -65,8 +65,8 @@ logic-kept/kept-fact-in-while.accept.prvb: 1 left out
 logic-kept/kept-fact-not-reassigned.reject.prvb: 1 left out
 logic-prop/forall-applied.accept.prvb: 1 left out
 logic-prop/witness-as-logical-result.accept.prvb: 2 left out
-logic-prop/witness-leaves-proof.reject.prvb: 2 left out
-logic-prop/witness-used-in-proof.accept.prvb: 2 left out
+logic-prop/witness-leaves-proof.reject.prvb: 1 left out
+logic-prop/witness-used-in-proof.accept.prvb: 1 left out
 mem-alloc/free-interior.reject.prvb: 1 left out
 mem-alloc/free-with-empty-block.reject.prvb: 1 left out
 mem-alloc/free-with-wrong-allocator.reject.prvb: 1 left out

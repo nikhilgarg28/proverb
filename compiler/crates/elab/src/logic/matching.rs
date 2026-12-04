@@ -19,6 +19,9 @@ impl Context<'_> {
             .into_iter()
             .find(|n| n.kind() != K::MatchArm)
             .ok_or_else(|| unsupported(node, "this logical match"))?;
+        if let Some(proof) = self.try_proposition_match(node, source, expected)? {
+            return Ok(proof);
+        }
         let receiver = self
             .model_value_receiver(source)
             .ok_or_else(|| unsupported(source, "a logical match without a declared enum model"))?;

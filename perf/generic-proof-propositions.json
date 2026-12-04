@@ -1,0 +1,3166 @@
+{
+  "machine": "b038eec645a2",
+  "base_revision": "75eecaf874ffeea8b2f566271082755c28db9ddd",
+  "scope": "Paired elaboration costs for declared proposition proofs. Existing accepted sources and unchanged mixed package are compared. New source is rejected by baseline, so its previous rejection is not equivalent accepted work. Exact binary hashes, inputs, verdicts and all samples are retained. No runtime speed claim; long-loop stress not repeated.",
+  "binaries": {
+    "before": {
+      "xtask": "9fcbb218314d6ec56083f0a46c7ef578ca4ad0f189d7d0eb378f9738796ac09b",
+      "proverb": "b5a2c4c6caf4baebf9204f4b9dbcdeed8dd983497942cac570d9ffaef5ae0f5c"
+    },
+    "propositions": {
+      "xtask": "a66edc9f4f8e31f5ea39b884498e3238a0b26f94df39737dd5a515dd6e323cf8",
+      "proverb": "ec54ff6bb21f0109e713883568db0aa87e51155655b3b543b3ae1778ab1efa48"
+    }
+  },
+  "cases": [
+    {
+      "name": "sparse_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let y8 = identity(x); let y9 = identity(x); let y10 = identity(x); let y11 = identity(x); let y12 = identity(x); let y13 = identity(x); let y14 = identity(x); let y15 = identity(x); let y16 = identity(x); let y17 = identity(x); let y18 = identity(x); let y19 = identity(x); let y20 = identity(x); let y21 = identity(x); let y22 = identity(x); let y23 = identity(x); let y24 = identity(x); let y25 = identity(x); let y26 = identity(x); let y27 = identity(x); let y28 = identity(x); let y29 = identity(x); let y30 = identity(x); let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 5.247877,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13192
+            },
+            {
+              "accepted": true,
+              "check_ms": 4.982203999999999,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13144
+            },
+            {
+              "accepted": true,
+              "check_ms": 4.066185,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13084
+            }
+          ],
+          "instructions": 25345265
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 3.575999,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13624
+            },
+            {
+              "accepted": true,
+              "check_ms": 7.110336,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13304
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.896484,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13624
+            }
+          ],
+          "instructions": 25353730
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/sparse_32.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.08904200000000001,
+                "stage": "read-input"
+              },
+              {
+                "ms": 5.228127,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.2567629999999999,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.9000520000000005,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 5.201779,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.4569489999999998,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.049253,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.015362999999999998,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 18.458284
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/sparse_32.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.166146,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.940481,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.138146,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.863428000000001,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 5.248442,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.363762,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.17390799999999998,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.015814,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 18.146758
+          }
+        }
+      }
+    },
+    {
+      "name": "generic_join",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn choose<T: Copy>(x: T, y: T, branch: bool) -> T {\n    let result = if branch { x } else { y };\n    let old = result;\n    let h: @(same<ModelOf<T>>(old,old)) = {\n        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));\n        _\n    };\n    let result = identity<T>(result);\n    prove(same<ModelOf<T>>(old,result));\n    { prove(same<ModelOf<T>>(old,old)) by h; };\n    prove(same<ModelOf<T>>(old,old)) by h;\n    result\n}\nfn main() -> u32 {\n    let flag = choose<bool>(false,true,true);\n    if flag { 0 } else { choose<u32>(7,42,false) }\n}\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 13.068674000000001,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13852
+            },
+            {
+              "accepted": true,
+              "check_ms": 10.989783,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13992
+            },
+            {
+              "accepted": true,
+              "check_ms": 11.994392,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13844
+            }
+          ],
+          "instructions": 56068003
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 11.495752999999999,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13960
+            },
+            {
+              "accepted": true,
+              "check_ms": 9.440515999999999,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14220
+            },
+            {
+              "accepted": true,
+              "check_ms": 9.1402,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14268
+            }
+          ],
+          "instructions": 56083471
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/generic_join.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.454013,
+                "stage": "read-input"
+              },
+              {
+                "ms": 5.987707,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.084608,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.1907630000000005,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 11.734665999999999,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 2.852328,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 7.673467,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 1.3483589999999999,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.034882,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 35.543615
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/generic_join.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.315688,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.548363,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.2289919999999999,
+                "stage": "resolve"
+              },
+              {
+                "ms": 5.5749450000000005,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 12.909069,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 3.409025,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 2.736297,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 1.702944,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.039248,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 32.812306
+          }
+        }
+      }
+    },
+    {
+      "name": "logical_forall",
+      "source": "use std::logical::ModelOf;\nlogic fn self_eq<A:Logical+Copy>()->@(forall |x:A| x === x) { |x| _ }\nlogic fn trans<A:Logical+Copy>()->@(forall |a:A,b:A,c:A| a === b ==> b === c ==> a === c) {\n    |a,b,c,ab,bc| { rewrite a => b using ab; rewrite b => c using bc; _ }\n}\nlogic fn apply<A:Logical+Copy>(x:A,h:@(forall |y:A| y === y))->@(x === x) { h(x) }\nlogic fn apply_implication(n:Nat,h:@(forall |x:Nat| x === 0 ==> x <= 0))->@(n === 0 ==> n <= 0) {\n    |zero| h(n,zero)\n}\nlogic fn models<T:?Discard>()->@(forall |x:ModelOf<T>| x === x) { |x| _ }\nlogic fn pred(n:Nat)->Prop { n === n }\nlogic fn export_predicates()->@(forall |x:Nat| pred(x)) {\n    |x| { rewrite pred(x) => (x === x) using unfold!(pred(x)); _ }\n}\nlogic fn use_pred(n:Nat,h:@(forall |x:Nat| pred(x)))->@(pred(n)) { h(n) }\n#[derive(Copy)] struct Pair { a:u32,b:u32 }\nfn same<T:Copy>(x:T)->(r:T) gives(@(x === r)) {\n    let all=models<T>();\n    prove(x === x) by all(x);\n    x\n}\nfn main()->u32 { let p=same<Pair>(Pair { a:42,b:17 }); p.a }\n\ntrait Facts {\n    logic fn p(n:Nat)->Prop;\n    logic fn all()->@(forall |n:Nat| Self::p(n));\n}\nimpl Facts for u32 {\n    logic fn p(n:Nat)->Prop { n === n }\n    logic fn all()->@(forall |i:Nat| Self::p(i)) {\n        |n| { rewrite Self::p(n) => (n === n) using unfold!(Self::p(n)); _ }\n    }\n}\nlogic fn use_all<T:Facts>(n:Nat)->@(T::p(n)) { T::all()(n) }\nlogic fn quantified_prop()->@(forall |p:Prop| p ==> p) { |p,h| h }\nlogic fn pair_field()->@(forall |p:ModelOf<Pair>| p.a === p.a) { |p:ModelOf<Pair>| _ }\n\nlogic fn parenthesized()->@(forall |n:Nat| n === n) { (|n| _) }\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 14.127515,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15412
+            },
+            {
+              "accepted": true,
+              "check_ms": 20.287347,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15484
+            },
+            {
+              "accepted": true,
+              "check_ms": 9.53092,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15504
+            }
+          ],
+          "instructions": 47019580
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 7.365677,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15888
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.200036,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15828
+            },
+            {
+              "accepted": true,
+              "check_ms": 6.824675,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15988
+            }
+          ],
+          "instructions": 47048262
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/logical_forall.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.145796,
+                "stage": "read-input"
+              },
+              {
+                "ms": 3.709594,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.832465,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.276251,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 6.893387,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 33.059968000000005,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 16.70889,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.017837,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 64.894188
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/logical_forall.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.210483,
+                "stage": "read-input"
+              },
+              {
+                "ms": 5.113537,
+                "stage": "parse"
+              },
+              {
+                "ms": 2.06215,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.862805000000001,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 11.372833,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 58.943377999999996,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 81.585631,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.028933,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 164.593842
+          }
+        }
+      }
+    },
+    {
+      "name": "explicit_model",
+      "source": "use std::logical::model as capture;\nstruct Box<T: ?Discard> { value: T }\nstruct Payload { n: u32 }\n\nfn retained<T: ?Discard>(x: T) -> (r: T) gives(@(capture(r) === model(x))) {\n    let same: @(capture((x)) === x) = _;\n    prove(model(x) === model(x)) by same;\n    x\n}\n\nfn field<T: Copy>(b: &Box<T>) -> (r: T) gives(@(model(r) === capture(b.value))) {\n    b.value\n}\n\nfn history(mut n: u32) -> (r: u32) gives(@(model(r) === 42)) {\n    let before = n;\n    let old: @(model(n) === before) = _;\n    n = 42;\n    prove(model(n) === 42);\n    prove(capture(before) === before) by old;\n    n\n}\n\nfn ordinary(n: u32) -> (r: u32) needs(@(model(n) < 43)) gives(@(capture(r) === model(n))) { n }\nfn main() -> u32 {\n    let p = retained<Payload>(Payload { n: 42 });\n    let b = Box { value: p.n };\n    let value = field<u32>(&b);\n    if value == 42 && ordinary(8) == 8 { history(5) } else { 0 }\n}\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 7.5838019999999995,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 11916
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.7323,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 11904
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.552874,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 11844
+            }
+          ],
+          "instructions": 4806246
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 1.18753,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12220
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.0942619999999998,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12284
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.968936,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12324
+            }
+          ],
+          "instructions": 4818769
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/explicit_model.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.063164,
+                "stage": "read-input"
+              },
+              {
+                "ms": 6.714933,
+                "stage": "parse"
+              },
+              {
+                "ms": 3.642358,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.567487,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 1.211716,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.231405,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 0.84318,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.469956,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.020871,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 17.883475
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/explicit_model.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.626077,
+                "stage": "read-input"
+              },
+              {
+                "ms": 11.211396,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.514024,
+                "stage": "resolve"
+              },
+              {
+                "ms": 8.106716,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 5.474243,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.197695,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 0.921686,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.726707,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.023374,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 30.104438000000002
+          }
+        }
+      }
+    },
+    {
+      "name": "declared_props",
+      "source": "use std::logical::trans;\n\nprop MarkedZero(n: Nat) {\n    Indirect(i: Nat, link: @(n === i)) => { i === 0 }\n    Direct => { n === 0 }\n}\n\nlogic fn mark() -> @MarkedZero(0) {\n    MarkedZero::Indirect(0, prove(0 === 0)) @ _\n}\n\nlogic fn recover(n: Nat, proof: @MarkedZero(n)) -> @(n === 0) {\n    match proof {\n        MarkedZero::Direct @ exact => exact,\n        MarkedZero::Indirect(i, link) @ rest => trans(link, rest),\n    }\n}\n\nprop Choice(n: Nat) {\n    Zero => { n === 0 }\n    At(i: Nat, j: Nat) => { n === i + j }\n}\n\nlogic fn two() -> @Choice(2) { Choice::At(1, 1) @ _ }\n\nlogic fn repack(n: Nat, h: @Choice(n)) -> @Choice(n) {\n    match h {\n        Choice::At(i, j) @ exact => Choice::At(i, j) @ exact,\n        Choice::Zero @ exact => Choice::Zero @ exact,\n    }\n}\n\nfn keep<T: ?Discard>(value: T) -> (r: T) gives(@(r === value)) {\n    let m: @MarkedZero(0) = mark();\n    let zero: @(0 === 0) = recover(0, m);\n    let h: @Choice(2) = two();\n    let again: @Choice(2) = repack(2, h);\n    prove(0 === 0) by zero;\n    let ordered: @(1 === 1) = compare_with_reusable_prop();\n    value\n}\n\nfn main() -> u32 { keep<u32>(42) }\n\nprop Single(n: Nat) { At(i: Nat, link: @(n === i)) => { i === 0 } }\nlogic fn from_single(n: Nat, s: @Single(n)) -> @(n === 0) {\n    let Single::At(i, link) @ at_zero = s;\n    let exact: @(n === 0) = trans(link, at_zero);\n    exact\n}\n\nprop Related<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop) {\n    Ordered => { le(x, y) }\n}\nlogic fn pack_order<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop, h: @(le(x, y)))\n    -> @Related<A>(x, y, le) { Related::Ordered @ h }\nlogic fn use_order<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop, h: @Related<A>(x, y, le))\n    -> @(le(x, y)) {\n    let Related::Ordered @ ordered = h;\n    ordered\n}\n\nlogic fn compare_with_reusable_prop() -> @(1 === 1) {\n    let less: Nat -> Nat -> Prop = |a: Nat, b: Nat| a === b;\n    let proof: @(1 === 1) = _;\n    let ordered: @Related<Nat>(1, 1, less) = pack_order<Nat>(1, 1, less, proof);\n    use_order<Nat>(1, 1, less, ordered)\n}\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 6.602747,
+              "errors": 11,
+              "parse_ms": 0.0,
+              "rss_kb": 11516
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.6001500000000001,
+              "errors": 11,
+              "parse_ms": 0.0,
+              "rss_kb": 11700
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.580571,
+              "errors": 11,
+              "parse_ms": 0.0,
+              "rss_kb": 11736
+            }
+          ],
+          "instructions": 1224489
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 12.182688,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 17068
+            },
+            {
+              "accepted": true,
+              "check_ms": 23.800957,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 16980
+            },
+            {
+              "accepted": true,
+              "check_ms": 46.758807,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 17000
+            }
+          ],
+          "instructions": 53880732
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "error[P0300]: the compiler cannot translate a proposition to the core yet\n --> /tmp/proverb-props-perf/declared_props.prvb:3:6\n  |\n3 | prop MarkedZero(n: Nat) {\n  |      ^^^^^^^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n --> /tmp/proverb-props-perf/declared_props.prvb:8:21\n  |\n8 | logic fn mark() -> @MarkedZero(0) {\n  |                     ^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:12:34\n   |\n12 | logic fn recover(n: Nat, proof: @MarkedZero(n)) -> @(n === 0) {\n   |                                  ^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a proposition to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:19:6\n   |\n19 | prop Choice(n: Nat) {\n   |      ^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:24:20\n   |\n24 | logic fn two() -> @Choice(2) { Choice::At(1, 1) @ _ }\n   |                    ^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:26:29\n   |\n26 | logic fn repack(n: Nat, h: @Choice(n)) -> @Choice(n) {\n   |                             ^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a proposition to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:45:6\n   |\n45 | prop Single(n: Nat) { At(i: Nat, link: @(n === i)) => { i === 0 } }\n   |      ^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:46:34\n   |\n46 | logic fn from_single(n: Nat, s: @Single(n)) -> @(n === 0) {\n   |                                  ^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a proposition to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:52:6\n   |\n52 | prop Related<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop) {\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:56:9\n   |\n56 |     -> @Related<A>(x, y, le) { Related::Ordered @ h }\n   |         ^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:57:75\n   |\n57 | logic fn use_order<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop, h: @Related<A>(x, y, le))\n   |                                                                           ^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.173337,
+                "stage": "read-input"
+              },
+              {
+                "ms": 5.233225999999999,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.2953000000000001,
+                "stage": "resolve"
+              },
+              {
+                "ms": 5.075724,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 0.7830509999999999,
+                "stage": "elaborate"
+              }
+            ],
+            "success": false,
+            "threads": 1,
+            "total_ms": 12.93352
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/declared_props.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.29637,
+                "stage": "read-input"
+              },
+              {
+                "ms": 5.111776,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.316071,
+                "stage": "resolve"
+              },
+              {
+                "ms": 5.046328999999999,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 11.799979,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 59.899987,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 27.629239,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.025488,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 112.00595100000001
+          }
+        }
+      }
+    },
+    {
+      "name": "arms_8",
+      "source": "prop Many(n:Nat) {\nArm0(w: Nat) => { w === n }\nArm1(w: Nat) => { w === n }\nArm2(w: Nat) => { w === n }\nArm3(w: Nat) => { w === n }\nArm4(w: Nat) => { w === n }\nArm5(w: Nat) => { w === n }\nArm6(w: Nat) => { w === n }\nArm7(w: Nat) => { w === n }\n}\nlogic fn intro(n:Nat)->@Many(n){ Many::Arm0(n) @ _ }\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 1.229712,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11156
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.453292,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 10928
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.457558,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11088
+            }
+          ],
+          "instructions": 410816
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 28.903487,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13108
+            },
+            {
+              "accepted": true,
+              "check_ms": 2.399797,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13164
+            },
+            {
+              "accepted": true,
+              "check_ms": 6.532571,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13060
+            }
+          ],
+          "instructions": 11318537
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "error[P0300]: the compiler cannot translate a proposition to the core yet\n --> /tmp/proverb-props-perf/arms_8.prvb:1:6\n  |\n1 | prop Many(n:Nat) {\n  |      ^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/arms_8.prvb:11:25\n   |\n11 | logic fn intro(n:Nat)->@Many(n){ Many::Arm0(n) @ _ }\n   |                         ^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.50625,
+                "stage": "read-input"
+              },
+              {
+                "ms": 5.0950809999999995,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.132689,
+                "stage": "resolve"
+              },
+              {
+                "ms": 5.482817,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 0.559088,
+                "stage": "elaborate"
+              }
+            ],
+            "success": false,
+            "threads": 1,
+            "total_ms": 13.314163
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/arms_8.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.24638500000000002,
+                "stage": "read-input"
+              },
+              {
+                "ms": 3.4427619999999997,
+                "stage": "parse"
+              },
+              {
+                "ms": 4.864229,
+                "stage": "resolve"
+              },
+              {
+                "ms": 7.703887000000001,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 2.462259,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 5.268519,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.142061,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.008903,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 24.285093
+          }
+        }
+      }
+    },
+    {
+      "name": "arms_16",
+      "source": "prop Many(n:Nat) {\nArm0(w: Nat) => { w === n }\nArm1(w: Nat) => { w === n }\nArm2(w: Nat) => { w === n }\nArm3(w: Nat) => { w === n }\nArm4(w: Nat) => { w === n }\nArm5(w: Nat) => { w === n }\nArm6(w: Nat) => { w === n }\nArm7(w: Nat) => { w === n }\nArm8(w: Nat) => { w === n }\nArm9(w: Nat) => { w === n }\nArm10(w: Nat) => { w === n }\nArm11(w: Nat) => { w === n }\nArm12(w: Nat) => { w === n }\nArm13(w: Nat) => { w === n }\nArm14(w: Nat) => { w === n }\nArm15(w: Nat) => { w === n }\n}\nlogic fn intro(n:Nat)->@Many(n){ Many::Arm0(n) @ _ }\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 1.9274170000000002,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11024
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.388196,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11212
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.279093,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11048
+            }
+          ],
+          "instructions": 411050
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 7.626707,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13892
+            },
+            {
+              "accepted": true,
+              "check_ms": 7.433491,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13680
+            },
+            {
+              "accepted": true,
+              "check_ms": 7.482894,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13544
+            }
+          ],
+          "instructions": 18844556
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "error[P0300]: the compiler cannot translate a proposition to the core yet\n --> /tmp/proverb-props-perf/arms_16.prvb:1:6\n  |\n1 | prop Many(n:Nat) {\n  |      ^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/arms_16.prvb:19:25\n   |\n19 | logic fn intro(n:Nat)->@Many(n){ Many::Arm0(n) @ _ }\n   |                         ^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.161439,
+                "stage": "read-input"
+              },
+              {
+                "ms": 7.824698999999999,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.054088,
+                "stage": "resolve"
+              },
+              {
+                "ms": 13.855364999999999,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 0.291671,
+                "stage": "elaborate"
+              }
+            ],
+            "success": false,
+            "threads": 1,
+            "total_ms": 23.50387
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/arms_16.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.060399,
+                "stage": "read-input"
+              },
+              {
+                "ms": 3.336604,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.889638,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.5302520000000004,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 2.87404,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.9721330000000001,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.006941,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.007992,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 12.83402
+          }
+        }
+      }
+    },
+    {
+      "name": "arms_32",
+      "source": "prop Many(n:Nat) {\nArm0(w: Nat) => { w === n }\nArm1(w: Nat) => { w === n }\nArm2(w: Nat) => { w === n }\nArm3(w: Nat) => { w === n }\nArm4(w: Nat) => { w === n }\nArm5(w: Nat) => { w === n }\nArm6(w: Nat) => { w === n }\nArm7(w: Nat) => { w === n }\nArm8(w: Nat) => { w === n }\nArm9(w: Nat) => { w === n }\nArm10(w: Nat) => { w === n }\nArm11(w: Nat) => { w === n }\nArm12(w: Nat) => { w === n }\nArm13(w: Nat) => { w === n }\nArm14(w: Nat) => { w === n }\nArm15(w: Nat) => { w === n }\nArm16(w: Nat) => { w === n }\nArm17(w: Nat) => { w === n }\nArm18(w: Nat) => { w === n }\nArm19(w: Nat) => { w === n }\nArm20(w: Nat) => { w === n }\nArm21(w: Nat) => { w === n }\nArm22(w: Nat) => { w === n }\nArm23(w: Nat) => { w === n }\nArm24(w: Nat) => { w === n }\nArm25(w: Nat) => { w === n }\nArm26(w: Nat) => { w === n }\nArm27(w: Nat) => { w === n }\nArm28(w: Nat) => { w === n }\nArm29(w: Nat) => { w === n }\nArm30(w: Nat) => { w === n }\nArm31(w: Nat) => { w === n }\n}\nlogic fn intro(n:Nat)->@Many(n){ Many::Arm0(n) @ _ }\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 0.541963,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11064
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.29667000000000004,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11160
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.30117700000000003,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11044
+            }
+          ],
+          "instructions": 413130
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 32.107753,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 16124
+            },
+            {
+              "accepted": true,
+              "check_ms": 11.39053,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 16116
+            },
+            {
+              "accepted": true,
+              "check_ms": 16.424339,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15812
+            }
+          ],
+          "instructions": 36218911
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "error[P0300]: the compiler cannot translate a proposition to the core yet\n --> /tmp/proverb-props-perf/arms_32.prvb:1:6\n  |\n1 | prop Many(n:Nat) {\n  |      ^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/arms_32.prvb:35:25\n   |\n35 | logic fn intro(n:Nat)->@Many(n){ Many::Arm0(n) @ _ }\n   |                         ^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.135821,
+                "stage": "read-input"
+              },
+              {
+                "ms": 11.466653,
+                "stage": "parse"
+              },
+              {
+                "ms": 8.916163,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.65707,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 8.33379,
+                "stage": "elaborate"
+              }
+            ],
+            "success": false,
+            "threads": 1,
+            "total_ms": 32.684597000000004
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/arms_32.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.221548,
+                "stage": "read-input"
+              },
+              {
+                "ms": 8.852508,
+                "stage": "parse"
+              },
+              {
+                "ms": 22.867209,
+                "stage": "resolve"
+              },
+              {
+                "ms": 11.535575,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 17.26056,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 13.479251,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.0067399999999999995,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.007781999999999999,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 74.47806899999999
+          }
+        }
+      }
+    }
+  ],
+  "standard_package": {
+    "files": 7240,
+    "source_tree_sha256": "57c02485e0b9c50282d7a41e13b8017fec38366a9bbdc268306a98e5f8e77a57",
+    "elab": {
+      "before": {
+        "samples": [
+          {
+            "accepted": true,
+            "check_ms": 152.179236,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 110672
+          },
+          {
+            "accepted": true,
+            "check_ms": 147.32115100000001,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 110584
+          },
+          {
+            "accepted": true,
+            "check_ms": 149.39061900000002,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 110468
+          }
+        ],
+        "instructions": 447444754
+      },
+      "propositions": {
+        "samples": [
+          {
+            "accepted": true,
+            "check_ms": 823.572349,
+            "errors": 7441,
+            "parse_ms": 0.0,
+            "rss_kb": 110596
+          },
+          {
+            "accepted": true,
+            "check_ms": 141.727125,
+            "errors": 7441,
+            "parse_ms": 0.0,
+            "rss_kb": 111128
+          },
+          {
+            "accepted": true,
+            "check_ms": 199.69507000000002,
+            "errors": 7441,
+            "parse_ms": 0.0,
+            "rss_kb": 111288
+          }
+        ],
+        "instructions": 455455459
+      }
+    }
+  },
+  "small_core_benchmarks": [
+    {
+      "commit": "75eecaf+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Declared-props baseline 75eecaf frozen executable",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 3.134,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13913048,
+          "output_bytes": null,
+          "parse_ms": 9.748,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9564,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 2403095.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.728,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 25.47,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9884,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 4359403.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.277,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 2.716,
+          "prepare_ms": 2.2307759999999996,
+          "program": "small",
+          "rss_kb": 11784,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 5898608.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 3.499,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 11.014,
+          "prepare_ms": 10.747619,
+          "program": "small",
+          "rss_kb": 12608,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 2152319.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.161,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 2.927,
+          "prepare_ms": 1.547634,
+          "program": "small",
+          "rss_kb": 11980,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 46698374.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.402,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 9.963,
+          "prepare_ms": 8.525685,
+          "program": "small",
+          "rss_kb": 11928,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 18725167.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 2.023,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 4.639,
+          "prepare_ms": 3.067897,
+          "program": "small",
+          "rss_kb": 12440,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 3722157.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.759,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 4.909,
+          "prepare_ms": 1.805726,
+          "program": "small",
+          "rss_kb": 12432,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 4280979.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    },
+    {
+      "commit": "75eecaf+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Declared-props head frozen executable",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.931,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13915981,
+          "output_bytes": null,
+          "parse_ms": 7.158,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10112,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 3899139.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 2.307,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 4.597,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10316,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 3264966.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.76,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.641,
+          "prepare_ms": 4.48705,
+          "program": "small",
+          "rss_kb": 11736,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 4279323.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 2.038,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.895,
+          "prepare_ms": 5.616654,
+          "program": "small",
+          "rss_kb": 13664,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 3695525.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.159,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.881,
+          "prepare_ms": 2.471183,
+          "program": "small",
+          "rss_kb": 12320,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 47434888.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.263,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.174,
+          "prepare_ms": 9.646216,
+          "program": "small",
+          "rss_kb": 12592,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 28602355.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.319,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 5.541,
+          "prepare_ms": 7.250706,
+          "program": "small",
+          "rss_kb": 13072,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 5710823.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.994,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 2.772,
+          "prepare_ms": 3.923174,
+          "program": "small",
+          "rss_kb": 13088,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 7574980.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    },
+    {
+      "commit": "75eecaf+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Declared-props optimized frozen executable",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 8.439,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13914977,
+          "output_bytes": null,
+          "parse_ms": 73.294,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10128,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 892399.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 2.22,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 5.162,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9920,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 3392909.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.97,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 11.957,
+          "prepare_ms": 2.347899,
+          "program": "small",
+          "rss_kb": 12572,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 3823427.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.84,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 5.618,
+          "prepare_ms": 2.3984940000000003,
+          "program": "small",
+          "rss_kb": 13576,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 4092119.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.264,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.276,
+          "prepare_ms": 4.074468,
+          "program": "small",
+          "rss_kb": 12524,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 28530730.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.823,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.745,
+          "prepare_ms": 9.64247,
+          "program": "small",
+          "rss_kb": 12660,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 9148779.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.194,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.256,
+          "prepare_ms": 2.694623,
+          "program": "small",
+          "rss_kb": 13136,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 6309865.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.088,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.155,
+          "prepare_ms": 12.279017,
+          "program": "small",
+          "rss_kb": 12908,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 6923135.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    }
+  ],
+  "eager_introduction_binaries": {
+    "xtask": "dbd5bac9b533cde5534d0b839f6c95794e775bbb2b112c1786fcae32b256c965",
+    "proverb": "e19a83ed1c043de9587bf290d0339241176b5c7c8ff68fcee006c86e13f60838"
+  },
+  "eager_introduction_measurements": [
+    {
+      "name": "sparse_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let y8 = identity(x); let y9 = identity(x); let y10 = identity(x); let y11 = identity(x); let y12 = identity(x); let y13 = identity(x); let y14 = identity(x); let y15 = identity(x); let y16 = identity(x); let y17 = identity(x); let y18 = identity(x); let y19 = identity(x); let y20 = identity(x); let y21 = identity(x); let y22 = identity(x); let y23 = identity(x); let y24 = identity(x); let y25 = identity(x); let y26 = identity(x); let y27 = identity(x); let y28 = identity(x); let y29 = identity(x); let y30 = identity(x); let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 6.02894,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13376
+            },
+            {
+              "accepted": true,
+              "check_ms": 4.6205680000000005,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13120
+            },
+            {
+              "accepted": true,
+              "check_ms": 26.058269,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13208
+            }
+          ],
+          "instructions": 25345246
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 5.192394999999999,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13196
+            },
+            {
+              "accepted": true,
+              "check_ms": 5.154167999999999,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13736
+            },
+            {
+              "accepted": true,
+              "check_ms": 5.088752,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13448
+            }
+          ],
+          "instructions": 25355276
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/sparse_32.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.196621,
+                "stage": "read-input"
+              },
+              {
+                "ms": 7.025422,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.198496,
+                "stage": "resolve"
+              },
+              {
+                "ms": 5.271261,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 5.4050210000000005,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.447185,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.042413,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.014762,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 20.902687999999998
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/sparse_32.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.07205600000000001,
+                "stage": "read-input"
+              },
+              {
+                "ms": 6.618799,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.153449,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.781386,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 6.563588,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.339355,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.044466,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.014552,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 20.773386000000002
+          }
+        }
+      }
+    },
+    {
+      "name": "generic_join",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn choose<T: Copy>(x: T, y: T, branch: bool) -> T {\n    let result = if branch { x } else { y };\n    let old = result;\n    let h: @(same<ModelOf<T>>(old,old)) = {\n        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));\n        _\n    };\n    let result = identity<T>(result);\n    prove(same<ModelOf<T>>(old,result));\n    { prove(same<ModelOf<T>>(old,old)) by h; };\n    prove(same<ModelOf<T>>(old,old)) by h;\n    result\n}\nfn main() -> u32 {\n    let flag = choose<bool>(false,true,true);\n    if flag { 0 } else { choose<u32>(7,42,false) }\n}\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 15.570846,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13992
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.094977,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13784
+            },
+            {
+              "accepted": true,
+              "check_ms": 11.349229000000001,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14032
+            }
+          ],
+          "instructions": 56054828
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 7.841621,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14244
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.822214,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14236
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.538413,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14244
+            }
+          ],
+          "instructions": 56075659
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/generic_join.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.059038,
+                "stage": "read-input"
+              },
+              {
+                "ms": 3.5812079999999997,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.825183,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.829535,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 8.416864,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 2.386006,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 2.083538,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 1.268911,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.024136,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 22.688104
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/generic_join.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.059819,
+                "stage": "read-input"
+              },
+              {
+                "ms": 3.476452,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.82312,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.386619,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 7.6749849999999995,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 2.607955,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 2.343423,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 1.039771,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.023674999999999998,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 21.671999
+          }
+        }
+      }
+    },
+    {
+      "name": "logical_forall",
+      "source": "use std::logical::ModelOf;\nlogic fn self_eq<A:Logical+Copy>()->@(forall |x:A| x === x) { |x| _ }\nlogic fn trans<A:Logical+Copy>()->@(forall |a:A,b:A,c:A| a === b ==> b === c ==> a === c) {\n    |a,b,c,ab,bc| { rewrite a => b using ab; rewrite b => c using bc; _ }\n}\nlogic fn apply<A:Logical+Copy>(x:A,h:@(forall |y:A| y === y))->@(x === x) { h(x) }\nlogic fn apply_implication(n:Nat,h:@(forall |x:Nat| x === 0 ==> x <= 0))->@(n === 0 ==> n <= 0) {\n    |zero| h(n,zero)\n}\nlogic fn models<T:?Discard>()->@(forall |x:ModelOf<T>| x === x) { |x| _ }\nlogic fn pred(n:Nat)->Prop { n === n }\nlogic fn export_predicates()->@(forall |x:Nat| pred(x)) {\n    |x| { rewrite pred(x) => (x === x) using unfold!(pred(x)); _ }\n}\nlogic fn use_pred(n:Nat,h:@(forall |x:Nat| pred(x)))->@(pred(n)) { h(n) }\n#[derive(Copy)] struct Pair { a:u32,b:u32 }\nfn same<T:Copy>(x:T)->(r:T) gives(@(x === r)) {\n    let all=models<T>();\n    prove(x === x) by all(x);\n    x\n}\nfn main()->u32 { let p=same<Pair>(Pair { a:42,b:17 }); p.a }\n\ntrait Facts {\n    logic fn p(n:Nat)->Prop;\n    logic fn all()->@(forall |n:Nat| Self::p(n));\n}\nimpl Facts for u32 {\n    logic fn p(n:Nat)->Prop { n === n }\n    logic fn all()->@(forall |i:Nat| Self::p(i)) {\n        |n| { rewrite Self::p(n) => (n === n) using unfold!(Self::p(n)); _ }\n    }\n}\nlogic fn use_all<T:Facts>(n:Nat)->@(T::p(n)) { T::all()(n) }\nlogic fn quantified_prop()->@(forall |p:Prop| p ==> p) { |p,h| h }\nlogic fn pair_field()->@(forall |p:ModelOf<Pair>| p.a === p.a) { |p:ModelOf<Pair>| _ }\n\nlogic fn parenthesized()->@(forall |n:Nat| n === n) { (|n| _) }\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 7.248152,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15508
+            },
+            {
+              "accepted": true,
+              "check_ms": 30.663534,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15380
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.588538999999999,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15556
+            }
+          ],
+          "instructions": 47019580
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 7.951685,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15988
+            },
+            {
+              "accepted": true,
+              "check_ms": 7.338846,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 16088
+            },
+            {
+              "accepted": true,
+              "check_ms": 7.29457,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15992
+            }
+          ],
+          "instructions": 47041281
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/logical_forall.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.084836,
+                "stage": "read-input"
+              },
+              {
+                "ms": 3.9253270000000002,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.939833,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.937446,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 8.985726,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 41.932414,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 15.437147999999999,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.016603999999999997,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 75.67073500000001
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/logical_forall.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.058186,
+                "stage": "read-input"
+              },
+              {
+                "ms": 3.415392,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.847326,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.317666,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 6.545579999999999,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 27.603569,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 33.554758,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.018548,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 75.49864000000001
+          }
+        }
+      }
+    },
+    {
+      "name": "explicit_model",
+      "source": "use std::logical::model as capture;\nstruct Box<T: ?Discard> { value: T }\nstruct Payload { n: u32 }\n\nfn retained<T: ?Discard>(x: T) -> (r: T) gives(@(capture(r) === model(x))) {\n    let same: @(capture((x)) === x) = _;\n    prove(model(x) === model(x)) by same;\n    x\n}\n\nfn field<T: Copy>(b: &Box<T>) -> (r: T) gives(@(model(r) === capture(b.value))) {\n    b.value\n}\n\nfn history(mut n: u32) -> (r: u32) gives(@(model(r) === 42)) {\n    let before = n;\n    let old: @(model(n) === before) = _;\n    n = 42;\n    prove(model(n) === 42);\n    prove(capture(before) === before) by old;\n    n\n}\n\nfn ordinary(n: u32) -> (r: u32) needs(@(model(n) < 43)) gives(@(capture(r) === model(n))) { n }\nfn main() -> u32 {\n    let p = retained<Payload>(Payload { n: 42 });\n    let b = Box { value: p.n };\n    let value = field<u32>(&b);\n    if value == 42 && ordinary(8) == 8 { history(5) } else { 0 }\n}\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 1.5177990000000001,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 11832
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.094562,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 11772
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.957229,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 11808
+            }
+          ],
+          "instructions": 4806086
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 1.056265,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12280
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.033933,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12328
+            },
+            {
+              "accepted": true,
+              "check_ms": 4.988613,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12104
+            }
+          ],
+          "instructions": 4813149
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/explicit_model.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.057755,
+                "stage": "read-input"
+              },
+              {
+                "ms": 3.777258,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.826605,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.6857029999999997,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 1.1967539999999999,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.107591,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 0.833064,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.478198,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.019729,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 12.105621000000001
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/explicit_model.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.239535,
+                "stage": "read-input"
+              },
+              {
+                "ms": 8.567057,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.9075850000000001,
+                "stage": "resolve"
+              },
+              {
+                "ms": 6.5380389999999995,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 5.548564,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 2.55078,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 21.664106,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 4.490395,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.020019,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 51.049466
+          }
+        }
+      }
+    },
+    {
+      "name": "declared_props",
+      "source": "use std::logical::trans;\n\nprop MarkedZero(n: Nat) {\n    Indirect(i: Nat, link: @(n === i)) => { i === 0 }\n    Direct => { n === 0 }\n}\n\nlogic fn mark() -> @MarkedZero(0) {\n    MarkedZero::Indirect(0, prove(0 === 0)) @ _\n}\n\nlogic fn recover(n: Nat, proof: @MarkedZero(n)) -> @(n === 0) {\n    match proof {\n        MarkedZero::Direct @ exact => exact,\n        MarkedZero::Indirect(i, link) @ rest => trans(link, rest),\n    }\n}\n\nprop Choice(n: Nat) {\n    Zero => { n === 0 }\n    At(i: Nat, j: Nat) => { n === i + j }\n}\n\nlogic fn two() -> @Choice(2) { Choice::At(1, 1) @ _ }\n\nlogic fn repack(n: Nat, h: @Choice(n)) -> @Choice(n) {\n    match h {\n        Choice::At(i, j) @ exact => Choice::At(i, j) @ exact,\n        Choice::Zero @ exact => Choice::Zero @ exact,\n    }\n}\n\nfn keep<T: ?Discard>(value: T) -> (r: T) gives(@(r === value)) {\n    let m: @MarkedZero(0) = mark();\n    let zero: @(0 === 0) = recover(0, m);\n    let h: @Choice(2) = two();\n    let again: @Choice(2) = repack(2, h);\n    prove(0 === 0) by zero;\n    let ordered: @(1 === 1) = compare_with_reusable_prop();\n    value\n}\n\nfn main() -> u32 { keep<u32>(42) }\n\nprop Single(n: Nat) { At(i: Nat, link: @(n === i)) => { i === 0 } }\nlogic fn from_single(n: Nat, s: @Single(n)) -> @(n === 0) {\n    let Single::At(i, link) @ at_zero = s;\n    let exact: @(n === 0) = trans(link, at_zero);\n    exact\n}\n\nprop Related<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop) {\n    Ordered => { le(x, y) }\n}\nlogic fn pack_order<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop, h: @(le(x, y)))\n    -> @Related<A>(x, y, le) { Related::Ordered @ h }\nlogic fn use_order<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop, h: @Related<A>(x, y, le))\n    -> @(le(x, y)) {\n    let Related::Ordered @ ordered = h;\n    ordered\n}\n\nlogic fn compare_with_reusable_prop() -> @(1 === 1) {\n    let less: Nat -> Nat -> Prop = |a: Nat, b: Nat| a === b;\n    let proof: @(1 === 1) = _;\n    let ordered: @Related<Nat>(1, 1, less) = pack_order<Nat>(1, 1, less, proof);\n    use_order<Nat>(1, 1, less, ordered)\n}\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 4.660397000000001,
+              "errors": 11,
+              "parse_ms": 0.0,
+              "rss_kb": 11512
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.338693,
+              "errors": 11,
+              "parse_ms": 0.0,
+              "rss_kb": 11508
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.817724,
+              "errors": 11,
+              "parse_ms": 0.0,
+              "rss_kb": 11516
+            }
+          ],
+          "instructions": 1224509
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 11.006612,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 16936
+            },
+            {
+              "accepted": true,
+              "check_ms": 22.750261000000002,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 17120
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.469442,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 17024
+            }
+          ],
+          "instructions": 53823365
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "error[P0300]: the compiler cannot translate a proposition to the core yet\n --> /tmp/proverb-props-perf/declared_props.prvb:3:6\n  |\n3 | prop MarkedZero(n: Nat) {\n  |      ^^^^^^^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n --> /tmp/proverb-props-perf/declared_props.prvb:8:21\n  |\n8 | logic fn mark() -> @MarkedZero(0) {\n  |                     ^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:12:34\n   |\n12 | logic fn recover(n: Nat, proof: @MarkedZero(n)) -> @(n === 0) {\n   |                                  ^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a proposition to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:19:6\n   |\n19 | prop Choice(n: Nat) {\n   |      ^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:24:20\n   |\n24 | logic fn two() -> @Choice(2) { Choice::At(1, 1) @ _ }\n   |                    ^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:26:29\n   |\n26 | logic fn repack(n: Nat, h: @Choice(n)) -> @Choice(n) {\n   |                             ^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a proposition to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:45:6\n   |\n45 | prop Single(n: Nat) { At(i: Nat, link: @(n === i)) => { i === 0 } }\n   |      ^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:46:34\n   |\n46 | logic fn from_single(n: Nat, s: @Single(n)) -> @(n === 0) {\n   |                                  ^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a proposition to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:52:6\n   |\n52 | prop Related<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop) {\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:56:9\n   |\n56 |     -> @Related<A>(x, y, le) { Related::Ordered @ h }\n   |         ^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/declared_props.prvb:57:75\n   |\n57 | logic fn use_order<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop, h: @Related<A>(x, y, le))\n   |                                                                           ^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.145286,
+                "stage": "read-input"
+              },
+              {
+                "ms": 3.671071,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.0905470000000002,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.77848,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 0.491859,
+                "stage": "elaborate"
+              }
+            ],
+            "success": false,
+            "threads": 1,
+            "total_ms": 9.457517000000001
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/declared_props.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.098446,
+                "stage": "read-input"
+              },
+              {
+                "ms": 5.003595,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.314398,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.801406,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 11.591438,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 40.775890000000004,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 24.543703999999998,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.022413,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 88.771078
+          }
+        }
+      }
+    },
+    {
+      "name": "arms_8",
+      "source": "prop Many(n:Nat) {\nArm0(w: Nat) => { w === n }\nArm1(w: Nat) => { w === n }\nArm2(w: Nat) => { w === n }\nArm3(w: Nat) => { w === n }\nArm4(w: Nat) => { w === n }\nArm5(w: Nat) => { w === n }\nArm6(w: Nat) => { w === n }\nArm7(w: Nat) => { w === n }\n}\nlogic fn intro(n:Nat)->@Many(n){ Many::Arm0(n) @ _ }\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 0.429867,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11092
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.414875,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11108
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.4118,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11080
+            }
+          ],
+          "instructions": 410816
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 9.819263,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 16088
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.978497,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 16112
+            },
+            {
+              "accepted": true,
+              "check_ms": 9.038525,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15404
+            }
+          ],
+          "instructions": 43023154
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "error[P0300]: the compiler cannot translate a proposition to the core yet\n --> /tmp/proverb-props-perf/arms_8.prvb:1:6\n  |\n1 | prop Many(n:Nat) {\n  |      ^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/arms_8.prvb:11:25\n   |\n11 | logic fn intro(n:Nat)->@Many(n){ Many::Arm0(n) @ _ }\n   |                         ^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.211363,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.896386,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.191977,
+                "stage": "resolve"
+              },
+              {
+                "ms": 5.112027,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 0.545969,
+                "stage": "elaborate"
+              }
+            ],
+            "success": false,
+            "threads": 1,
+            "total_ms": 12.571451000000001
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/arms_8.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.12821,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.276458000000001,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.828338,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.269948,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 9.752093,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 5.756532,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.00688,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.007611,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 25.386513
+          }
+        }
+      }
+    },
+    {
+      "name": "arms_16",
+      "source": "prop Many(n:Nat) {\nArm0(w: Nat) => { w === n }\nArm1(w: Nat) => { w === n }\nArm2(w: Nat) => { w === n }\nArm3(w: Nat) => { w === n }\nArm4(w: Nat) => { w === n }\nArm5(w: Nat) => { w === n }\nArm6(w: Nat) => { w === n }\nArm7(w: Nat) => { w === n }\nArm8(w: Nat) => { w === n }\nArm9(w: Nat) => { w === n }\nArm10(w: Nat) => { w === n }\nArm11(w: Nat) => { w === n }\nArm12(w: Nat) => { w === n }\nArm13(w: Nat) => { w === n }\nArm14(w: Nat) => { w === n }\nArm15(w: Nat) => { w === n }\n}\nlogic fn intro(n:Nat)->@Many(n){ Many::Arm0(n) @ _ }\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 0.468234,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11116
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.319093,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11148
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.404099,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11084
+            }
+          ],
+          "instructions": 411050
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 45.77214,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 29072
+            },
+            {
+              "accepted": true,
+              "check_ms": 24.530414,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 28860
+            },
+            {
+              "accepted": true,
+              "check_ms": 50.019239,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 28900
+            }
+          ],
+          "instructions": 148502231
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "error[P0300]: the compiler cannot translate a proposition to the core yet\n --> /tmp/proverb-props-perf/arms_16.prvb:1:6\n  |\n1 | prop Many(n:Nat) {\n  |      ^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/arms_16.prvb:19:25\n   |\n19 | logic fn intro(n:Nat)->@Many(n){ Many::Arm0(n) @ _ }\n   |                         ^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.076803,
+                "stage": "read-input"
+              },
+              {
+                "ms": 5.0825130000000005,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.2377340000000001,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.775728,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 0.340755,
+                "stage": "elaborate"
+              }
+            ],
+            "success": false,
+            "threads": 1,
+            "total_ms": 11.728162000000001
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/arms_16.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.055883,
+                "stage": "read-input"
+              },
+              {
+                "ms": 3.645543,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.252025,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.7499400000000005,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 44.313661999999994,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 26.381087,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.0069299999999999995,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.007992,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 80.685597
+          }
+        }
+      }
+    },
+    {
+      "name": "arms_32",
+      "source": "prop Many(n:Nat) {\nArm0(w: Nat) => { w === n }\nArm1(w: Nat) => { w === n }\nArm2(w: Nat) => { w === n }\nArm3(w: Nat) => { w === n }\nArm4(w: Nat) => { w === n }\nArm5(w: Nat) => { w === n }\nArm6(w: Nat) => { w === n }\nArm7(w: Nat) => { w === n }\nArm8(w: Nat) => { w === n }\nArm9(w: Nat) => { w === n }\nArm10(w: Nat) => { w === n }\nArm11(w: Nat) => { w === n }\nArm12(w: Nat) => { w === n }\nArm13(w: Nat) => { w === n }\nArm14(w: Nat) => { w === n }\nArm15(w: Nat) => { w === n }\nArm16(w: Nat) => { w === n }\nArm17(w: Nat) => { w === n }\nArm18(w: Nat) => { w === n }\nArm19(w: Nat) => { w === n }\nArm20(w: Nat) => { w === n }\nArm21(w: Nat) => { w === n }\nArm22(w: Nat) => { w === n }\nArm23(w: Nat) => { w === n }\nArm24(w: Nat) => { w === n }\nArm25(w: Nat) => { w === n }\nArm26(w: Nat) => { w === n }\nArm27(w: Nat) => { w === n }\nArm28(w: Nat) => { w === n }\nArm29(w: Nat) => { w === n }\nArm30(w: Nat) => { w === n }\nArm31(w: Nat) => { w === n }\n}\nlogic fn intro(n:Nat)->@Many(n){ Many::Arm0(n) @ _ }\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 0.32006500000000004,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11108
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.321196,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11064
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.239555,
+              "errors": 2,
+              "parse_ms": 0.0,
+              "rss_kb": 11096
+            }
+          ],
+          "instructions": 413130
+        },
+        "propositions": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 213.295602,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 84900
+            },
+            {
+              "accepted": true,
+              "check_ms": 152.653735,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 84744
+            },
+            {
+              "accepted": true,
+              "check_ms": 143.158923,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 84700
+            }
+          ],
+          "instructions": 600656487
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "error[P0300]: the compiler cannot translate a proposition to the core yet\n --> /tmp/proverb-props-perf/arms_32.prvb:1:6\n  |\n1 | prop Many(n:Nat) {\n  |      ^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this indexed logical call to the core yet\n  --> /tmp/proverb-props-perf/arms_32.prvb:35:25\n   |\n35 | logic fn intro(n:Nat)->@Many(n){ Many::Arm0(n) @ _ }\n   |                         ^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.160167,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.159033,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.826054,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.152965,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 0.377709,
+                "stage": "elaborate"
+              }
+            ],
+            "success": false,
+            "threads": 1,
+            "total_ms": 10.75597
+          }
+        },
+        "propositions": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-props-perf/arms_32.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.077294,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.6545190000000005,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.162323,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.832551,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 279.138241,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 365.150933,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.009605,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.0075109999999999994,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 655.747425
+          }
+        }
+      }
+    }
+  ],
+  "eager_package_measurement": {
+    "files": 7240,
+    "source_tree_sha256": "57c02485e0b9c50282d7a41e13b8017fec38366a9bbdc268306a98e5f8e77a57",
+    "elab": {
+      "before": {
+        "samples": [
+          {
+            "accepted": true,
+            "check_ms": 119.12174,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 110708
+          },
+          {
+            "accepted": true,
+            "check_ms": 110.731445,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 110796
+          },
+          {
+            "accepted": true,
+            "check_ms": 122.69126,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 110848
+          }
+        ],
+        "instructions": 447457735
+      },
+      "propositions": {
+        "samples": [
+          {
+            "accepted": true,
+            "check_ms": 124.873524,
+            "errors": 7441,
+            "parse_ms": 0.0,
+            "rss_kb": 111424
+          },
+          {
+            "accepted": true,
+            "check_ms": 113.866857,
+            "errors": 7441,
+            "parse_ms": 0.0,
+            "rss_kb": 111112
+          },
+          {
+            "accepted": true,
+            "check_ms": 115.99360300000001,
+            "errors": 7441,
+            "parse_ms": 0.0,
+            "rss_kb": 110612
+          }
+        ],
+        "instructions": 454843087
+      }
+    }
+  }
+}

@@ -1,0 +1,68 @@
+use std::logical::trans;
+
+prop MarkedZero(n: Nat) {
+    Indirect(i: Nat, link: @(n === i)) => { i === 0 }
+    Direct => { n === 0 }
+}
+
+logic fn mark() -> @MarkedZero(0) {
+    MarkedZero::Indirect(0, prove(0 === 0)) @ _
+}
+
+logic fn recover(n: Nat, proof: @MarkedZero(n)) -> @(n === 0) {
+    match proof {
+        MarkedZero::Direct @ exact => exact,
+        MarkedZero::Indirect(i, link) @ rest => trans(link, rest),
+    }
+}
+
+prop Choice(n: Nat) {
+    Zero => { n === 0 }
+    At(i: Nat, j: Nat) => { n === i + j }
+}
+
+logic fn two() -> @Choice(2) { Choice::At(1, 1) @ _ }
+
+logic fn repack(n: Nat, h: @Choice(n)) -> @Choice(n) {
+    match h {
+        Choice::At(i, j) @ exact => Choice::At(i, j) @ exact,
+        Choice::Zero @ exact => Choice::Zero @ exact,
+    }
+}
+
+fn keep<T: ?Discard>(value: T) -> (r: T) gives(@(r === value)) {
+    let m: @MarkedZero(0) = mark();
+    let zero: @(0 === 0) = recover(0, m);
+    let h: @Choice(2) = two();
+    let again: @Choice(2) = repack(2, h);
+    prove(0 === 0) by zero;
+    let ordered: @(1 === 1) = compare_with_reusable_prop();
+    value
+}
+
+fn main() -> u32 { keep<u32>(42) }
+
+prop Single(n: Nat) { At(i: Nat, link: @(n === i)) => { i === 0 } }
+logic fn from_single(n: Nat, s: @Single(n)) -> @(n === 0) {
+    let Single::At(i, link) @ at_zero = s;
+    let exact: @(n === 0) = trans(link, at_zero);
+    exact
+}
+
+prop Related<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop) {
+    Ordered => { le(x, y) }
+}
+logic fn pack_order<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop, h: @(le(x, y)))
+    -> @Related<A>(x, y, le) { Related::Ordered @ h }
+logic fn use_order<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop, h: @Related<A>(x, y, le))
+    -> @(le(x, y)) {
+    let Related::Ordered @ ordered = h;
+    ordered
+}
+
+logic fn compare_with_reusable_prop() -> @(1 === 1) {
+    let less: Nat -> Nat -> Prop = |a: Nat, b: Nat| a === b;
+    let proof: @(1 === 1) = _;
+    let ordered: @Related<Nat>(1, 1, less) = pack_order<Nat>(1, 1, less, proof);
+    use_order<Nat>(1, 1, less, ordered)
+}

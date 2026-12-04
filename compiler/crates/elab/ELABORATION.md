@@ -483,3 +483,23 @@ The compiler diagnoses extra arguments and a computed value in place of a
 binding. Other projections, standalone model bindings in runtime bodies,
 custom models, and explicit snapshots still require implementation. A user
 function named `model` follows ordinary call rules.
+
+### Declared proposition proofs
+
+A finite nonrecursive `prop` translates its logical parameters and witness
+telescopes before checking every arm's condition. The kernel admits an opaque
+bundle whose fields provide the predicate, introductions for source-selected
+arms, and a proof-only cases operation. Different declarations have distinct
+identities, including when their conditions coincide.
+
+`Arm(witnesses) @ proof` checks the witness arguments in order, then checks
+the proof or hole against the resulting condition. The expected
+`@P(arguments)` supplies the parameter instantiation. Matches cover every
+arm and check against one expected proof type. A single-arm `let` scopes the
+witnesses and proof of the condition to the rest of the proof-producing block.
+Proofs can be used in represented runtime certificates and erase completely.
+
+Generic propositions currently support `Logical + Copy` carriers. Recursive
+admission, generic trait bounds, `Seq` and other unmodeled logical types,
+inferred proof-match result types, and witness destructuring directly in a
+runtime body remain open. Proposition-arm unfolding is a separate design.

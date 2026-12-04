@@ -43,6 +43,7 @@ pub(super) struct Implementation {
 #[derive(Clone)]
 pub(super) struct Task {
     pub function: Option<FnId>,
+    pub proposition: Option<ItemId>,
     /// A default body instantiated in this implementation.
     pub default_for: Option<usize>,
     pub witness_for: Option<usize>,
@@ -57,6 +58,8 @@ pub(super) struct Traits {
     pub interfaces: std::collections::HashMap<ItemId, Interface>,
     pub implementations: Vec<Implementation>,
     pub tasks: BTreeMap<u32, Task>,
+    proposition_tasks: crate::HashMap<ItemId, u32>,
+    pub proposition_constructors: std::collections::HashSet<(ItemId, u32)>,
 }
 fn tuple_type(members: &[Member]) -> Term {
     let Some((head, rest)) = members.split_first() else {
@@ -417,7 +420,9 @@ impl Receiver {
         store: &mut proverb_types::ty::Types<'_>,
         at: Node<'_>,
     ) -> Result<proverb_types::Ty> {
-        let scope = &cx.checked.sigs.fns[cx.current.0 as usize];
+        let scope = cx.scope().ok_or_else(|| {
+            unsupported(at, "generic class evidence in a proposition declaration")
+        })?;
         Ok(match self {
             Self::Local(decl) => {
                 let index = scope
@@ -502,6 +507,8 @@ impl Traits {
             interfaces: Default::default(),
             implementations: vec![],
             tasks: Default::default(),
+            proposition_tasks: Default::default(),
+            proposition_constructors: Default::default(),
         };
         let mut declarations: Vec<_> = checked.sigs.traits.iter().collect();
         declarations.sort_by_key(|(id, _)| id.0);
@@ -655,6 +662,7 @@ impl Traits {
                 fid.0,
                 Task {
                     function: Some(fid),
+                    proposition: None,
                     default_for: None,
                     witness_for: None,
                     file: f.file,
@@ -805,6 +813,7 @@ impl Traits {
                         next,
                         Task {
                             function: Some(member.function),
+                            proposition: None,
                             default_for: Some(i),
                             witness_for: None,
                             file: imp.file,
@@ -821,6 +830,7 @@ impl Traits {
                 witness,
                 Task {
                     function: None,
+                    proposition: None,
                     default_for: None,
                     witness_for: Some(i),
                     file: imp.file,
@@ -836,6 +846,38 @@ impl Traits {
                 task: witness,
                 members,
             });
+        }
+        for (index, item) in resolved.world.items.iter().enumerate() {
+            if item.kind != proverb_resolve::ItemKind::Prop || resolved.world.in_std(item.module) {
+                continue;
+            }
+            let prop = ItemId(index as u32);
+            result.proposition_tasks.insert(prop, next);
+            result.tasks.insert(
+                next,
+                Task {
+                    function: None,
+                    proposition: Some(prop),
+                    default_for: None,
+                    witness_for: None,
+                    file: item.file,
+                    name: propositions::family_name(prop),
+                },
+            );
+            next += 1;
+        }
+        if !result.proposition_tasks.is_empty() {
+            result.proposition_constructors = resolved
+                .files
+                .iter()
+                .flat_map(|file| &file.uses)
+                .filter_map(|use_| match use_.def {
+                    Def::Variant(owner, arm) if result.proposition_tasks.contains_key(&owner) => {
+                        Some((owner, arm))
+                    }
+                    _ => None,
+                })
+                .collect();
         }
         result
     }
@@ -891,7 +933,9 @@ impl Traits {
         match resolved_at(cx.resolved, cx.file, token.index()) {
             Some(Def::Local(l)) => Ok(Receiver::Local(l.decl)),
             Some(Def::SelfType) => {
-                let f = &cx.checked.sigs.fns[cx.current.0 as usize];
+                let f = cx
+                    .scope()
+                    .ok_or_else(|| unsupported(token, "`Self` outside a logical function"))?;
                 if let Some(i) = cx.self_impl.or(f.owner.map(|id| id.0 as usize)) {
                     let imp = &cx.checked.sigs.impls[i];
                     Receiver::from_type(cx.checked, imp.self_ty, &imp.generics).ok_or_else(|| {
@@ -907,9 +951,11 @@ impl Traits {
         }
     }
     pub fn bound_traits(&self, cx: &Context<'_>, receiver: &Receiver) -> Vec<ItemId> {
-        let f = &cx.checked.sigs.fns[cx.current.0 as usize];
         match receiver {
             Receiver::SelfType => {
+                let Some(f) = cx.scope() else {
+                    return vec![];
+                };
                 if let Some(id) = cx.self_impl.or(f.owner.map(|i| i.0 as usize)) {
                     return self
                         .implementations
@@ -921,6 +967,9 @@ impl Traits {
                 f.trait_owner.into_iter().collect()
             }
             Receiver::Local(decl) => {
+                let Some(f) = cx.scope() else {
+                    return vec![];
+                };
                 let Some(index) = f.generics.iter().position(|g| g.decl == *decl) else {
                     return vec![];
                 };
@@ -948,9 +997,8 @@ impl Traits {
         self.implementations.iter().find(|i| {
             i.trait_id == tr
                 && if *receiver == Receiver::SelfType {
-                    cx.self_impl.or(cx.checked.sigs.fns[cx.current.0 as usize]
-                        .owner
-                        .map(|i| i.0 as usize))
+                    cx.self_impl
+                        .or(cx.scope().and_then(|f| f.owner).map(|i| i.0 as usize))
                         == Some(i.source)
                 } else {
                     i.receiver
@@ -1020,9 +1068,9 @@ impl Traits {
         (domains, arguments)
     }
     pub fn bind_implementation(&self, cx: &mut Context<'_>) {
-        let Some(owner) = cx.self_impl.or(cx.checked.sigs.fns[cx.current.0 as usize]
-            .owner
-            .map(|id| id.0 as usize))
+        let Some(owner) = cx
+            .self_impl
+            .or(cx.scope().and_then(|f| f.owner).map(|id| id.0 as usize))
         else {
             return;
         };
@@ -1046,7 +1094,9 @@ impl Traits {
         if parameter.maybe_linear && !parameter.copy {
             return Ok(());
         }
-        let scope = &cx.checked.sigs.fns[cx.current.0 as usize];
+        let scope = cx.scope().ok_or_else(|| {
+            unsupported(at, "generic class evidence in a proposition declaration")
+        })?;
         let mut store = proverb_types::ty::Types::new(&cx.checked.sigs.interner);
         let ty = receiver.type_in(cx, &mut store, at)?;
         let (copy, discard) =
@@ -1085,7 +1135,7 @@ impl Traits {
             }));
         }
         if *receiver == Receiver::SelfType
-            && cx.checked.sigs.fns[cx.current.0 as usize].trait_owner == Some(tr)
+            && cx.scope().and_then(|f| f.trait_owner) == Some(tr)
             && cx.self_impl.is_none()
         {
             let values = self.interfaces[&tr]
@@ -1569,6 +1619,8 @@ impl Traits {
         let task = &self.tasks[&id];
         if let Some(fid) = task.function {
             checked.sigs.fns[fid.0 as usize].name_span
+        } else if let Some(prop) = task.proposition {
+            resolved.world.item(prop).name_span
         } else {
             let imp = &checked.sigs.impls[task.witness_for.unwrap()];
             resolved
@@ -1614,6 +1666,29 @@ impl Traits {
                 )
                 .collect();
         }
+        if let Some(prop) = task.proposition {
+            let item = resolved.world.item(prop);
+            let file = resolved.world.file(item.file);
+            let span = file.parsed.tree.node(item.node).span();
+            return resolved.files[item.file.0 as usize]
+                .uses
+                .iter()
+                .filter_map(|u| {
+                    let at = file.parsed.tree.node(u.at).span();
+                    if at.start < span.start || at.end > span.end {
+                        return None;
+                    }
+                    match u.def {
+                        Def::Item(i) => self.proposition_tasks.get(&i).copied().or_else(|| {
+                            let id = checked.sigs.fn_of_item.get(&i)?.0;
+                            self.tasks.contains_key(&id).then_some(id)
+                        }),
+                        Def::Variant(i, _) => self.proposition_tasks.get(&i).copied(),
+                        _ => None,
+                    }
+                })
+                .collect();
+        }
         let fid = task.function.unwrap();
         let f = &checked.sigs.fns[fid.0 as usize];
         let file = resolved.world.file(f.file);
@@ -1654,6 +1729,11 @@ impl Traits {
             let at = file.parsed.tree.node(u.at).span();
             if at.start < node.span().start || at.end > source_end {
                 continue;
+            }
+            if let Def::Item(i) | Def::Variant(i, _) = u.def
+                && let Some(prop) = self.proposition_tasks.get(&i)
+            {
+                deps.insert(*prop);
             }
             if let Def::Item(i) = u.def
                 && let Some(f) = checked.sigs.fn_of_item.get(&i)

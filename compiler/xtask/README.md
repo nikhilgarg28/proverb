@@ -214,3 +214,10 @@ Explicit structural model reads contribute source certificates and source
 scope checks through `generic-explicit-model.prvb`. Independent Lean plan
 cases check readability and versioned values at exact core boundaries. The
 source frontend comparison does not model the explicit capture's elaboration.
+
+`generic-proposition-proofs.prvb` contributes exact emitted certificates
+for multiple and single arms, abstract logical carriers and relation
+parameters. The actual kernel checks each definition. The source-scope
+comparison admits the complete fixture and checks a forged certificate.
+The Lean source resolver compares named evidence after `@`. The type
+comparison does not model proposition admission or proof elaboration.

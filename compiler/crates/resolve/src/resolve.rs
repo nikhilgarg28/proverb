@@ -2125,6 +2125,16 @@ impl<'w> R<'w> {
                     }
                 }
             }
+            Kind::WitnessExpr => {
+                for c in n.children() {
+                    if c.kind() == Kind::Ident {
+                        let def = self.lookup(c);
+                        self.used(c, def);
+                    } else {
+                        self.walk(c);
+                    }
+                }
+            }
             Kind::ProofType => {
                 for c in n.children() {
                     if c.kind() == Kind::PathType {
