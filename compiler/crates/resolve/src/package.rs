@@ -482,10 +482,14 @@ impl World {
 
     /// The module for a directory of a package, made with those above it if
     /// this is the first file seen there.
-    fn module_at(&mut self, package: PackageId, dirs: &[&str]) -> ModuleId {
+    fn module_at<'a>(
+        &mut self,
+        package: PackageId,
+        dirs: impl Iterator<Item = &'a str>,
+    ) -> ModuleId {
         let mut at = self.packages[package.0 as usize].root;
         for dir in dirs {
-            at = match self.module(at).children.get(*dir) {
+            at = match self.module(at).children.get(dir) {
                 Some(&child) => child,
                 None => {
                     let mut path = self.module(at).path.clone();
@@ -527,16 +531,17 @@ impl World {
             });
             let under = source.shown_under;
             for (path, text) in source.files {
-                let mut dirs: Vec<&str> = path.split('/').collect();
-                dirs.pop();
                 let module = if let Some(Some(input)) = organization.next() {
-                    let logical: Vec<&str> =
-                        input.logical_path.iter().map(String::as_str).collect();
-                    let module = world.module_at(package, &logical);
+                    let module =
+                        world.module_at(package, input.logical_path.iter().map(String::as_str));
                     world.organized_modules.insert(module, input.visibility);
                     module
                 } else {
-                    world.module_at(package, &dirs)
+                    let dirs = path
+                        .rsplit_once('/')
+                        .into_iter()
+                        .flat_map(|(parent, _)| parent.split('/'));
+                    world.module_at(package, dirs)
                 };
                 let id = FileId(world.files.len() as u32);
                 world.modules[module.0 as usize].files.push(id);
@@ -596,11 +601,24 @@ impl World {
     /// A name of a module of `std` that is declared with no source: by
     /// rule (`mod.std.builtin`), or provisionally.
     pub fn std_by_rule(&self, module: ModuleId, name: &str) -> Option<Def> {
+        type Rules = HashMap<(&'static str, &'static str), Def>;
+        static RULES: std::sync::OnceLock<Rules> = std::sync::OnceLock::new();
         let m = self.std_module_name(module)?;
-        if let Some(i) = names::find_in(names::BUILTIN, m, name) {
-            return Some(Def::Builtin(i as u16));
-        }
-        names::find_in(names::PLANNED, m, name).map(|i| Def::Planned(i as u16))
+        let rules = RULES.get_or_init(|| {
+            let mut rules = HashMap::new();
+            for (index, &(name, module, _)) in names::BUILTIN.iter().enumerate() {
+                rules
+                    .entry((module, name))
+                    .or_insert(Def::Builtin(index as u16));
+            }
+            for (index, &(name, module, _)) in names::PLANNED.iter().enumerate() {
+                rules
+                    .entry((module, name))
+                    .or_insert(Def::Planned(index as u16));
+            }
+            rules
+        });
+        rules.get(&(m, name)).copied()
     }
 
     /// What each name of the prelude refers to: a declaration of its
