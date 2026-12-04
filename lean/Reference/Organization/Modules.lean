@@ -136,6 +136,12 @@ def lookup (scope : ModuleId) (name : String) (space : Namespace)
     (bindings : List Binding) : List String :=
   lookupAt scope scope name space bindings
 
+/-- Each inner block can shadow the next outer scope. Empty buckets
+do not shadow anything; ambiguity in the first nonempty bucket does. -/
+def lookupLexical : List (List String) → List String
+  | [] => []
+  | scope :: rest => if scope.isEmpty then lookupLexical rest else scope.eraseDups
+
 def globStep (named : List Binding) (rules : List Glob) (known : List Binding) :
     List Binding :=
   let additions := rules.flatMap fun rule => known.filterMap fun b => do
