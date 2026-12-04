@@ -52,6 +52,13 @@ def run : IO Unit := do
   let future := Reference.ProofPlan.response (request.setObjVal! "function"
     (fnJson.setObjVal! "future_contract" (Json.bool true)))
   require "unknown semantic metadata is reported" ((future.getObjValAs? String "kind").toOption == some "unsupported")
+  let floats : Program := {structs := [{name := "FloatStorage",fields := [("x",.float 32),("y",.float 64)]}]}
+  let floatsJson ← checked (Json.parse (Export.program floats))
+  let decoded ← checked (Reference.ProofPlan.decodeProgram floatsJson)
+  require "floating storage types retain their widths in the independent decoder"
+    (decoded.structs.head?.map (·.fields) == some [("x",.float 32),("y",.float 64)])
+  require "decoding float storage does not invent a logical model"
+    (!(RuntimeModel.type floats [] (.float 32)).isOk)
   let retained : ModelOrigin := {name := "Source",arguments := [.constant "Int" []]}
   let aggregateProgram : Program := {structs := [{name := "$layout",modelOrigin := some retained,fields := [("n",.sint 128)]}]}
   let aggregateJson ← checked (Json.parse (Export.program aggregateProgram))

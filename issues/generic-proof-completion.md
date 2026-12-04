@@ -1433,3 +1433,14 @@ timings. The new shared-join fixture costs 7,053,777,853 instructions and
 1,107.6 ms median. Its baseline rejects, so that cheaper failure is not
 comparable checking. Long-loop stress was not repeated. These are compiler
 costs, not runtime measurements.
+
+### 2026-12-04, retain newer main's floating storage work
+
+Integrated main eb523bf without conflicts. Its floating storage, literals and
+bit-conversion behavior remains upstream work. The existing proof adapters needed
+exhaustive type encoders for the new Float constructor and a decoder that keeps
+its width in unrelated declarations. Added that metadata transport and a native
+round-trip test; no floating logical model or arithmetic semantics is inferred.
+The adapter test explicitly retains rejection of an unsupported float model.
+The upstream floating-bit fixture passes across its backend matrix. The main
+integration's broader validation accompanies the following frontend increment.

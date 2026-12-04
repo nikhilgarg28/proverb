@@ -50,6 +50,7 @@ private partial def ty (j : Json) : Except String Ty := do
   | ("Unit",_) => return .unit
   | ("Int",v) => return .int (← v.getNat?)
   | ("SInt",v) => return .sint (← v.getNat?)
+  | ("Float",v) => return .float (← v.getNat?)
   | ("TargetInt",v) => let a ← args v 2; return .targetInt (← a[0]!.getNat?) (← a[1]!.getBool?)
   | ("Param",v) => return .param (← v.getStr?)
   | ("Named",v) => return .named (← v.getStr?)
@@ -320,6 +321,7 @@ private partial def writeTy : Ty → Json
   | .unit => Json.str "Unit"
   | .int w => con "Int" (toJson w)
   | .sint w => con "SInt" (toJson w)
+  | .float w => con "Float" (toJson w)
   | .targetInt w s => con "TargetInt" (toJson [toJson w,toJson s])
   | .param n => con "Param" (Json.str n)
   | .named n => con "Named" (Json.str n)

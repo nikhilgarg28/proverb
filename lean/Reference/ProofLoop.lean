@@ -25,6 +25,7 @@ private partial def writeTy : Ty → Json
   | .unit => .str "Unit"
   | .int width => con "Int" (toJson width)
   | .sint width => con "SInt" (toJson width)
+  | .float width => con "Float" (toJson width)
   | .targetInt width signed => con "TargetInt" (toJson [toJson width,toJson signed])
   | .param name => con "Param" (.str name)
   | .named name => con "Named" (.str name)
