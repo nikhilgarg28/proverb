@@ -1053,10 +1053,19 @@ impl Reader<'_> {
             while let Some(p) = rest.find(GENERATED) {
                 let (before, after) = rest.split_at(p);
                 text.push_str(before);
-                let digits: String = after[GENERATED.len_utf8() + 1..]
+                let tail = &after[GENERATED.len_utf8()..];
+                let digits: String = tail
+                    .strip_prefix('s')
+                    .unwrap_or("")
                     .chars()
                     .take_while(char::is_ascii_digit)
                     .collect();
+                // a name the compiler writes, such as `ꞏtypeof`, is text
+                if digits.is_empty() {
+                    text.push(GENERATED);
+                    rest = tail;
+                    continue;
+                }
                 let index: usize = digits.parse().unwrap_or(0);
                 if !text.is_empty() {
                     segs.push(Seg::Text(std::mem::take(text)));

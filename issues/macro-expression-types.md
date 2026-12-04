@@ -46,3 +46,10 @@ expressions. Questions 1–5 are written for the owner.
 The owner decided question 1: `typeof` is only for macros for now, written
 by placing `$(a.ty)` in generated code and not as surface syntax. Other
 places may come later. Questions 2–5 are open.
+
+### 2026-12-04, PR #69
+The owner accepted the proposals for questions 2–5:
+- `typeof(e)` does not evaluate `e`.
+- It is allowed only where `e`'s names are in scope.
+- Its type comes from `e` alone, with literal defaults.
+- `typed<T>()` is left out for now.

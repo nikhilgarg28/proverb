@@ -31,6 +31,31 @@ pub struct Parsed {
 }
 
 /// Parse one source file.
+/// The type of an expression, as a macro places it: `ꞏtypeof(e)`, a path
+/// type whose name only generated code can write, with the expression as
+/// its value argument. `e` is typed where it is placed and not evaluated.
+pub const TYPEOF: &str = "\u{A78F}typeof";
+
+/// The expression of a `ꞏtypeof(e)` type, if `n` is one.
+pub fn typeof_operand<'t>(n: Node<'t>, text: &str) -> Option<Node<'t>> {
+    if n.kind() != Kind::PathType {
+        return None;
+    }
+    let segs: Vec<Node> = n.children().filter(|c| c.kind() == Kind::PathSeg).collect();
+    let [seg] = segs.as_slice() else {
+        return None;
+    };
+    if seg.child(Kind::Ident)?.text(text) != TYPEOF {
+        return None;
+    }
+    let args = n.child(Kind::ValueArgs)?;
+    let exprs: Vec<Node> = args.children().filter(|c| !c.is_token()).collect();
+    match exprs.as_slice() {
+        [e] => Some(*e),
+        _ => None,
+    }
+}
+
 pub fn parse(text: &str) -> Parsed {
     let lexed = lex::lex(text);
     let mut p = parser::P::new(text, &lexed.toks, lexed.diags);

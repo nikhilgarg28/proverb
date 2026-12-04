@@ -1804,12 +1804,57 @@ impl State<'_> {
             },
         };
         let mut b = Built::default();
+        // each requirement on an argument's type, checked here, where the
+        // argument's names are in scope: a call that needs the trait of
+        // `ꞏtypeof(a)`, which evaluates nothing
+        let requires = std::mem::take(&mut self.requires);
+        let mut notes = Vec::new();
+        let checked = pos == Category::Expr && requires.iter().any(|r| r.of_arg.is_some());
+        if checked {
+            b.push("{ ");
+        }
+        for (k, r) in requires.iter().enumerate() {
+            let (Some(i), true) = (r.of_arg, pos == Category::Expr) else {
+                continue;
+            };
+            let Some(p) = m.params.get(i) else {
+                continue;
+            };
+            let Some(v @ Value::Arg { text: atext, .. }) = env.get(&p.name) else {
+                continue;
+            };
+            let atext = atext.trim().to_string();
+            let needs = format!("{GENERATED}needs{n}x{k}");
+            b.push(&format!("fn {needs}<T: "));
+            match self.code_names(name).and_then(|names| names.path_of(&r.tr)) {
+                Some(path) => self::item(&mut b, &path),
+                None => b.push(&r.tr),
+            }
+            b.push(">() {} ");
+            let from = b.text.len();
+            b.push(&format!("{needs}<{}(", proverb_syntax::TYPEOF));
+            place(&mut b, v, n, usize::MAX - k);
+            b.push(")>()");
+            let to = b.text.len();
+            b.push("; ");
+            let mut label = format!(
+                "`{name}` requires the type of `{atext}` to implement `{}`",
+                r.tr
+            );
+            if let Some(msg) = &r.message {
+                label.push_str(&format!(": {msg}"));
+            }
+            notes.push((from, to, span, format!("!{label}")));
+        }
         if pos == Category::Expr {
             b.push("(");
             b.append(&body);
             b.push(")");
         } else {
             b.append(&body);
+        }
+        if checked {
+            b.push(" }");
         }
         Ok(Edit {
             span,
@@ -1820,7 +1865,7 @@ impl State<'_> {
             blanked: false,
             items: b.items,
             marks: Vec::new(),
-            notes: Vec::new(),
+            notes,
             call: None,
         })
     }
@@ -1958,6 +2003,10 @@ impl State<'_> {
         // needs the trait of a value of the type, shown at the type
         let mut checks = Built::default();
         for (k, r) in std::mem::take(&mut self.requires).into_iter().enumerate() {
+            // an attribute's use has no expression arguments
+            if r.of_arg.is_some() {
+                continue;
+            }
             let needs = format!("{GENERATED}needs{n}x{k}");
             checks.push(&format!("\nfn {needs}<T: "));
             match m.names.path_of(&r.tr) {
@@ -2142,6 +2191,7 @@ impl State<'_> {
             for (k, a) in args[at..at + take].iter().enumerate() {
                 let i = at + k;
                 one.push(match &p.kind {
+                    ParamKind::Code(Category::Expr, _) => code::Arg::Expr(i),
                     ParamKind::Code(..) => code::Arg::Code(i),
                     ParamKind::Lit(Lit::Named(t)) => self
                         .literals
@@ -2272,6 +2322,14 @@ impl State<'_> {
         })?;
         self.made.insert(key, t.clone());
         Ok(t)
+    }
+
+    /// The names where a macro with ordinary code is declared.
+    fn code_names(&self, name: &str) -> Option<&names::Names> {
+        match self.macros.get(name) {
+            Some((Def::Code(m), _, _)) => Some(&m.names),
+            _ => None,
+        }
     }
 
     /// A macro's options parameter: its last, of a `Literal` struct type.

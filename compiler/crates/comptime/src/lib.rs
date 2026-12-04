@@ -347,6 +347,9 @@ enum Entry {
     /// a function's signature: its name, what follows it, and its
     /// parameters as arguments (`macro.value.sig`)
     Sig(String, String, String),
+    /// the type of an expression: the use's argument of this index, or
+    /// `None` for code the macro made, whose type cannot be named yet
+    TypeOf(Option<usize>),
 }
 
 const HANDLE: &str = "\u{A78F}h";
@@ -367,9 +370,22 @@ impl Values {
         self.push(Entry::Code(c))
     }
 
+    /// An `Expr`: its code, by a handle, and its type.
+    fn expr(&mut self, c: Code, ty: Val) -> Val {
+        let Val::Struct(mut fs) = self.handle(c) else {
+            unreachable!("a handle is a struct")
+        };
+        fs.push(("ty".into(), ty));
+        Val::Struct(fs)
+    }
+
     fn arg(&mut self, a: &Arg) -> Val {
         match a {
             Arg::Code(i) => self.handle(Code::Arg(*i)),
+            Arg::Expr(i) => {
+                let ty = self.push(Entry::TypeOf(Some(*i)));
+                self.expr(Code::Arg(*i), ty)
+            }
             Arg::Int(n) => Val::Int(Int::parse(n).unwrap_or(Int::S(0))),
             Arg::Bool(b) => Val::Bool(*b),
             Arg::Str(t) => self.push(Entry::Name(t.clone())),
@@ -528,6 +544,7 @@ impl Values {
         match self.entry(v)? {
             Entry::Code(c) => Some(c.clone()),
             Entry::Sig(name, rest, _) => Some(Code::Named(format!("{name}{rest}"))),
+            Entry::TypeOf(Some(i)) => Some(Code::TypeOf(*i)),
             Entry::Generated(c, impls) => {
                 let mut all = vec![c.clone()];
                 all.extend(impls.iter().cloned());
@@ -690,9 +707,15 @@ impl Host for Values {
                     .as_ref()
                     .and_then(|p| p.traits.get(*id as usize).cloned())
                     .ok_or("a requirement of no trait")?;
-                let (ty, at) = match self.entry(t) {
-                    Some(Entry::Type(t, at)) => (t.clone(), *at),
-                    Some(Entry::Text(t)) => (t.clone(), None),
+                let (ty, at, of_arg) = match self.entry(t) {
+                    Some(Entry::Type(t, at)) => (t.clone(), *at, None),
+                    Some(Entry::Text(t)) => (t.clone(), None, None),
+                    Some(Entry::TypeOf(Some(i))) => (String::new(), None, Some(*i)),
+                    Some(Entry::TypeOf(None)) => {
+                        return Err(format!(
+                            "{MISUSE}the type of code a macro made cannot be named yet"
+                        ));
+                    }
                     _ => return Err("a requirement on what is not a type".into()),
                 };
                 let message = self.text(m).filter(|m| !m.is_empty());
@@ -701,6 +724,7 @@ impl Host for Values {
                     at,
                     tr,
                     message,
+                    of_arg,
                 });
                 return Ok(Val::Unit);
             }
@@ -750,6 +774,11 @@ impl Host for Values {
                     return Err(format!("{MISUSE}a Signature can be placed only after fn"));
                 }
             }
+            if let Some(Entry::TypeOf(None)) = self.entry(v) {
+                return Err(format!(
+                    "{MISUSE}the type of code a macro made cannot be named yet"
+                ));
+            }
             holes.push(if let Some(c) = self.code(v) {
                 Hole::Code(c)
             } else if let Some(Entry::Name(n)) = self.entry(v) {
@@ -773,6 +802,10 @@ impl Host for Values {
             && matches!(last(n), "Struct" | "Enum")
         {
             return self.generated(made);
+        }
+        if category == Category::Expr {
+            let ty = self.push(Entry::TypeOf(None));
+            return Ok(self.expr(made, ty));
         }
         Ok(self.handle(made))
     }

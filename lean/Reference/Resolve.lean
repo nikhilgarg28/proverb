@@ -649,6 +649,10 @@ mutual
 /-- A path written as `PathSeg` nodes, in an expression or a type. -/
 partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
   let f := (← read).f
+  -- `ꞏtypeof(e)`: only the expression's names are uses, in its scope
+  if let some e := typeofOperand f n then
+    visit e
+    return
   let mut segs := #[]
   let mut extra := #[]
   for c in f.children n do

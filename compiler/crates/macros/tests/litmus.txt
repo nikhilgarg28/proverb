@@ -1,4 +1,4 @@
-# 42 fails, 26 not yet, 53 passes, 7 unparsed
+# 41 fails, 26 not yet, 54 passes, 7 unparsed
 passes    argument-names-template-local.reject
 not yet   argument-returns.accept
 passes    argument-type.reject
@@ -90,7 +90,7 @@ not yet   prop-postcondition-unproved.reject
 fails     prop-precondition-unmet.reject
 not yet   read-declaration.accept
 passes    requirement-as-test.reject
-fails     requirement-message.reject
+passes    requirement-message.reject
 fails     requirement-met.accept
 passes    requirement-unmet.reject
 passes    result-type-unnamed.reject

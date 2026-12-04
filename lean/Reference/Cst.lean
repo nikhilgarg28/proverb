@@ -121,4 +121,19 @@ def packageOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Exce
   let files ← files.mapM (fileOfJson kinds tokens)
   return { name, standard, files }
 
+/-- The expression of `ꞏtypeof(e)`, the type of an expression a macro
+places: one path segment of that name with one value argument. -/
+def typeofOperand (f : SFile) (n : Nat) : Option Nat :=
+  if f.kind n != "PathType" then none else
+  match (f.children n).filter (fun c => f.kind c == "PathSeg") with
+  | #[seg] =>
+    match f.child seg "Ident", f.child n "ValueArgs" with
+    | some id, some args =>
+      if f.text id != "\uA78Ftypeof" then none else
+      match f.nodes args with
+      | #[e] => some e
+      | _ => none
+    | _, _ => none
+  | _ => none
+
 end Reference

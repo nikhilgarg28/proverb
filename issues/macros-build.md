@@ -203,3 +203,21 @@ Also:
 - `lean-compare types` disagrees on `derive.accept` (and the same program in P0414's page): the Lean reference does not find `P::count`, which a derive generates. That program's macros did not run in the driver before.
 
 Package cases: 53 pass, 26 not yet, 42 fail, 7 await syntax.
+
+### 2026-12-04, the type of an expression argument
+
+As decided in `macro-expression-types`, an `Expr` argument now has a type, `a.ty`.
+- **What it is.** Placed in a template, it is `ꞏtypeof(a)`: a type that only generated code can write. It is the type of `a` alone, with literals taking their default types, at the use. `a` is not evaluated for it.
+- **Parsing and names.** It parses as a path type with a value argument. Resolution walks only the expression, in its scope.
+- **Type checking.** The checker types the expression where a type written in a function body is read.
+- **Outside a function.** Anywhere else, such as a declaration an item macro gives, it is P0239 (new page).
+- **Requirements.** `a.ty.require(X, m)` is checked at the use. The use's code becomes `{ fn ꞏneeds<T: X>() {} ꞏneeds<ꞏtypeof(a)>(); .. }`, and the macro's message is shown there. `requirement-message` passes.
+- **Where the type is unknown.** An expression the macro made has no type that can be named yet, and placing or requiring its type is the macro's error. `typed<T>()` is left out (`typed-check` stays not yet).
+
+Fixes along the way:
+- A template no longer reads every reserved character as a splice.
+- The code package keeps no implementations on primitive types.
+- The case runner matches reasons against the notes a rendering adds.
+- The Lean references for resolution and types read `ꞏtypeof(e)`: in `Cst.lean`, and in `let` annotations in `Check.lean`; in Lean a nested `ꞏtypeof` is not read yet. Both comparisons agree on the new cases. `lean-compare types` still disagrees only on `derive.accept` (above).
+
+Package cases: 54 pass, 26 not yet, 41 fail, 7 await syntax.

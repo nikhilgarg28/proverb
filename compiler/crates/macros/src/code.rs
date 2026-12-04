@@ -33,6 +33,8 @@ pub enum Code {
     Seq(Vec<Code>),
     /// the body of the function a macro is used on (`macro.value.sig`)
     Body,
+    /// the type of the use's argument of this index (`ꞏtypeof(a)`)
+    TypeOf(usize),
     /// a template, by its index, of a category, with a value for each splice
     Template {
         id: usize,
@@ -56,6 +58,8 @@ pub enum Hole {
 pub enum Arg {
     /// code: the parameter's index
     Code(usize),
+    /// an expression, which also gives its type: the parameter's index
+    Expr(usize),
     /// an integer of the parameter's type, in decimal
     Int(String),
     Bool(bool),
@@ -82,6 +86,9 @@ pub struct Requirement {
     /// the trait, as written in the macro
     pub tr: String,
     pub message: Option<String>,
+    /// the use's argument whose type it is (`a.ty` of an `Expr` argument),
+    /// checked where the use is, as `ꞏtypeof(a)`
+    pub of_arg: Option<usize>,
 }
 
 /// What evaluating a use gave.
@@ -399,9 +406,15 @@ pub fn package(
                         } else {
                             tys.first()
                         };
+                        // macro code holds no value of a primitive type
+                        // that it calls a trait's method on
+                        const PRIMITIVE: &[&str] = &[
+                            "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
+                            "i128", "isize", "bool", "char", "str", "f32", "f64",
+                        ];
                         self_ty.is_some_and(|t| {
                             let name = t.text(f.text).split('<').next().unwrap_or("").trim();
-                            reach.contains(name)
+                            reach.contains(name) && !PRIMITIVE.contains(&name)
                         })
                     }
                     None => item_idents[i][k].iter().any(|x| reach.contains(x)),
@@ -961,7 +974,11 @@ pub const LIBRARY: &[&str] = &[
 /// and a function for each number of splices up to `most`.
 fn prelude(most: usize) -> String {
     let mut s = String::new();
-    for t in ["Expr", "Pat", "Var"] {
+    // an expression gives its type (`macro.value.code`)
+    s.push_str(&format!(
+        "#[derive(Copy)]\npub(mod) struct Expr<T> {{ {GENERATED}h: u64, pub(mod) ty: Type }}\n"
+    ));
+    for t in ["Pat", "Var"] {
         s.push_str(&format!(
             "#[derive(Copy)]\npub(mod) struct {t}<T> {{ {GENERATED}h: u64 }}\n"
         ));
@@ -1137,6 +1154,13 @@ fn write(
         Code::Body => {
             text.push('$');
             text.push_str(BODY);
+        }
+        Code::TypeOf(i) => {
+            let p = m.get(*i).ok_or("an argument out of range")?;
+            text.push_str(proverb_syntax::TYPEOF);
+            text.push_str("($");
+            text.push_str(p);
+            text.push(')');
         }
         Code::Var(k) => {
             let v = format!("{GENERATED}v{k}");

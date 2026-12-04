@@ -81,7 +81,16 @@ fn run_saying(sources: Vec<PackageSource>) -> (String, Vec<proverb_syntax::Code>
         return (out, codes, said);
     }
     let checked = check_with_locals(&resolved, 1);
-    out.push_str(&checked.render(&resolved));
+    let rendered = checked.render(&resolved);
+    // the notes a rendering adds, such as what a macro's requirement says
+    // where generated code is shown, are said too; its source lines are not
+    for l in rendered.lines() {
+        if let Some(note) = l.trim_start().strip_prefix("= ") {
+            said.push_str(note);
+            said.push('\n');
+        }
+    }
+    out.push_str(&rendered);
     codes.extend(
         checked
             .files
