@@ -2,7 +2,9 @@
 
 use crate::build::{Scratch, backend_error, tool};
 use crate::build_options::{Mode, Options};
-use crate::pipeline::{self, Failure, Loaded, Result};
+use crate::manifest::Resolution;
+use crate::package_graph::PackageGraph;
+use crate::pipeline::{self, Failure, Loaded, PackageInput, Result};
 use crate::timings::Timings;
 use proverb_resolve::{PackageId, Resolved};
 use proverb_syntax::{Kind, Node};
@@ -138,7 +140,7 @@ impl HarnessOptions {
 }
 
 const HELP: &str = "usage: proverb test [--manifest-path PATH] [--lib | --bin NAME | --test NAME] [FILTER] [--no-run]\n\
-    \x20      [--features NAMES] [--no-default-features]\n\
+    \x20      [-p NAME | --workspace] [--features NAMES] [--no-default-features]\n\
     \x20      [-- --exact --list --ignored --include-ignored --require-match --test-threads N --timeout D]\n";
 
 fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), String> {
@@ -154,12 +156,13 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--test" => {
                 integration = Some(args.next().ok_or("--test needs a target name")?.clone())
             }
-            "--lib" | "--no-default-features" => build.push(arg.clone()),
+            "--lib" | "--no-default-features" | "--workspace" => build.push(arg.clone()),
             "-j" | "--jobs" => {
                 build.push("--threads".into());
                 build.push(args.next().ok_or("--jobs needs a count")?.clone());
             }
-            "--bin" | "--manifest-path" | "--cfg" | "--profile" | "--features" => {
+            "--bin" | "--manifest-path" | "--cfg" | "--profile" | "--features" | "-p"
+            | "--package" => {
                 build.push(arg.clone());
                 build.push(
                     args.next()
@@ -167,7 +170,9 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                         .clone(),
                 );
             }
-            option if option.starts_with("--features=") => build.push(arg.clone()),
+            option if option.starts_with("--features=") || option.starts_with("--package=") => {
+                build.push(arg.clone())
+            }
             name if !name.starts_with('-') && flags.filter.is_none() => {
                 flags.filter = Some(name.into())
             }
@@ -220,14 +225,14 @@ pub fn command(args: &[String]) -> ExitCode {
         print!("{HELP}");
         return ExitCode::SUCCESS;
     }
-    let (mut options, flags) = match arguments(args) {
+    let (options, flags) = match arguments(args) {
         Ok(parsed) => parsed,
         Err(e) => {
             eprintln!("error: {e}\n{HELP}");
             return ExitCode::from(2);
         }
     };
-    match run(&mut options, flags) {
+    match run(&options, flags) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(err) => {
@@ -237,21 +242,62 @@ pub fn command(args: &[String]) -> ExitCode {
     }
 }
 
-fn run(options: &mut Options, flags: HarnessOptions) -> Result<bool> {
+fn run(options: &Options, flags: HarnessOptions) -> Result<bool> {
     let mut inputs = Vec::new();
     let mut timings = Timings::new();
-    let (directory, production, targets) = crate::manifest::test_targets(options)?;
-    // Validate all production and test inputs before filtering or launching a target.
-    for config in production {
-        pipeline::load(&config, &mut timings, &mut inputs)?;
+    let resolution = Resolution::load(options)?.ok_or_else(|| {
+        Failure::new(
+            903,
+            "unit tests need Proverb.toml",
+            "Select a manifest package.",
+        )
+    })?;
+    let packages = resolution.select_packages(options)?;
+    let mut production = Vec::new();
+    let mut targets = Vec::new();
+    let mut directories = Vec::new();
+    for config in &packages {
+        let (directory, normal, tests) = crate::manifest::test_targets(config)?;
+        production.extend(normal);
+        directories.extend(std::iter::repeat_n(directory, tests.len()));
+        targets.extend(tests);
+    }
+    if production.is_empty() && targets.is_empty() {
+        return Err(Failure::new(
+            903,
+            "no matching test targets in the selected packages",
+            "Check the package and target selectors.",
+        ));
+    }
+    // Production and test targets have separate feature unions. Validate both
+    // before filtering or launching any target.
+    if !production.is_empty() {
+        let graph = PackageGraph::load(&production)?;
+        for (root, config) in production.iter().enumerate() {
+            let package = PackageInput {
+                resolution: &resolution,
+                graph: &graph,
+                root,
+            };
+            pipeline::load(config, &mut timings, &mut inputs, Some(package))?;
+        }
     }
     let mut plans = Vec::new();
-    for config in targets {
-        plans.push((pipeline::load(&config, &mut timings, &mut inputs)?, config));
+    if !targets.is_empty() {
+        let graph = PackageGraph::load(&targets)?;
+        for (root, (config, directory)) in targets.into_iter().zip(directories).enumerate() {
+            let package = PackageInput {
+                resolution: &resolution,
+                graph: &graph,
+                root,
+            };
+            let loaded = pipeline::load(&config, &mut timings, &mut inputs, Some(package))?;
+            plans.push((loaded, config, directory));
+        }
     }
     let count = plans
         .iter()
-        .map(|(loaded, _)| loaded.tests.iter().filter(|t| flags.matches(t)).count())
+        .map(|(loaded, _, _)| loaded.tests.iter().filter(|t| flags.matches(t)).count())
         .sum::<usize>();
     if count == 0 {
         if flags.require_match {
@@ -265,7 +311,7 @@ fn run(options: &mut Options, flags: HarnessOptions) -> Result<bool> {
         return Ok(true);
     }
     let mut results = true;
-    for (loaded, config) in plans {
+    for (loaded, config, directory) in plans {
         let tests: Vec<_> = loaded.tests.iter().filter(|t| flags.matches(t)).collect();
         if flags.list {
             for test in &tests {

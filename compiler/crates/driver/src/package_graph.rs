@@ -30,11 +30,9 @@ struct Selection<'a> {
 }
 
 impl PackageGraph {
-    pub fn load(root: Selected, options: &Options) -> Result<Self> {
-        let manifest = root.manifest.clone();
-        let own_library = root.own_library;
+    pub fn load(roots: &[Options]) -> Result<Self> {
         let mut selection = Selection {
-            options,
+            options: roots.first().expect("the build context has a root crate"),
             graph: Self {
                 units: vec![],
                 edges: vec![],
@@ -42,38 +40,26 @@ impl PackageGraph {
             packages: BTreeMap::new(),
             pending: BTreeSet::new(),
         };
-        selection.add_unit(root);
-        selection
-            .packages
-            .get_mut(&manifest)
-            .expect("root package was registered")
-            .demand
-            .include(
-                options.features.iter().map(String::as_str),
-                options.default_features,
-            );
-        if own_library {
-            let library = selection.library(&manifest, &options.cfg)?;
-            let alias = selection.graph.units[library].name.clone();
-            if let Some(entry) = selection.graph.units[0]
-                .dependencies
-                .iter()
-                .find(|entry| entry.alias == alias)
-            {
-                let mut error = Failure::new(
-                    903,
-                    format!(
-                        "dependency `{}` conflicts with the automatic library alias `{alias}`",
-                        entry.key,
-                    ),
-                    "Rename the external dependency alias or the library target.",
+        for options in roots {
+            let unit = manifest::select(options)?.expect("root has a selected package manifest");
+            let manifest = unit.manifest.clone();
+            selection.add_unit(unit);
+            selection
+                .packages
+                .get_mut(&manifest)
+                .unwrap()
+                .demand
+                .include(
+                    options.features.iter().map(String::as_str),
+                    options.default_features,
                 );
-                error.file = Some(manifest);
-                return Err(error);
+        }
+        // All selected crates are registered first, so a normal library
+        // selected by a command can also satisfy another crate's library edge.
+        for (id, options) in roots.iter().enumerate() {
+            if selection.graph.units[id].own_library {
+                selection.add_own_library(id, &options.cfg)?;
             }
-            selection.graph.edges[0]
-                .aliases
-                .insert(alias, (PackageId(library as u32), true));
         }
 
         // Both demands and active edges grow monotonically. A package is
@@ -89,6 +75,45 @@ impl PackageGraph {
             );
         }
         Ok(selection.graph)
+    }
+
+    /// The reachable graph for one artifact, using the context-wide cfg union.
+    pub fn reachable(&self, root: usize) -> (Vec<&Selected>, Vec<CrateEdges>) {
+        let mut reached = BTreeSet::from([root]);
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            for (target, _) in self.edges[id].aliases.values() {
+                let child = target.0 as usize;
+                if reached.insert(child) {
+                    pending.push(child);
+                }
+            }
+        }
+        reached.remove(&root);
+        let ids: Vec<_> = std::iter::once(root).chain(reached).collect();
+        let local: BTreeMap<_, _> = ids
+            .iter()
+            .enumerate()
+            .map(|(local, global)| (*global, PackageId(local as u32)))
+            .collect();
+        let units = ids.iter().map(|id| &self.units[*id]).collect();
+        let edges = ids
+            .iter()
+            .map(|id| {
+                let global = &self.edges[*id];
+                CrateEdges {
+                    library: global.library,
+                    aliases: global
+                        .aliases
+                        .iter()
+                        .map(|(alias, (target, public))| {
+                            (alias.clone(), (local[&(target.0 as usize)], *public))
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        (units, edges)
     }
 
     fn check_cycles(&self) -> Result<()> {
@@ -121,11 +146,37 @@ impl PackageGraph {
 }
 
 impl Selection<'_> {
+    fn add_own_library(&mut self, id: usize, cfg: &[String]) -> Result<()> {
+        let manifest = self.graph.units[id].manifest.clone();
+        let library = self.library(&manifest, cfg)?;
+        let alias = self.graph.units[library].name.clone();
+        if let Some(entry) = self.graph.units[id]
+            .dependencies
+            .iter()
+            .find(|entry| entry.alias == alias)
+        {
+            let mut error = Failure::new(
+                903,
+                format!(
+                    "dependency `{}` conflicts with the automatic library alias `{alias}`",
+                    entry.key
+                ),
+                "Rename the external dependency alias or the library target.",
+            );
+            error.file = Some(manifest);
+            return Err(error);
+        }
+        self.graph.edges[id]
+            .aliases
+            .insert(alias, (PackageId(library as u32), true));
+        Ok(())
+    }
+
     fn add_unit(&mut self, unit: Selected) -> usize {
         let id = self.graph.units.len();
         let package = self.packages.entry(unit.manifest.clone()).or_default();
         package.units.push(id);
-        if unit.library {
+        if unit.library && !unit.test_build {
             package.library = Some(id);
         }
         self.pending.insert(unit.manifest.clone());

@@ -1110,6 +1110,174 @@ fn main() -> u32 {
 }
 
 #[test]
+fn workspace_commands_route_features_and_share_the_build_union() {
+    let w = Workspace::new();
+    for package in ["work/a", "work/b", "shared"] {
+        fs::create_dir_all(w.0.join(package).join("src")).unwrap();
+    }
+    let workspace = "[workspace]\nmembers = [\"a\", \"b\"]\n";
+    w.write(
+        "work/Proverb.toml",
+        format!("{workspace}default-members = [\"a\"]\n"),
+    );
+    w.write(
+        "work/a/Proverb.toml",
+        r#"[package]
+name = "a"
+[features]
+fast = []
+trace = []
+[dependencies]
+left = { path = "../../shared", features = ["left"] }
+"#,
+    );
+    w.write(
+        "work/a/src/lib.prvb",
+        r#"fn check() { left::left(); }
+#[cfg(feature = "fast")]
+fn require_right() { left::right(); }
+#[test]
+#[cfg(feature = "trace")]
+fn a_trace() { left::in_tests(); }
+#[test]
+#[cfg(feature = "fast")]
+fn a_fast() { left::in_tests(); }
+"#,
+    );
+    w.write(
+        "work/b/Proverb.toml",
+        r#"[package]
+name = "b"
+[features]
+trace = []
+[dependencies]
+right = { path = "../../shared", features = ["right"] }
+[dev-dependencies]
+right = { path = "../../shared", features = ["in_tests"] }
+"#,
+    );
+    w.write(
+        "work/b/src/lib.prvb",
+        r#"fn check() { right::right(); }
+#[test]
+#[cfg(feature = "trace")]
+fn b_trace() { right::in_tests(); }
+"#,
+    );
+    w.write(
+        "shared/Proverb.toml",
+        r#"[package]
+name = "shared"
+[features]
+left = []
+right = []
+in_tests = []
+"#,
+    );
+    w.write(
+        "shared/src/lib.prvb",
+        r#"#[cfg(feature = "left")]
+pub fn left() {}
+#[cfg(feature = "right")]
+pub fn right() {}
+#[cfg(all(test, feature = "in_tests"))]
+fn fail_if_dependency_is_a_test_crate() { missing(); }
+#[cfg(feature = "in_tests")]
+pub fn in_tests() {}
+"#,
+    );
+    let default = success(w.run(&["check", "--manifest-path", "work/Proverb.toml"]));
+    assert!(text(&default).contains("work/a/Proverb.toml"));
+    assert!(!text(&default).contains("work/b/Proverb.toml"));
+    let direct = success(w.run(&["check", "work/b/src"]));
+    assert!(text(&direct).contains("work/b/Proverb.toml"));
+    let selected = success(w.run(&["check", "--manifest-path", "work/Proverb.toml", "-p", "b"]));
+    assert!(text(&selected).contains("work/b/Proverb.toml"));
+    assert!(!text(&selected).contains("work/a/Proverb.toml"));
+
+    let prefix = [
+        "test",
+        "--manifest-path",
+        "work/Proverb.toml",
+        "--workspace",
+    ];
+    let list = |features| {
+        let mut args = prefix.to_vec();
+        args.extend(["--features", features, "--", "--list"]);
+        String::from_utf8(success(w.run(&args)).stdout).unwrap()
+    };
+    let bare = list("fast, trace");
+    for name in ["a_fast", "a_trace", "b_trace"] {
+        assert!(bare.contains(name), "{bare}");
+    }
+    let qualified = list("a/trace");
+    assert!(qualified.contains("a_trace"));
+    assert!(!qualified.contains("b_trace"));
+    for (request, diagnostic) in [
+        (
+            "b/fast",
+            "requested feature `fast` is not declared by package `b`",
+        ),
+        ("other/trace", "no selected workspace package named `other`"),
+        ("absent", "requested feature `absent` is not declared"),
+    ] {
+        let out = w.run(&[
+            "check",
+            "--manifest-path",
+            "work/Proverb.toml",
+            "--workspace",
+            "--features",
+            request,
+        ]);
+        assert!(!out.status.success());
+        assert!(text(&out).contains(diagnostic), "{}", text(&out));
+    }
+    let single = w.run(&[
+        "check",
+        "--manifest-path",
+        "work/Proverb.toml",
+        "--features",
+        "fast",
+    ]);
+    assert!(!single.status.success());
+    assert!(text(&single).contains("declares no `right`"));
+    success(w.run(&[
+        "build",
+        "--manifest-path",
+        "work/Proverb.toml",
+        "--workspace",
+        "--backend",
+        "c",
+    ]));
+    assert!(w.0.join("target/dev/a.o").is_file());
+    assert!(w.0.join("target/dev/b.o").is_file());
+
+    w.write("work/Proverb.toml", workspace);
+    let all = success(w.run(&["check", "--manifest-path", "work/Proverb.toml"]));
+    assert!(text(&all).contains("work/a/Proverb.toml"));
+    assert!(text(&all).contains("work/b/Proverb.toml"));
+
+    fs::create_dir(w.0.join("work/b/tests")).unwrap();
+    w.write(
+        "work/b/tests/api.prvb",
+        "#[test]\n#[cfg(feature = \"trace\")]\nfn b_api() {}",
+    );
+    let api = success(w.run(&[
+        "test",
+        "--manifest-path",
+        "work/Proverb.toml",
+        "--workspace",
+        "--test",
+        "api",
+        "--features",
+        "b/trace",
+        "--",
+        "--list",
+    ]));
+    assert!(String::from_utf8_lossy(&api.stdout).contains("b_api: test"));
+}
+
+#[test]
 fn workspace_members_inherit_selected_metadata_and_dependency_sources() {
     let w = Workspace::new();
     for dir in ["crates/app/src", "crates/wire/src", "crates/excluded/src"] {
