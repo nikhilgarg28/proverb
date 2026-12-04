@@ -1,5 +1,6 @@
 import Reference.Organization.Manifest
 import Reference.Organization.Builtins
+import Reference.Organization.Features
 import Reference.Organization.Reuse
 
 namespace Reference.Organization.Checks
@@ -175,6 +176,49 @@ def globs : List Glob := [⟨a, b, .everywhere⟩, ⟨b, a, .everywhere⟩, ⟨b
 #guard chooseFile true [] [] "x" none [["x.prvb"]] [] [["x.prvb"]] matches .error .cycle
 #guard chooseFile true ["src"] ["src", "m"] "x" (some ["x.prvb"])
     [["src", "x.prvb"], ["src", "m", "x.prvb"]] [] [] matches .ok (some ["src", "x.prvb"])
+
+def optJson : Declaration := {
+  request := {key := "json", instanceId := "json@1", kind := .normal}
+  optional := true
+}
+def devJson : Declaration := {request := {key := "json", instanceId := "json@1", kind := .development}}
+def features : List Feature :=
+  [⟨"default", [.local "fast"]⟩, ⟨"enable", [.dep "json"]⟩, ⟨"fast", [.forward "json" "simd" false]⟩,
+   ⟨"diagnostics", [.forward "json" "logs" true]⟩]
+
+#guard activateFeatures ⟨.normal, false⟩ [optJson] features ["diagnostics"] false
+  matches .ok ⟨["diagnostics"], []⟩
+#guard (activateFeatures ⟨.normal, false⟩ [optJson] features ["diagnostics", "enable"] false).toOption.map
+  (fun p => p.requests.map (·.features)) == some [["logs"]]
+#guard (activateFeatures ⟨.normal, true⟩ [optJson, devJson] features ["diagnostics"] false).toOption.map
+  (fun p => p.requests.map (fun r => (r.kind, r.features))) == some [(.development, ["logs"])]
+#guard (activateFeatures ⟨.normal, false⟩ [optJson] features [] true).toOption.map
+  (fun p => (p.enabled, p.requests.map (·.features))) == some (["default", "fast"], [["simd"]])
+#guard activateFeatures ⟨.normal, false⟩ [{optJson with platform := false}] features ["fast"] false
+  matches .ok ⟨["fast"], []⟩
+#guard activateFeatures ⟨.normal, false⟩ [optJson] features ["json"] false
+  matches .error (.unknownFeature "json")
+#guard (activateFeatures ⟨.normal, false⟩ [optJson] [⟨"fast", [.forward "json" "simd" false]⟩]
+    ["fast"] false).toOption.map (·.enabled) == some ["fast", "json"]
+#guard (activateFeatures ⟨.normal, false⟩ [optJson] [] ["json"] false).toOption.map
+    (·.requests.length) == some 1
+#guard activateFeatures ⟨.normal, false⟩ [optJson] [⟨"json", [.forward "json" "logs" true]⟩]
+  ["json"] false matches .ok ⟨["json"], []⟩
+#guard featureCatalogue [optJson] [⟨"json", []⟩] matches .error (.missingActivation "json")
+#guard featureCatalogue [devJson] [⟨"bad", [.forward "json" "logs" true]⟩]
+  matches .error (.expectedOptional "json")
+#guard featureCatalogue [] [⟨"bad", [.local "bad"]⟩] matches .error (.directCycle "bad")
+
+def targetJson : FeatureContextKey := ⟨"json@1", "linux", .target⟩
+def hostJson : FeatureContextKey := {targetJson with role := .host}
+def windowsJson : FeatureContextKey := {targetJson with invocationTarget := "windows"}
+def featureDemands : List FeatureDemand :=
+  [⟨targetJson, ["simd"], false⟩, ⟨hostJson, ["build"], false⟩,
+   ⟨targetJson, ["logs"], true⟩, ⟨windowsJson, ["win"], false⟩]
+
+#guard uniteFeatureDemands targetJson featureDemands == (["simd", "logs"], true)
+#guard uniteFeatureDemands hostJson featureDemands == (["build"], false)
+#guard uniteFeatureDemands windowsJson featureDemands == (["win"], false)
 
 def codec : Request := {
   key := "codec"
