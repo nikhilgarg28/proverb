@@ -11,6 +11,7 @@
 //! once, and files are then resolved in parallel against the tables.
 
 pub mod codes;
+mod exposure;
 mod imports;
 pub mod names;
 pub mod organization;
@@ -34,6 +35,7 @@ pub struct FileNames {
     /// already visits them; signature collection need not walk bodies again.
     pub local_functions: Vec<u32>,
     block_traits: Vec<(Span, HashSet<ItemId>)>,
+    signature_uses: Vec<exposure::SignatureUse>,
     /// each name used, in the order of the text
     pub uses: Vec<Use>,
     /// the file's errors, syntax errors included, in the order of the text
@@ -173,6 +175,7 @@ fn resolve_world(mut world: World, threads: usize) -> Resolved {
     for (file, d) in across {
         files[file.0 as usize].diags.push(d);
     }
+    exposure::report(&world, &mut files);
     for (names, file) in files.iter_mut().zip(&world.files) {
         names.diags.extend(file.parsed.diags.iter().cloned());
         names.diags.sort_by_key(|d| d.primary.span.start);

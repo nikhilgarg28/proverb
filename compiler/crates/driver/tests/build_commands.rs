@@ -1477,3 +1477,60 @@ fn anchored_paths_distinguish_dependency_aliases_from_local_modules() {
     let invalid = w.run(&["check", "app"]);
     assert!(!invalid.status.success() && text(&invalid).contains("only at the start of its path"));
 }
+
+#[test]
+fn public_signatures_expose_the_public_fields_and_methods_of_inferred_types() {
+    let w = Workspace::new();
+    for dir in ["app/src", "wire/src"] {
+        fs::create_dir_all(w.0.join(dir)).unwrap();
+    }
+    w.write(
+        "app/Proverb.toml",
+        "[package]\nname = \"app\"\n[dependencies]\nwire = {path = \"../wire\"}\n",
+    );
+    w.write("wire/Proverb.toml", "[package]\nname = \"wire\"\n");
+    w.write("wire/src/lib.prvb", "pub struct Packet {}");
+    let hidden = "mod detail {
+        pub struct Data { pub packet: wire::Packet }
+        pub fn new() -> Data { Data {packet: wire::Packet {}} }
+    }";
+    w.write("app/src/lib.prvb", hidden);
+    success(w.run(&["check", "app"]));
+
+    w.write(
+        "app/src/lib.prvb",
+        format!("{hidden} pub fn public_data() -> detail::Data {{ detail::new() }}"),
+    );
+    let exposed = w.run(&["check", "app"]);
+    assert!(
+        !exposed.status.success() && text(&exposed).contains("`Data` exposes `Packet`"),
+        "{}",
+        text(&exposed)
+    );
+
+    let private_storage = hidden.replace("pub packet:", "packet:");
+    w.write(
+        "app/src/lib.prvb",
+        format!("{private_storage} pub fn public_data() -> detail::Data {{ detail::new() }}"),
+    );
+    success(w.run(&["check", "app"]));
+
+    w.write(
+        "app/src/lib.prvb",
+        format!(
+            "{private_storage}
+            pub fn public_data() -> detail::Data {{ detail::new() }}
+            mod methods {{
+                impl crate::detail::Data {{
+                    pub fn packet(&self) -> wire::Packet {{ wire::Packet {{}} }}
+                }}
+            }}"
+        ),
+    );
+    let method = w.run(&["check", "app"]);
+    assert!(
+        !method.status.success() && text(&method).contains("`Data` exposes `Packet`"),
+        "{}",
+        text(&method)
+    );
+}
