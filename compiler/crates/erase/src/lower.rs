@@ -41,6 +41,8 @@ impl<'a, 'p> Lower<'a, 'p> {
             Type::U32
             | Type::Integer { .. }
             | Type::Bool
+            | Type::Char
+            | Type::Float(_)
             | Type::Unit
             | Type::Pointer(_)
             | Type::FnPtr(..) => true,
@@ -180,28 +182,41 @@ impl<'a, 'p> Lower<'a, 'p> {
         }
     }
     fn borrow_place(&mut self, p: &c::Place) -> Result<Place> {
-        if let c::Place::Range(root, lo, hi) = p {
-            let id = self.local(root.name())?;
-            let t = match self.node(self.locals[id.0].ty) {
-                Type::Array(t, _) | Type::Slice(t) => *t,
-                _ => return Err(Error::new("range needs an array or slice")),
-            };
-            let ty = self.type_id(Type::Slice(t))?;
-            let tmp = LocalId(self.locals.len());
-            self.locals.push(Local {
-                name: format!("_slice{}", tmp.0),
-                ty,
-            });
-            let s = StmtId(self.statements.len());
-            self.statements.push(Stmt::Assign(
-                Place::Local(tmp),
-                Value::Range(id, self.index(lo)?, self.index(hi)?),
-            ));
-            self.pending.push(s);
-            Ok(Place::Local(tmp))
-        } else {
-            self.place(p)
-        }
+        let (base, lo, hi) = match p {
+            c::Place::Range(root, lo, hi) => {
+                let id = self.local(root.name())?;
+                (Place::Local(id), self.index(lo)?, self.index(hi)?)
+            }
+            c::Place::Stat(name)
+                if self
+                    .checked
+                    .source
+                    .static_(name)
+                    .is_some_and(|d| d.ty == c::Ty::Str) =>
+            {
+                let base = self.place(p)?;
+                let Type::Array(_, len) = self.node(self.place_ty(base)) else {
+                    return Err(Error::new("a text literal needs a byte array"));
+                };
+                (base, Index::Literal(0), Index::Literal(*len))
+            }
+            _ => return self.place(p),
+        };
+        let element = match self.node(self.place_ty(base)) {
+            Type::Array(t, _) | Type::Slice(t) => *t,
+            _ => return Err(Error::new("range needs an array or slice")),
+        };
+        let ty = self.type_id(Type::Slice(element))?;
+        let tmp = LocalId(self.locals.len());
+        self.locals.push(Local {
+            name: format!("_slice{}", tmp.0),
+            ty,
+        });
+        let stmt = StmtId(self.statements.len());
+        self.statements
+            .push(Stmt::Assign(Place::Local(tmp), Value::Range(base, lo, hi)));
+        self.pending.push(stmt);
+        Ok(Place::Local(tmp))
     }
     fn index(&self, ix: &c::Ix) -> Result<Index> {
         Ok(match ix {
@@ -253,9 +268,8 @@ impl<'a, 'p> Lower<'a, 'p> {
                     Operand::Integer {
                         bits: *bits,
                         signed: *signed,
-                        value: n
-                            .parse()
-                            .map_err(|_| Error::new("invalid integer literal"))?,
+                        value: IntegerValue::parse(n, *signed)
+                            .ok_or_else(|| Error::new("invalid integer literal"))?,
                     }
                 }
             }
@@ -266,6 +280,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::Operand::FnAddr(n) => Operand::Function(self.checked.functions[n.as_str()]),
             c::Operand::Bool(b) => Operand::Bool(*b),
+            c::Operand::Char(n) => Operand::Char(*n),
             c::Operand::Unit => Operand::Unit,
         })
     }
@@ -287,6 +302,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             Operand::U32(_) => self.checked.types[&Type::U32],
             Operand::Bool(_) => self.checked.types[&Type::Bool],
+            Operand::Char(_) => self.checked.types[&Type::Char],
             Operand::Unit => self.checked.types[&Type::Unit],
         }
     }
@@ -301,26 +317,57 @@ impl<'a, 'p> Lower<'a, 'p> {
                 let o = self.operand(o)?;
                 (Value::Use(o), self.operand_ty(o))
             }
+            c::RVal::Unary(op, a) => {
+                let operand = self.operand(a)?;
+                let (value, result) = match op {
+                    c::UnaryOp::CharCode => (Value::CharConversion(operand), Type::U32),
+                    c::UnaryOp::CharFrom => (Value::CharConversion(operand), Type::Char),
+                    c::UnaryOp::FloatFromBits | c::UnaryOp::FloatToBits => {
+                        let result = match self.node(self.operand_ty(operand)) {
+                            Type::U32 => Type::Float(32),
+                            Type::Integer {
+                                bits: 64,
+                                signed: false,
+                            } => Type::Float(64),
+                            Type::Float(32) => Type::U32,
+                            Type::Float(64) => Type::Integer {
+                                bits: 64,
+                                signed: false,
+                            },
+                            _ => return Err(Error::new("invalid float bit conversion")),
+                        };
+                        (Value::FloatBitConversion(operand), result)
+                    }
+                };
+                (value, self.type_id(result)?)
+            }
             c::RVal::Prim(op, a, b) => {
-                let op = match op.as_str() {
+                let op = match proverb_core::intern::integer_op(op)
+                    .map_or(op.as_str(), |(base, _, _)| base)
+                {
                     "add" => Op::Add,
                     "sub" => Op::Sub,
                     "mul" => Op::Mul,
                     "div" => Op::Div,
+                    "mod" => Op::Mod,
+                    "shl32" | "shl" => Op::Shl,
+                    "shr32" | "shr" => Op::Shr,
+                    "band" => Op::BitAnd,
+                    "bor" => Op::BitOr,
+                    "bxor" => Op::BitXor,
                     "eq" => Op::Eq,
                     "lt" => Op::Lt,
                     "ne" => Op::Ne,
                     _ => return Err(Error::new(format!("unsupported primitive {op}"))),
                 };
+                let a = self.operand(a)?;
+                let b = self.operand(b)?;
                 let ty = if matches!(op, Op::Eq | Op::Lt | Op::Ne) {
-                    Type::Bool
+                    self.type_id(Type::Bool)?
                 } else {
-                    Type::U32
+                    self.operand_ty(a)
                 };
-                (
-                    Value::Prim(op, self.operand(a)?, self.operand(b)?),
-                    self.type_id(ty)?,
-                )
+                (Value::Prim(op, a, b), ty)
             }
             c::RVal::Call(name, args, _, _) => {
                 let id = *self
@@ -394,21 +441,56 @@ impl<'a, 'p> Lower<'a, 'p> {
                     self.type_id(Type::Array(t, os.len() as u64))?,
                 )
             }
-            c::RVal::Len(c::Place::Loc(n)) => {
-                let id = self.local(n)?;
-                (Value::Len(id), self.type_id(Type::U32)?)
+            c::RVal::EmptyArray(t) => {
+                let t = self
+                    .checked
+                    .ty(t)?
+                    .ok_or_else(|| Error::new("erased array element"))?;
+                (Value::Array(vec![]), self.type_id(Type::Array(t, 0))?)
             }
-            c::RVal::Len(c::Place::Range(_, lo, hi)) => {
-                if let (c::Ix::Lit(lo), c::Ix::Lit(hi)) = (lo, hi) {
-                    (
-                        Value::Use(Operand::U32((hi - lo) as u32)),
-                        self.type_id(Type::U32)?,
-                    )
+            c::RVal::ArrayRepeat(o, n) => {
+                let o = self.operand(o)?;
+                (
+                    Value::ArrayRepeat(o),
+                    self.type_id(Type::Array(self.operand_ty(o), *n))?,
+                )
+            }
+            c::RVal::Len(p) => {
+                let bits = self
+                    .checked
+                    .source
+                    .target
+                    .map_or(32, |t| t.pointer_width.bits());
+                let ty = self.type_id(if bits == 32 {
+                    Type::U32
                 } else {
-                    return Err(Error::new("dynamic range length is not implemented"));
+                    Type::Integer {
+                        bits,
+                        signed: false,
+                    }
+                })?;
+                if let c::Place::Range(_, c::Ix::Lit(lo), c::Ix::Lit(hi)) = p {
+                    // The checker has already established lo <= hi and that
+                    // both endpoints lie within the array or slice.
+                    let length = hi - lo;
+                    let o = if bits == 32 {
+                        Operand::U32(
+                            length
+                                .try_into()
+                                .map_err(|_| Error::new("length exceeds u32"))?,
+                        )
+                    } else {
+                        Operand::Integer {
+                            bits,
+                            signed: false,
+                            value: IntegerValue::Unsigned(length.into()),
+                        }
+                    };
+                    (Value::Use(o), ty)
+                } else {
+                    (Value::Len(self.borrow_place(p)?, bits), ty)
                 }
             }
-            c::RVal::Len(_) => return Err(Error::new("length of this place is not implemented")),
             c::RVal::CallPtr(o, args) => {
                 let o = self.operand(o)?;
                 let Type::FnPtr(_, ret) = self.node(self.operand_ty(o)).clone() else {

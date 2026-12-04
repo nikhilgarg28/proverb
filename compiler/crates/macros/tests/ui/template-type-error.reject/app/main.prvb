@@ -1,0 +1,4 @@
+use macros::Expr;
+
+// rejected where it is declared, with no use
+macro fn wrong(e: Expr<u32>) -> Expr<bool> { `$e + 1u32` }

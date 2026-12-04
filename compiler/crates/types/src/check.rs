@@ -24,9 +24,9 @@ pub(crate) enum Suffix {
     Float(u8),
 }
 
-/// The value of an integer literal and its suffix. `None` if the value
-/// does not fit in 128 bits.
-pub(crate) fn int_value(text: &str) -> Option<(i128, Option<Suffix>)> {
+/// Keep the suffix even when the magnitude exceeds u128, so the range
+/// diagnostic can name the written type.
+fn integer_literal(text: &str) -> Option<(Option<u128>, Option<Suffix>)> {
     let s: String = text.chars().filter(|c| *c != '_').collect();
     let (radix, body) = if let Some(r) = s.strip_prefix("0x") {
         (16, r)
@@ -49,8 +49,12 @@ pub(crate) fn int_value(text: &str) -> Option<(i128, Option<Suffix>)> {
         "f64" => Some(Suffix::Float(64)),
         s => Some(Suffix::Int(IntTy::from_name(s)?)),
     };
-    let value = i128::from_str_radix(digits, radix).ok()?;
-    Some((value, suffix))
+    Some((u128::from_str_radix(digits, radix).ok(), suffix))
+}
+
+pub(crate) fn int_value(text: &str) -> Option<(u128, Option<Suffix>)> {
+    let (value, suffix) = integer_literal(text)?;
+    Some((value?, suffix))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -222,7 +226,7 @@ struct Fcx<'c, 'r> {
     diags: Vec<(FileId, Diagnostic)>,
     /// integer literals to hold to their type's range: where, the type,
     /// the value with its sign
-    literals: Vec<(Span, Ty, i128)>,
+    literals: Vec<(Span, Ty, Option<u128>, bool)>,
     /// negations to hold to signed types
     negations: Vec<(Span, Ty)>,
     /// the expression about to be checked is the function's result: the
@@ -691,7 +695,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn source_of(&self, file: FileId) -> Source<'r> {
         let f = self.cx.reader.resolved.world.file(file);
-        Source::new(&f.path, &f.text)
+        f.source()
     }
 
     /// Point at a place that bears on an error, in this file or another.
@@ -729,7 +733,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if n.kind() == K::Lit
             && let Some(tok) = n.child(K::Int)
             && let Some((value, Some(Suffix::Int(_)))) = int_value(tok.text(self.text))
-            && (to.min(self.cx.sigs.target)..=to.max(self.cx.sigs.target)).contains(&value)
+            && value <= to.max(self.cx.sigs.target)
         {
             let text = tok.text(self.text);
             // the suffix starts at its letter; no digit of any radix is `i` or `u`
@@ -875,11 +879,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             *done = true;
         }
         // a literal must fit in its type
-        for (span, ty, value) in std::mem::take(&mut self.literals) {
+        for (span, ty, value, negative) in std::mem::take(&mut self.literals) {
             // a negative unsigned number is reported as a negation
             if let Kind::Int(t) = self.kind(ty)
-                && (value < t.min(self.cx.sigs.target) || value > t.max(self.cx.sigs.target))
-                && !(value < 0 && !t.signed())
+                && !value.is_some_and(|n| t.fits_literal(n, negative, self.cx.sigs.target))
+                && (!negative || t.signed())
             {
                 let text = &self.text[span.start as usize..span.end as usize];
                 let mut d = Diagnostic::new(
@@ -900,10 +904,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         "nothing in the function says which integer type it is, so it is an `i32`",
                     );
                     if let Some(wider) =
-                        [IntTy::U32, IntTy::I64, IntTy::U64].into_iter().find(|w| {
-                            (w.min(self.cx.sigs.target)..=w.max(self.cx.sigs.target))
-                                .contains(&value)
-                        })
+                        [IntTy::U32, IntTy::I64, IntTy::U64, IntTy::I128, IntTy::U128]
+                            .into_iter()
+                            .find(|w| {
+                                value.is_some_and(|n| {
+                                    w.fits_literal(n, negative, self.cx.sigs.target)
+                                })
+                            })
                     {
                         d = d.fix(
                             format!("give it a type that holds it, such as `{}`", wider.name()),
@@ -1087,7 +1094,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 } else {
                     format!("{name}<{}>", args.join(", "))
                 };
-                (format!("`{ty}` does not satisfy `{bound}` required by `{}`",callee.name),
+                // a check that a macro generated has no name to show
+                let by = if callee.name.starts_with('ꞏ') {
+                    String::new()
+                } else {
+                    format!(" required by `{}`", callee.name)
+                };
+                (format!("`{ty}` does not satisfy `{bound}`{by}"),
                     format!("missing `{ty}: {bound}`"), format!("the signature requires `{ty}: {bound}`"),
                     "provide an applicable implementation, or declare the required bound on the caller's type parameter".into(),
                     callee.name_span)
@@ -1112,7 +1125,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         };
         let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
-        let d = self.point(d, callee.file, declaration, note).help(help);
+        // a check a macro generated has no signature to point at: its use
+        // says what it requires
+        let d = if callee.name.starts_with('ꞏ') {
+            d
+        } else {
+            self.point(d, callee.file, declaration, note)
+        };
+        let d = d.help(help);
         self.report(d);
     }
 
@@ -1317,6 +1337,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn lower(&mut self, t: Node<'r>) -> Ty {
+        // `ꞏtypeof(e)`: the type of `e` alone, here, unevaluated
+        let text = self.cx.reader.text(self.file);
+        let mut operands = Vec::new();
+        fn each<'t>(n: Node<'t>, text: &str, out: &mut Vec<(u32, Node<'t>)>) {
+            if let Some(e) = proverb_syntax::typeof_operand(n, text) {
+                out.push((n.index(), e));
+                return;
+            }
+            for c in n.children() {
+                each(c, text, out);
+            }
+        }
+        each(t, text, &mut operands);
+        let mut typeofs: FastMap<u32, Ty> = FastMap::default();
+        for (at, e) in operands {
+            let ty = self.check(e, None);
+            let ty = self.default_literals(ty);
+            typeofs.insert(at, ty);
+        }
         let self_ty = self.f.self_ty;
         let mut lower = Lower {
             heads: &self.cx.sigs.short_heads,
@@ -1339,8 +1378,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
             aliases: &self.cx.sigs.aliases,
             expanding: Vec::new(),
             short_queries: vec![],
+            typeofs: Some(&typeofs),
         };
         lower.ty(t)
+    }
+
+    /// The type with each number whose type nothing fixed yet given its
+    /// default, as `finish` gives it: the type of `ꞏtypeof(e)` is `e`'s
+    /// alone.
+    fn default_literals(&mut self, t: Ty) -> Ty {
+        let t = self.zonk(t);
+        self.bind_defaults(t);
+        self.zonk(t)
+    }
+
+    fn bind_defaults(&mut self, t: Ty) {
+        match self.tys.kind(t) {
+            Kind::Var(i) if self.vars[i as usize].bound.is_none() => {
+                let default = match self.vars[i as usize].kind {
+                    VarKind::Int => Kind::Int(IntTy::I32),
+                    VarKind::Float => Kind::Float(64),
+                    _ => return,
+                };
+                let d = self.mk(default);
+                self.vars[i as usize].bound = Some(d);
+            }
+            Kind::Tuple(l) => {
+                for p in self.tys.list(l).to_vec() {
+                    self.bind_defaults(p);
+                }
+            }
+            Kind::Array(e, _) | Kind::Slice(e) => self.bind_defaults(e),
+            _ => {}
+        }
     }
 
     // ---- places ----------------------------------------------------------
@@ -1373,6 +1443,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// or one this stage knows nothing of.
     fn is_place(&self, e: Node<'r>) -> bool {
         match e.kind() {
+            K::Lit => e.child(K::Str).is_some_and(|token| {
+                let text = token.text(self.text);
+                text.starts_with('"') || text.starts_with("r\"")
+            }),
             K::PathExpr | K::FieldExpr | K::IndexExpr => true,
             // `e # (p)` is `e`, given what it needs
             K::ParenExpr | K::WithPerms => first_expr(e).is_some_and(|i| self.is_place(i)),
@@ -1409,6 +1483,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// rooted in a local declared `mut`, or in a parameter or alias held
     /// by `&mut`.
     fn require_mutable(&mut self, e: Node<'r>, doing: &str) {
+        let mut place = e;
+        while matches!(place.kind(), K::ParenExpr | K::WithPerms)
+            && let Some(inner) = first_expr(place)
+        {
+            place = inner;
+        }
+        if place.kind() == K::Lit && place.child(K::Str).is_some() && self.is_place(place) {
+            self.report(Diagnostic::new(
+                codes::NOT_MUTABLE,
+                "cannot mutably borrow an immutable text literal",
+                place.span(),
+                "this literal can only be borrowed by &",
+            ));
+            return;
+        }
         let Some((decl, local)) = self.root(e) else {
             return;
         };
@@ -1845,13 +1934,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn lit_token(&mut self, tok: Node<'r>) -> Ty {
         match tok.kind() {
             K::True | K::False => self.bool(),
+            K::Char if tok.text(self.text).starts_with('b') => self.mk(Kind::Int(IntTy::U8)),
             K::Char => self.mk(Kind::Char),
             K::Str => {
                 let text = tok.text(self.text);
                 if text.starts_with("b\"") {
                     let u8_ty = self.mk(Kind::Int(IntTy::U8));
                     self.mk(Kind::Slice(u8_ty))
-                } else if text.starts_with('"') {
+                } else if text.starts_with('"') || text.starts_with("r\"") {
                     self.mk(Kind::Str)
                 } else {
                     // a C string, `c".."`: the library's type
@@ -1875,19 +1965,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if text.starts_with("b'") {
             return self.mk(Kind::Int(IntTy::U8));
         }
-        let parsed = int_value(text);
+        let parsed = integer_literal(text);
         let ty = match parsed.and_then(|(_, s)| s) {
             Some(Suffix::Int(t)) => self.mk(Kind::Int(t)),
             Some(Suffix::Float(w)) => self.mk(Kind::Float(w)),
             None => self.fresh(VarKind::Int),
         };
-        let value = match parsed {
-            Some((v, _)) if negated.is_some() => -v,
-            Some((v, _)) => v,
-            None => i128::MAX,
-        };
-        self.literals
-            .push((negated.unwrap_or(tok.span()), ty, value));
+        self.literals.push((
+            negated.unwrap_or(tok.span()),
+            ty,
+            parsed.and_then(|(value, _)| value),
+            negated.is_some(),
+        ));
         ty
     }
 
@@ -2246,6 +2335,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.error_ty()
                         }
                     };
+                }
+                if name == "from" && std_name(base).is_some_and(|(name, _, _)| name == "char") {
+                    let u32_ty = self.mk(Kind::Int(IntTy::U32));
+                    self.payload_args(n, &args, &[u32_ty], "`char::from`", None);
+                    return self.mk(Kind::Char);
+                }
+                if name == "from_bits"
+                    && let Some((name, _, _)) = std_name(base)
+                    && matches!(name, "f32" | "f64")
+                {
+                    let (int, width) = if name == "f32" {
+                        (IntTy::U32, 32)
+                    } else {
+                        (IntTy::U64, 64)
+                    };
+                    let bits_ty = self.mk(Kind::Int(int));
+                    self.payload_args(n, &args, &[bits_ty], "`from_bits`", None);
+                    return self.mk(Kind::Float(width));
                 }
                 if let Some(t) = std_name(base).and_then(|(name, _, _)| IntTy::from_name(name)) {
                     return match self.find_primitive_method(Kind::Int(t), t.name(), &name, last) {
@@ -3015,6 +3122,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let name = name_tok.text(self.text).to_string();
         match self.kind(rty) {
+            Kind::Array(..) | Kind::Slice(_) | Kind::Str if name == "len" && args.is_empty() => {
+                self.mk(Kind::Int(IntTy::Usize))
+            }
+            Kind::Float(w) if name == "to_bits" => {
+                self.payload_args(n, &args, &[], "`to_bits`", None);
+                self.mk(Kind::Int(if w == 32 { IntTy::U32 } else { IntTy::U64 }))
+            }
             kind @ (Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Tuple(_)) => {
                 let shown = self.show(rty);
                 let (fid, owner) = match self.find_primitive_method(kind, &shown, &name, name_tok) {
@@ -3327,7 +3441,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match self.kind(bty) {
             Kind::Array(e, _) | Kind::Slice(e) => {
                 if idx.kind() == K::RangeExpr {
-                    self.check(idx, None);
+                    let usize_ty = self.mk(Kind::Int(IntTy::Usize));
+                    let expect = Exp {
+                        ty: usize_ty,
+                        why: None,
+                    };
+                    for end in exprs(idx) {
+                        self.check(end, Some(&expect));
+                    }
                     return self.mk(Kind::Slice(e));
                 }
                 let usize_ty = self.mk(Kind::Int(IntTy::Usize));
@@ -3720,7 +3841,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.check(r, Some(&exp));
         let (defined, what) = match base {
             "+" | "-" | "*" | "/" | "%" => (
-                self.numeric(lt, false),
+                self.numeric(lt, false)
+                    // `+` joins two `str`s, in code evaluated as the program
+                    // is compiled (`macro.fn.code`); elaboration of code that
+                    // runs rejects it
+                    || (base == "+" && matches!(self.kind(lt), Kind::Str)),
                 "the arithmetic operators are defined on integers and floats of one type",
             ),
             "&" | "|" | "^" => (

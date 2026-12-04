@@ -1,0 +1,43 @@
+== expanded app/main.prvb
+// A macro whose code uses a name another macro generates runs once that
+// macro has (`macro.ready`); one that needs what no macro generates cannot.
+
+
+
+
+fn fresh() -> AView { AView { n: 7u32 } }
+
+// its code needs `AView`, which `view` generates
+
+
+
+
+
+
+
+
+
+
+
+struct A {}
+struct AView { n: u32 }
+
+
+struct P { x: u32 }
+impl Pꞏd221032 { fn tag() -> u32 { 7u32 } }
+
+
+struct Q {}
+
+fn f() -> u32 { P::tag() }
+
+use app::P as Pꞏd221032;
+== reported
+error[P0416]: `selfish` cannot run: it needs PExtra
+  --> app/main.prvb:15:10
+   |
+15 | macro fn selfish<S>(s: Struct<S>) -> Struct {
+   |          ^^^^^^^ its code names what no macro that can run generates
+   |
+   = a macro's code may use a name another macro generates, once a macro that can run generates it
+

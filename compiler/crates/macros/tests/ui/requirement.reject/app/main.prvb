@@ -1,0 +1,31 @@
+// A macro requires a trait of each field's type (`macro.require`); the
+// requirement is checked where the code is placed, and its message is
+// shown with the type that lacks the trait. `Var::receiver()` is the
+// method's receiver (`macro.value.var`).
+use macros::{Struct, TraitImpl, Var, Stmts};
+
+trait Same { fn same(&self, other: &Self) -> bool; }
+impl Same for u32 { fn same(&self, other: &Self) -> bool { true } }
+
+macro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let mut body: Stmts = ``;
+    for f in s.fields {
+        f.ty.require(Same, "each field is compared");
+        body += `if !$me.$f.same(&$other.$f) { return false; }`;
+    }
+    `impl Same for S { fn same(&$me, $other: &Self) -> bool { $body true } }`
+}
+
+derive Same using same;
+
+struct Opaque { raw: u64 }
+
+#[derive(Same)]
+struct Q { x: u32, y: u32 }
+
+#[derive(Same)]
+struct P { x: u32, tag: Opaque }
+
+fn f(a: &Q, b: &Q) -> bool { a.same(&b) }

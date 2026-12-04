@@ -1,0 +1,18 @@
+// An expression argument gives its type, `a.ty` (`macro.value.code`): placed
+// in a template it is the type of the argument where the use is, which is
+// not evaluated for it, and a requirement on it (`macro.require`) is checked
+// there. `f` meets the requirement; `g` does not.
+use macros::Expr;
+
+trait Small { fn small(&self) -> bool; }
+impl Small for u32 { fn small(&self) -> bool { true } }
+
+macro fn kept(a: Expr) -> Expr<u32> {
+    a.ty.require(Small, "kept keeps only small values");
+    let t = a.ty;
+    `{ let x: $t = $a; 1u32 }`
+}
+
+fn f(n: u32) -> u32 { kept!(n + 1u32) }
+
+fn g() -> u32 { kept!(true) }

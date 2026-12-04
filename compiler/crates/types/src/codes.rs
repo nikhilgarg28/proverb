@@ -33,6 +33,9 @@ pub const IMPL_OVERLAP: Code = Code(235);
 pub const UNFOUNDED_QUERY: Code = Code(236);
 pub const BLANKET_IMPL: Code = Code(238);
 pub const GENERIC_REQUIREMENT: Code = Code(225);
+/// The type of an expression (`ꞏtypeof(e)`) placed outside the function
+/// whose expression it is.
+pub const TYPEOF_OUTSIDE: Code = Code(239);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -63,4 +66,5 @@ pub const ALL: &[Code] = &[
     UNFOUNDED_QUERY,
     BLANKET_IMPL,
     GENERIC_REQUIREMENT,
+    TYPEOF_OUTSIDE,
 ];

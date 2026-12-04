@@ -669,3 +669,36 @@ axiom is needed. The source comparison now includes returned, stored and
 composed equations, congruence, logical closures, explicit rewriting and helper
 arguments in unfold-equations.prvb. Source module authority remains separate
 from mathematical kernel validity; these checks are not a preservation proof.
+
+
+## Basic u32 integer operations
+
+The runtime model and core checker cover remainder, finite-width shifts and
+bitwise operations on u32, plus eager boolean bitwise operations. Shift counts
+need a proof of `< 32`; remainder needs a nonzero divisor. Left shift discards
+high bits. Closed-term normalization agrees with those runtime results.
+The primitive generator includes boundary counts, high bits, wrong operand
+types and out-of-range literals. New litmus cases also check stale proofs,
+wrong result types, all boolean truth tables and the strict shift bound.
+This does not introduce the draft RFC 0003 arithmetic/assurance migration.
+
+## All runtime integer widths
+
+The finite arithmetic model now covers signed and unsigned 8/16/32/64-bit
+integers and resolved target integers. Explicit operation tags retain width
+and sign through interpretation and closed-term normalization. Comparisons
+also normalize negative constants. Checked arithmetic aborts outside the
+resolved range; division truncates toward zero and checks signed MIN / -1.
+Remainder proves nonzero and excludes MIN % -1. Only unsigned remainder
+introduces the strict result-below-divisor fact. Shifts take a u32 count,
+left shifts discard bits, and signed right shifts use floor division by 2^n.
+The width/sign/target litmus matrix and generated invalid operands exercise
+these obligations independently of frontend and native code generation.
+
+## 128-bit fixed-width integers
+
+The runtime model, core checker, and source references include i128/u128.
+The model retains mathematical values for both signed and unsigned bounds.
+The signed minimum, unsigned maximum, width-128 shift bounds, checked
+overflow, and rejected signed remainder pair are part of the fixture and
+fuzz comparisons.

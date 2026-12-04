@@ -7,6 +7,7 @@ pub const UNCLOSED_LITERAL: Code = Code(2);
 pub const BAD_ESCAPE: Code = Code(3);
 pub const BAD_NUMBER: Code = Code(4);
 pub const QUOTED_LIFETIME: Code = Code(5);
+pub const BAD_CHARACTER: Code = Code(6);
 pub const EXPECTED: Code = Code(10);
 pub const UNCLOSED_BRACKET: Code = Code(11);
 pub const STRAY_CLOSER: Code = Code(12);
@@ -23,6 +24,7 @@ pub const ALL: &[Code] = &[
     BAD_ESCAPE,
     BAD_NUMBER,
     QUOTED_LIFETIME,
+    BAD_CHARACTER,
     EXPECTED,
     UNCLOSED_BRACKET,
     STRAY_CLOSER,

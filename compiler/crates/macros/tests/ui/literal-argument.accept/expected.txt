@@ -1,0 +1,10 @@
+== expanded app/main.prvb
+
+
+
+
+fn f(a: u32) -> u32 { (divideꞏdef((a), (4))) }
+
+fn divideꞏdef(eꞏp0: u32, byꞏp1: u32) -> u32 { ((eꞏp0) / (byꞏp1)) }
+== reported
+the core checker accepts the program

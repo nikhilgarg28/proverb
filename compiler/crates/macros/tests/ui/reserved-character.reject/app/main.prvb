@@ -1,0 +1,5 @@
+use macros::Expr;
+
+macro fn id(e: Expr<u32>) -> Expr<u32> { `$e` }
+
+fn f(aꞏ1: u32) -> u32 { id!(aꞏ1) }

@@ -6,14 +6,18 @@ use proverb_erase::{Function, Mode, Program, Type, TypeId};
 
 pub(crate) fn scalar(p: &Program, t: TypeId) -> Option<ir::Type> {
     match p.types[t.0] {
-        Type::U32 => Some(types::I32),
+        Type::U32 | Type::Char => Some(types::I32),
         Type::Integer { bits, .. } => Some(match bits {
             8 => types::I8,
             16 => types::I16,
             32 => types::I32,
             64 => types::I64,
+            128 => types::I128,
             _ => unreachable!(),
         }),
+        Type::Float(32) => Some(types::I32),
+        Type::Float(64) => Some(types::I64),
+        Type::Float(_) => unreachable!("verified float width"),
         Type::Bool => Some(types::I8),
         Type::Pointer(_) | Type::FnPtr(..) => Some(types::I64),
         Type::Unit | Type::Struct(_) | Type::Enum(_) | Type::Array(..) | Type::Slice(_) => None,

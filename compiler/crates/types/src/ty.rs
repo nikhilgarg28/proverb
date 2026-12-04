@@ -12,6 +12,13 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, Default)]
 pub struct Ty(pub(crate) u32);
 
+impl Ty {
+    /// Whether the type is interned in the global interner, not in a body's.
+    pub fn is_global(self) -> bool {
+        self.0 & LOCAL == 0
+    }
+}
+
 /// A list of types: a run in the list arena of an interner.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct List {
@@ -27,25 +34,29 @@ pub enum IntTy {
     I16,
     I32,
     I64,
+    I128,
     Isize,
     U8,
     U16,
     U32,
     U64,
+    U128,
     Usize,
 }
 
 impl IntTy {
-    pub const ALL: [IntTy; 10] = [
+    pub const ALL: [IntTy; 12] = [
         IntTy::I8,
         IntTy::I16,
         IntTy::I32,
         IntTy::I64,
+        IntTy::I128,
         IntTy::Isize,
         IntTy::U8,
         IntTy::U16,
         IntTy::U32,
         IntTy::U64,
+        IntTy::U128,
         IntTy::Usize,
     ];
 
@@ -55,11 +66,13 @@ impl IntTy {
             IntTy::I16 => "i16",
             IntTy::I32 => "i32",
             IntTy::I64 => "i64",
+            IntTy::I128 => "i128",
             IntTy::Isize => "isize",
             IntTy::U8 => "u8",
             IntTy::U16 => "u16",
             IntTy::U32 => "u32",
             IntTy::U64 => "u64",
+            IntTy::U128 => "u128",
             IntTy::Usize => "usize",
         }
     }
@@ -71,7 +84,7 @@ impl IntTy {
     pub fn signed(self) -> bool {
         matches!(
             self,
-            IntTy::I8 | IntTy::I16 | IntTy::I32 | IntTy::I64 | IntTy::Isize
+            IntTy::I8 | IntTy::I16 | IntTy::I32 | IntTy::I64 | IntTy::I128 | IntTy::Isize
         )
     }
 
@@ -82,23 +95,33 @@ impl IntTy {
             IntTy::I16 | IntTy::U16 => 16,
             IntTy::I32 | IntTy::U32 => 32,
             IntTy::I64 | IntTy::U64 => 64,
+            IntTy::I128 | IntTy::U128 => 128,
             IntTy::Isize | IntTy::Usize => target.pointer_width.bits(),
         }
     }
 
     pub fn min(self, target: proverb_target::Target) -> i128 {
         if self.signed() {
-            -(1i128 << (self.bits(target) - 1))
+            proverb_core::IntegerValue::signed_min(self.bits(target))
         } else {
             0
         }
     }
 
-    pub fn max(self, target: proverb_target::Target) -> i128 {
-        if self.signed() {
-            (1i128 << (self.bits(target) - 1)) - 1
+    pub fn max(self, target: proverb_target::Target) -> u128 {
+        proverb_core::IntegerValue::unsigned_max(self.bits(target) - u32::from(self.signed()))
+    }
+
+    pub fn fits_literal(
+        self,
+        magnitude: u128,
+        negative: bool,
+        target: proverb_target::Target,
+    ) -> bool {
+        if negative && magnitude != 0 {
+            self.signed() && magnitude <= self.min(target).unsigned_abs()
         } else {
-            (1i128 << self.bits(target)) - 1
+            magnitude <= self.max(target)
         }
     }
 }

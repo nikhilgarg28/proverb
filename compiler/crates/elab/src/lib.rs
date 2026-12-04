@@ -16,13 +16,14 @@
 
 mod cleanup;
 pub mod codes;
+mod inline;
 mod logic;
 pub mod logical_access;
 mod lower;
 
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};
-use proverb_syntax::{Diagnostic, Source};
+use proverb_syntax::Diagnostic;
 use proverb_types::ty::FastMap;
 use proverb_types::{AdtKind, Checked, FnId, Kind};
 
@@ -37,14 +38,17 @@ pub struct Elaborated {
 }
 
 impl Elaborated {
+    pub fn source_declarations(&self) -> impl Iterator<Item = (&str, FileId, u32)> {
+        self.sources
+            .iter()
+            .map(|(name, file, node)| (name.as_str(), *file, *node))
+    }
+
     pub fn render(&self, resolved: &Resolved) -> String {
         let mut out = String::new();
         for (file, d) in &self.diags {
             let f = resolved.world.file(*file);
-            out.push_str(&proverb_syntax::render_text(
-                &Source::new(&f.path, &f.text),
-                d,
-            ));
+            out.push_str(&proverb_syntax::render_text(&f.source(), d));
             out.push('\n');
         }
         out
@@ -58,6 +62,26 @@ impl Elaborated {
 pub(crate) struct Names {
     items: HashMap<ItemId, String>,
     fns: HashMap<FnId, String>,
+    /// in macro code: the core names of the struct that holds a `str`, and
+    /// of the functions that make one from a literal, join two and compare
+    /// two, which the compile-time evaluator supplies
+    pub(crate) macro_str: Option<MacroStr>,
+}
+
+#[derive(Clone)]
+pub(crate) struct MacroStr {
+    pub(crate) ty: String,
+    pub(crate) literal: String,
+    pub(crate) concat: String,
+    pub(crate) equal: String,
+}
+
+/// Elaborate the code of macros (`macro.fn.code`): as `elaborate`, with a
+/// `str` a value the compile-time evaluator holds. The program declares a
+/// struct `ꞏStr`, which is the core's type of `str`, and functions
+/// `ꞏstrlit`, `ꞏconcat` and `ꞏstreq`, which are a literal, `+` and `==`.
+pub fn elaborate_macro_code(resolved: &Resolved, checked: &Checked, threads: usize) -> Elaborated {
+    elaborate_with(resolved, checked, threads, true)
 }
 
 /// The core name of a declaration; `modules` holds each module's path,
@@ -178,11 +202,21 @@ fn generic_parameters(ps: &[proverb_types::Generic]) -> Vec<proverb_core::syntax
 /// `checked` kept, on `threads` threads (0: as many as the machine has).
 /// `checked` must come from `check_with_locals`.
 pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elaborated {
+    elaborate_with(resolved, checked, threads, false)
+}
+
+fn elaborate_with(
+    resolved: &Resolved,
+    checked: &Checked,
+    threads: usize,
+    macro_code: bool,
+) -> Elaborated {
     let sigs = &checked.sigs;
     let mut diags = Vec::new();
     let mut names = Names {
         items: HashMap::default(),
         fns: HashMap::default(),
+        macro_str: None,
     };
     let modules: Vec<String> = resolved.world.modules.iter().map(|m| m.shown()).collect();
     // the standard library is declared, and translated only where it is
@@ -236,6 +270,36 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         names.fns.insert(FnId(i as u32), name);
     }
 
+    if macro_code {
+        let item = |n: &str| {
+            names
+                .items
+                .iter()
+                .find(|(id, _)| resolved.world.item(**id).name == n)
+                .map(|(_, core)| core.clone())
+        };
+        let function = |n: &str| {
+            names
+                .fns
+                .iter()
+                .find(|(id, _)| sigs.fns[id.0 as usize].name == n)
+                .map(|(_, core)| core.clone())
+        };
+        let g = proverb_syntax::shown::GENERATED;
+        if let (Some(ty), Some(literal), Some(concat), Some(equal)) = (
+            item(&format!("{g}Str")),
+            function(&format!("{g}strlit")),
+            function(&format!("{g}concat")),
+            function(&format!("{g}streq")),
+        ) {
+            names.macro_str = Some(MacroStr {
+                ty,
+                literal,
+                concat,
+                equal,
+            });
+        }
+    }
     let mut program = Program {
         logical_definitions: Vec::new(),
         generics: Default::default(),
@@ -257,6 +321,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             names: &names,
             local: None,
             parameters: &adt.generics,
+            instance: None,
         };
         let at = resolved.world.item(*id).name_span;
         if adt
@@ -312,6 +377,20 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 }
                 for f in adt.fields.iter().filter(|f| !f.logical) {
                     match lw.core_ty(f.ty) {
+                        // Every named field type in an extern layout must itself
+                        // opt in. Check the float at its declaring field once,
+                        // regardless of how many outer interfaces use the struct.
+                        Some(proverb_core::Ty::Float(_)) if adt.foreign => {
+                            diags.push((
+                                adt.file,
+                                codes::not_yet(
+                                    f.span,
+                                    "this field uses a float in an extern layout",
+                                    "the floating-point C ABI",
+                                ),
+                            ));
+                            ok = false;
+                        }
                         Some(t) => fields.push((f.name.clone(), t)),
                         None => {
                             diags.push((
@@ -430,8 +509,20 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 names: &names,
                 local: None,
                 parameters: &[],
+                instance: None,
             };
             match lw.core_ty(*ty) {
+                Some(proverb_core::Ty::Float(_)) => {
+                    diags.push((
+                        item.file,
+                        codes::not_yet(
+                            item.name_span,
+                            "this extern alias names a float",
+                            "the floating-point C ABI",
+                        ),
+                    ));
+                    continue;
+                }
                 Some(target) => {
                     if item.vis == proverb_resolve::Vis::Public {
                         program.type_exports.push((item.name.clone(), target));
@@ -491,19 +582,47 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             FnId(i as u32),
             f,
             body,
+            None,
         ))
     });
     let mut trait_members: HashMap<ItemId, Vec<proverb_core::GenericFnDecl>> = HashMap::default();
     let mut impl_members: HashMap<proverb_types::ImplId, Vec<proverb_core::GenericFnDecl>> =
         HashMap::default();
-    for (f, r) in sigs.fns.iter().zip(lowered) {
+    // the definition checks of macros, as core, and each function's uses
+    // (RFC 0006): placed by `inline` below
+    let mut defs: HashMap<String, (proverb_core::FnDecl, Vec<inline::Use>)> = HashMap::default();
+    let mut def_at: HashMap<String, (FileId, proverb_syntax::Span)> = HashMap::default();
+    let mut def_failed: HashMap<String, (FileId, proverb_syntax::Diagnostic)> = HashMap::default();
+    let mut fn_uses: HashMap<String, (FileId, proverb_syntax::Span, Vec<inline::Use>)> =
+        HashMap::default();
+    for (i, (f, r)) in sigs.fns.iter().zip(lowered).enumerate() {
+        if proverb_macros::is_definition(&f.name) {
+            let core = names.fns[&FnId(i as u32)].clone();
+            def_at.insert(core.clone(), (f.file, f.name_span));
+            match r {
+                Some(Ok((decl, literals, uses))) => {
+                    program.statics.extend(literals);
+                    defs.insert(core, (decl, uses));
+                }
+                Some(Err(d)) => {
+                    def_failed.insert(core, (f.file, *d));
+                }
+                None => {}
+            }
+            continue;
+        }
         match r {
-            Some(Ok(decl)) => {
+            Some(Ok((decl, literals, uses))) => {
+                program.statics.extend(literals);
+                if !uses.is_empty() {
+                    fn_uses.insert(decl.name.clone(), (f.file, f.name_span, uses));
+                }
                 let lw = lower::Types {
                     sigs,
                     names: &names,
                     local: None,
                     parameters: &f.generics,
+                    instance: None,
                 };
                 let Some(bounds) = f
                     .bounds
@@ -557,6 +676,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             None => {}
         }
     }
+    place_macro_uses(&mut program, defs, def_at, def_failed, fn_uses, &mut diags);
     let mut traits: Vec<_> = sigs.traits.iter().collect();
     traits.sort_by_key(|(id, _)| id.0);
     'traits: for (&id, tr) in traits {
@@ -621,6 +741,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             names: &names,
             local: None,
             parameters: &outer,
+            instance: None,
         };
         let bounds = tr
             .bounds
@@ -766,6 +887,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             names: &names,
             local: None,
             parameters: &d.generics,
+            instance: None,
         };
         let application = d.interface_args.as_ref().and_then(|ts| {
             Some(proverb_core::TraitApplication {
@@ -895,45 +1017,221 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     }
 }
 
+/// Function named in a Core bounds-check failure. Raw Core input does not
+/// use this source diagnostic.
+pub fn index_obligation_function(error: &str) -> Option<&str> {
+    let error = error
+        .strip_prefix("core rejected the program: ")
+        .unwrap_or(error);
+    let (name, detail) = error.split_once(": cannot prove the ")?;
+    (detail.starts_with("index ") || detail.starts_with("range ")).then_some(name)
+}
+
+/// Highlight an access only when it is the sole candidate in the function.
+pub fn index_obligation(
+    decl: proverb_syntax::Node<'_>,
+    text: &str,
+) -> Option<proverb_syntax::Diagnostic> {
+    use proverb_syntax::{Diagnostic, Kind};
+    fn collect<'a>(n: proverb_syntax::Node<'a>, sites: &mut Vec<proverb_syntax::Node<'a>>) {
+        if n.kind() == Kind::IndexExpr {
+            sites.push(n);
+        }
+        for child in n
+            .children()
+            .filter(|c| !c.is_token() && c.kind() != Kind::FnItem)
+        {
+            collect(child, sites);
+        }
+    }
+
+    let mut sites = Vec::new();
+    collect(decl.child(Kind::Block)?, &mut sites);
+    let diagnostic = match sites.as_slice() {
+        [] => return None,
+        [site] => Diagnostic::new(
+            codes::PROOF_NOT_FOUND,
+            format!("cannot prove that `{}` is in bounds", site.text(text)),
+            site.span(),
+            "a bounds proof is needed here",
+        ),
+        _ => Diagnostic::new(
+            codes::PROOF_NOT_FOUND,
+            "cannot prove an index or range is in bounds",
+            decl.span(),
+            "a bounds proof is missing in this function",
+        ),
+    };
+    Some(diagnostic.help("establish the bounds with a branch, `needs` contract or `assert`"))
+}
+
+/// Find the function whose character conversion lacks a scalar proof.
+pub fn unproved_character_function(error: &str) -> Option<&str> {
+    error
+        .strip_prefix("core rejected the program: ")
+        .unwrap_or(error)
+        .strip_suffix(": cannot prove the character code is a Unicode scalar value")
+}
+
+pub fn character_proof_diagnostic(
+    decl: proverb_syntax::Node<'_>,
+    text: &str,
+) -> Option<Diagnostic> {
+    use proverb_syntax::{Kind, Node};
+    fn find_calls<'a>(node: Node<'a>, text: &str, calls: &mut Vec<Node<'a>>) {
+        if node.kind() == Kind::CallExpr
+            && let Some(path) = node.child(Kind::PathExpr)
+        {
+            let parts: Vec<_> = path
+                .children()
+                .filter(|n| n.kind() == Kind::PathSeg)
+                .filter_map(|n| n.child(Kind::Ident))
+                .map(|n| n.text(text))
+                .collect();
+            if parts.as_slice() == ["char", "from"] {
+                calls.push(node);
+            }
+        }
+        for child in node
+            .children()
+            .filter(|n| !n.is_token() && n.kind() != Kind::FnItem)
+        {
+            find_calls(child, text, calls);
+        }
+    }
+    let mut calls = Vec::new();
+    find_calls(decl.child(Kind::Block)?, text, &mut calls);
+    let span = match calls.as_slice() {
+        [] => return None,
+        [call] => call.span(),
+        _ => decl.span(),
+    };
+    let diagnostic = Diagnostic::new(
+        codes::PROOF_NOT_FOUND,
+        "cannot prove the character code is a Unicode scalar value",
+        span,
+        "a scalar proof is needed",
+    )
+    .help("prove the code is at most 0x10FFFF and outside 0xD800..0xE000");
+    Some(diagnostic)
+}
+
 /// Whether the core checker accepts the program, as a diagnostic if not:
 /// where in the source it is cannot be said yet, so it is reported at the
 /// function the checker names, or at the start of the first file.
 pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileId, Diagnostic)> {
     let err = proverb_core::check_program(&elaborated.program).err()?;
-    if let Some(name) = err.strip_suffix(": division: the divisor is not known to be non-zero")
+    if let Some(name) = index_obligation_function(&err)
+        && let Some((_, file, node)) = elaborated.sources.iter().find(|(n, _, _)| n == name)
+    {
+        let source = resolved.world.file(*file);
+        if let Some(d) = index_obligation(source.parsed.tree.node(*node), &source.text) {
+            return Some((*file, d));
+        }
+    }
+    if let Some(name) = unproved_character_function(&err)
+        && let Some((_, file, node)) = elaborated.sources.iter().find(|(n, _, _)| n == name)
+    {
+        let f = resolved.world.file(*file);
+        if let Some(d) = character_proof_diagnostic(f.parsed.tree.node(*node), &f.text) {
+            return Some((*file, d));
+        }
+    }
+    let signed_remainder =
+        err.strip_suffix(": remainder: cannot exclude signed minimum with divisor minus one");
+    let obligation = err
+        .strip_suffix(": division: the divisor is not known to be non-zero")
+        .map(|name| (name, None))
+        .or_else(|| {
+            err.rsplit_once(": shift: the count is not known to be less than ")
+                .and_then(|(name, bits)| bits.parse::<u32>().ok().map(|bits| (name, Some(bits))))
+        })
+        .or_else(|| signed_remainder.map(|name| (name, None)));
+    if let Some((name, width)) = obligation
         && let Some((_, file, node)) = elaborated.sources.iter().find(|(n, _, _)| n == name)
     {
         let source = resolved.world.file(*file);
         let decl = source.parsed.tree.node(*node);
-        let mut divisions = vec![];
+        let shift = width.is_some();
+        let mut operands = vec![];
         fn collect<'a>(
             n: proverb_syntax::Node<'a>,
             text: &'a str,
-            out: &mut Vec<proverb_syntax::Node<'a>>,
+            shift: bool,
+            out: &mut Vec<(proverb_syntax::Node<'a>, bool)>,
         ) {
-            if n.kind() == proverb_syntax::Kind::BinExpr
-                && n.children().any(|c| c.is_token() && c.text(text) == "/")
-                && let Some(rhs) = n.children().filter(|c| !c.is_token()).nth(1)
-            {
-                out.push(rhs);
+            use proverb_syntax::Kind;
+            if matches!(n.kind(), Kind::BinExpr | Kind::AssignExpr) {
+                let op: String = n
+                    .children()
+                    .filter(|c| c.is_token())
+                    .map(|c| c.text(text))
+                    .collect();
+                let op = op.trim_end_matches('=');
+                let relevant = if shift {
+                    matches!(op, "<<" | ">>")
+                } else {
+                    matches!(op, "/" | "%")
+                };
+                if relevant && let Some(rhs) = n.children().filter(|c| !c.is_token()).nth(1) {
+                    out.push((rhs, op == "%"));
+                }
             }
             for child in n
                 .children()
-                .filter(|c| !c.is_token() && c.kind() != proverb_syntax::Kind::FnItem)
+                .filter(|c| !c.is_token() && c.kind() != Kind::FnItem)
             {
-                collect(child, text, out);
+                collect(child, text, shift, out);
             }
         }
         if let Some(body) = decl.child(proverb_syntax::Kind::Block) {
-            collect(body, &source.text, &mut divisions);
+            collect(body, &source.text, shift, &mut operands);
         }
-        // Do not guess which source operation failed if there is more than
-        // one. Statement-level provenance is still needed for that case.
-        if let [divisor] = divisions.as_slice() {
+        if let [(operand, remainder)] = operands.as_slice() {
             return Some((
                 *file,
-                codes::nonzero_proof(divisor.span(), divisor.text(&source.text)),
+                if signed_remainder.is_some() {
+                    codes::signed_remainder_proof(operand.span())
+                } else if let Some(bits) = width {
+                    codes::shift_proof(operand.span(), operand.text(&source.text), bits)
+                } else if *remainder {
+                    codes::remainder_proof(operand.span(), operand.text(&source.text))
+                } else {
+                    codes::nonzero_proof(operand.span(), operand.text(&source.text))
+                },
             ));
+        }
+        // Until statement provenance is retained, identify the function and
+        // every candidate rather than falsely blaming its first operation.
+        if !operands.is_empty() {
+            let (message, help) = if signed_remainder.is_some() {
+                (
+                    "cannot exclude signed remainder overflow",
+                    "exclude the signed minimum / -1 pair before each remainder",
+                )
+            } else if shift {
+                (
+                    "cannot prove every shift count is below its operand's bit width",
+                    "establish `count < bit_width` before each shift, with a contract, branch or assert",
+                )
+            } else {
+                (
+                    "cannot prove every divisor is nonzero",
+                    "establish `divisor != 0` before each division or remainder, with a contract, branch or assert",
+                )
+            };
+            let mut diagnostic = proverb_syntax::Diagnostic::new(
+                codes::PROOF_NOT_FOUND,
+                message,
+                decl.span(),
+                "a required proof is missing in this function",
+            )
+            .help(help);
+            for (operand, _) in operands {
+                diagnostic =
+                    diagnostic.also(operand.span(), "this operand requires a proof at its use");
+            }
+            return Some((*file, diagnostic));
         }
     }
     if let Some((_, file, node)) = elaborated
@@ -979,4 +1277,100 @@ pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileI
         None => (FileId(0), proverb_syntax::Span::at(0)),
     };
     Some((file, codes::core_rejected(span, &err)))
+}
+
+/// Place the code of each macro use the front end checked as a call
+/// (`inline`): first in the definitions, whose templates may use macros,
+/// then in the program's functions.
+fn place_macro_uses(
+    program: &mut proverb_core::Program,
+    mut defs: HashMap<String, (proverb_core::FnDecl, Vec<inline::Use>)>,
+    def_at: HashMap<String, (FileId, proverb_syntax::Span)>,
+    mut def_failed: HashMap<String, (FileId, proverb_syntax::Diagnostic)>,
+    mut fn_uses: HashMap<String, (FileId, proverb_syntax::Span, Vec<inline::Use>)>,
+    diags: &mut Vec<(FileId, proverb_syntax::Diagnostic)>,
+) {
+    if defs.is_empty() && fn_uses.is_empty() {
+        return;
+    }
+    let mut done: HashMap<String, proverb_core::FnDecl> = HashMap::default();
+    let mut next = 0usize;
+    // a definition whose template uses macros is placed after theirs
+    for _ in 0..=proverb_macros::ROUNDS {
+        let names: Vec<String> = defs.keys().cloned().collect();
+        for name in names {
+            let (decl, uses) = &defs[&name];
+            let mut d = decl.clone();
+            let ok = match d.body.as_mut() {
+                Some(b) => inline::uses(b, uses, &done, &mut next).is_ok(),
+                None => true,
+            };
+            if ok {
+                defs.remove(&name);
+                done.insert(name, d);
+            }
+        }
+        if defs.is_empty() {
+            break;
+        }
+    }
+    // what is left uses itself, through its own template or another's
+    for name in defs.keys() {
+        let Some(&(file, span)) = def_at.get(name) else {
+            continue;
+        };
+        let shown = name.split('\u{A78F}').next().unwrap_or(name).to_string();
+        def_failed.insert(
+            name.clone(),
+            (
+                file,
+                proverb_syntax::Diagnostic::new(
+                    proverb_syntax::Code(408),
+                    format!("`{shown}!` is used in its own template, so its code never ends"),
+                    span,
+                    "this template uses its own macro",
+                )
+                .note("a macro's template may use other macros, but not, directly or through them, itself"),
+            ),
+        );
+    }
+    let mut reported: std::collections::HashSet<String> = Default::default();
+    for f in program.fns.iter_mut().chain(
+        program
+            .generics
+            .functions
+            .iter_mut()
+            .map(|g| &mut g.definition),
+    ) {
+        let Some((file, span, uses)) = fn_uses.remove(&f.name) else {
+            continue;
+        };
+        let Some(body) = f.body.as_mut() else {
+            continue;
+        };
+        if let Err(why) = inline::uses(body, &uses, &done, &mut next) {
+            // a template that could not be made core is reported once, at
+            // the macro
+            let failed = def_failed
+                .iter()
+                .find(|(n, _)| why.contains(n.as_str()))
+                .filter(|(n, _)| reported.insert((*n).clone()));
+            match failed {
+                Some((_, (file, d))) => diags.push((*file, d.clone())),
+                None if failed.is_none()
+                    && !def_failed.keys().any(|n| why.contains(n.as_str())) =>
+                {
+                    diags.push((
+                        file,
+                        codes::not_yet(
+                            span,
+                            "in this function",
+                            &format!("a macro use whose code cannot be placed: {why}"),
+                        ),
+                    ))
+                }
+                None => {}
+            }
+        }
+    }
 }

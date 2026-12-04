@@ -8,9 +8,6 @@
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn odd<S>(s: Struct<S>) -> Impl<S> { `impl S { fn f() -> u32 { $(s.ty) } }` }\n\n#[odd]\nstruct P { x: u32 }\n"
   },
-  "unparsed": {
-    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "a Type cannot be placed where an expression is expected"

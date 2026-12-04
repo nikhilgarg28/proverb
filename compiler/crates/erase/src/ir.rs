@@ -1,4 +1,4 @@
-pub use proverb_core::Linkage;
+pub use proverb_core::{IntegerValue, Linkage};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -8,6 +8,8 @@ pub enum Type {
     U32,
     Integer { bits: u32, signed: bool },
     Bool,
+    Char,
+    Float(u32),
     Unit,
     Pointer(TypeId),
     Struct(usize),
@@ -97,9 +99,10 @@ pub enum Operand {
     Integer {
         bits: u32,
         signed: bool,
-        value: i128,
+        value: IntegerValue,
     },
     Bool(bool),
+    Char(u32),
     Unit,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -114,6 +117,12 @@ pub enum Op {
     Sub,
     Mul,
     Div,
+    Mod,
+    Shl,
+    Shr,
+    BitAnd,
+    BitOr,
+    BitXor,
     Eq,
     Lt,
     Ne,
@@ -122,6 +131,8 @@ pub enum Op {
 pub enum Value {
     Use(Operand),
     Prim(Op, Operand, Operand),
+    CharConversion(Operand),
+    FloatBitConversion(Operand),
     Call(usize, Vec<Arg>),
     Struct(usize, Vec<Operand>),
     Enum(usize, usize, Vec<Operand>),
@@ -131,8 +142,9 @@ pub enum Value {
     /// Erasure introduces this after the original generic body was checked.
     PointerCast(Operand, TypeId),
     Array(Vec<Operand>),
-    Range(LocalId, Index, Index),
-    Len(LocalId),
+    ArrayRepeat(Operand),
+    Range(Place, Index, Index),
+    Len(Place, u32),
     CallPtr(Operand, Vec<Arg>),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

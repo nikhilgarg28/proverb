@@ -28,7 +28,7 @@ impl Failure {
         f.file = Some(path.into());
         f
     }
-    fn reported() -> Self {
+    pub(crate) fn reported() -> Self {
         let mut f = Self::new(0, "", "");
         f.reported = true;
         f
@@ -38,11 +38,15 @@ pub type Result<T> = std::result::Result<T, Failure>;
 pub struct SourceFile {
     pub path: String,
     pub text: String,
+    /// the text as written, when macros were expanded in it
+    pub shown: Option<proverb_syntax::Shown>,
+    tree: proverb_syntax::Tree,
 }
 pub struct Location {
     pub name: String,
     pub file: usize,
     pub span: Span,
+    declaration: u32,
 }
 pub struct Loaded {
     pub program: proverb_core::Program,
@@ -50,8 +54,36 @@ pub struct Loaded {
     pub locations: Vec<Location>,
     pub inputs: Vec<PathBuf>,
 }
+impl Loaded {
+    pub fn report_index_obligation(&self, error: &str, json: bool) -> Option<Failure> {
+        let name = proverb_elab::index_obligation_function(error)?;
+        self.report_obligation(name, json, proverb_elab::index_obligation)
+    }
+
+    pub fn report_missing_scalar(&self, error: &str, json: bool) -> Option<Failure> {
+        let name = proverb_elab::unproved_character_function(error)?;
+        self.report_obligation(name, json, proverb_elab::character_proof_diagnostic)
+    }
+
+    fn report_obligation(
+        &self,
+        name: &str,
+        json: bool,
+        locate: fn(proverb_syntax::Node<'_>, &str) -> Option<proverb_syntax::Diagnostic>,
+    ) -> Option<Failure> {
+        let location = self
+            .locations
+            .iter()
+            .find(|location| location.name == name)?;
+        let file = &self.files[location.file];
+        let declaration = file.tree.node(location.declaration);
+        diagnostic(file, &locate(declaration, &file.text)?, json);
+        Some(Failure::reported())
+    }
+}
+
 pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
-    let source = Source::new(&file.path, &file.text);
+    let source = Source::expanded(&file.path, &file.text, file.shown.as_ref());
     if json {
         println!("{}", proverb_syntax::render_json(&source, d));
     } else {
@@ -60,7 +92,7 @@ pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
 }
 fn report_source(resolved: &proverb_resolve::Resolved, file: usize, d: &Diagnostic, json: bool) {
     let f = &resolved.world.files[file];
-    let source = Source::new(&f.path, &f.text);
+    let source = f.source();
     if json {
         println!("{}", proverb_syntax::render_json(&source, d));
     } else {
@@ -203,8 +235,9 @@ pub fn load(
         proverb_resolve::parse_all(&sources, options.threads)
     });
     let resolved = timings.measure("resolve", || {
-        proverb_resolve::resolve_parsed(sources, parsed, options.threads)
+        proverb_comptime::resolve_parsed(sources, parsed, options.threads)
     });
+    timings.record("expand-macros (in resolve)", resolved.expansion_time);
     for (i, f) in resolved.files.iter().enumerate() {
         for d in &f.diags {
             report_source(&resolved, i, d, options.json);
@@ -238,20 +271,15 @@ pub fn load(
         return Err(Failure::reported());
     }
     let locations = elaborated
-        .program
-        .fns
-        .iter()
-        .zip(
-            checked
-                .sigs
-                .fns
-                .iter()
-                .filter(|f| !resolved.world.in_std(resolved.world.file(f.file).module)),
-        )
-        .map(|(core, f)| Location {
-            name: core.name.clone(),
-            file: f.file.0 as usize,
-            span: f.name_span,
+        .source_declarations()
+        .filter_map(|(name, file, node)| {
+            let decl = resolved.world.file(file).parsed.tree.node(node);
+            Some(Location {
+                name: name.into(),
+                file: file.0 as usize,
+                span: decl.child(proverb_syntax::Kind::Ident)?.span(),
+                declaration: node,
+            })
         })
         .collect();
     let files = resolved
@@ -261,6 +289,8 @@ pub fn load(
         .map(|f| SourceFile {
             path: f.path,
             text: f.text,
+            shown: f.shown,
+            tree: f.parsed.tree,
         })
         .collect();
     Ok(Loaded {

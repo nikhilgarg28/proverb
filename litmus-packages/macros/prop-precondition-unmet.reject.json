@@ -9,9 +9,6 @@
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn make<S>(s: Struct<S>, inv: Prop) -> Impl<S> {\n    let mut params: Params = ``;\n    let mut inits: Inits = ``;\n    for f in s.fields {\n        let v: Var<Any> = Var::exposed(f.name);\n        params += `$v: $(f.ty),`;\n        inits += `$f: $v,`;\n    }\n    `impl S { fn make($params) -> S needs(@($inv)) { S { $inits } } }`\n}\n\n#[make(len > 0u32)]\nstruct Buf { len: u32 }\n\nfn f() -> Buf { Buf::make(0u32) }\n"
   },
-  "unparsed": {
-    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "the precondition 0u32 > 0u32 of make is not established"

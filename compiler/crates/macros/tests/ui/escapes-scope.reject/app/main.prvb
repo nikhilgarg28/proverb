@@ -1,0 +1,8 @@
+use macros::{Expr, Var};
+
+macro fn leak(e: Expr<u32>) -> Expr<u32> {
+    let t: Var<u32> = Var::new("t");
+    let inner: Expr<u32> = `{ let $t = $e; $t }`;
+    let kept: Expr<u32> = `$t`;
+    `$inner + $kept`
+}

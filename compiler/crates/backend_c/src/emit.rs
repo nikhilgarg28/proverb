@@ -54,20 +54,32 @@ impl Emit<'_> {
                 signed,
                 value,
             } => {
-                if signed && value < 0 {
-                    format!("(-INT{bits}_C({}) - INT{bits}_C(1))", -(value + 1))
+                if bits == 128 {
+                    let raw = value.bits();
+                    let high = (raw >> 64) as u64;
+                    let low = raw as u64;
+                    let tag = if signed { "i128" } else { "u128" };
+                    format!("pv_from_bits_{tag}(UINT64_C({high}), UINT64_C({low}))")
+                } else if let IntegerValue::Signed(n) = value
+                    && n < 0
+                {
+                    format!("(-INT{bits}_C({}) - INT{bits}_C(1))", -(n + 1))
                 } else {
                     format!("{}INT{bits}_C({value})", if signed { "" } else { "U" })
                 }
             }
             Operand::U32(n) => format!("UINT32_C({n})"),
             Operand::Bool(b) => b.to_string(),
+            Operand::Char(n) => format!("UINT32_C({n})"),
             Operand::Unit => "(void)0".into(),
         }
     }
     fn value(&self, v: &Value) -> String {
         match v {
-            Value::Use(o) => self.operand(*o),
+            Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o) => {
+                self.operand(*o)
+            }
+            Value::ArrayRepeat(_) => unreachable!("repetition is emitted at its assignment"),
             Value::Array(os) => format!(
                 "{{ .data = {{{}}} }}",
                 os.iter()
@@ -75,25 +87,32 @@ impl Emit<'_> {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            Value::Range(id, lo, hi) => {
-                let t = match self.p.types[self.f.locals[id.0].ty.0] {
+            Value::Range(place, lo, hi) => {
+                let root = self.operand_ty(Operand::Read(*place));
+                let t = match self.p.types[root.0] {
                     Type::Array(t, _) | Type::Slice(t) => t,
                     _ => unreachable!(),
                 };
-                let address = if self.p.zero_sized(t) {
+                let lo = self.index(*lo);
+                let hi = self.index(*hi);
+                let address = if self.p.zero_sized(t) || self.p.zero_sized(root) {
                     "((void *)0)".into()
                 } else {
-                    format!("&({}.data[{}])", self.local(*id), self.index(*lo))
+                    let data = format!("({}).data", self.place(*place));
+                    // Checked Core only lends immutable statics by shared reference.
+                    let data = if matches!(place, Place::Static(_)) {
+                        format!("(({} *){data})", c_type(t))
+                    } else {
+                        data
+                    };
+                    // An empty slice may carry a null data pointer.
+                    format!("({lo} == 0 ? {data} : {data} + {lo})")
                 };
-                format!(
-                    "{{ .data = {address}, .len = {} - {} }}",
-                    self.index(*hi),
-                    self.index(*lo)
-                )
+                format!("{{ .data = {address}, .len = (uint32_t)({hi} - {lo}) }}")
             }
-            Value::Len(id) => match self.p.types[self.f.locals[id.0].ty.0] {
-                Type::Array(_, n) => format!("UINT32_C({n})"),
-                Type::Slice(_) => format!("{}.len", self.local(*id)),
+            Value::Len(p, bits) => match self.p.types[self.operand_ty(Operand::Read(*p)).0] {
+                Type::Array(_, n) => format!("UINT{bits}_C({n})"),
+                Type::Slice(_) => format!("((uint{bits}_t)({}).len)", self.place(*p)),
                 _ => unreachable!(),
             },
             Value::CallPtr(o, args) => {
@@ -113,14 +132,53 @@ impl Emit<'_> {
                 format!("({})({args})", self.operand(*o))
             }
             Value::Prim(op, a, b) => {
+                let ty = &self.p.types[self.operand_ty(*a).0];
                 let (a, b) = (self.operand(*a), self.operand(*b));
+                if let Type::Integer { bits, signed } = ty
+                    && (*bits == 128 || !matches!(op, Op::Eq | Op::Lt | Op::Ne))
+                {
+                    let op = match op {
+                        Op::Add => "add",
+                        Op::Sub => "sub",
+                        Op::Mul => "mul",
+                        Op::Div => "div",
+                        Op::Mod => "mod",
+                        Op::Shl => "shl",
+                        Op::Shr => "shr",
+                        Op::BitAnd => "band",
+                        Op::BitOr => "bor",
+                        Op::BitXor => "bxor",
+                        Op::Eq => "eq",
+                        Op::Ne => "ne",
+                        Op::Lt => "lt",
+                    };
+                    return format!(
+                        "pv_{op}_{}{bits}({a}, {b})",
+                        if *signed { "i" } else { "u" }
+                    );
+                }
                 match op {
                     Op::Add => format!("pv_add({a}, {b})"),
                     Op::Sub => format!("pv_sub({a}, {b})"),
                     Op::Mul => format!("pv_mul({a}, {b})"),
-                    Op::Div | Op::Eq | Op::Lt | Op::Ne => {
+                    Op::Div
+                    | Op::Mod
+                    | Op::Shl
+                    | Op::Shr
+                    | Op::BitAnd
+                    | Op::BitOr
+                    | Op::BitXor
+                    | Op::Eq
+                    | Op::Lt
+                    | Op::Ne => {
                         let op = match op {
                             Op::Div => "/",
+                            Op::Mod => "%",
+                            Op::Shl => "<<",
+                            Op::Shr => ">>",
+                            Op::BitAnd => "&",
+                            Op::BitOr => "|",
+                            Op::BitXor => "^",
                             Op::Eq => "==",
                             Op::Lt => "<",
                             Op::Ne => "!=",
@@ -219,7 +277,17 @@ impl Emit<'_> {
                 };
                 self.p.structs[s].fields[field].ty
             }
-            _ => unreachable!("case operand is an enum place"),
+            scalar => {
+                let ty = match scalar {
+                    Operand::U32(_) => Type::U32,
+                    Operand::Integer { bits, signed, .. } => Type::Integer { bits, signed },
+                    Operand::Bool(_) => Type::Bool,
+                    Operand::Char(_) => Type::Char,
+                    Operand::Unit => Type::Unit,
+                    _ => unreachable!(),
+                };
+                TypeId(self.p.types.iter().position(|t| *t == ty).unwrap())
+            }
         }
     }
     fn stmt(&mut self, id: StmtId) {
@@ -235,6 +303,20 @@ impl Emit<'_> {
                     if matches!(v, Value::Call(..) | Value::CallPtr(..)) {
                         self.line(format!("{};", self.value(v)));
                     }
+                } else if let Value::ArrayRepeat(o) = v {
+                    let Type::Array(t, n) = self.p.types[self.operand_ty(Operand::Read(*p)).0]
+                    else {
+                        unreachable!()
+                    };
+                    let dst = self.place(*p);
+                    self.line("{");
+                    self.depth += 1;
+                    self.line(format!("{} pv_elem = {};", c_type(t), self.operand(*o)));
+                    self.line(format!(
+                        "for (uint32_t pv_i = 0; pv_i < UINT32_C({n}); ++pv_i) {dst}.data[pv_i] = pv_elem;"
+                    ));
+                    self.depth -= 1;
+                    self.line("}");
                 } else {
                     let value = if matches!(v, Value::Array(_) | Value::Range(..)) {
                         format!(

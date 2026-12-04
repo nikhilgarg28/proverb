@@ -1,6 +1,8 @@
 # Runtime comparison
 
-Reproducible single-threaded integer benchmarks for the compiler at PR #62.
+Reproducible single-threaded integer benchmarks. See [the comparison after
+integer operations](INTEGER-OPERATIONS.md) for the current sources and
+[the original comparison](REPORT.md) for the compiler at PR #62.
 All Proverb kernels are source programs passed through the normal frontend,
 core checking, erasure and native code generation. No handwritten core or C
 implementation is substituted for Proverb work.
@@ -19,15 +21,12 @@ The optimized variants were selected by measurements:
 | Workload | C | Rust | Proverb |
 |---|---|---|---|
 | Fibonacci | Fast doubling | Two steps per iteration | Two steps per iteration |
-| Ackermann A(3,n) | Closed form with a shift | Closed form with a shift | Closed form with binary-decomposed multiplication |
+| Ackermann A(3,n) | Closed form with a shift | Closed form with a shift | Closed form with a shift |
 | Collatz total stopping times | Memoization within each call | Memoization within each call | Combine odd steps with their following even step |
 
-Proverb's source frontend cannot yet express the array needed for Collatz
-memoization, or the shift/trailing-zero operations used in other candidates.
-No C helper substitutes for those missing capabilities. Allocation and freeing
-of the C/Rust memo tables are included in the timed kernel. Proverb's paired
-Fibonacci iteration was fastest in release; fast doubling was about 3% faster
-in the dev screening run, within the small spread between those candidates.
+Collatz memoization uses a dynamically sized table in C and Rust. Allocation
+and freeing are included in the timed kernel. Proverb combines odd and even
+steps without the table, which requires source array support.
 
 The optimized variants solve the same problem but deliberately do less work. Compare languages within a row; an idiomatic/optimized speedup is
 not solely a compiler optimization. No fixed answer tables are used.
@@ -74,9 +73,12 @@ write unique raw files; they do not replace that historical comparison.
 `candidates/` retains the alternatives screened by `tune.py`: simple iteration,
 paired iteration and fast doubling for Fibonacci; repeated versus decomposed
 multiplication for Proverb Ackermann; trailing-zero skipping versus memoization
-for Collatz. `tuning.json` records the five-round screening samples. Run
+for Collatz. [`tuning.json`](tuning.json) records the original five-round screening samples.
+The [integer operation screening](records/integer-operations-screening.json)
+compares the updated Proverb candidates. Run
 `python3 perf/runtime/tune.py /path/to/proverb` after the main runner to screen
-again. The final comparison is a separate nine-round run after selecting the
+again. The script overwrites `tuning.json`, so use a scratch checkout to preserve
+the historical data. The final comparison is a separate nine-round run after selecting the
 implementations, not a selection of the lowest individual samples.
 
 ## Historical observations

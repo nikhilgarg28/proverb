@@ -30,7 +30,7 @@ pub struct Lexed {
 }
 
 const INT_SUFFIXES: &[&str] = &[
-    "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize",
+    "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
 ];
 const FLOAT_SUFFIXES: &[&str] = &["f32", "f64"];
 
@@ -49,6 +49,133 @@ struct Lexer<'a> {
     out: Lexed,
     /// whether a Rust lifetime has been reported; one report says it for all
     lifetime_reported: bool,
+}
+
+/// Return the UTF-8 text of an ordinary or raw string token.
+pub fn string_value(token: &str) -> Option<String> {
+    if let Some(raw) = token.strip_prefix("r\"") {
+        return Some(raw.strip_suffix('"')?.into());
+    }
+    let body = token.strip_prefix('"')?.strip_suffix('"')?;
+    if !body.contains('\\') {
+        return Some(body.into());
+    }
+    let mut text = String::with_capacity(body.len());
+    let mut rest = body;
+    while !rest.is_empty() {
+        if let Some(escape) = rest.strip_prefix('\\') {
+            let (consumed, value) = decode_escape(escape, false);
+            text.push(value.ok()?);
+            rest = &escape[consumed..];
+        } else {
+            let c = rest.chars().next()?;
+            text.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    Some(text)
+}
+
+/// Decode the character after the opening backslash and report how much
+/// input to consume even on an error, so the lexer can highlight the escape.
+fn decode_escape(rest: &str, byte: bool) -> (usize, Result<char, &'static str>) {
+    let Some(c) = rest.chars().next() else {
+        return (0, Err("an escape needs a character after the backslash"));
+    };
+    let consumed = c.len_utf8();
+    let tail = &rest[consumed..];
+    let value = match c {
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        '\\' | '\'' | '"' => c,
+        '0' => '\0',
+        'x' => {
+            let Some(hex) = tail
+                .get(..2)
+                .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
+            else {
+                // Keep malformed digits in the literal, but leave its delimiter
+                // and any subsequent escape for the lexer.
+                let malformed: usize = tail
+                    .chars()
+                    .take(2)
+                    .take_while(|c| !matches!(c, '\'' | '"' | '\\' | '\r' | '\n'))
+                    .map(char::len_utf8)
+                    .sum();
+                return (
+                    consumed + malformed,
+                    Err("`\\x` is followed by two hexadecimal digits"),
+                );
+            };
+            let value = u8::from_str_radix(hex, 16).expect("two hexadecimal digits");
+            return (
+                consumed + 2,
+                if byte || value <= 0x7f {
+                    Ok(char::from(value))
+                } else {
+                    Err("in a string `\\x` goes up to `\\x7F`; a larger value is not a character")
+                },
+            );
+        }
+        'u' => {
+            let Some(braces) = tail.strip_prefix('{') else {
+                return (
+                    consumed,
+                    Err("`\\u` is followed by the character's number in braces, as in `\\u{e9}`"),
+                );
+            };
+            let Some((digits, _)) = braces.split_once('}') else {
+                return (
+                    consumed,
+                    Err("`\\u` is followed by the character's number in braces, as in `\\u{e9}`"),
+                );
+            };
+            let len = consumed + digits.len() + 2;
+            if byte {
+                return (len, Err("use `\\xNN` for a byte escape"));
+            }
+            let digits = digits.strip_prefix('_').map_or(digits, |_| "");
+            let mut clean = digits.bytes().filter(|b| *b != b'_').peekable();
+            let scalar = if clean.peek().is_none() {
+                None
+            } else {
+                clean
+                    .try_fold(0u32, |value, digit| {
+                        let hex = char::from(digit).to_digit(16)?;
+                        value.checked_mul(16)?.checked_add(hex)
+                    })
+                    .and_then(char::from_u32)
+            };
+            return (len, scalar.ok_or("this is not the number of a character"));
+        }
+        _ => {
+            return (
+                consumed,
+                Err(
+                    "the escapes are `\\n`, `\\r`, `\\t`, `\\\\`, `\\\"`, `\\'`, `\\0`, `\\xNN` and `\\u{..}`",
+                ),
+            );
+        }
+    };
+    (consumed, Ok(value))
+}
+
+/// Return the scalar or byte represented by a character token.
+pub fn character_value(token: &str) -> Option<u32> {
+    let (byte, token) = token
+        .strip_prefix('b')
+        .map_or((false, token), |token| (true, token));
+    let body = token.strip_prefix('\'')?.strip_suffix('\'')?;
+    let value = if let Some(escape) = body.strip_prefix('\\') {
+        let (length, value) = decode_escape(escape, byte);
+        (length == escape.len()).then_some(value.ok()?)?
+    } else {
+        let mut chars = body.chars();
+        let c = chars.next()?;
+        (chars.next().is_none() && (!byte || c.is_ascii())).then_some(c)?
+    };
+    Some(u32::from(value))
 }
 
 pub fn lex(text: &str) -> Lexed {
@@ -111,6 +238,9 @@ impl Lexer<'_> {
                 }
                 b'\'' => self.character(start),
                 b'0'..=b'9' => self.number(start),
+                b'`' => self.template(start),
+                b'a'..=b'z' | b'A'..=b'Z' | b'_' => self.word(start),
+                _ if b.is_ascii() => self.punctuation(start),
                 _ => match self.char_here() {
                     Some(c) if is_ident_start(c) => self.word(start),
                     _ => self.punctuation(start),
@@ -123,17 +253,28 @@ impl Lexer<'_> {
     }
 
     fn word(&mut self, start: usize) {
-        while let Some(c) = self.char_here() {
-            if !is_ident_part(c) {
-                break;
+        loop {
+            // ASCII a byte at a time; anything else a character at a time
+            match self.bytes.get(self.pos) {
+                Some(b) if b.is_ascii_alphanumeric() || *b == b'_' => self.pos += 1,
+                Some(b) if b.is_ascii() => break,
+                Some(_) => match self.char_here() {
+                    Some(c) if is_ident_part(c) => self.pos += c.len_utf8(),
+                    _ => break,
+                },
+                None => break,
             }
-            self.pos += c.len_utf8();
         }
         let word = &self.text[start..self.pos];
+        // every keyword is two to nine letters long and starts with a letter
+        // from `a` to `w`, or is `Self`
+        let first = word.as_bytes()[0];
         let kind = if word == "_" {
             Kind::Underscore
-        } else {
+        } else if (2..=9).contains(&word.len()) && (first.is_ascii_lowercase() || first == b'S') {
             Kind::keyword(word).unwrap_or(Kind::Ident)
+        } else {
+            Kind::Ident
         };
         self.push(kind, start);
     }
@@ -229,7 +370,7 @@ impl Lexer<'_> {
                         span,
                         "not a number's type",
                     )
-                    .help("the types are `u8`, `u16`, `u32`, `u64`, `usize`, `i8`, `i16`, `i32`, `i64`, `isize`, `f32` and `f64`")
+                    .help("the types are `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `f32` and `f64`")
                 };
                 self.error(d);
             }
@@ -240,45 +381,9 @@ impl Lexer<'_> {
     /// An escape, with `self.pos` at its backslash. Leaves `self.pos` after it.
     fn escape(&mut self, bytes_allowed: bool) {
         let start = self.pos;
-        self.pos += 1;
-        let Some(c) = self.char_here() else { return };
-        self.pos += c.len_utf8();
-        let problem = match c {
-            'n' | 'r' | 't' | '\\' | '"' | '\'' | '0' => None,
-            'x' => {
-                let hex = self.text.get(self.pos..self.pos + 2);
-                match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                    Some(v) => {
-                        self.pos += 2;
-                        (v > 0x7F && !bytes_allowed).then_some(
-                            "in a string `\\x` goes up to `\\x7F`; a larger value is not a character",
-                        )
-                    }
-                    None => Some("`\\x` is followed by two hexadecimal digits"),
-                }
-            }
-            'u' => {
-                let rest = &self.text[self.pos..];
-                let close = rest.find('}').filter(|_| rest.starts_with('{'));
-                let value = close.and_then(|i| u32::from_str_radix(&rest[1..i], 16).ok());
-                match (close, value.and_then(char::from_u32)) {
-                    (Some(i), Some(_)) => {
-                        self.pos += i + 1;
-                        None
-                    }
-                    (Some(i), None) => {
-                        self.pos += i + 1;
-                        Some("this is not the number of a character")
-                    }
-                    (None, _) => Some(
-                        "`\\u` is followed by the character's number in braces, as in `\\u{e9}`",
-                    ),
-                }
-            }
-            _ => Some(
-                "the escapes are `\\n`, `\\r`, `\\t`, `\\\\`, `\\\"`, `\\'`, `\\0`, `\\xNN` and `\\u{..}`",
-            ),
-        };
+        let (consumed, value) = decode_escape(&self.text[start + 1..], bytes_allowed);
+        self.pos += 1 + consumed;
+        let problem = if consumed == 0 { None } else { value.err() };
         if let Some(why) = problem {
             let span = Span::new(start as u32, self.pos as u32);
             let written = &self.text[start..self.pos];
@@ -361,6 +466,7 @@ impl Lexer<'_> {
             self.push(Kind::Unknown, start);
             return;
         }
+        let prior_errors = self.out.diags.len();
         match self.peek(0) {
             b'\\' => self.escape(bytes),
             b'\'' | b'\n' | 0 => {}
@@ -368,6 +474,20 @@ impl Lexer<'_> {
         }
         if self.peek(0) == b'\'' {
             self.pos += 1;
+            let text = &self.text[start..self.pos];
+            if self.out.diags.len() == prior_errors && character_value(text).is_none() {
+                let span = Span::new(start as u32, self.pos as u32);
+                self.error(Diagnostic::new(
+                    codes::BAD_CHARACTER,
+                    if bytes {
+                        "a byte literal must contain one ASCII character or byte escape"
+                    } else {
+                        "a character literal must contain one Unicode scalar value"
+                    },
+                    span,
+                    "invalid character literal",
+                ));
+            }
         } else {
             let span = Span::new(quote as u32, quote as u32 + 1);
             self.error(
@@ -381,6 +501,32 @@ impl Lexer<'_> {
             );
         }
         self.push(Kind::Char, start);
+    }
+
+    /// A template: from a backtick to the backtick that closes it. Inside
+    /// `$( .. )` the text is ordinary code again, where strings, characters,
+    /// comments and templates of its own may stand; their backticks and
+    /// parentheses do not count.
+    fn template(&mut self, start: usize) {
+        match template_end(self.bytes, start) {
+            Ok(end) => self.pos = end,
+            Err(end) => {
+                self.pos = end;
+                self.error(
+                    Diagnostic::new(
+                        codes::UNCLOSED_LITERAL,
+                        "this template is never closed",
+                        Span::new(start as u32, start as u32 + 1),
+                        "the template starts here",
+                    )
+                    .also(
+                        Span::at(end as u32),
+                        "and has no closing backtick by the end of the file",
+                    ),
+                );
+            }
+        }
+        self.push(Kind::Template, start);
     }
 
     fn punctuation(&mut self, start: usize) {
@@ -429,9 +575,34 @@ impl Lexer<'_> {
             (b"@", At),
             (b"#", Hash),
         ];
-        if let Some((text, kind)) = TABLE.iter().find(|(text, _)| rest.starts_with(text)) {
-            self.pos += text.len();
-            self.push(*kind, start);
+        // the longest mark that starts here, found by its first two or three
+        // bytes rather than by trying every mark in turn
+        let at = |i: usize| rest.get(i).copied().unwrap_or(0);
+        let found: Option<(usize, Kind)> = match (at(0), at(1), at(2)) {
+            (b'=', b'=', b'=') => Some((3, EqEqEq)),
+            (b'=', b'=', b'>') => Some((3, Implies)),
+            (b'!', b'=', b'=') => Some((3, NeEq)),
+            (b'.', b'.', b'=') => Some((3, DotDotEq)),
+            (b'=', b'=', _) => Some((2, EqEq)),
+            (b'=', b'>', _) => Some((2, FatArrow)),
+            (b'!', b'=', _) => Some((2, Ne)),
+            (b'-', b'>', _) => Some((2, Arrow)),
+            (b':', b':', _) => Some((2, ColonColon)),
+            (b'.', b'.', _) => Some((2, DotDot)),
+            (b'+', b'=', _) => Some((2, PlusEq)),
+            (b'-', b'=', _) => Some((2, MinusEq)),
+            (b'*', b'=', _) => Some((2, StarEq)),
+            (b'/', b'=', _) => Some((2, SlashEq)),
+            (b'%', b'=', _) => Some((2, PercentEq)),
+            (b'^', b'=', _) => Some((2, CaretEq)),
+            (c, _, _) => TABLE
+                .iter()
+                .find(|(text, _)| text.len() == 1 && text[0] == c)
+                .map(|(_, k)| (1, *k)),
+        };
+        if let Some((len, kind)) = found {
+            self.pos += len;
+            self.push(kind, start);
             return;
         }
         // Text that is nothing in Proverb: take all of it that touches.
@@ -463,6 +634,56 @@ impl Lexer<'_> {
         self.error(d);
         self.push(Kind::Unknown, start);
     }
+}
+
+/// Where the template that opens at `start` ends: after its closing
+/// backtick, or, if it is never closed, at the end of the text.
+pub fn template_end(bytes: &[u8], start: usize) -> Result<usize, usize> {
+    let mut pos = start + 1;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            b'`' => return Ok(pos + 1),
+            b'$' if bytes.get(pos + 1) == Some(&b'(') => pos = splice_end(bytes, pos + 1)?,
+            _ => pos += 1,
+        }
+    }
+    Err(bytes.len())
+}
+
+/// Where the splice whose `(` is at `open` ends: after its `)`.
+pub fn splice_end(bytes: &[u8], open: usize) -> Result<usize, usize> {
+    let mut depth = 0usize;
+    let mut pos = open;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(pos + 1);
+                }
+            }
+            b'`' => {
+                pos = template_end(bytes, pos)?;
+                continue;
+            }
+            b'"' => {
+                pos += 1;
+                while pos < bytes.len() && bytes[pos] != b'"' {
+                    pos += if bytes[pos] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'/' if bytes.get(pos + 1) == Some(&b'/') => {
+                while pos < bytes.len() && bytes[pos] != b'\n' {
+                    pos += 1;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        pos += 1;
+    }
+    Err(bytes.len())
 }
 
 #[cfg(test)]
@@ -514,6 +735,15 @@ mod tests {
         let lexed = lex("a // one\nb //~ two");
         assert_eq!(lexed.comments.len(), 2);
         assert_eq!(lexed.toks.len(), 3);
+    }
+
+    #[test]
+    fn templates_are_one_token_each() {
+        use Kind::*;
+        assert_eq!(kinds("`{ let x = $e; x * x }`"), [Template, Eof]);
+        // a splice is ordinary code, with templates and strings of its own
+        assert_eq!(kinds("`a $(f(`b`, \")`\")) c` d"), [Template, Ident, Eof]);
+        assert_eq!(lex("`open").diags[0].code, codes::UNCLOSED_LITERAL);
     }
 
     #[test]

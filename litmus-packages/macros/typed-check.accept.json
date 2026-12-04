@@ -8,8 +8,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn as_int(e: Expr) -> Result<Expr<i64>, Error> {\n    match e.typed<i64>() {\n        Some(i) => Ok(i),\n        None => Err(Error::at(e, \"as_int takes an i64\")),\n    }\n}\n\nfn f() -> i64 { as_int!(3) }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
   }
 }

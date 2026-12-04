@@ -22,6 +22,8 @@ pub enum Term {
     BigNat(#[serde(with = "decimal_nat")] num_bigint::BigUint),
     Bool(bool),
     Const(String),
+    /// A byte sequence stored compactly as UTF-8 text.
+    Bytes(String),
     App(Box<Term>, Box<Term>),
 }
 
@@ -35,6 +37,8 @@ pub enum Ty {
     SInt(u32),
     /// Resolved usize/isize: fixed width and retained source identity.
     TargetInt(u32, bool),
+    Char,
+    Float(u32),
     Bool,
     Unit,
     Ptr(Box<Ty>),
@@ -42,6 +46,7 @@ pub enum Ty {
     Indexed(String, Vec<Term>),
     Array(Box<Ty>, u64),
     Slice(Box<Ty>),
+    Str,
     FnPtr(Vec<(Mode, Ty)>, Box<Ty>),
     ExternFn(Vec<Ty>, Box<Ty>),
     /// A permission type `K(index)`.
@@ -117,10 +122,63 @@ pub enum Operand {
     /// Width, signedness, canonical decimal mathematical value.
     Integer(u32, bool, String),
     TargetInteger(u32, bool, String),
+    Char(u32),
     FnAddr(String),
     FnInstance(CallTarget),
     Bool(bool),
     Unit,
+}
+
+/// A mathematical runtime integer, including values above i128::MAX.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum IntegerValue {
+    Signed(i128),
+    Unsigned(u128),
+}
+
+impl IntegerValue {
+    pub fn parse(text: &str, signed: bool) -> Option<Self> {
+        if signed {
+            text.parse().ok().map(Self::Signed)
+        } else {
+            text.parse().ok().map(Self::Unsigned)
+        }
+    }
+
+    pub fn signed_min(bits: u32) -> i128 {
+        i128::MIN >> (128 - bits)
+    }
+
+    pub fn unsigned_max(bits: u32) -> u128 {
+        u128::MAX >> (128 - bits)
+    }
+
+    pub fn fits(self, bits: u32, signed: bool) -> bool {
+        match self {
+            Self::Signed(n) if signed => {
+                (Self::signed_min(bits)..=!Self::signed_min(bits)).contains(&n)
+            }
+            Self::Unsigned(n) if !signed => n <= Self::unsigned_max(bits),
+            _ => false,
+        }
+    }
+
+    pub fn bits(self) -> u128 {
+        match self {
+            Self::Signed(n) => n as u128,
+            Self::Unsigned(n) => n,
+        }
+    }
+}
+
+impl std::fmt::Display for IntegerValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Signed(n) => n.fmt(f),
+            Self::Unsigned(n) => n.fmt(f),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,10 +196,19 @@ pub enum LArg {
     Mut(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnaryOp {
+    CharCode,
+    CharFrom,
+    FloatFromBits,
+    FloatToBits,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RVal {
     Use(Operand),
     Prim(String, Operand, Operand),
+    Unary(UnaryOp, Operand),
     /// function, arguments, permission arguments, names for the permissions given
     Call(String, Vec<Arg>, Vec<LArg>, Vec<String>),
     Instance(CallTarget, Vec<Arg>, Vec<LArg>, Vec<String>),
@@ -150,6 +217,8 @@ pub enum RVal {
     Struct(String, Vec<(String, Operand)>),
     Enum(String, String, Vec<Operand>),
     Array(Vec<Operand>),
+    EmptyArray(Ty),
+    ArrayRepeat(Operand, u64),
     Len(Place),
     CallPtr(Operand, Vec<Arg>),
     /// read through a reference; the second name is the lifetime's token

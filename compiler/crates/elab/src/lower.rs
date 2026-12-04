@@ -9,7 +9,9 @@
 
 use crate::Names;
 use crate::codes::not_yet;
-use proverb_core::{Arg, Arm, FnDecl, Operand, Param, Place, RVal, Stmt, Term, Ty as CTy};
+use proverb_core::{
+    Arg, Arm, FnDecl, Ix, Operand, Param, Place, RVal, Root, Stmt, Term, Ty as CTy,
+};
 use proverb_resolve::{Def, FileId, LocalKind, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 use proverb_types::ty::{FastHasher, FastMap};
@@ -18,6 +20,12 @@ use std::collections::{BTreeMap, HashSet};
 
 type HashMap<K, V> = FastMap<K, V>;
 type FastSet<K> = HashSet<K, std::hash::BuildHasherDefault<FastHasher>>;
+
+/// Primitive integer operands need a saved read only across possible effects.
+fn operand_effects(n: Node<'_>) -> bool {
+    matches!(n.kind(), K::CallExpr | K::MethodCall | K::AssignExpr)
+        || n.children().filter(|c| !c.is_token()).any(operand_effects)
+}
 
 type R<T> = Result<T, Box<Diagnostic>>;
 
@@ -32,10 +40,23 @@ pub(crate) struct Types<'a> {
     pub names: &'a Names,
     pub local: Option<&'a proverb_types::ty::Interner>,
     pub parameters: &'a [proverb_types::Generic],
+    /// the type arguments a generic function is lowered at, each a global
+    /// type with no parameter in it: the body of one instance
+    pub instance: Option<&'a [Ty]>,
 }
 
 impl Types<'_> {
     fn kind(&self, t: Ty) -> Kind {
+        let k = self.kind_here(t);
+        if let (Kind::Param(i), Some(args)) = (k, self.instance)
+            && let Some(&a) = args.get(i as usize)
+        {
+            return self.sigs.interner.global_kind(a);
+        }
+        k
+    }
+
+    fn kind_here(&self, t: Ty) -> Kind {
         match self.local {
             Some(local) => View {
                 global: &self.sigs.interner,
@@ -81,6 +102,16 @@ impl Types<'_> {
                 CTy::Int(t.bits(self.sigs.target))
             }),
             Kind::Bool => Some(CTy::Bool),
+            Kind::Str => Some(match &self.names.macro_str {
+                Some(m) => CTy::Named(m.ty.clone()),
+                None => CTy::Str,
+            }),
+            Kind::Array(elem, Some(len)) if len <= u64::from(u32::MAX) => {
+                Some(CTy::Array(Box::new(self.core_ty(elem)?), len))
+            }
+            Kind::Slice(elem) => Some(CTy::Slice(Box::new(self.core_ty(elem)?))),
+            Kind::Char => Some(CTy::Char),
+            Kind::Float(w) => Some(CTy::Float(u32::from(w))),
             Kind::Tuple(l) if self.list_empty(l) => Some(CTy::Unit),
             Kind::Never => Some(CTy::Unit),
             Kind::Param(i) => self
@@ -148,8 +179,12 @@ impl Types<'_> {
     /// Whether a value of the type is used by value any number of times.
     fn copy(&self, t: Ty) -> bool {
         match self.kind(t) {
-            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Never => true,
+            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Never => true,
+            // in macro code a `str` is a value of the evaluator's, held by a
+            // handle: a `Literal` with value semantics (`macro.literal`)
+            Kind::Str => self.names.macro_str.is_some(),
             Kind::Tuple(l) => self.list_empty(l),
+            Kind::Array(elem, _) => self.copy(elem),
             Kind::Param(i) => self.parameters.get(i as usize).is_some_and(|p| p.copy),
             Kind::Associated(id, token, _) => self
                 .sigs
@@ -169,7 +204,9 @@ impl Types<'_> {
     pub fn plain(&self, t: Ty) -> bool {
         match self.kind(t) {
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Never | Kind::Float(_) => true,
+            Kind::Str => self.names.macro_str.is_some(),
             Kind::Tuple(l) => self.list_empty(l),
+            Kind::Array(elem, _) => self.plain(elem),
             Kind::Adt(id, _) => self.sigs.adts.get(&id).is_some_and(|a| {
                 !a.not_discard
                     && a.fields.iter().all(|f| f.logical || self.plain(f.ty))
@@ -191,6 +228,7 @@ struct Lw<'a> {
     text: &'a str,
     /// the statements of each block being written, innermost last
     blocks: Vec<Vec<Stmt>>,
+    text_literals: FastMap<u32, proverb_core::StaticDecl>,
     /// the core names declared in each block, for `end`
     scopes: Vec<Vec<String>>,
     /// each loop being written: its label and how many scopes are outside it
@@ -220,6 +258,12 @@ struct Lw<'a> {
     /// Prefix openings are checked by typed contract elaboration against entry
     /// captures. Other positions fail closed until their captures are retained.
     logical_rewrites: FastSet<u32>,
+    /// the arguments of each macro use in the function, as lowered, for
+    /// `inline` to place (RFC 0006)
+    uses: Vec<crate::inline::Use>,
+    /// whether this is a macro's definition check, whose placements of
+    /// arguments are each a read of a parameter, even of `()`
+    definition: bool,
 }
 
 /// An alias, `let x = &p;` or `let x = &mut p;` (`values.alias`): in the
@@ -396,6 +440,7 @@ fn segments(path: Node<'_>) -> Vec<Node<'_>> {
         .collect()
 }
 
+#[allow(clippy::type_complexity)]
 pub(crate) fn function(
     resolved: &Resolved,
     checked: &Checked,
@@ -403,7 +448,12 @@ pub(crate) fn function(
     id: FnId,
     f: &FnSig,
     body: &Body,
-) -> R<FnDecl> {
+    instance: Option<&[Ty]>,
+) -> R<(
+    FnDecl,
+    Vec<proverb_core::StaticDecl>,
+    Vec<crate::inline::Use>,
+)> {
     let world = &resolved.world;
     let file = world.file(f.file);
     let tree = &file.parsed.tree;
@@ -413,6 +463,7 @@ pub(crate) fn function(
         names,
         local: Some(&body.local),
         parameters: &f.generics,
+        instance,
     };
     if f.generics
         .iter()
@@ -450,6 +501,7 @@ pub(crate) fn function(
         file: f.file,
         text: &file.text,
         blocks: vec![Vec::new()],
+        text_literals: FastMap::default(),
         scopes: vec![Vec::new()],
         loops: Vec::new(),
         names: HashMap::default(),
@@ -463,6 +515,8 @@ pub(crate) fn function(
         aliases: Vec::new(),
         flows: Vec::new(),
         shown: HashMap::default(),
+        uses: Vec::new(),
+        definition: proverb_macros::is_definition(&f.name),
         logical_rewrites: if crate::logic::typed_postcondition(resolved, checked, id) {
             decl.child(K::Block)
                 .into_iter()
@@ -475,6 +529,17 @@ pub(crate) fn function(
             FastSet::default()
         },
     };
+    if decl.child(K::Extern).is_some()
+        && std::iter::once(f.ret)
+            .chain(f.params.iter().map(|p| p.ty))
+            .any(|ty| matches!(lw.tys.kind(ty), Kind::Float(_)))
+    {
+        return Err(ny(
+            f.name_span,
+            "extern signature",
+            "the floating-point C ABI",
+        ));
+    }
     let mut params = Vec::new();
     let core_mode = |m: Mode| match m {
         Mode::Val => proverb_core::Mode::Val,
@@ -546,21 +611,31 @@ pub(crate) fn function(
     }
     let stmts = lw.blocks.pop().unwrap_or_default();
     let _ = id;
-    Ok(FnDecl {
-        lresults: Vec::new(),
-        ret_mode: proverb_core::Mode::Val,
-        typed_postcondition: None,
-        linkage: crate::linkage(decl, f.vis, &f.name),
-        name: names.fns[&id].clone(),
-        params,
-        lparams: Vec::new(),
-        needs: Vec::new(),
-        needs_p,
-        ret,
-        gives: Vec::new(),
-        gives_p,
-        body: block.map(|_| Stmt::Block(stmts)),
-    })
+    let uses = std::mem::take(&mut lw.uses);
+    let mut text_literals = lw.text_literals.into_iter().collect::<Vec<_>>();
+    text_literals.sort_unstable_by_key(|(node, _)| *node);
+    Ok((
+        FnDecl {
+            lresults: Vec::new(),
+            ret_mode: proverb_core::Mode::Val,
+            typed_postcondition: None,
+            linkage: crate::linkage(decl, f.vis, &f.name),
+            name: names.fns[&id].clone(),
+            params,
+            lparams: Vec::new(),
+            needs: Vec::new(),
+            needs_p,
+            ret,
+            gives: Vec::new(),
+            gives_p,
+            body: block.map(|_| Stmt::Block(stmts)),
+        },
+        text_literals
+            .into_iter()
+            .map(|(_, literal)| literal)
+            .collect(),
+        uses,
+    ))
 }
 
 impl<'a> Lw<'a> {
@@ -706,8 +781,7 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
-    /// A temporary of a type, declared in the current block.
-    fn temp(&mut self, ty: CTy) -> String {
+    fn fresh_name(&mut self) -> String {
         let name = loop {
             let n = format!("_t{}", self.next);
             self.next += 1;
@@ -716,6 +790,12 @@ impl<'a> Lw<'a> {
             }
         };
         self.taken.insert(name.clone());
+        name
+    }
+
+    /// A temporary of a type, declared in the current block.
+    fn temp(&mut self, ty: CTy) -> String {
+        let name = self.fresh_name();
         self.emit(Stmt::Var(name.clone(), ty));
         self.scopes
             .last_mut()
@@ -894,7 +974,15 @@ impl<'a> Lw<'a> {
                     self.open_place(&x);
                 }
             }
-            _ => return Err(ny(inner.span(), "here", "this alias")),
+            Place::Elem(..) | Place::Range(..) => {}
+            Place::Stat(_) if mode == Mode::Shr => {}
+            Place::Stat(_) => {
+                return Err(ny(
+                    inner.span(),
+                    "a literal is immutable",
+                    "a mutable alias of text",
+                ));
+            }
         }
         let core = self.declare(name_tok.index(), name_tok.text(self.text));
         let core_mode = match mode {
@@ -991,6 +1079,13 @@ impl<'a> Lw<'a> {
     /// whole alias leaves it moved-out until it is given a value again.
     fn place_operand(&mut self, p: Place, ty: Ty, at: Span) -> R<Operand> {
         let copy = self.tys.copy(ty);
+        if !copy && matches!(p, Place::Elem(..) | Place::Range(..)) {
+            return Err(ny(
+                at,
+                "borrow the indexed place instead",
+                "moving an array or slice element",
+            ));
+        }
         let kind = if copy { Use::Read } else { Use::Change };
         self.check_use(&p, kind, at)?;
         if !copy && let Some((held, bound)) = self.held_by_shared(&p) {
@@ -1038,7 +1133,27 @@ impl<'a> Lw<'a> {
 
     // ---- places and operands -----------------------------------------------
 
-    /// A place: a local, or a field of a local.
+    fn text_place(&mut self, token: Node<'_>) -> R<Place> {
+        let index = token.index();
+        if let Some(literal) = self.text_literals.get(&index) {
+            return Ok(Place::Stat(literal.name.clone()));
+        }
+        let text = proverb_syntax::lex::string_value(token.text(self.text))
+            .ok_or_else(|| ny(token.span(), "here", "this text literal"))?;
+        let name = format!("#text:{}:{index}", self.file.0);
+        self.text_literals.insert(
+            index,
+            proverb_core::StaticDecl {
+                name: name.clone(),
+                ty: CTy::Str,
+                init: Term::Bytes(text),
+                is_mut: false,
+            },
+        );
+        Ok(Place::Stat(name))
+    }
+
+    /// A place: a local, a field, an indexed place or an immutable literal.
     fn place(&mut self, e: Node<'a>) -> R<Place> {
         match e.kind() {
             K::ParenExpr => match first_expr(e) {
@@ -1069,6 +1184,8 @@ impl<'a> Lw<'a> {
                     "a place that is not a local or a field of one",
                 )),
             },
+            K::Lit if e.child(K::Str).is_some() => self.text_place(e.child(K::Str).unwrap()),
+            K::IndexExpr => self.index_place(e),
             K::FieldExpr => {
                 let base = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this field"))?;
                 let field = e
@@ -1089,22 +1206,98 @@ impl<'a> Lw<'a> {
         }
     }
 
+    /// Save the evaluated index before another call argument can change it.
+    fn index_value(&mut self, e: Node<'a>) -> R<Ix> {
+        let core = self.core_ty(self.ty_of(e)?, e.span())?;
+        if !matches!(core, CTy::TargetInt(_, false)) {
+            return Err(ny(e.span(), "an index requires `usize`", "this index"));
+        }
+        let value = self.operand(e)?;
+        if let Operand::TargetInteger(_, false, ref n) = value
+            && let Ok(n) = n.parse()
+        {
+            return Ok(Ix::Lit(n));
+        }
+        let name = self.temp(core);
+        self.emit(Stmt::Assign(Place::Loc(name.clone()), RVal::Use(value)));
+        Ok(Ix::Loc(name))
+    }
+
+    fn index_place(&mut self, e: Node<'a>) -> R<Place> {
+        let parts = exprs(e);
+        let [base, index] = parts.as_slice() else {
+            return Err(ny(e.span(), "here", "this index"));
+        };
+        if !matches!(
+            self.tys.kind(self.ty_of(*base)?),
+            Kind::Array(..) | Kind::Slice(_)
+        ) {
+            return Err(ny(base.span(), "here", "indexing through an accessor"));
+        }
+        let Place::Loc(name) = self.place(*base)? else {
+            return Err(ny(
+                base.span(),
+                "here",
+                "indexing a place other than a local",
+            ));
+        };
+        if index.kind() != K::RangeExpr {
+            return Ok(Place::Elem(Root::Loc(name), self.index_value(*index)?));
+        }
+        let dots = index.child(K::DotDot).ok_or_else(|| {
+            ny(
+                index.span(),
+                "use a half-open range",
+                "an inclusive slice range",
+            )
+        })?;
+        let ends = exprs(*index);
+        let lo = match ends.iter().find(|end| end.span().end <= dots.span().start) {
+            Some(lo) => self.index_value(*lo)?,
+            None => Ix::Lit(0),
+        };
+        let hi = match ends.iter().find(|end| end.span().start >= dots.span().end) {
+            Some(hi) => self.index_value(*hi)?,
+            None => {
+                let bits = IntTy::Usize.bits(self.checked.sigs.target);
+                let saved = self.temp(CTy::TargetInt(bits, false));
+                self.emit(Stmt::Assign(
+                    Place::Loc(saved.clone()),
+                    RVal::Len(Place::Loc(name.clone())),
+                ));
+                Ix::Loc(saved)
+            }
+        };
+        Ok(Place::Range(Root::Loc(name), lo, hi))
+    }
+
     /// Whether an expression names a place, without writing anything.
     fn is_place(&self, e: Node<'_>) -> bool {
         match e.kind() {
             K::ParenExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             K::PathExpr => self.local_of(e).is_some(),
-            K::FieldExpr => first_expr(e).is_some_and(|b| self.is_place(b)),
+            K::FieldExpr | K::IndexExpr => first_expr(e).is_some_and(|b| self.is_place(b)),
+            K::Lit => e.child(K::Str).is_some_and(|t| {
+                let text = t.text(self.text);
+                text.starts_with('"') || text.starts_with("r\"")
+            }),
             _ => false,
         }
     }
 
     /// The value of an expression, as an operand.
     fn operand(&mut self, e: Node<'a>) -> R<Operand> {
-        if e.kind() == K::PrefixExpr && e.child(K::Minus).is_some() {
+        if e.kind() == K::PrefixExpr
+            && e.child(K::Minus).is_some()
+            && !matches!(self.tys.kind(self.ty_of(e)?), Kind::Float(_))
+        {
             let inner = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this negation"))?;
             if inner.kind() != K::Lit {
-                return Err(ny(e.span(), "here", "integer negation of a non-literal"));
+                let core = self.core_ty(self.ty_of(e)?, e.span())?;
+                let dst = self.temp(core);
+                let value = self.rval(e)?;
+                self.emit(Stmt::Assign(Place::Loc(dst.clone()), value));
+                return Ok(Operand::Move(Place::Loc(dst)));
             }
             let Kind::Int(t) = self.tys.kind(self.ty_of(e)?) else {
                 return Err(ny(e.span(), "here", "this negation"));
@@ -1123,7 +1316,7 @@ impl<'a> Lw<'a> {
             } else {
                 (10, digits)
             };
-            let n = i128::from_str_radix(digits, radix)
+            let n = u128::from_str_radix(digits, radix)
                 .map_err(|_| ny(e.span(), "here", "this integer literal"))?;
             let constructor = if matches!(t, IntTy::Usize | IntTy::Isize) {
                 Operand::TargetInteger
@@ -1133,13 +1326,16 @@ impl<'a> Lw<'a> {
             return Ok(constructor(
                 t.bits(self.checked.sigs.target),
                 t.signed(),
-                (-n).to_string(),
+                if n == 0 { "0".into() } else { format!("-{n}") },
             ));
         }
-        if e.kind() == K::Lit {
+        if e.kind() == K::Lit && !matches!(self.tys.kind(self.ty_of(e)?), Kind::Float(_)) {
             return self.literal(e);
         }
         if e.kind() == K::TupleExpr && first_expr(e).is_none() {
+            return Ok(Operand::Unit);
+        }
+        if self.unit_placement(e)? {
             return Ok(Operand::Unit);
         }
         if self.is_place(e) {
@@ -1169,6 +1365,41 @@ impl<'a> Lw<'a> {
         match tok.kind() {
             K::True => Ok(Operand::Bool(true)),
             K::False => Ok(Operand::Bool(false)),
+            K::Str if self.tys.names.macro_str.is_some() => {
+                // in macro code, a literal is a value the evaluator holds,
+                // made from the literal's static by its number
+                let m = self.tys.names.macro_str.clone().expect("macro code");
+                let Place::Stat(name) = self.text_place(tok)? else {
+                    return Err(ny(tok.span(), "here", "this text literal"));
+                };
+                let number = name.rsplit(':').next().unwrap_or("0").to_string();
+                let file = self.file.0;
+                let t = self.temp(CTy::Named(m.ty));
+                self.emit(Stmt::Assign(
+                    Place::Loc(t.clone()),
+                    RVal::Call(
+                        m.literal,
+                        vec![
+                            Arg::Val(Operand::Nat(u64::from(file))),
+                            Arg::Val(Operand::Nat(number.parse().unwrap_or(0))),
+                        ],
+                        Vec::new(),
+                        Vec::new(),
+                    ),
+                ));
+                Ok(Operand::Move(Place::Loc(t)))
+            }
+            K::Char => {
+                let text = tok.text(self.text);
+                let scalar = proverb_syntax::lex::character_value(text).ok_or_else(|| {
+                    ny(tok.span(), "expected a character", "this character literal")
+                })?;
+                if text.starts_with('b') {
+                    Ok(Operand::Integer(8, false, scalar.to_string()))
+                } else {
+                    Ok(Operand::Char(scalar))
+                }
+            }
             K::Int => {
                 let Kind::Int(t) = self.tys.kind(self.ty_of(e)?) else {
                     return Err(ny(e.span(), "here", "this integer type"));
@@ -1184,10 +1415,12 @@ impl<'a> Lw<'a> {
                 } else {
                     (10, digits)
                 };
-                let n = u64::from_str_radix(digits, radix)
+                let n = u128::from_str_radix(digits, radix)
                     .map_err(|_| ny(e.span(), "here", "this integer literal"))?;
                 if t == IntTy::U32 {
-                    Ok(Operand::Nat(n))
+                    Ok(Operand::Nat(n.try_into().map_err(|_| {
+                        ny(e.span(), "here", "this integer literal")
+                    })?))
                 } else {
                     let constructor = if matches!(t, IntTy::Usize | IntTy::Isize) {
                         Operand::TargetInteger
@@ -1233,22 +1466,180 @@ impl<'a> Lw<'a> {
     /// A right-hand side: what can be assigned to a place in one statement.
     fn rval(&mut self, e: Node<'a>) -> R<RVal> {
         match e.kind() {
+            K::ArrayExpr => self.array(e),
+            K::RepeatExpr => self.repeat(e),
             K::BinExpr => self.binary(e),
             K::PrefixExpr if e.child(K::Bang).is_some() => {
                 let inner = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this negation"))?;
+                let ty = self.ty_of(inner)?;
                 let c = self.operand(inner)?;
-                Ok(RVal::Use(self.not(c)))
+                match self.tys.kind(ty) {
+                    Kind::Bool => Ok(RVal::Use(self.not(c))),
+                    Kind::Int(t) => {
+                        let all_bits = if t.signed() {
+                            "-1".into()
+                        } else {
+                            t.max(self.checked.sigs.target).to_string()
+                        };
+                        Ok(RVal::Prim(
+                            self.primitive_name("bxor", ty),
+                            c,
+                            self.integer_operand(t, all_bits),
+                        ))
+                    }
+                    _ => Err(ny(e.span(), "here", "bitwise negation of a non-integer")),
+                }
             }
             K::CallExpr => self.call(e),
+            K::CastExpr => {
+                let value = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this conversion"))?;
+                if self.tys.kind(self.ty_of(value)?) != Kind::Char
+                    || self.tys.kind(self.ty_of(e)?) != Kind::Int(IntTy::U32)
+                {
+                    return Err(ny(e.span(), "here", "this conversion"));
+                }
+                Ok(RVal::Unary(
+                    proverb_core::UnaryOp::CharCode,
+                    self.operand(value)?,
+                ))
+            }
             K::MethodCall => self.method_call(e),
             K::StructExpr => self.struct_expr(e),
             K::PathExpr if !self.is_place(e) => self.unit_variant(e),
+            K::Lit if matches!(self.tys.kind(self.ty_of(e)?), Kind::Float(_)) => {
+                self.float_literal(e, false)
+            }
             K::Lit => Ok(RVal::Use(self.operand(e)?)),
             K::TupleExpr if first_expr(e).is_none() => Ok(RVal::Use(Operand::Unit)),
-            K::PrefixExpr if e.child(K::Minus).is_some() => Ok(RVal::Use(self.operand(e)?)),
+            K::PrefixExpr if e.child(K::Minus).is_some() => {
+                let inner = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this negation"))?;
+                if inner.kind() == K::Lit {
+                    if matches!(self.tys.kind(self.ty_of(e)?), Kind::Float(_)) {
+                        return self.float_literal(inner, true);
+                    }
+                    return Ok(RVal::Use(self.operand(e)?));
+                }
+                let ty = self.ty_of(e)?;
+                let Kind::Int(t) = self.tys.kind(ty) else {
+                    return Err(ny(e.span(), "here", "this negation"));
+                };
+                let rhs = self.operand(inner)?;
+                Ok(RVal::Prim(
+                    self.primitive_name("sub", ty),
+                    self.integer_operand(t, "0".into()),
+                    rhs,
+                ))
+            }
             _ if self.is_place(e) => Ok(RVal::Use(self.operand(e)?)),
             _ => Err(ny(e.span(), "here", "this expression")),
         }
+    }
+
+    fn array(&mut self, e: Node<'a>) -> R<RVal> {
+        let elements = exprs(e);
+        if elements.is_empty() {
+            let CTy::Array(elem, _) = self.core_ty(self.ty_of(e)?, e.span())? else {
+                return Err(ny(e.span(), "here", "this array literal"));
+            };
+            return Ok(RVal::EmptyArray(*elem));
+        }
+        let mut values = Vec::with_capacity(elements.len());
+        for (i, elem) in elements.iter().enumerate() {
+            let value = self.operand(*elem)?;
+            let value =
+                if i + 1 < elements.len() && matches!(value, Operand::Copy(_) | Operand::Move(_)) {
+                    let core = self.core_ty(self.ty_of(*elem)?, elem.span())?;
+                    let saved = self.temp(core);
+                    self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(value)));
+                    Operand::Move(Place::Loc(saved))
+                } else {
+                    value
+                };
+            values.push(value);
+        }
+        Ok(RVal::Array(values))
+    }
+
+    fn repeat(&mut self, e: Node<'a>) -> R<RVal> {
+        let Kind::Array(elem, Some(n)) = self.tys.kind(self.ty_of(e)?) else {
+            return Err(ny(
+                e.span(),
+                "here",
+                "an array repetition without a literal length",
+            ));
+        };
+        let value = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this array repetition"))?;
+        if n == 0 {
+            return Err(ny(
+                e.span(),
+                "use `[]` for an empty array",
+                "a zero-count array repeat",
+            ));
+        }
+        if n > 1 && !self.tys.copy(elem) {
+            return Err(ny(
+                value.span(),
+                "the element must be Copy",
+                "repeating a non-Copy element",
+            ));
+        }
+        Ok(RVal::ArrayRepeat(self.operand(value)?, n))
+    }
+
+    fn float_literal(&self, e: Node<'_>, negative: bool) -> R<RVal> {
+        let Kind::Float(width) = self.tys.kind(self.ty_of(e)?) else {
+            return Err(ny(e.span(), "here", "this float literal"));
+        };
+        let tok = e
+            .child(K::Float)
+            .ok_or_else(|| ny(e.span(), "here", "this float literal"))?;
+        let text = tok
+            .text(self.text)
+            .trim_end_matches(if width == 32 { "f32" } else { "f64" })
+            .replace('_', "");
+        let text = if negative { format!("-{text}") } else { text };
+        let raw = match width {
+            32 => text.parse::<f32>().map(|n| u64::from(n.to_bits())),
+            64 => text.parse::<f64>().map(f64::to_bits),
+            _ => return Err(ny(e.span(), "here", "this float width")),
+        }
+        .map_err(|_| ny(e.span(), "here", "this float literal"))?;
+        let operand = self.integer_operand(
+            if width == 32 { IntTy::U32 } else { IntTy::U64 },
+            raw.to_string(),
+        );
+        Ok(RVal::Unary(proverb_core::UnaryOp::FloatFromBits, operand))
+    }
+
+    fn integer_operand(&self, ty: IntTy, value: String) -> Operand {
+        if ty == IntTy::U32 {
+            return Operand::Nat(value.parse().expect("validated u32 operand"));
+        }
+        let make = if matches!(ty, IntTy::Usize | IntTy::Isize) {
+            Operand::TargetInteger
+        } else {
+            Operand::Integer
+        };
+        make(ty.bits(self.checked.sigs.target), ty.signed(), value)
+    }
+
+    fn primitive_name(&self, name: &str, ty: Ty) -> String {
+        if let Kind::Int(t) = self.tys.kind(ty)
+            && t != IntTy::U32
+            && !matches!(name, "eq" | "lt" | "ne")
+        {
+            let base = match name {
+                "shl32" => "shl",
+                "shr32" => "shr",
+                other => other,
+            };
+            return format!(
+                "{base}_{}{}",
+                if t.signed() { "i" } else { "u" },
+                t.bits(self.checked.sigs.target)
+            );
+        }
+        name.into()
     }
 
     /// `!c`, as a `case` on `c`.
@@ -1278,6 +1669,17 @@ impl<'a> Lw<'a> {
         }
     }
 
+    /// Read a place operand before evaluating the next operand's effects.
+    fn snapshot_scalar(&mut self, value: Operand, ty: CTy) -> Operand {
+        if matches!(value, Operand::Copy(_) | Operand::Move(_)) {
+            let saved = self.temp(ty);
+            self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(value)));
+            Operand::Move(Place::Loc(saved))
+        } else {
+            value
+        }
+    }
+
     fn binary(&mut self, e: Node<'a>) -> R<RVal> {
         let parts = exprs(e);
         let (Some(l), Some(r)) = (parts.first().copied(), parts.get(1).copied()) else {
@@ -1303,28 +1705,83 @@ impl<'a> Lw<'a> {
             return Ok(RVal::Use(Operand::Move(Place::Loc(t))));
         }
         let ty = self.ty_of(l)?;
-        if !matches!(self.tys.kind(ty), Kind::Int(IntTy::U32) | Kind::Bool) {
+        if let (Kind::Str, Some(m)) = (self.tys.kind(ty), self.tys.names.macro_str.clone())
+            && matches!(op.as_str(), "+" | "==" | "!=")
+        {
+            // in macro code, `+` and `==` on `str` are the evaluator's
+            let a = self.operand(l)?;
+            let b = self.operand(r)?;
+            let (f, ty) = if op == "+" {
+                (m.concat, CTy::Named(m.ty))
+            } else {
+                (m.equal, CTy::Bool)
+            };
+            let t = self.temp(ty);
+            self.emit(Stmt::Assign(
+                Place::Loc(t.clone()),
+                RVal::Call(f, vec![Arg::Val(a), Arg::Val(b)], Vec::new(), Vec::new()),
+            ));
+            if op == "!=" {
+                return Ok(RVal::Prim(
+                    "eq".into(),
+                    Operand::Move(Place::Loc(t)),
+                    Operand::Bool(false),
+                ));
+            }
+            return Ok(RVal::Use(Operand::Move(Place::Loc(t))));
+        }
+        if !matches!(self.tys.kind(ty), Kind::Int(_) | Kind::Bool | Kind::Char) {
             return Err(ny(
                 e.span(),
                 "here",
-                "an operator on a type other than `u32` and `bool`",
+                "an operator on a type other than an integer or `bool`",
             ));
         }
         let a = self.operand(l)?;
+        let a = if operand_effects(r) {
+            let core = self.core_ty(ty, l.span())?;
+            self.snapshot_scalar(a, core)
+        } else {
+            a
+        };
         let b = self.operand(r)?;
-        let prim = |name: &str, x: Operand, y: Operand| RVal::Prim(name.to_string(), x, y);
+        let suffix = match self.tys.kind(ty) {
+            Kind::Int(t) if t != IntTy::U32 => Some(format!(
+                "{}{}",
+                if t.signed() { "i" } else { "u" },
+                t.bits(self.checked.sigs.target)
+            )),
+            _ => None,
+        };
+        let prim = |name: &str, x: Operand, y: Operand| {
+            let name = if let Some(suffix) = &suffix
+                && !matches!(name, "eq" | "lt" | "ne")
+            {
+                let base = match name {
+                    "shl32" => "shl",
+                    "shr32" => "shr",
+                    other => other,
+                };
+                format!("{base}_{suffix}")
+            } else {
+                name.into()
+            };
+            RVal::Prim(name, x, y)
+        };
         Ok(match op.as_str() {
             "+" => prim("add", a, b),
             "-" => prim("sub", a, b),
             "*" => prim("mul", a, b),
             "/" => prim("div", a, b),
+            "%" => prim("mod", a, b),
+            "<<" => prim("shl32", a, b),
+            ">>" => prim("shr32", a, b),
+            "&" => prim("band", a, b),
+            "|" => prim("bor", a, b),
+            "^" => prim("bxor", a, b),
             "==" => prim("eq", a, b),
-            // `a != b` is `!(a == b)`: the core's `ne` gives no `bool`
-            "!=" => {
-                let t = self.temp(CTy::Bool);
-                self.emit(Stmt::Assign(Place::Loc(t.clone()), prim("eq", a, b)));
-                RVal::Use(self.not(Operand::Move(Place::Loc(t))))
-            }
+            // Preserve the inequality fact for proved division/remainder.
+            "!=" => prim("ne", a, b),
             "<" => prim("lt", a, b),
             ">" => prim("lt", b, a),
             "<=" | ">=" => {
@@ -1359,6 +1816,13 @@ impl<'a> Lw<'a> {
             return Ok(Arg::Val(self.operand(inner)?));
         }
         let p = self.place(inner)?;
+        if matches!(p, Place::Stat(_)) && mode == Mode::Mut {
+            return Err(ny(
+                inner.span(),
+                "the literal is immutable",
+                "a mutable borrow of text",
+            ));
+        }
         let kind = if mode == Mode::Mut {
             Use::Change
         } else {
@@ -1477,6 +1941,39 @@ impl<'a> Lw<'a> {
             self.emit(Stmt::Assert(c));
             return Ok(RVal::Use(Operand::Unit));
         }
+        if callee.kind() == K::PathExpr
+            && let [base, method] = segments(callee).as_slice()
+            && let Some(Def::Builtin(id)) = self.def(*base)
+            && proverb_resolve::names::BUILTIN[id as usize].0 == "char"
+            && method.text(self.text) == "from"
+        {
+            let args = e.child(K::Args).map(exprs).unwrap_or_default();
+            let [code] = args.as_slice() else {
+                return Err(ny(e.span(), "here", "this character conversion"));
+            };
+            return Ok(RVal::Unary(
+                proverb_core::UnaryOp::CharFrom,
+                self.operand(*code)?,
+            ));
+        }
+        if callee.kind() == K::PathExpr
+            && let [base, method] = segments(callee).as_slice()
+            && let Some(Def::Builtin(id)) = self.def(*base)
+            && matches!(
+                proverb_resolve::names::BUILTIN[id as usize].0,
+                "f32" | "f64"
+            )
+            && method.text(self.text) == "from_bits"
+        {
+            let args = e.child(K::Args).map(exprs).unwrap_or_default();
+            let [bits] = args.as_slice() else {
+                return Err(ny(e.span(), "here", "this bit conversion"));
+            };
+            return Ok(RVal::Unary(
+                proverb_core::UnaryOp::FloatFromBits,
+                self.operand(*bits)?,
+            ));
+        }
         // a variant with a payload
         if callee.kind() == K::PathExpr
             && let Some(last) = segments(callee).last().copied()
@@ -1515,6 +2012,40 @@ impl<'a> Lw<'a> {
             )
         })?;
         self.not_std(fid, callee.span())?;
+        // a macro use the front end checked as a call of the template's
+        // definition check: its arguments are lowered each on its own, and
+        // placed where the template places them (`inline`)
+        if proverb_macros::is_definition(&f.name) {
+            let args: Vec<Node<'a>> = e.child(K::Args).map(exprs).unwrap_or_default();
+            let mut captured = Vec::new();
+            for a in args {
+                self.blocks.push(Vec::new());
+                let value = self.operand(a);
+                let stmts = self.blocks.pop().unwrap_or_default();
+                captured.push((stmts, value?));
+            }
+            // a generic macro's definition check, lowered at this use's types
+            let instance = if f.generics.is_empty() {
+                None
+            } else {
+                Some(self.definition_instance(e, fid, f)?)
+            };
+            self.uses.push(crate::inline::Use {
+                args: captured,
+                instance,
+            });
+            return Ok(RVal::Call(
+                format!(
+                    "{}{}{}",
+                    self.tys.names.fns[&fid],
+                    crate::inline::USE,
+                    self.uses.len() - 1
+                ),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ));
+        }
         let modes = Self::modes_of(f);
         let args = self.args(e, &modes)?;
         if !f.generics.is_empty()
@@ -1578,6 +2109,7 @@ impl<'a> Lw<'a> {
                     names: self.tys.names,
                     local: None,
                     parameters: &f.generics,
+                    instance: None,
                 };
                 let subst = proverb_core::generics::substitute::Substitution {
                     types: f
@@ -1623,6 +2155,11 @@ impl<'a> Lw<'a> {
         ))
     }
 
+    fn is_len_call(&self, call: Node<'_>, name: Node<'_>) -> bool {
+        name.text(self.text) == "len"
+            && call.child(K::Args).is_some_and(|a| first_expr(a).is_none())
+    }
+
     fn method_call(&mut self, e: Node<'a>) -> R<RVal> {
         let recv = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this call"))?;
         let name_tok = e
@@ -1630,6 +2167,29 @@ impl<'a> Lw<'a> {
             .skip_while(|c| c.kind() != K::Dot)
             .find(|c| c.kind() == K::Ident)
             .ok_or_else(|| ny(e.span(), "here", "this call"))?;
+        if self.is_len_call(e, name_tok)
+            && matches!(
+                self.tys.kind(self.ty_of(recv)?),
+                Kind::Array(..) | Kind::Slice(_) | Kind::Str
+            )
+        {
+            let place = self.place(recv)?;
+            self.check_use(&place, Use::Read, recv.span())?;
+            if let Place::Loc(x) = &place {
+                self.whole(x, recv.span())?;
+            }
+            return Ok(RVal::Len(place));
+        }
+        if name_tok.text(self.text) == "to_bits"
+            && matches!(self.tys.kind(self.ty_of(recv)?), Kind::Float(_))
+            && e.child(K::Args)
+                .is_some_and(|args| first_expr(args).is_none())
+        {
+            return Ok(RVal::Unary(
+                proverb_core::UnaryOp::FloatToBits,
+                self.operand(recv)?,
+            ));
+        }
         let sigs = &self.checked.sigs;
         let found = self
             .body
@@ -1935,7 +2495,98 @@ impl<'a> Lw<'a> {
     }
 
     /// An expression for what it does, its value dropped.
+    /// The core of a generic macro's definition check at the type arguments
+    /// of the use `e`: its body lowered with every type parameter seen as
+    /// its argument (`Types::instance`).
+    fn definition_instance(&self, e: Node<'a>, fid: FnId, f: &FnSig) -> R<FnDecl> {
+        let call = self.body.calls.get(&e.index()).ok_or_else(|| {
+            ny(
+                e.span(),
+                "used here",
+                "a generic macro use without its type arguments",
+            )
+        })?;
+        let args = &call.arguments;
+        let concrete = |t: Ty| -> bool {
+            fn walk(sigs: &proverb_types::Sigs, t: Ty) -> bool {
+                t.is_global()
+                    && match sigs.interner.global_kind(t) {
+                        Kind::Param(_) | Kind::Associated(..) => false,
+                        Kind::Adt(_, l) | Kind::Tuple(l) => {
+                            sigs.interner.global_list(l).iter().all(|t| walk(sigs, *t))
+                        }
+                        Kind::Array(t, _) | Kind::Slice(t) => walk(sigs, t),
+                        _ => true,
+                    }
+            }
+            walk(&self.checked.sigs, t)
+        };
+        if !args.iter().all(|t| concrete(*t)) {
+            return Err(ny(
+                e.span(),
+                "used here",
+                "a generic macro used at types the compiler made while checking this function",
+            ));
+        }
+        let body = self
+            .checked
+            .bodies
+            .get(fid.0 as usize)
+            .and_then(|b| b.as_ref())
+            .ok_or_else(|| {
+                ny(
+                    e.span(),
+                    "used here",
+                    "a macro whose template is not checked",
+                )
+            })?;
+        let (decl, _, uses) = function(
+            self.resolved,
+            self.checked,
+            self.tys.names,
+            fid,
+            f,
+            body,
+            Some(args),
+        )?;
+        if !uses.is_empty() {
+            return Err(ny(
+                e.span(),
+                "used here",
+                "a generic macro whose template uses macros",
+            ));
+        }
+        Ok(decl)
+    }
+
+    /// In a macro's definition check, a placement of an argument of type
+    /// `()` is a read of its parameter all the same, so that `inline` finds
+    /// where to put the argument's code. Whether `e` was one.
+    fn unit_placement(&mut self, e: Node<'a>) -> R<bool> {
+        if !self.definition {
+            return Ok(false);
+        }
+        let mut e = e;
+        while e.kind() == K::ParenExpr && exprs(e).len() == 1 {
+            e = exprs(e)[0];
+        }
+        if e.kind() != K::PathExpr || !e.text(self.text).contains('\u{A78F}') {
+            return Ok(false);
+        }
+        let ty = self.ty_of(e)?;
+        if !matches!(self.core_ty(ty, e.span())?, CTy::Unit) {
+            return Ok(false);
+        }
+        let p = self.place(e)?;
+        let t = self.temp(CTy::Unit);
+        self.emit(Stmt::Assign(Place::Loc(t), RVal::Use(Operand::Move(p))));
+        Ok(true)
+    }
+
     fn effect(&mut self, e: Node<'a>) -> R<()> {
+        if self.unit_placement(e)? {
+            return Ok(());
+        }
         match e.kind() {
             K::ParenExpr if exprs(e).len() == 1 => self.effect(exprs(e)[0]),
             K::AssignExpr => self.assign(e),
@@ -2088,6 +2739,9 @@ impl<'a> Lw<'a> {
                 match tok.kind() {
                     K::True => Ok(Term::Bool(true)),
                     K::False => Ok(Term::Bool(false)),
+                    K::Char => proverb_syntax::lex::character_value(tok.text(self.text))
+                        .map(|n| Term::Nat(u64::from(n)))
+                        .ok_or_else(|| ny(tok.span(), "here", "this character literal")),
                     K::Int => {
                         let text: String =
                             tok.text(self.text).chars().filter(|c| *c != '_').collect();
@@ -2101,8 +2755,12 @@ impl<'a> Lw<'a> {
                         } else {
                             (10, digits)
                         };
-                        u64::from_str_radix(digits, radix)
-                            .map(Term::Nat)
+                        u128::from_str_radix(digits, radix)
+                            .map(|n| {
+                                u64::try_from(n)
+                                    .map(Term::Nat)
+                                    .unwrap_or_else(|_| Term::BigNat(n.into()))
+                            })
                             .map_err(|_| ny(e.span(), "here", "this logical integer literal"))
                     }
                     _ => Err(ny(e.span(), "here", "this literal in a proposition")),
@@ -2171,6 +2829,37 @@ impl<'a> Lw<'a> {
                 let base = self.term(base)?;
                 Ok(app(&format!(".{}", field.text(self.text)), vec![base]))
             }
+            K::MethodCall => {
+                let recv = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this method"))?;
+                let name = e
+                    .children()
+                    .skip_while(|c| c.kind() != K::Dot)
+                    .find(|c| c.kind() == K::Ident)
+                    .ok_or_else(|| ny(e.span(), "here", "this method"))?;
+                let ty = self.ty_of(recv).ok().or_else(|| {
+                    let local = self.local_of(recv)?;
+                    self.body.locals.get(&local).map(|info| info.ty)
+                });
+                if self.is_len_call(e, name) {
+                    match ty.map(|ty| self.tys.kind(ty)) {
+                        Some(Kind::Array(_, Some(len))) => {
+                            self.term(recv)?;
+                            return Ok(Term::Nat(len));
+                        }
+                        Some(Kind::Slice(_) | Kind::Str) => {
+                            if let Some(token) = recv.child(K::Str)
+                                && let Some(text) =
+                                    proverb_syntax::lex::string_value(token.text(self.text))
+                            {
+                                return Ok(Term::Nat(text.len() as u64));
+                            }
+                            return Ok(app("len", vec![self.term(recv)?]));
+                        }
+                        _ => {}
+                    }
+                }
+                Err(ny(e.span(), "here", "this method in a proposition"))
+            }
             // `final(x)`: what the `&mut` parameter `x` holds at the end
             K::CallExpr if self.is_final(e) => {
                 let arg = e
@@ -2233,6 +2922,9 @@ impl<'a> Lw<'a> {
         if l.kind() == K::FieldExpr {
             return self.assign_field(e, l, r);
         }
+        if l.kind() == K::IndexExpr {
+            return self.assign_element(e, l, r);
+        }
         if l.kind() != K::PathExpr {
             return Err(ny(
                 l.span(),
@@ -2250,6 +2942,13 @@ impl<'a> Lw<'a> {
         let op = self.operator(e);
         let lty = self.ty_of(l)?;
         let core = self.core_ty(lty, l.span())?;
+        if op != "=" && !matches!(self.tys.kind(lty), Kind::Int(_) | Kind::Bool) {
+            return Err(ny(
+                e.span(),
+                "here",
+                "a compound operator on a type other than an integer or `bool`",
+            ));
+        }
         // the new value, computed before the old one is let go
         let value = if op == "=" {
             self.operand(r)?
@@ -2260,14 +2959,25 @@ impl<'a> Lw<'a> {
                 "-" => "sub",
                 "*" => "mul",
                 "/" => "div",
+                "%" => "mod",
+                "<<" => "shl32",
+                ">>" => "shr32",
+                "&" => "band",
+                "|" => "bor",
+                "^" => "bxor",
                 _ => return Err(ny(e.span(), "here", &format!("the operator `{op}`"))),
             };
             let a = Operand::Copy(Place::Loc(x.clone()));
+            let a = if operand_effects(r) {
+                self.snapshot_scalar(a, core.clone())
+            } else {
+                a
+            };
             let b = self.operand(r)?;
             let t = self.temp(core.clone());
             self.emit(Stmt::Assign(
                 Place::Loc(t.clone()),
-                RVal::Prim(name.to_string(), a, b),
+                RVal::Prim(self.primitive_name(name, lty), a, b),
             ));
             Operand::Move(Place::Loc(t))
         };
@@ -2335,9 +3045,44 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
-    /// `let S { f, g: y, .. } = e;`: the value's place opened, and each
-    /// field named moved or copied into a local of its own
-    /// (`values.open.move`). A field not named stays in the place.
+    /// Replace the element selected before evaluating the new value (elab.element).
+    fn assign_element(&mut self, e: Node<'a>, left: Node<'a>, right: Node<'a>) -> R<()> {
+        let ty = self.ty_of(left)?;
+        if self.operator(e) != "=" || !self.tys.plain(ty) {
+            return Err(ny(
+                e.span(),
+                "here",
+                "a compound or non-plain indexed assignment",
+            ));
+        }
+        let core = self.core_ty(ty, left.span())?;
+        let place = self.place(left)?;
+        if !matches!(place, Place::Elem(..)) {
+            return Err(ny(left.span(), "here", "assigning to a whole slice"));
+        }
+        self.check_use(&place, Use::Change, left.span())?;
+        let value = self.operand(right)?;
+        let saved = self.temp(core.clone());
+        self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(value)));
+        // Replace the content through a hold. Core never assigns to the
+        // element projection itself.
+        let alias = self.fresh_name();
+        self.emit(Stmt::Hold(alias.clone(), proverb_core::Mode::Mut, place));
+        let old = self.temp(core);
+        self.emit(Stmt::Assign(
+            Place::Loc(old),
+            RVal::Use(Operand::Move(Place::Loc(alias.clone()))),
+        ));
+        self.emit(Stmt::Assign(
+            Place::Loc(alias.clone()),
+            RVal::Use(Operand::Move(Place::Loc(saved))),
+        ));
+        self.emit(Stmt::Release(alias));
+        Ok(())
+    }
+
+    /// `let S { f, g: y, .. } = e;`: open the value and move or copy each
+    /// named field into a local (`values.open.move`).
     fn let_struct(&mut self, pat: Node<'a>, init: Node<'a>) -> R<()> {
         if self.is_place(init) && !self.aliases.is_empty() {
             let p = self.place(init)?;
@@ -2417,6 +3162,13 @@ impl<'a> Lw<'a> {
         let op = self.operator(e);
         let lty = self.ty_of(l)?;
         let core = self.core_ty(lty, l.span())?;
+        if op != "=" && !matches!(self.tys.kind(lty), Kind::Int(_) | Kind::Bool) {
+            return Err(ny(
+                e.span(),
+                "here",
+                "a compound operator on a type other than an integer or `bool`",
+            ));
+        }
         let value = if op == "=" {
             self.operand(r)?
         } else {
@@ -2425,14 +3177,25 @@ impl<'a> Lw<'a> {
                 "-" => "sub",
                 "*" => "mul",
                 "/" => "div",
+                "%" => "mod",
+                "<<" => "shl32",
+                ">>" => "shr32",
+                "&" => "band",
+                "|" => "bor",
+                "^" => "bxor",
                 _ => return Err(ny(e.span(), "here", &format!("the operator `{op}`"))),
             };
             let a = Operand::Copy(place.clone());
+            let a = if operand_effects(r) {
+                self.snapshot_scalar(a, core.clone())
+            } else {
+                a
+            };
             let b = self.operand(r)?;
             let t = self.temp(core.clone());
             self.emit(Stmt::Assign(
                 Place::Loc(t.clone()),
-                RVal::Prim(name.to_string(), a, b),
+                RVal::Prim(self.primitive_name(name, lty), a, b),
             ));
             Operand::Move(Place::Loc(t))
         };

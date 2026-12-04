@@ -1,0 +1,7 @@
+use macros::Expr;
+
+fn size(s: &str) -> usize { 1usize }
+
+macro fn sized(name: str) -> Expr<usize> { `size(&$name)` }
+
+fn f() -> usize { sized!("Proverb") }

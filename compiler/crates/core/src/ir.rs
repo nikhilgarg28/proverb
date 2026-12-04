@@ -62,6 +62,7 @@ pub enum IOperand {
     /// an integer literal that is not one: `true` if it is not written in
     /// canonical form or has no such width, `false` if it is out of range
     BadInt(bool),
+    InvalidChar,
     FnAddr(Name),
     Bool(bool),
     Unit,
@@ -184,6 +185,7 @@ pub enum IRVal {
     UnpreparedGeneric,
     Use(IOperand),
     Prim(Name, IOperand, IOperand),
+    Unary(crate::UnaryOp, IOperand),
     Call {
         f: Name,
         args: Run,
@@ -193,6 +195,8 @@ pub enum IRVal {
     Struct(Name, Run),
     Enum(Name, Name, Run),
     Array(Run),
+    EmptyArray(TyId),
+    ArrayRepeat(IOperand, u64),
     Len(IPlace),
     CallPtr(IOperand, Run),
     /// read through a reference; the second name is the lifetime's token
@@ -314,26 +318,18 @@ impl<'p> Lower<'_, 'p> {
     /// An integer literal of a resolved type, checked here: whether it is
     /// one is known before the body is checked.
     fn integer(&mut self, w: u32, signed: bool, value: &str) -> IOperand {
-        let Ok(n) = value.parse::<i128>() else {
+        let Some(n) = crate::IntegerValue::parse(value, signed) else {
             return IOperand::BadInt(true);
         };
-        if !matches!(w, 8 | 16 | 32 | 64) || value != n.to_string() {
+        if !matches!(w, 8 | 16 | 32 | 64 | 128) || value != n.to_string() {
             return IOperand::BadInt(true);
         }
-        let (low, high) = if signed {
-            (-(1i128 << (w - 1)), 1i128 << (w - 1))
-        } else {
-            (0, 1i128 << w)
-        };
-        if n < low || n >= high {
+        if !n.fits(w, signed) {
             return IOperand::BadInt(false);
         }
-        let t = if n < 0 {
-            let neg = self.store.konst(crate::intern::NEG);
-            let m = self.store.nat((-n) as u64);
-            self.store.app(neg, m)
-        } else {
-            self.store.nat(n as u64)
+        let t = match n {
+            crate::IntegerValue::Signed(n) => self.store.integer_term(n),
+            crate::IntegerValue::Unsigned(n) => self.store.unsigned_term(n),
         };
         let ty = self.store.ty(if signed {
             TyNode::SInt(w)
@@ -362,6 +358,13 @@ impl<'p> Lower<'_, 'p> {
                 }
             }
             Operand::FnAddr(f) => IOperand::FnAddr(self.name(f)),
+            Operand::Char(n) => {
+                if char::from_u32(*n).is_none() {
+                    IOperand::InvalidChar
+                } else {
+                    IOperand::Int(self.store.nat(u64::from(*n)), self.store.ty(TyNode::Char))
+                }
+            }
             Operand::Bool(b) => IOperand::Bool(*b),
             Operand::Unit => IOperand::Unit,
         }
@@ -430,6 +433,7 @@ impl<'p> Lower<'_, 'p> {
                 IRVal::UnpreparedGeneric
             }
             RVal::Use(o) => IRVal::Use(self.operand(o)),
+            RVal::Unary(op, o) => IRVal::Unary(*op, self.operand(o)),
             RVal::Prim(op, x, y) => IRVal::Prim(self.name(op), self.operand(x), self.operand(y)),
             RVal::Call(f, args, largs, binds) => IRVal::Call {
                 f: self.name(f),
@@ -457,6 +461,11 @@ impl<'p> Lower<'_, 'p> {
                 IRVal::Enum(n, v, self.operands(ops))
             }
             RVal::Array(os) => IRVal::Array(self.operands(os)),
+            RVal::EmptyArray(t) => {
+                let (scope, names) = (&mut self.scope, &mut self.names);
+                IRVal::EmptyArray(self.store.lower_ty(t, &mut |s| scope.resolve(names, s)))
+            }
+            RVal::ArrayRepeat(o, n) => IRVal::ArrayRepeat(self.operand(o), *n),
             RVal::Len(p) => IRVal::Len(self.place(p)),
             RVal::CallPtr(o, args) => {
                 let o = self.operand(o);

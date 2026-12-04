@@ -170,6 +170,31 @@ impl<'p> LoweringInput<'p> {
             c.program.type_exports.push((name.clone(), ty));
         }
         for d in &source.statics {
+            if d.ty == core::Ty::Str {
+                let core::Term::Bytes(text) = &d.init else {
+                    return Err(Error::new("a text static needs a UTF-8 literal"));
+                };
+                c.add_type(&d.ty)?;
+                let element = c.types[&Type::Integer {
+                    bits: 8,
+                    signed: false,
+                }];
+                let ty = c.intern(Type::Array(element, text.len() as u64));
+                let init = text
+                    .bytes()
+                    .map(|byte| Operand::Integer {
+                        bits: 8,
+                        signed: false,
+                        value: IntegerValue::Unsigned(u128::from(byte)),
+                    })
+                    .collect();
+                c.program.statics.push(Static {
+                    name: d.name.clone(),
+                    ty,
+                    init,
+                });
+                continue;
+            }
             let ty = c
                 .add_type(&d.ty)?
                 .ok_or_else(|| Error::new("logical static"))?;
@@ -253,6 +278,8 @@ impl<'p> LoweringInput<'p> {
                 signed: *signed,
             },
             core::Ty::Bool => Type::Bool,
+            core::Ty::Char => Type::Char,
+            core::Ty::Float(w) => Type::Float(*w),
             core::Ty::Unit => Type::Unit,
             core::Ty::Perm(..) => return Ok(None),
             core::Ty::Indexed(n, _) if self.model_view(n).is_some() => {
@@ -270,6 +297,12 @@ impl<'p> LoweringInput<'p> {
                 self.ty(t)?
                     .ok_or_else(|| Error::new("logical array element"))?,
                 *n,
+            ),
+            core::Ty::Str => Type::Slice(
+                self.types[&Type::Integer {
+                    bits: 8,
+                    signed: false,
+                }],
             ),
             core::Ty::Slice(t) => Type::Slice(
                 self.ty(t)?
@@ -308,7 +341,9 @@ impl<'p> LoweringInput<'p> {
                     )
                 })?)
             }
-            core::Ty::Int(bits) | core::Ty::SInt(bits) if matches!(bits, 8 | 16 | 32 | 64) => {
+            core::Ty::Int(bits) | core::Ty::SInt(bits)
+                if matches!(bits, 8 | 16 | 32 | 64 | 128) =>
+            {
                 Type::Integer {
                     bits: *bits,
                     signed: matches!(t, core::Ty::SInt(_)),
@@ -358,6 +393,18 @@ impl<'p> LoweringInput<'p> {
             core::Stmt::Var(_, core::Ty::Named(n)) if n == "_" => (),
             core::Stmt::Var(_, t) => {
                 self.add_type(t)?;
+            }
+            core::Stmt::Assign(_, core::RVal::Prim(_, a, b)) => {
+                // A comparison of literals declares only a Bool result.
+                // Prepare its wide operand types even without wide locals.
+                for operand in [a, b] {
+                    if let core::Operand::Integer(128, signed, _) = operand {
+                        self.intern(Type::Integer {
+                            bits: 128,
+                            signed: *signed,
+                        });
+                    }
+                }
             }
             core::Stmt::Block(ss) => {
                 for s in ss {

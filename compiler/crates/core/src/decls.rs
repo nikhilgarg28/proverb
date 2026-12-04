@@ -136,6 +136,7 @@ fn has_final(t: &Term) -> bool {
 }
 
 pub struct Decls<'p> {
+    pub target: Option<proverb_target::Target>,
     pub names: Names<'p>,
     pub store: Store,
     pub structs: Vec<StructD>,
@@ -147,6 +148,9 @@ pub struct Decls<'p> {
     pub ops: Ops,
     /// whether a struct is linear
     pub any_linear: bool,
+    /// the program as given, for the classes of its generic types
+    prog: &'p Program,
+
     /// Private, validated generic checking evidence; never serialized input.
     abstract_at: Table,
     discard_at: Table,
@@ -205,10 +209,11 @@ impl Table {
 
 impl<'p> Decls<'p> {
     pub fn new(prog: &'p Program) -> Decls<'p> {
-        Self::with_generic_evidence(prog, &[], &[])
+        Self::with_generic_evidence(prog, prog, &[], &[])
     }
     pub(crate) fn with_generic_evidence(
         prog: &'p Program,
+        generic: &'p Program,
         abstract_types: &'p [crate::syntax::TypeParameter],
         discard_types: &'p [(String, bool)],
     ) -> Decls<'p> {
@@ -397,6 +402,8 @@ impl<'p> Decls<'p> {
             Table::new(len, all.enumerate().map(|(i, n)| (n, i as u32)))
         };
         Decls {
+            prog: generic,
+            target: prog.target,
             abstract_at: Table::new(len, abstract_types.into_iter()),
             discard_at: Table::new(len, discard_types.into_iter()),
             struct_at: numbered(&mut structs.iter().map(|d| d.name)),
@@ -462,22 +469,33 @@ impl<'p> Decls<'p> {
         }
     }
 
+    /// Whether a generic type of the store `st` is copied and whether it
+    /// is plain, as its declaration and its arguments make it, in no scope
+    /// (`Check.lean`'s `isCopy` and `isPlain` of `.apply`).
+    fn generic_marks(&self, st: &Store, n: u32) -> (bool, bool) {
+        crate::generics::environment::Environment::new(self.prog)
+            .classes(&Default::default(), st.generic_type(n))
+            .map_or((false, false), |c| (c.copy, c.plain))
+    }
+
     /// Whether values of a type, in the store `st`, are copied.
     pub fn is_copy(&self, st: &Store, t: TyId) -> bool {
         match st.ty_node(t) {
             TyNode::Param(n) => self.abstract_at.get(n).is_some_and(|bits| bits & 1 != 0),
-            TyNode::Generic(_) => false,
+            TyNode::Generic(n) => self.generic_marks(st, n).0,
             TyNode::Int(_)
             | TyNode::SInt(_)
             | TyNode::TargetInt(..)
             | TyNode::Bool
+            | TyNode::Char
+            | TyNode::Float(_)
             | TyNode::Unit
             | TyNode::Ptr(_)
             | TyNode::FnPtr(..)
             | TyNode::ExternFn(..) => true,
             TyNode::Named(n) | TyNode::Indexed(n, _) => self.marks(n).is_some_and(|(copy, _)| copy),
             TyNode::Array(u, _) => self.is_copy(st, u),
-            TyNode::Perm(..) | TyNode::Slice(_) => false,
+            TyNode::Perm(..) | TyNode::Slice(_) | TyNode::Str => false,
             TyNode::Ref(_, exclusive, _) => !exclusive,
         }
     }
@@ -486,11 +504,14 @@ impl<'p> Decls<'p> {
     /// no action.
     pub fn is_plain(&self, st: &Store, t: TyId) -> bool {
         match st.ty_node(t) {
-            TyNode::Param(_) | TyNode::Generic(_) => false,
+            TyNode::Param(_) => false,
+            TyNode::Generic(n) => self.generic_marks(st, n).1,
             TyNode::Int(_)
             | TyNode::SInt(_)
             | TyNode::TargetInt(..)
             | TyNode::Bool
+            | TyNode::Char
+            | TyNode::Float(_)
             | TyNode::Unit
             | TyNode::Ptr(_)
             | TyNode::FnPtr(..)
@@ -499,7 +520,7 @@ impl<'p> Decls<'p> {
                 self.marks(n).is_some_and(|(_, plain)| plain)
             }
             TyNode::Array(u, _) => self.is_plain(st, u),
-            TyNode::Perm(..) | TyNode::Slice(_) => false,
+            TyNode::Perm(..) | TyNode::Slice(_) | TyNode::Str => false,
             TyNode::Ref(..) => true,
         }
     }

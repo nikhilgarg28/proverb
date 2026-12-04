@@ -1,0 +1,21 @@
+== expanded app/main.prvb
+
+
+fn spin(n: u32) -> u32 { spin(n) }
+
+
+
+fn f() -> u32 { ꞏfailed }
+== reported
+error[P0412]: evaluating `forever` exceeded the limit of 512 nested calls
+ --> app/main.prvb:7:17
+  |
+5 | macro fn forever() -> Expr<u32> { let n = spin(0u32); `$n` }
+  |          ------- the macro
+...
+7 | fn f() -> u32 { forever!() }
+  |                 ^^^^^^^^^^ evaluated for this use
+  |
+  = the calls when it stopped: forever → spin
+  = the limits are fixed so that every build gives the same result
+

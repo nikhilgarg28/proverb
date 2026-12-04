@@ -1,0 +1,18 @@
+== expanded app/main.prvb
+
+
+
+
+fn f() -> u32 { let mut x = 0u32; ꞏfailed; x }
+
+fn runꞏdef(eꞏp0: ()) -> () { ((eꞏp0)) }
+== reported
+error[P0402]: `run` has no option `x`
+ --> app/main.prvb:5:35
+  |
+5 | fn f() -> u32 { let mut x = 0u32; run!(x = 1u32); x }
+  |                                   ^^^^^^^^^^^^^^ `name = value` in the arguments of a use is an option
+help: an assignment passed as an expression is written in braces
+  |
+5 | fn f() -> u32 { let mut x = 0u32; { x = 1u32; }; x }
+

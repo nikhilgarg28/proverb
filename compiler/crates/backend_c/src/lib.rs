@@ -20,9 +20,12 @@ fn representation(p: &Program, ty: TypeId) -> String {
         return "void".into();
     }
     match p.types[ty.0] {
+        Type::Integer { bits: 128, signed } => if signed { "pv_i128" } else { "pv_u128" }.into(),
         Type::Integer { bits, signed } => format!("{}int{bits}_t", if signed { "" } else { "u" }),
         Type::U32 => "uint32_t".into(),
         Type::Bool => "bool".into(),
+        Type::Char => "uint32_t".into(),
+        Type::Float(w) => format!("uint{w}_t"),
         Type::Unit => "pv_unit".into(),
         Type::Struct(i) => format!("pv_s{i}"),
         Type::Enum(i) => format!("pv_e{i}"),
@@ -112,7 +115,13 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
         }
         Type::FnPtr(..) => (),
         // A pointer needs only its pointee's forward declaration.
-        Type::Pointer(_) | Type::U32 | Type::Integer { .. } | Type::Bool | Type::Unit => (),
+        Type::Pointer(_)
+        | Type::U32
+        | Type::Integer { .. }
+        | Type::Bool
+        | Type::Char
+        | Type::Float(_)
+        | Type::Unit => (),
     }
     state[ty.0] = 2;
     Ok(())
@@ -139,10 +148,54 @@ pub(crate) fn prototype(p: &Program, f: &Function, name: &str) -> String {
     )
 }
 
-fn trusted(p: &Program, id: usize, binding: &Binding) -> Result<String> {
+/// The selected wide layout is private even for explicit trusted C bindings.
+fn signature_uses_wide_integer(p: &Program, f: &Function) -> bool {
+    let mut todo: Vec<_> = f
+        .params
+        .iter()
+        .map(|arg| f.locals[arg.local.0].ty)
+        .collect();
+    todo.push(f.result);
+    let mut seen = vec![false; p.types.len()];
+    while let Some(t) = todo.pop() {
+        if std::mem::replace(&mut seen[t.0], true) {
+            continue;
+        }
+        match &p.types[t.0] {
+            Type::Integer { bits: 128, .. } => return true,
+            Type::Pointer(t) | Type::Array(t, _) | Type::Slice(t) => todo.push(*t),
+            Type::Struct(id) => todo.extend(p.structs[*id].fields.iter().map(|f| f.ty)),
+            Type::Enum(id) => todo.extend(
+                p.enums[*id]
+                    .variants
+                    .iter()
+                    .flat_map(|v| v.fields.iter().copied()),
+            ),
+            Type::FnPtr(params, ret) => {
+                todo.extend(params.iter().map(|(_, ty)| *ty));
+                todo.push(*ret);
+            }
+            Type::U32
+            | Type::Integer { .. }
+            | Type::Bool
+            | Type::Char
+            | Type::Float(_)
+            | Type::Unit => (),
+        }
+    }
+    false
+}
+
+fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) -> Result<String> {
     let f = &p.functions[id];
     let mut out = String::new();
     if let Binding::External(symbol) = binding {
+        if has_wide_integer && signature_uses_wide_integer(p, f) {
+            return Err(format!(
+                "{}: a C binding cannot use a private 128-bit integer representation",
+                f.name
+            ));
+        }
         writeln!(out, "extern {};", prototype(p, f, symbol)).unwrap();
     }
     writeln!(out, "static inline {} {{", prototype(p, f, &c_function(id))).unwrap();
@@ -174,6 +227,31 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     let p = prepared.program();
     let options = prepared.options();
     let mut out = String::from(RUNTIME);
+    integer_helpers(p, &mut out);
+    let has_wide_integer = p
+        .types
+        .iter()
+        .any(|ty| matches!(ty, Type::Integer { bits: 128, .. }));
+    if has_wide_integer {
+        out.push_str(r#"
+#undef PV_HAS_NATIVE_INT128
+#if defined(__SIZEOF_INT128__) && !defined(PROVERB_FORCE_PORTABLE_INT128)
+# if defined(__has_builtin)
+#  if __has_builtin(__builtin_add_overflow) && __has_builtin(__builtin_sub_overflow) && __has_builtin(__builtin_mul_overflow)
+#   define PV_HAS_NATIVE_INT128
+#  endif
+# elif defined(__GNUC__) && __GNUC__ >= 5
+#  define PV_HAS_NATIVE_INT128
+# endif
+#endif
+#ifdef PV_HAS_NATIVE_INT128
+#undef PV_HAS_NATIVE_INT128
+"#);
+        out.push_str(include_str!("int128_native.c"));
+        out.push_str("#else\n");
+        out.push_str(include_str!("int128_portable.c"));
+        out.push_str("#endif\n");
+    }
     target_assertions(p, &mut out);
     for i in 0..p.structs.len() {
         if p.types
@@ -236,7 +314,13 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             .iter()
             .map(|o| match o {
                 Operand::U32(n) => format!("UINT32_C({n})"),
+                Operand::Integer {
+                    bits: 8,
+                    signed: false,
+                    value,
+                } => format!("UINT8_C({value})"),
                 Operand::Bool(b) => b.to_string(),
+                Operand::Char(n) => format!("UINT32_C({n})"),
                 _ => unreachable!(),
             })
             .collect::<Vec<_>>()
@@ -265,7 +349,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 .bindings
                 .get(&f.name)
                 .ok_or_else(|| format!("{}: no trusted runtime binding was supplied", f.name))?;
-            trusted(p, id, binding)
+            trusted(p, id, binding, has_wide_integer)
         } else {
             Ok(String::new())
         }
@@ -311,6 +395,86 @@ static inline uint32_t pv_mul(uint32_t a, uint32_t b) {
   return (uint32_t)r;
 }
 "#;
+
+/// C11 helpers avoid signed overflow, negative shifts and integer-promotion UB.
+fn integer_helpers(p: &Program, out: &mut String) {
+    for bits in [8, 16, 32, 64] {
+        if !p
+            .types
+            .iter()
+            .any(|t| matches!(t, Type::Integer { bits: b, .. } if *b == bits))
+        {
+            continue;
+        }
+        let u = format!("uint{bits}_t");
+        let i = format!("int{bits}_t");
+        writeln!(out, "static inline {i} pv_decode_i{bits}({u} x) {{ return x <= INT{bits}_MAX ? ({i})x : ({i})(-1 - ({i})(UINT{bits}_MAX - x)); }}").unwrap();
+        for signed in [false, true] {
+            if !p.types.contains(&Type::Integer { bits, signed }) {
+                continue;
+            }
+            let prefix = if signed { "i" } else { "u" };
+            let ty = if signed { &i } else { &u };
+            let tag = format!("{prefix}{bits}");
+            for op in [
+                "add", "sub", "mul", "div", "mod", "shl", "shr", "band", "bor", "bxor",
+            ] {
+                let rhs = if matches!(op, "shl" | "shr") {
+                    "uint32_t"
+                } else {
+                    ty
+                };
+                write!(out, "static inline {ty} pv_{op}_{tag}({ty} a, {rhs} b) {{ ").unwrap();
+                let decode = |x: &str| {
+                    if signed {
+                        format!("pv_decode_i{bits}(({u})({x}))")
+                    } else {
+                        format!("({u})({x})")
+                    }
+                };
+                let body = match op {
+                    "add" if signed => format!(
+                        "if ((b > 0 && a > INT{bits}_MAX - b) || (b < 0 && a < INT{bits}_MIN - b)) pv_abort(\"integer addition overflow\"); return ({ty})(a + b);"
+                    ),
+                    "sub" if signed => format!(
+                        "if ((b < 0 && a > INT{bits}_MAX + b) || (b > 0 && a < INT{bits}_MIN + b)) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
+                    ),
+                    "add" => format!(
+                        "if ((uint64_t)b > (uint64_t)UINT{bits}_MAX - a) pv_abort(\"integer addition overflow\"); return ({ty})((uint64_t)a + b);"
+                    ),
+                    "sub" => format!(
+                        "if (a < b) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
+                    ),
+                    "mul" if signed => format!(
+                        "uint64_t x = a < 0 ? (uint64_t)(-(a + 1)) + 1 : (uint64_t)a; uint64_t y = b < 0 ? (uint64_t)(-(b + 1)) + 1 : (uint64_t)b; bool neg = (a < 0) != (b < 0); uint64_t limit = (uint64_t)INT{bits}_MAX + (uint64_t)neg; if (y && x > limit / y) pv_abort(\"integer multiplication overflow\"); return pv_decode_i{bits}(({u})(neg ? UINT64_C(0) - x*y : x*y));"
+                    ),
+                    "mul" => format!(
+                        "if (b && (uint64_t)a > (uint64_t)UINT{bits}_MAX / b) pv_abort(\"integer multiplication overflow\"); return ({ty})((uint64_t)a * b);"
+                    ),
+                    "div" if signed => format!(
+                        "if (a == INT{bits}_MIN && b == -1) pv_abort(\"integer division overflow\"); return ({ty})(a / b);"
+                    ),
+                    "div" => "return a / b;".into(),
+                    "mod" => "return a % b;".into(),
+                    "shl" => format!("return {};", decode(&format!("(uint64_t)({u})a << b"))),
+                    "shr" if signed => format!(
+                        "return a < 0 ? ({ty})(-1 - ({ty})((uint64_t)(-(a + 1)) >> b)) : ({ty})((uint64_t)a >> b);"
+                    ),
+                    "shr" => "return a >> b;".into(),
+                    _ => {
+                        let op = match op {
+                            "band" => "&",
+                            "bor" => "|",
+                            _ => "^",
+                        };
+                        format!("return {};", decode(&format!("({u})a {op} ({u})b")))
+                    }
+                };
+                writeln!(out, "{body} }}").unwrap();
+            }
+        }
+    }
+}
 
 /// Add a host launcher only for an entry selected before erasure. The ordinary
 /// Proverb main keeps internal linkage; this adapter has no caller obligations.

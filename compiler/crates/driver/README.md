@@ -74,8 +74,9 @@ Inputs cannot be artifact/report destinations. A successful build atomically
 replaces the output on its filesystem; a failed compile/link leaves the old
 artifact intact and retains intermediates at a printed directory. Concurrent
 builds use distinct temporary directories. `--json` writes one diagnostic
-object per line to stdout; progress and timings use stderr. Core rejection of
-elaborated source is reported as a compiler bug with saved core when possible.
+object per line to stdout; progress and timings use stderr. Source bounds proof
+failures are reported as P0312. Other core rejections of elaborated source
+are reported as compiler bugs with saved core when possible.
 P0902 explains entry admission; P0903 explains file/tool failures.
 
 `--timings` prints stage wall times. `--timings-json <path>` saves schema 1

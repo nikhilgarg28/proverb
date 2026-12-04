@@ -1,0 +1,9 @@
+use macros::Expr;
+
+#[derive(!Discard)]
+struct Token { id: u32 }
+
+// fine for u32; at `Token` the second value is left unspent
+macro fn first<T>(a: Expr<T>, b: Expr<T>) -> Expr<T> { `{ let x = $a; let y = $b; x }` }
+
+fn f(a: Token, b: Token) -> Token { first!(a, b) }

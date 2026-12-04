@@ -24,6 +24,40 @@ struct Builder<'p> {
     projections: Vec<(Ty, String)>,
 }
 impl Builder<'_> {
+    /// The program's own structs, enums and statics, with the generic
+    /// types they mention as the shapes the functions see: a field's type
+    /// and the type of a local that holds it must be one type.
+    fn shape_declarations(&mut self) -> Result<()> {
+        let scope = Scope::default();
+        let rename = Substitution::default();
+        let (structs, enums) = (self.out.program.structs.len(), self.out.program.enums.len());
+        for k in 0..structs {
+            let fields = self.out.program.structs[k].fields.clone();
+            let mut shaped = Vec::with_capacity(fields.len());
+            for (n, t) in fields {
+                shaped.push((n, self.ty(&scope, &rename, &t)?));
+            }
+            self.out.program.structs[k].fields = shaped;
+        }
+        for k in 0..enums {
+            let variants = self.out.program.enums[k].variants.clone();
+            let mut shaped = Vec::with_capacity(variants.len());
+            for (n, ts) in variants {
+                let ts = ts
+                    .iter()
+                    .map(|t| self.ty(&scope, &rename, t))
+                    .collect::<Result<Vec<_>>>()?;
+                shaped.push((n, ts));
+            }
+            self.out.program.enums[k].variants = shaped;
+        }
+        for k in 0..self.out.program.statics.len() {
+            let t = self.out.program.statics[k].ty.clone();
+            self.out.program.statics[k].ty = self.ty(&scope, &rename, &t)?;
+        }
+        Ok(())
+    }
+
     fn fresh(&mut self) -> String {
         loop {
             let n = format!("$checked generic {}", self.serial);
@@ -286,6 +320,7 @@ impl Builder<'_> {
                 )
             }
             RVal::Use(o) => RVal::Use(self.operand(scope, rename, o)?),
+            RVal::Unary(op, o) => RVal::Unary(*op, self.operand(scope, rename, o)?),
             RVal::Prim(n, a, b) => RVal::Prim(
                 n.clone(),
                 self.operand(scope, rename, a)?,
@@ -314,6 +349,8 @@ impl Builder<'_> {
                     .map(|o| self.operand(scope, rename, o))
                     .collect::<Result<_>>()?,
             ),
+            RVal::EmptyArray(t) => RVal::EmptyArray(self.ty(scope, rename, t)?),
+            RVal::ArrayRepeat(o, n) => RVal::ArrayRepeat(self.operand(scope, rename, o)?, *n),
             RVal::Array(os) => RVal::Array(
                 os.iter()
                     .map(|o| self.operand(scope, rename, o))
@@ -449,7 +486,7 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
         let mut prepared = program.clone();
         prepared.generics = GenericDeclarations::default();
         prepared.fns.clear();
-        Builder {
+        let mut b = Builder {
             env: Environment::new(program),
             out: Prepared {
                 program: prepared,
@@ -461,9 +498,11 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
             serial: 0,
             shapes: vec![],
             projections: vec![],
-        }
+        };
+        b.shape_declarations()?;
+        Ok::<_, String>(b)
     };
-    let mut b = new_builder();
+    let mut b = new_builder()?;
     let scope = Scope::default();
     let rename = Substitution::default();
     for f in &program.fns {
@@ -478,7 +517,7 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
     let mut units = vec![b.out];
     let mut body = |parent: &Scope, m: &GenericFnDecl, original: &str| -> Result<()> {
         if m.definition.body.is_some() {
-            let mut b = new_builder();
+            let mut b = new_builder()?;
             b.body(parent, m, original)?;
             units.push(b.out);
         }

@@ -14,8 +14,11 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
             return Err(format!("type {i}: duplicate interned type"));
         }
         match t {
+            Type::Float(w) if !matches!(w, 32 | 64) => {
+                return Err(format!("type {i}: unsupported floating-point width"));
+            }
             Type::Integer { bits, signed }
-                if !matches!(bits, 8 | 16 | 32 | 64) || (*bits == 32 && !signed) =>
+                if !matches!(bits, 8 | 16 | 32 | 64 | 128) || (*bits == 32 && !signed) =>
             {
                 return Err(format!("type {i}: invalid or noncanonical integer type"));
             }
@@ -203,8 +206,17 @@ struct Verify<'a> {
 }
 impl Verify<'_> {
     fn index(&self, i: Index) -> Result<()> {
-        if let Index::Local(l) = i {
-            self.expect(self.local(l)?, self.ty(Type::U32)?)?;
+        if let Index::Local(l) = i
+            && !matches!(
+                self.p.types[self.local(l)?.0],
+                Type::U32
+                    | Type::Integer {
+                        bits: 64,
+                        signed: false
+                    }
+            )
+        {
+            return Err("index requires u32 or a 64-bit unsigned integer".into());
         }
         Ok(())
     }
@@ -269,12 +281,10 @@ impl Verify<'_> {
                 signed,
                 value,
             } => {
-                if !matches!(bits, 8 | 16 | 32 | 64) {
+                if !matches!(bits, 8 | 16 | 32 | 64 | 128) {
                     return Err("invalid integer width".into());
                 }
-                let low = if signed { -(1i128 << (bits - 1)) } else { 0 };
-                let high = 1i128 << (bits - u32::from(signed));
-                if value < low || value >= high {
+                if !value.fits(bits, signed) {
                     return Err("integer constant is out of range".into());
                 }
                 self.ty(if bits == 32 && !signed {
@@ -300,6 +310,12 @@ impl Verify<'_> {
             Operand::Read(p) => self.place(p),
             Operand::U32(_) => self.ty(Type::U32),
             Operand::Bool(_) => self.ty(Type::Bool),
+            Operand::Char(n) => {
+                if char::from_u32(n).is_none() {
+                    return Err("character literal is not a Unicode scalar value".into());
+                }
+                self.ty(Type::Char)
+            }
             Operand::Unit => self.ty(Type::Unit),
         }
     }
@@ -342,10 +358,20 @@ impl Verify<'_> {
                 self.operands(os, std::iter::repeat_n(t, os.len()))?;
                 Ok(expected)
             }
-            Value::Range(l, lo, hi) => {
+            Value::ArrayRepeat(o) => {
+                let Type::Array(t, n) = self.p.types[expected.0] else {
+                    return Err("repetition assigned to a non-array".into());
+                };
+                if n == 0 {
+                    return Err("repetition requires a positive length".into());
+                }
+                self.expect(self.operand(*o)?, t)?;
+                Ok(expected)
+            }
+            Value::Range(p, lo, hi) => {
                 self.index(*lo)?;
                 self.index(*hi)?;
-                let t = match self.p.types[self.local(*l)?.0] {
+                let t = match self.p.types[self.place(*p)?.0] {
                     Type::Array(t, n) => {
                         if matches!(hi, Index::Literal(i) if *i > n)
                             || matches!(lo, Index::Literal(i) if *i > n)
@@ -364,14 +390,21 @@ impl Verify<'_> {
                 }
                 self.ty(Type::Slice(t))
             }
-            Value::Len(l) => {
+            Value::Len(p, bits) => {
                 if !matches!(
-                    self.p.types[self.local(*l)?.0],
+                    self.p.types[self.place(*p)?.0],
                     Type::Array(..) | Type::Slice(_)
                 ) {
                     return Err("length requires an array or slice".into());
                 }
-                self.ty(Type::U32)
+                match bits {
+                    32 => self.ty(Type::U32),
+                    64 => self.ty(Type::Integer {
+                        bits: 64,
+                        signed: false,
+                    }),
+                    _ => Err("invalid length width".into()),
+                }
             }
             Value::CallPtr(o, args) => {
                 let Type::FnPtr(params, result) = &self.p.types[self.operand(*o)?.0] else {
@@ -381,18 +414,48 @@ impl Verify<'_> {
                 Ok(*result)
             }
             Value::Use(o) => self.operand(*o),
+            Value::CharConversion(o) => match self.p.types[self.operand(*o)?.0] {
+                Type::Char => self.ty(Type::U32),
+                Type::U32 => self.ty(Type::Char),
+                _ => Err("character conversion requires char or u32".into()),
+            },
+            Value::FloatBitConversion(o) => match self.p.types[self.operand(*o)?.0] {
+                Type::U32 => self.ty(Type::Float(32)),
+                Type::Integer {
+                    bits: 64,
+                    signed: false,
+                } => self.ty(Type::Float(64)),
+                Type::Float(32) => self.ty(Type::U32),
+                Type::Float(64) => self.ty(Type::Integer {
+                    bits: 64,
+                    signed: false,
+                }),
+                _ => Err("invalid float bit conversion".into()),
+            },
             Value::Prim(op, a, b) => {
-                let u = self.ty(Type::U32)?;
                 let a = self.operand(*a)?;
-                self.expect(self.operand(*b)?, a)?;
-                if !matches!(op, Op::Eq | Op::Lt | Op::Ne) || self.p.types[a.0] != Type::Bool {
-                    self.expect(a, u)?;
-                }
-                self.ty(if matches!(op, Op::Eq | Op::Lt | Op::Ne) {
-                    Type::Bool
+                let right = if matches!(op, Op::Shl | Op::Shr) {
+                    self.ty(Type::U32)?
                 } else {
-                    Type::U32
-                })
+                    a
+                };
+                self.expect(self.operand(*b)?, right)?;
+                let numeric = matches!(self.p.types[a.0], Type::U32 | Type::Integer { .. });
+                let bool_op = matches!(
+                    op,
+                    Op::Eq | Op::Lt | Op::Ne | Op::BitAnd | Op::BitOr | Op::BitXor
+                );
+                let comparison = matches!(op, Op::Eq | Op::Ne | Op::Lt);
+                let is_char = self.p.types[a.0] == Type::Char;
+                let is_bool = self.p.types[a.0] == Type::Bool;
+                if !(numeric || (bool_op && is_bool) || (comparison && is_char)) {
+                    return Err("primitive type mismatch: requires integer operands (or bool for comparisons and bitwise operations)".into());
+                }
+                if matches!(op, Op::Eq | Op::Lt | Op::Ne) {
+                    self.ty(Type::Bool)
+                } else {
+                    Ok(a)
+                }
             }
             Value::Call(id, args) => {
                 let f = self

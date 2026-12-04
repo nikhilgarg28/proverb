@@ -1,0 +1,27 @@
+== expanded app/main.prvb
+// A type declared `Literal` whose field is not a member, and a macro whose
+// options are of a type that is not `Literal` (`macro.literal`,
+// `macro.use.options`), each rejected where it is written.
+
+
+
+struct Ratio { r: f64 }
+
+struct Plain { n: u32 }
+== reported
+error[P0418]: `f64` is not `Literal`, so `Ratio` cannot be
+ --> app/main.prvb:7:19
+  |
+7 | struct Ratio { r: f64 }
+  |                   ^^^ not a member of `Literal`
+  |
+  = `Literal` holds `bool`, the integer types, `str`, `()`, tuples, `Option` and `ConstArray` of members, and structs and enums that declare it with members as fields
+
+error[P0418]: `Plain` is not `Literal`, so `plain` cannot take `o`
+  --> app/main.prvb:11:10
+   |
+11 | macro fn plain<S>(s: Struct<S>, o: Plain) -> Impl<S> { `impl S {}` }
+   |          ^^^^^ this macro
+   |
+   = a macro's parameter after its subject is code, a `Literal` type, or a `ConstArray` of either; its options are a `Literal` struct
+

@@ -1,0 +1,20 @@
+// A macro generates a struct and attaches an implementation to it
+// (`macro.value.generated`); names are built from strings.
+use macros::{Struct, Fields, Items, Impl};
+
+macro fn builder<S>(s: Struct<S>) -> Struct {
+    let mut fields: Fields = ``;
+    let mut setters: Items = ``;
+    for f in s.fields {
+        fields += `$(f.name): $(f.ty),`;
+        setters += `fn $("with_" + f.name)(self, v: $(f.ty)) -> u32 { 0u32 }`;
+    }
+    let mut b: Struct = `struct $(s.name + "Builder") { $fields }`;
+    b.add_impl(`impl $(b.ty) { $setters }`);
+    b
+}
+
+#[builder]
+struct P { x: u32, y: bool }
+
+fn f(b: PBuilder) -> u32 { b.with_x(3u32) }

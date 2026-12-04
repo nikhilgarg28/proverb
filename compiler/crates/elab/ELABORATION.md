@@ -22,19 +22,27 @@ functions are declared with their bodies still to be written
 
 | Surface | Core |
 |---|---|
-| Fixed-width 8/16/32/64-bit integers, `bool`, `()`; a struct or enum of the program with no generic parameters | `int(width)` or `sint(width)`, `bool`, `()`, the named type. A struct or enum is `plain` when it is not declared `!Discard`, does not implement `Drop`, and every part is plain |
+| Fixed-width 8/16/32/64/128-bit integers, `bool`, `()`; a struct or enum of the program with no generic parameters | `int(width)` or `sint(width)`, `bool`, `()`, the named type. A struct or enum is `plain` when it is not declared `!Discard`, does not implement `Drop`, and every part is plain |
+| Borrowed str, ordinary and raw text literals, and text length | An unsized UTF-8 type with immutable literal storage. A shared text literal can be passed with or without an explicit borrow. Length counts bytes and is available to simple contracts |
+| Character and byte literals, comparisons, and scalar-code conversions | Checked characters stored as four bytes. Conversion to u32 gives the scalar code. Construction from a code needs a scalar proof |
+| Float literals and bit conversions on f32 and f64 | Opaque float values with bit-preserving conversions and integer storage internally. Float arithmetic, comparisons, and the float C ABI remain separate work |
 | An extern declaration | Preserve private C versus unrestricted public export linkage. Extern structs retain qualification and publication. Resolved extern aliases publish target typedefs only when unrestricted public |
 | A function, an associated function, a method | A core function. One in the root module of the first package keeps its name; any other is named by its module's path, `a::b::name`; a method by its type, `Type::name`. File-private duplicates and block-local functions have internal declaration suffixes so their identities survive removal of lexical scopes. Noncapturing block-local functions are collected before their bodies, so forward calls lower normally. A receiver is the parameter `self`, with its mode |
 | `let x = e;`, `let x;` | `var x: T;` and, with a value, the statements computing `e` into `x` |
-| A place in value position | `copy p` if its type is `Copy`, else `move p`. A place is a local or a field of a local |
+| A place in value position | `copy p` if its type is `Copy`, else `move p`. A place is a local, a field, or a supported element projection |
+| A fixed array literal, including an annotated empty array, or a positive literal repetition | Array construction. A repeat evaluates the element once and needs `Copy` when the count exceeds one |
+| Indexing a local array or borrowed slice, and borrowing a half-open range of one | Core element and range places. The checker proves the bounds and any required argument disjointness. An index uses the target's unsigned width, and a computed index is saved before later argument evaluation |
+| Array and slice `len()`, or simple assignment to a plain element | A target-width length, or a scoped exclusive hold followed by a replacement through the hold. Mutable slice access preserves length |
 | A value with no place | A temporary `_tN`, declared where it is computed, ended with its block |
 | `x = e;`, `x += e;` | The new value computed first; a Copy or borrowed old value moved into a temporary; for an owned plain non-Copy local the old binding ends without reading it, so it may have been unavailable after a join; then `x := ..` |
 | `p.f = e;`, `p.f += e;`, on a local or a parameter | The new value computed first; `unpack p` if `p` is whole; the old value moved into a temporary unless the field is moved out; then `p.f := ..` |
 | A field moved out, `let y = p.f;` | `unpack p` if `p` is whole, then `move p.f` |
 | `let S { f, g: y, .. } = e;` | A temporary holding `e`, opened with `destruct`; each field named moved or copied into a local of its own. A linear struct is consumed this way: its place is never packed again |
 | A place used as a whole, by passing, borrowing, returning or replacing it, or read in a proposition | `pack p` first if it is open |
-| `a + b`, `-`, `*`, `/`, `==`, `<` | `add`, `sub`, `mul`, `div`, `eq`, `lt` |
-| `a > b`, `a <= b`, `a >= b`, `a != b` | `lt` with the operands swapped, or `lt` or `eq` and a negation |
+| `a + b`, `-`, `*`, `/`, `%`, `==`, `!=`, `<` on the represented scalar fragment | `add`, `sub`, `mul`, `div`, `mod`, `eq`, `ne`, `lt` |
+| Integer `<<`, `>>`, `&`, `\|`, `^`, and their compound assignments | Width/sign-tagged core primitives; counts are `u32` and must be below the left operand width |
+| Integer `!x`, signed `-x`; eager `bool` `&`, `\|`, `^` | XOR with all bits set, checked subtraction from zero; boolean primitives evaluate both operands |
+| `a > b`, `a <= b`, `a >= b` | `lt` with the operands swapped, or `lt` or `eq` and a negation |
 | `!c`, `a && b`, `a \|\| b` | A `case` on the operand; the right operand of `&&` and `\|\|` only in the branch that needs it |
 | `if`, with or without a value | `case` on the condition, each branch a block; the value assigned to a temporary in each branch that reaches its end |
 | `match e { V(x, ..) => .. }` on an enum | `case` by value on the scrutinee, one arm per variant in the enum's order; `_` stands for each variant no arm names |
@@ -140,7 +148,7 @@ emission cover both target widths; native execution uses the host target.
 
 Reported as P0300, the function or declaration left out:
 
-- pointer-width integers without a chosen target, floats, `char`, `str`, nonempty tuples, arrays, slices, `Ptr`, `Option` and `Result`; arithmetic beyond `u32`;
+- pointer-width integers without a chosen target, float arithmetic, comparisons and the float C ABI, nonempty tuples, `Ptr`, `Option` and `Result`;
 - proof and permission fields in source structs (reported instead of silently erased);
 - accessors, functions that return by `&` or `&mut`;
 - a call of a function of the standard library other than `assert`;
@@ -345,3 +353,31 @@ predicate, or both certificate and derived obligation. Aggregate model values,
 mutable/resource receivers and indexed evidence still require further work.
 Later-call equality transport through new captures remains outside the current
 entry-prefix proof-statement bridge.
+
+### Basic integer operations
+
+Runtime arithmetic, comparisons, remainder, shifts, bitwise operations and
+compound assignments cover u8/u16/u32/u64/u128, i8/i16/i32/i64/i128, usize and isize.
+Target integers retain their source identity while operations use the selected
+32/64-bit width. Unary signed negation is checked subtraction from zero.
+Addition, subtraction and multiplication abort on overflow in both profiles.
+
+Division/remainder require nonzero divisors; signed division checks MIN / -1,
+while signed remainder requires a proof excluding that pair. Signed division
+and remainder truncate toward zero. Shift counts are u32 and must be below
+the left operand's width. Left shifts discard high bits; signed right shifts
+sign-extend, including for negative odd values. Boolean bitwise operations
+remain eager. Library methods (rotations, counts, wrapping/saturating variants)
+are not implemented here.
+
+Core names encode width and sign for finite integer operations. Legacy u32
+names are unchanged. Both erasure paths discard this encoding only after core
+checking; verified IR operand types then select backend instructions.
+Binary and compound operations capture the left operand before possible
+right-operand effects. Source `!=` uses `ne`, preserving its fact.
+
+P0312 identifies missing shift/remainder proofs. Multiple candidate sites are
+labelled together until core retains statement-level source provenance.
+Existing source-to-core proof/certificate limitations still apply; this does
+not implement general logical bit functions or typed arithmetic certificates,
+nor the draft RFC 0003 assurance migration.

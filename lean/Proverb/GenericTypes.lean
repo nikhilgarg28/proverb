@@ -58,6 +58,7 @@ def substArg (types : Types) (indices : Indices) : Arg → Arg
   | a => a
 
 def substRVal (types : Types) (indices : Indices) : RVal → RVal
+  | .unary op o => .unary op (substOperand types indices o)
   | .use o => .use (substOperand types indices o)
   | .prim n a b => .prim n (substOperand types indices a) (substOperand types indices b)
   | .call n as ls bs => .call n (as.map (substArg types indices)) ls bs
@@ -69,6 +70,8 @@ def substRVal (types : Types) (indices : Indices) : RVal → RVal
   | .struct n fs => .struct n (fs.map fun (n,o) => (n,substOperand types indices o))
   | .enum n v os => .enum n v (os.map (substOperand types indices))
   | .array os => .array (os.map (substOperand types indices))
+  | .emptyArray t => .emptyArray (subst types indices t)
+  | .arrayRepeat o n => .arrayRepeat (substOperand types indices o) n
   | .len p => .len p
   | .callPtr o as => .callPtr (substOperand types indices o) (as.map (substArg types indices))
 
@@ -189,7 +192,10 @@ partial def pattern (parameters : List String) : Ty → Option GenericHead.Patte
   | .int w => some (.node s!"u{w}" [])
   | .sint w => some (.node s!"i{w}" [])
   | .targetInt w sign => some (.node s!"target:{sign}:{w}" [])
+  | .char => some (.node "char" [])
   | .bool => some (.node "bool" [])
+  | .str => some (.node "str" [])
+  | .float w => some (.node s!"f{w}" [])
   | .unit => some (.node "unit" [])
   | .ptr t => do return .node "ptr" [← pattern parameters t]
   | .array t n => do return .node s!"array:{n}" [← pattern parameters t]

@@ -1,0 +1,3 @@
+use macros::{Struct, Impl, Error};
+
+macro fn empty<S>(s: Struct<S>) -> Result<Impl<S>, Error> { Ok(`impl S {}`) }

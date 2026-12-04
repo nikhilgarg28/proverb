@@ -25,15 +25,19 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   `import`, `interface`.
 - Words that are names everywhere except in one position: `needs`, `gives`
   (before `(` after a signature), `by` (after `prove(..)`), `take` (before
-  a name, at the start of an operand), `derive` (before `impl`), `perm`
-  (before a name, where a declaration starts), `mod`, `pkg` (inside
-  `pub(..)`).
+  a name, at the start of an operand), `derive` (before `impl`, or a type where a declaration starts), `perm`
+  (before a name, where a declaration starts), `macro` (before `fn`, where
+  a declaration starts), `mod`, `pkg` (inside `pub(..)`).
 - Numbers: decimal, `0x`, `0o`, `0b`, with `_` between digits; a fraction
   and an exponent make a float; a suffix names the type (`7u32`,
   `2.5f64`).
 - Strings: `"..."` with escapes `\n \r \t \\ \" \' \0 \xNN \u{..}`;
   `r"..."` with none; `b"..."` of bytes; `f"..{e}.."` formatted. A string
   ends on the line it starts on. Characters: `'x'`, `b'x'`.
+- A template is one token: from a backtick to the backtick that closes it.
+  Inside `$( .. )` the text is ordinary code again, where strings,
+  comments and templates of its own may stand. Templates are RFC 0006's;
+  what is inside one is read when its macro is.
 - `<`, `>`, `&` and `|` are always tokens of one character. Two that touch
   are read as one operator (`<<`, `>=`, `&&`, `||`, `<==>`) where an
   operator can stand.
@@ -44,7 +48,11 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
 file        = item*
 item        = attr* vis? ( use | function | struct | enum | union
                          | trait | impl | type | const | static
-                         | prop | perm )
+                         | prop | perm | macro-fn | macro-use `;` | derive-item )
+macro-fn    = `macro` function                 -- its last param may be `..` name `:` type
+macro-use   = name `!` `(` macro-args `)`      -- no space between name and `!`
+derive-item = `derive` type `using` name `;`  -- the derive macro of a trait
+macro-args  = list(tokens)                     -- split at commas outside brackets
 attr        = `#` `[` `derive` `(` list( `!`? type ) `)` `]`   -- at most one
             | `#` `[` tokens `]`
 vis         = `pub` ( `(` (`mod` | `pkg`) `)` )?
@@ -92,6 +100,7 @@ type1       = path-type
             | `extern`? `fn` `(` list(type) `)` (`->` type)?
             | `|` list((name `:`)? type) `|` (`->` type)?   -- of a closure
             | `<` type `as` type `>` (`::` name generic-args?)*
+            | macro-use
 path-type   = segment (`::` segment)* (`(` list(expr) `)`)?   -- with logical indices
 segment     = (name | `Self`) generic-args?
 generic-args = `<` list( type | literal | `-` number | block ) `>`
@@ -106,6 +115,7 @@ pattern1    = `_` | literal | `-` number | `mut`? name
             | `(` list(pattern) `)`
             | path | path `(` list(pattern) `)`
             | path `{` list( `..` | name (`:` pattern)? ) `}`
+            | macro-use
 ```
 
 ## Statements
@@ -160,7 +170,7 @@ postfix     = atom ( `(` list(expr) `)`
                    | `#` `(` list(expr) `)`            -- permissions and proofs passed
                    | `@` ( name | `_` | `(` list(expr) `)` )   -- the proof it is built from
                    )*
-atom        = literal | `_` | path
+atom        = literal | `_` | path | template | macro-use
             | path `{` list( name (`:` expr)? ) `}`
             | `(` `)` | `(` expr `)` | `(` expr `,` list(expr) `)`
             | `[` list(expr) `]` | `[` expr `;` expr `]`

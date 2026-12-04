@@ -129,8 +129,8 @@ pub fn check_test_entry(p: &Program) -> Result<(), String> {
     }
     if !matches!(
         f.ret,
-        Ty::Int(8 | 16 | 32 | 64)
-            | Ty::SInt(8 | 16 | 32 | 64)
+        Ty::Int(8 | 16 | 32 | 64 | 128)
+            | Ty::SInt(8 | 16 | 32 | 64 | 128)
             | Ty::TargetInt(32 | 64, _)
             | Ty::Bool
             | Ty::Unit
