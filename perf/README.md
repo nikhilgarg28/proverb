@@ -266,3 +266,11 @@ loop-core admission. All six existing source elaboration inputs remain within
 paired `log.jsonl` records. The new source-loop bridge is not enabled, so these
 measure regression cost on existing programs, not the cost of compiling typed
 source loops. Binary hashes, sources and all stage/wall samples are retained.
+
+
+`generic-kept-proofs.json` pairs frozen loop-core (6160188) and explicit
+kept-assignment compilers. All six existing elaboration inputs change by less
+than 0.1% in instructions; the new generic kept fixture rejects at baseline and
+is reported without an equivalent-work ratio. Exact sources, hashes, stage
+reports and all wall samples are retained. Paired small-core log records change
+by -0.0026%. These are compiler measurements, not generated runtime timings.

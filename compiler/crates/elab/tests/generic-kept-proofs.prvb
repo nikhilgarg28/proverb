@@ -1,0 +1,19 @@
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a:A,b:A)->Prop { a === b }
+fn identity<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
+    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));
+    x
+}
+fn kept<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
+    let mut flag = false;
+    let mut evidence: @(flag === flag) = _;
+    {
+        flag = true;
+        evidence = _;
+    };
+    prove(flag === flag) by evidence;
+    identity<T>(x)
+}
+fn main()->u32 {
+    if kept<bool>(true) { kept<u32>(42) } else { 0 }
+}

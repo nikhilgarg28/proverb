@@ -9,6 +9,7 @@ use proverb_types::{Checked, FnId};
 use std::collections::{BTreeMap, BTreeSet};
 mod control_sequence;
 mod equality;
+mod kept;
 mod opening;
 pub(crate) mod runtime;
 mod search;
@@ -166,7 +167,9 @@ pub(super) fn runtime_proof_statement(
     file: FileId,
     n: Node<'_>,
 ) -> bool {
-    entry_proof_statement(n) || logical_call_statement(resolved, checked, body, file, n)
+    entry_proof_statement(n)
+        || logical_call_statement(resolved, checked, body, file, n)
+        || kept::assignment(resolved, file, n).is_some()
 }
 
 struct Context<'a> {
@@ -745,6 +748,9 @@ impl<'a> Context<'a> {
         answer
     }
     fn logical_statement(&mut self, statement: Node<'_>) -> Result<(Term, Term)> {
+        if let Some(checked) = self.assign_kept(statement)? {
+            return Ok(checked);
+        }
         match statement.kind() {
             K::RewriteStmt => self.add_rewrite(statement),
             K::ExprStmt => {

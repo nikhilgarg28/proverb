@@ -2333,3 +2333,92 @@ fn repeated_joins_do_not_reveal_private_guarantees_or_retarget_proofs() {
         );
     }
 }
+
+#[test]
+fn explicit_kept_assignments_use_current_template_values_and_export_updates() {
+    for (body, accepted) in [
+        (
+            "let mut x=1u32; let mut h:@(x===x)=_; x=2; h=_; prove(x===x) by h; x",
+            true,
+        ),
+        (
+            "let mut x=1u32; let mut h:@(x===x)=_; {x=2; h=_;}; prove(x===x) by h; x",
+            true,
+        ),
+        (
+            "let mut x=1u32; let mut h:@(x===x)=_; let old:@(x===x)=h; x=2; h=_; prove(x===x) by old; x",
+            false,
+        ),
+        (
+            "let mut x=1u32; let mut h:@(x===x)=_; x=2; prove(x===x) by h; x",
+            false,
+        ),
+        ("let mut x=1u32; let mut h:@(x===1)=_; x=2; h=_; x", false),
+        (
+            "let mut x=1u32; let mut h:@(x===x)=_; { let h:@(x===x)=_; prove(x===x) by h; }; x=2; h=_; prove(x===x) by h; x",
+            true,
+        ),
+        (
+            "let mut x=if true {1u32}else{3u32}; let mut h:@(x===x)=_; {x=2; h=_;}; prove(x===x) by h; x",
+            true,
+        ),
+        (
+            "let mut x=1u32; let mut h:@(x===x)=_; {let x=2u32; h=_;}; prove(x===x) by h; x",
+            true,
+        ),
+    ] {
+        let source = format!("fn f()->u32{{{body}}}");
+        let resolved = resolve(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let core = proverb_elab::elaborate(&resolved, &checked, 1);
+        assert_eq!(
+            core.diags.is_empty(),
+            accepted,
+            "{source}\n{}",
+            core.render(&resolved)
+        );
+        if !accepted {
+            assert!(
+                core.diags
+                    .iter()
+                    .all(|(_, d)| d.code == proverb_types::codes::MISMATCH
+                        || d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+                "{}",
+                core.render(&resolved)
+            );
+        }
+        if accepted {
+            assert!(
+                proverb_elab::check_core(&resolved, &core).is_none(),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn generic_kept_proofs_reach_checked_core() {
+    let source = include_str!("generic-kept-proofs.prvb");
+    let resolved = resolve(PackageSource::from_example(source));
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let core = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(core.diags.is_empty(), "{}", core.render(&resolved));
+    assert!(proverb_elab::check_core(&resolved, &core).is_none());
+}
+
+#[test]
+fn a_kept_update_must_reestablish_its_template_even_when_unused() {
+    let source = "fn f()->u32 { let mut x=1u32; let mut h:@(x===1)=_; x=2; h=_; x }";
+    let resolved = resolve(PackageSource::from_example(source));
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let core = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert_eq!(core.diags.len(), 1, "{}", core.render(&resolved));
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+    assert!(core.render(&resolved).contains("x===1"));
+}
