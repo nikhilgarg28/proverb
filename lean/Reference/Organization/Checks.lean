@@ -116,6 +116,13 @@ def foreignCrate : ModuleId := ⟨"bin", ["a"]⟩
   matches .error .foreignHead
 #guard orphanCheck "app" "wire" (.nominal "app") [.parameter "T"] matches .ok ()
 
+def signatureChain : List SignatureRef :=
+  [⟨"visible", "hidden-module-type"⟩, ⟨"hidden-module-type", "wire-type"⟩,
+    ⟨"wire-type", "hidden-module-type"⟩, ⟨"unused", "implementation-dependency"⟩]
+#guard exposedDeclarations ["visible"] signatureChain == ["visible", "hidden-module-type", "wire-type"]
+#guard exposedDeclarations ["hidden-module-type"] signatureChain == ["hidden-module-type", "wire-type"]
+#guard exposedDeclarations [] signatureChain == []
+
 def traitMethod : MethodCandidate := ⟨"extension", some "T", true⟩
 def inherentMethod : MethodCandidate := ⟨"inherent", none, true⟩
 
