@@ -85,6 +85,7 @@ jobs:
           (cd lean && lake env lean --run LogicalIfTests.lean && lake build Proverb.LogicalEnumElimination && lake env lean --run LogicalEnumTests.lean && lake env lean --run LogicalForallTests.lean && lake env lean --run LogicalDefaultTotalityTests.lean && lake env lean --run LogicalDefaultCyclesTests.lean && lake env lean --run LogicalHelperCyclesTests.lean)
           (cd lean && lake env lean --run GenericOverwriteTests.lean && lake env lean --run ExplicitModelTests.lean)
           (cd lean && lake build Proverb.PropCases && lake env lean --run PropCasesTests.lean)
+          (cd lean && lake build Proverb.PropositionFixedPoint && lake env lean PropositionFixedPointTests.lean)
           (cd lean && lake build Proverb.IntegerSnapshot && lake env lean IntegerSnapshotTests.lean)
           cd compiler
           cargo xtask diff-proof-loop --fuzz 1200
