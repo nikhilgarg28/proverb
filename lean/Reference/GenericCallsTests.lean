@@ -24,7 +24,7 @@ def test (label : String) (written : List Tree) (value result : String)
   let errors := files.toList.flatMap fun f => f.errors.toList.map Prod.fst
   unless errors == expected do throw (IO.userError s!"{label}: expected {expected}, got {errors}")
 
-def boundCall (label : String) (bound : Bool) (result : String) (expected : List String) (duplicate : Bool := false) (qualified : Bool := false) (short : Bool := false) (badReceiver : Bool := false) : IO Unit := do
+def boundCall (label : String) (bound : Bool) (result : String) (expected : List String) (duplicate : Bool := false) (qualified : Bool := false) (short : Bool := false) (badReceiver : Bool := false) (traitPath : Bool := false) : IO Unit := do
   let tr := node "TraitItem" [tok "Trait" "trait",tok "Ident" "Value",node "ItemList" [
     node "FnItem" [tok "Fn" "fn",tok "Ident" "get",node "Params" [
       node "SelfParam" [tok "Amp" "&",tok "SelfLower" "self"]],node "Ret" [ty "u32"]]]]
@@ -35,6 +35,10 @@ def boundCall (label : String) (bound : Bool) (result : String) (expected : List
     node "Ret" [ty result],block [stmt (if short then
       node "CallExpr" [node "PathExpr" [node "PathSeg" ([tok "Ident" "T"] ++ if badReceiver then [node "GenericArgs" [ty "bool"]] else []),tok "ColonColon" "::",node "PathSeg" [tok "Ident" "get"]],
         node "Args" [node "RefExpr" [tok "Amp" "&",path "x"]]]
+      else if traitPath then
+      node "CallExpr" [node "PathExpr" [node "PathSeg" [tok "Ident" "Value"],
+        tok "ColonColon" "::",node "PathSeg" [tok "Ident" "get"]],
+        node "Args" [node "RefExpr" [tok "Amp" "&",path "x"]]]
       else if qualified then
       node "CallExpr" [node "QualifiedExpr" [tok "Lt" "<",ty "T",tok "As" "as",ty "Value",tok "Gt" ">",tok "ColonColon" "::",tok "Ident" "get"],
         node "Args" [node "RefExpr" [tok "Amp" "&",path "x"]]]
@@ -44,7 +48,7 @@ def boundCall (label : String) (bound : Bool) (result : String) (expected : List
   let t := (f.src.child ((f.src.nodes ((f.src.child d "Generics").getD 0))[0]!) "Ident").getD 0
   let x := (f.src.child ((f.src.nodes ((f.src.child d "Params").getD 0))[0]!) "Ident").getD 0
   f := named (named f "T" (.loc t "generic")) "x" (.loc x "param")
-  if short then f := named f "get" .member
+  if short || traitPath then f := named f "get" .member
   let (files,unsupported) := checkAll #[f] false
   assertThat (label ++ ": represented") (unsupported.isEmpty && files.all (·.skipped.isEmpty))
   let errors := files.toList.flatMap fun f => f.errors.toList.map Prod.fst
@@ -157,6 +161,9 @@ def run : IO Unit := do
   boundCall "short call needs evidence" false "u32" ["P0203"] false false true
   boundCall "abstract receiver arguments are not erased" true "u32" ["P0201"] false false true true
   boundCall "short duplicate evidence" true "u32" [] true false true
+  boundCall "trait path infers its receiver" true "u32" [] (traitPath := true)
+  boundCall "trait path preserves the result type" true "bool" ["P0200"] (traitPath := true)
+  boundCall "trait path requires evidence" false "u32" ["P0225"] (traitPath := true)
   boundCall "qualified bound call" true "u32" [] false true
   boundCall "qualification does not manufacture evidence" false "u32" ["P0203"] false true
   boundCall "qualified result is checked" true "bool" ["P0200"] false true
