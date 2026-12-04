@@ -3,6 +3,7 @@ use super::*;
 use kernel::trace;
 use proverb_core::typed_postcondition::control::{Binder, Origin};
 use proverb_syntax::Span;
+mod condition;
 mod entry;
 struct Instance {
     prefix: Vec<Binder>,
@@ -20,6 +21,8 @@ struct Active {
     carried: Vec<String>,
     kept: kernel::KeptInvariant,
     breaks: Vec<join::FlowState>,
+    condition: Option<u32>,
+    exit_conditions: Vec<Option<(Term, Term)>>,
 }
 #[derive(Default)]
 pub(in super::super) struct Controller {
@@ -193,6 +196,23 @@ impl Controller {
             .iter_mut()
             .rfind(|f| f.node == node)
             .ok_or_else(|| unsupported(replay.block, "a transfer without an active source loop"))?;
+        // Capture the failed-condition witness before lexical cleanup removes
+        // the guard. It describes the exit's current values, not an old head.
+        let condition = if !backedge && frame.condition.is_some() {
+            let (equations, conditions) = replay.join_equations(&current.joined)?;
+            let old_equations = std::mem::replace(&mut cx.join_rewrites, equations);
+            let old_conditions = cx
+                .join_conditions
+                .replace((cx.parameters.len(), conditions));
+            let proof = frame
+                .condition
+                .and_then(|index| condition::failed(cx, index));
+            cx.join_rewrites = old_equations;
+            cx.join_conditions = old_conditions;
+            proof
+        } else {
+            None
+        };
         replay.unwind(
             cx,
             &mut current.joined.point.source,
@@ -202,6 +222,7 @@ impl Controller {
         )?;
         if !backedge {
             frame.breaks.push(current);
+            frame.exit_conditions.push(condition);
             return Ok(());
         }
         let outer = &frame.entry.joined.point.state.binders;
@@ -337,6 +358,8 @@ impl Controller {
                 .map(|t| t.id)
                 .collect::<Vec<_>>(),
         )?;
+        let source =
+            kernel::condition::retain(&mut cx.environment, source, &frame.exit_conditions)?;
         let next =
             join::compose_continuations(&mut cx.environment, source.joined, &frame.breaks, points)?;
         frame.saved.restore(cx);

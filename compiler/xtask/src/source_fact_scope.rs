@@ -343,6 +343,7 @@ fn source_core_cases(root: &Path) -> Result<Vec<ComparisonCase>, String> {
         "generic-kept-joins.prvb",
         "generic-historical-proofs.prvb",
         "generic-kept-loops.prvb",
+        "generic-while-conditions.prvb",
     ] {
         let source = std::fs::read_to_string(root.join("compiler/crates/elab/tests").join(fixture))
             .map_err(|e| e.to_string())?;

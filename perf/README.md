@@ -325,3 +325,14 @@ Elaboration instructions range from -0.061% to +0.048%; the typed loop workload
 changes -0.037%. Small-core checking changes +0.292%. Frozen binary hashes, exact
 sources and all samples remain. These measurements include upstream costs and
 are separate from generated runtime performance.
+
+
+`generic-proof-while-conditions.json` compares frozen b172df6 and checked
+while-condition exports. Nine existing non-loop inputs range from -0.127% to
++0.142% elaboration instructions; the prior loop input changes +0.366% and
+small-core checking changes -0.007%. The new seven-loop fixture executes
+45,705,291,526 elaboration instructions and takes approximately seven seconds
+in the optimized compiler. Its baseline rejects, so that is not equivalent
+checking work. This stress case exposes repeated context processing and kernel
+hashing that require optimization. Exact sources, hashes and all samples remain;
+these numbers do not measure generated runtime speed.
