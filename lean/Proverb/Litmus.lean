@@ -606,12 +606,12 @@ def partTests : List Test := [
 
 def elementTests : List Test := [
   { name := "a target width array index proved by the length", rule := "core.check.element", accept := true,
-    run := some (.returned "2"), prog := withCore u32 [
+    run := some (.returned "2"), prog := { (prog u32 [
       arr3,
-      letv "n" (.targetInt 64 false) (.lenUsize (.loc "a") 64),
+      letv "n" (.targetInt 64 false) (.len (.loc "a")),
       letv "i" (.targetInt 64 false) (.use (.targetInteger 64 false 1)),
       letv "ok" .bool (.prim "lt" (cp "i") (cp "n")),
-      ite (cp "ok") (.ret (.copy (el "a" (.loc "i"))) []) (.ret (.nat 0) []) ] },
+      ite (cp "ok") (.ret (.copy (el "a" (.loc "i"))) []) (.ret (.nat 0) []) ]) with pointerBits := some 64 } },
   { name := "a repeated array evaluates to copies of the element", rule := "core.check.element", accept := true,
     run := some (.returned "42"), prog := withCore u32 [
       letv "a" (.array u32 5) (.arrayRepeat (.nat 42) 5),

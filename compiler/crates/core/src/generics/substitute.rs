@@ -130,7 +130,7 @@ impl Substitution {
             }
             RVal::EmptyArray(t) => RVal::EmptyArray(self.ty(t)),
             RVal::ArrayRepeat(o, n) => RVal::ArrayRepeat(self.operand(o), *n),
-            RVal::Len(_) | RVal::LenUsize(..) | RVal::Deref(..) => r.clone(),
+            RVal::Len(_) | RVal::Deref(..) => r.clone(),
         }
     }
     pub fn statement(&self, s: &Stmt) -> Stmt {

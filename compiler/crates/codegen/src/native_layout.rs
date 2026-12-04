@@ -124,6 +124,18 @@ mod tests {
     use proverb_erase::{Field, Linkage, Struct};
 
     #[test]
+    fn oversized_native_arrays_are_rejected_before_lowering() {
+        let p = Program {
+            types: vec![Type::U32, Type::Array(TypeId(0), 1 << 30)],
+            ..Program::default()
+        };
+        assert_eq!(
+            layouts(&p).unwrap_err(),
+            "native array exceeds supported object size"
+        );
+    }
+
+    #[test]
     fn zero_sized_fields_and_arrays_have_no_payload_or_alignment_cost() {
         let p = Program {
             types: vec![

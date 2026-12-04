@@ -136,6 +136,7 @@ fn has_final(t: &Term) -> bool {
 }
 
 pub struct Decls<'p> {
+    pub target: Option<proverb_target::Target>,
     pub names: Names<'p>,
     pub store: Store,
     pub structs: Vec<StructD>,
@@ -397,6 +398,7 @@ impl<'p> Decls<'p> {
             Table::new(len, all.enumerate().map(|(i, n)| (n, i as u32)))
         };
         Decls {
+            target: prog.target,
             abstract_at: Table::new(len, abstract_types.into_iter()),
             discard_at: Table::new(len, discard_types.into_iter()),
             struct_at: numbered(&mut structs.iter().map(|d| d.name)),

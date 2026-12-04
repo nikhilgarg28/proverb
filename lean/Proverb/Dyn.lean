@@ -449,7 +449,7 @@ def evalRV (prog : Program) : Nat → RVal → MState → Run (Val × MState)
     | .arrayRepeat elem count => do
         let v ← evalOperand st elem
         pure (.arr (List.replicate count v), st)
-    | .len p | .lenUsize p _ => do
+    | .len p => do
         let k ← lenOfPlace st p
         pure (.int k, st)
     | .callPtr o args => do

@@ -414,11 +414,12 @@ impl<'a, 'p> Lower<'a, 'p> {
                     self.type_id(Type::Array(self.operand_ty(o), *n))?,
                 )
             }
-            c::RVal::Len(p) | c::RVal::LenUsize(p, _) => {
-                let bits = match r {
-                    c::RVal::LenUsize(_, bits) => *bits,
-                    _ => 32,
-                };
+            c::RVal::Len(p) => {
+                let bits = self
+                    .checked
+                    .source
+                    .target
+                    .map_or(32, |t| t.pointer_width.bits());
                 let ty = self.type_id(if bits == 32 {
                     Type::U32
                 } else {

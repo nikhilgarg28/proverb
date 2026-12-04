@@ -72,7 +72,6 @@ def substRVal (types : Types) (indices : Indices) : RVal → RVal
   | .emptyArray t => .emptyArray (subst types indices t)
   | .arrayRepeat o n => .arrayRepeat (substOperand types indices o) n
   | .len p => .len p
-  | .lenUsize p bits => .lenUsize p bits
   | .callPtr o as => .callPtr (substOperand types indices o) (as.map (substArg types indices))
 
 mutual

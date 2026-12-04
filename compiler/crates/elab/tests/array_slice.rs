@@ -38,3 +38,23 @@ fn index_and_range_need_bounds_proofs() {
         );
     }
 }
+
+#[test]
+fn a_bounds_failure_does_not_label_other_accesses() {
+    let source = "fn f(a: &[u32], i: usize) -> u32 needs(@(i < a.len())) { let x = a[i]; let y = a[0]; x + y }";
+    let resolved = resolve(vec![PackageSource {
+        name: "array".into(),
+        standard: false,
+        shown_under: "array".into(),
+        files: vec![("main.prvb".into(), source.into())],
+    }]);
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let result = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(result.diags.is_empty(), "{}", result.render(&resolved));
+    let (_, diagnostic) = proverb_elab::check_core(&resolved, &result).unwrap();
+    assert_eq!(diagnostic.code, proverb_elab::codes::PROOF_NOT_FOUND);
+    let rendered = proverb_syntax::render_text(&Source::new("main.prvb", source), &diagnostic);
+    assert!(rendered.contains("a bounds proof is missing in this function"));
+    assert!(!rendered.contains("this access requires a proof"));
+}
