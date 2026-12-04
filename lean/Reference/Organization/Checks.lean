@@ -155,6 +155,24 @@ def signatureChain : List SignatureRef :=
 #guard exposedDeclarations ["hidden-module-type"] signatureChain == ["hidden-module-type", "wire-type"]
 #guard exposedDeclarations [] signatureChain == []
 
+def associatedReferences : List SignatureRef :=
+  [⟨"new", "hidden-value"⟩, ⟨"hidden-impl", "associated-type"⟩,
+   ⟨"associated-type", "associated-field"⟩, ⟨"other-impl", "hidden-property"⟩]
+def clientImpls : List ExposureImpl :=
+  [⟨"hidden-impl", ["hidden-value", "trait"]⟩, ⟨"other-impl", ["unused-value", "trait"]⟩]
+#guard (publicSurface ["new", "trait"] associatedReferences clientImpls).contains "associated-field"
+#guard !(publicSurface ["new", "trait"] associatedReferences clientImpls).contains "hidden-property"
+#guard !(publicSurface ["new"] associatedReferences clientImpls).contains "associated-type"
+
+def cLayout : List SignatureRef := [⟨"echo", "record"⟩, ⟨"record", "private-field-type"⟩]
+def cCrate (decl : String) : String :=
+  if decl == "echo" then "tool" else if decl == "record" then "codec" else "storage"
+#guard foreignExposure ["echo"] cLayout cCrate (fun _ dst => dst != "storage") "tool" ==
+  ["private-field-type"]
+#guard foreignExposure [] cLayout cCrate (fun _ dst => dst != "storage") "tool" == []
+#guard foreignExposure ["echo"] cLayout cCrate (fun _ _ => true) "tool" == []
+
+
 #guard qualifiedReceiverMatches .shr (some .shr)
 #guard qualifiedReceiverMatches .mut (some .mut)
 #guard qualifiedReceiverMatches .val none
