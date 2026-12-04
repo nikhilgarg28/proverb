@@ -777,6 +777,10 @@ partial def placeRoot (n : Nat) : B (Option (Option Nat)) := do
 /-- A place changed: assigned, or borrowed by `&mut`. It is changed only
 through `mut` or `&mut` (`values.local`, `P0210`). -/
 partial def changeable (place : Nat) (at_ : Nat) : B Unit := do
+  let f ← file
+  if f.kind place == "Lit" && (f.child place "Str").isSome then
+    report "P0210" place
+    return
   match ← placeRoot place with
   | some (some d) =>
     match (← get).locals[d]? with

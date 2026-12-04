@@ -1420,6 +1420,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// rooted in a local declared `mut`, or in a parameter or alias held
     /// by `&mut`.
     fn require_mutable(&mut self, e: Node<'r>, doing: &str) {
+        let mut place = e;
+        while matches!(place.kind(), K::ParenExpr | K::WithPerms)
+            && let Some(inner) = first_expr(place)
+        {
+            place = inner;
+        }
+        if place.kind() == K::Lit && place.child(K::Str).is_some() && self.is_place(place) {
+            self.report(Diagnostic::new(
+                codes::NOT_MUTABLE,
+                "cannot mutably borrow an immutable text literal",
+                place.span(),
+                "this literal can only be borrowed by &",
+            ));
+            return;
+        }
         let Some((decl, local)) = self.root(e) else {
             return;
         };

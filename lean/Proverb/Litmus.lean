@@ -1359,7 +1359,7 @@ def booleanTests : List Test := [false,true].flatMap fun x =>
         prove (eq (tv "b") (.bool (!x && y))), .ret (cp "b") []] }
 
 def textTests : List Test :=
-  let text : StaticDecl := { name := "TEXT", ty := .str, init := .const ("é" ++ String.singleton (Char.ofNat 0) ++ "🙂") }
+  let text : StaticDecl := { name := "TEXT", ty := .str, init := .bytes ("é" ++ String.singleton (Char.ofNat 0) ++ "🙂") }
   [
     { name := "a text literal length counts UTF-8 bytes", rule := "text.str", accept := true,
       run := some (.returned "7"), prog := withCore u32 [

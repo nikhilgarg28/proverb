@@ -344,6 +344,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             Node::Var(x) | Node::Const(x) => self.n(x),
             Node::Nat(n) => n.to_string(),
             Node::BigNat(i) => self.st.big_nat_text(i),
+            Node::Bytes(i) => format!("{:?}", self.st.byte_string(i)),
             Node::Bool(b) => b.to_string(),
             Node::App(..) => {
                 // an application is written with its head first
@@ -541,13 +542,6 @@ impl<'a, 'p> Cx<'a, 'p> {
         let d = self.static_of(x)?;
         let ty = self.st.import_ty(&self.d.store, d.ty);
         let init = self.st.import(&self.d.store, d.init, &mut |_| None);
-        if self.st.ty_node(ty) == TyNode::Str
-            && let Node::Const(text) = self.st.node(init)
-        {
-            let len = self.n(text).len() as u64;
-            let len = self.st.nat(len);
-            return Ok((ty, self.st.mk2(crate::intern::TEXT, init, len)));
-        }
         Ok((ty, init))
     }
 
@@ -3116,7 +3110,7 @@ fn check_prepared(
             if sd.is_mut {
                 return Err("a text literal is immutable".into());
             }
-            if !matches!(sd.init, crate::Term::Const(_)) {
+            if !matches!(sd.init, crate::Term::Bytes(_)) {
                 return Err("a text static needs a UTF-8 literal".into());
             }
         } else if !d.is_plain(&d.store, s.ty.0) {

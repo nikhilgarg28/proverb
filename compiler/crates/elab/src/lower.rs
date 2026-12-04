@@ -1096,7 +1096,7 @@ impl<'a> Lw<'a> {
             proverb_core::StaticDecl {
                 name: name.clone(),
                 ty: CTy::Str,
-                init: Term::Const(text),
+                init: Term::Bytes(text),
                 is_mut: false,
             },
         );
@@ -1657,6 +1657,9 @@ impl<'a> Lw<'a> {
             return Ok(Arg::Val(self.operand(inner)?));
         }
         let p = self.place(inner)?;
+        if matches!(p, Place::Stat(_)) && mode == Mode::Mut {
+            return Err(Box::new(crate::codes::mut_text_literal(inner.span())));
+        }
         let kind = if mode == Mode::Mut {
             Use::Change
         } else {

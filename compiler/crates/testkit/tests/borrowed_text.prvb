@@ -6,5 +6,7 @@ fn main() -> u32 {
     assert(nonempty("\u{1f642}\0") == 5);
     assert(size(r"\n") == 2);
     assert(size(&"") == 0);
+    assert(size("arr") == 3);
+    assert(size("()") == 2);
     42
 }

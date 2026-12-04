@@ -173,15 +173,10 @@ def staticOf (prog : Program) (x : String) : Chk StaticDecl :=
   | none => err s!"unknown static {x}"
   | some d => if d.isMut then err s!"static mut {x} is not a place: its storage is reached through acquire" else pure d
 
-def staticContent (d : StaticDecl) : Term :=
-  match d.ty, d.init with
-  | .str, .const text => Term.mk2 "text" (.const text) (.nat text.utf8ByteSize)
-  | _, _ => d.init
-
 /-- The type and content of the root of an element or range place. -/
 def rootOf (prog : Program) (s : Sym) : Root → Chk (Ty × Content)
   | .loc x => getLocal s x
-  | .stat x => do let d ← staticOf prog x; pure (d.ty, .flat (.whole (staticContent d)))
+  | .stat x => do let d ← staticOf prog x; pure (d.ty, .flat (.whole d.init))
 
 def elemTy : Ty → Chk Ty
   | .array t _ | .slice t => pure t
@@ -261,7 +256,7 @@ def readFC (prog : Program) (s : Sym) : Place → Chk FC
           match fs.lookup f with
           | some fc => pure fc
           | none => err s!"no field {f} in {x}"
-  | .stat x => do let d ← staticOf prog x; pure (.whole (staticContent d))
+  | .stat x => do let d ← staticOf prog x; pure (.whole d.init)
   | p => do let (t, _) ← partTerm prog s p; pure (.whole t)
 
 /-- The content of a place that is about to be changed: a field of a whole
@@ -1215,7 +1210,7 @@ def checkStatics (prog : Program) : Chk Unit := do
     -- static.class: a static holds no permission and no linear value
     if d.ty == .str then
       match d.init with
-      | .const _ => if d.isMut then err "a text literal is immutable"
+      | .bytes _ => if d.isMut then err "a text literal is immutable"
       | _ => err "a text static needs a UTF-8 literal"
     else if !isPlain prog d.ty then err s!"static {d.name}: its type is not plain"
 
