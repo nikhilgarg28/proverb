@@ -1265,7 +1265,7 @@ impl<'w> R<'w> {
             );
             return;
         }
-        if item.vis >= vis {
+        if self.w.visibility_covers(item, vis, self.id) {
             return;
         }
         let d = Diagnostic::new(
@@ -1666,7 +1666,7 @@ impl<'w> R<'w> {
         let scope = self.locals.len();
         let outer = (self.signature.take(), self.in_container);
         let inherited = self.member_visibility.take();
-        let vis = inherited.unwrap_or_else(|| Vis::of(n, &self.f.text));
+        let vis = inherited.unwrap_or_else(|| self.w.visibility_of(self.id, n));
         if inherited.is_some()
             && let Some(written) = n.child(Kind::Vis)
         {
@@ -1825,8 +1825,9 @@ impl<'w> R<'w> {
                 Kind::FieldList => {
                     let from = self.locals.len();
                     for field in c.children().filter(|f| f.kind() == Kind::Field) {
-                        let field_vis = Vis::of(field, &self.f.text);
-                        if field_vis > vis
+                        let field_vis = self.w.visibility_of(self.id, field);
+                        if !self.w.organized_modules.contains_key(&self.f.module)
+                            && field_vis > vis
                             && let Some(written) = field.child(Kind::Vis)
                         {
                             // `mod.vis.fields`
@@ -1862,7 +1863,8 @@ impl<'w> R<'w> {
                         self.children(field);
                         if let Some(field_name) = field_name {
                             self.bind_group(from, field_name, LocalKind::Field);
-                            self.field_visibility.push((field_name.index(), field_vis));
+                            self.field_visibility
+                                .push((field_name.index(), field_vis.min(vis)));
                         }
                     }
                 }
@@ -2052,7 +2054,7 @@ impl<'w> R<'w> {
     /// A trait or an `impl` block.
     fn container(&mut self, n: Node<'w>) {
         self.in_container = true;
-        let inherited = (n.kind() == Kind::TraitItem).then(|| Vis::of(n, &self.f.text));
+        let inherited = (n.kind() == Kind::TraitItem).then(|| self.w.visibility_of(self.id, n));
         if n.kind() == Kind::ImplItem {
             self.signature = None;
         }

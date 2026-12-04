@@ -793,6 +793,57 @@ fn explicit_modules_and_cfg_are_checked_from_manifest_roots() {
 }
 
 #[test]
+fn restricted_visibility_names_an_ancestor_and_admits_its_descendants() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"scope\"\n");
+    let source = "
+        mod host {
+            mod inner {
+                pub(in crate::host) struct Value { pub code: u32 }
+                pub(super) fn value() -> Value { Value { code: 4u32 } }
+                pub(in self) fn only_here() {}
+                pub(super) mod nested { pub(in super::super) fn walk() {} }
+            }
+            mod sibling {
+                pub(in super) fn consume() -> u32 {
+                    crate::host::inner::nested::walk();
+                    let value = super::inner::value();
+                    value.code
+                }
+            }
+            pub(crate) fn invoke() -> u32 { sibling::consume() }
+        }
+        pub fn entry() -> u32 { host::invoke() }
+    ";
+    w.write("src/lib.prvb", source);
+    success(w.run(&["check"]));
+
+    w.write(
+        "src/lib.prvb",
+        &format!("{source} fn outside() {{ host::inner::nested::walk(); }}"),
+    );
+    let inaccessible = w.run(&["check"]);
+    assert!(!inaccessible.status.success() && text(&inaccessible).contains("visible"));
+
+    w.write(
+        "src/lib.prvb",
+        "mod a {} mod b { pub(in crate::a) fn invalid() {} }",
+    );
+    let unrelated = w.run(&["check"]);
+    assert!(
+        !unrelated.status.success()
+            && text(&unrelated).contains("visibility restriction must name an ancestor")
+    );
+    w.write("src/lib.prvb", "pub(super) fn outside_root() {}");
+    let outside_root = w.run(&["check"]);
+    assert!(
+        !outside_root.status.success()
+            && text(&outside_root).contains("visibility restriction must name an ancestor")
+    );
+}
+
+#[test]
 fn inline_modules_and_path_attributes_use_logical_identities() {
     let w = Workspace::new();
     fs::create_dir_all(w.0.join("src/inline")).unwrap();

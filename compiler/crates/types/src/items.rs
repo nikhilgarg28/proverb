@@ -1365,7 +1365,7 @@ fn collect_file(
                         fields.push(FieldSig {
                             name: name.text(text).to_string(),
                             ty: lower.ty(tnode),
-                            vis: Vis::of(f, text),
+                            vis: reader.resolved.world.visibility_of(file, f).min(item.vis),
                             span: name.span(),
                             logical,
                             proof: tnode.kind() == K::ProofType,
@@ -2068,7 +2068,7 @@ fn function(
         file,
         node: n.index(),
         name_span: name.map_or(n.span(), |n| n.span()),
-        vis: Vis::of(n, text),
+        vis: reader.resolved.world.visibility_of(file, n),
         visibility_file: file,
         generics,
         logical_results,
