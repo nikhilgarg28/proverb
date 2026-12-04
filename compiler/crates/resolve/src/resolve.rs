@@ -8,7 +8,7 @@
 //! one before it names.
 
 use crate::codes;
-use crate::imports::Lookup;
+use crate::imports::{BlockImports, Lookup};
 use crate::names::{self, BUILTIN, PLANNED, Standing};
 use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World, name_of};
 use crate::{File, FileNames};
@@ -199,6 +199,7 @@ struct R<'w> {
     id: FileId,
     f: &'w File,
     imports: Vec<Imported<'w>>,
+    blocks: Vec<BlockImports>,
     locals: Vec<(&'w str, Local)>,
     /// the locals of the declaration being resolved that are out of scope
     gone: Vec<(&'w str, Local)>,
@@ -443,6 +444,7 @@ impl<'w> R<'w> {
             id,
             f: w.file(id),
             imports: Vec::new(),
+            blocks: Vec::new(),
             locals: Vec::new(),
             gone: Vec::new(),
             uses: Vec::new(),
@@ -608,12 +610,35 @@ impl<'w> R<'w> {
         }
     }
 
+    fn lexical_lookup(&self, name: &str, ty: bool) -> Lookup {
+        let local = |slice: &[(&str, Local)]| {
+            slice
+                .iter()
+                .rev()
+                .find(|(n, l)| *n == name && l.type_namespace == ty)
+                .map(|(_, l)| Def::Local(*l))
+        };
+        let mut end = self.locals.len();
+        for block in self.blocks.iter().rev() {
+            if let Some(def) = local(&self.locals[block.locals_start..end]) {
+                return Lookup::Found(def);
+            }
+            let imported = block.lookup(name, ty);
+            if imported != Lookup::Missing {
+                return imported;
+            }
+            end = block.locals_start;
+        }
+        local(&self.locals[..end]).map_or(Lookup::Missing, Lookup::Found)
+    }
+
     fn existing(&self, name: &str, ty: bool) -> Option<Def> {
-        self.locals
-            .iter()
-            .rev()
-            .find(|(n, l)| *n == name && l.type_namespace == ty)
-            .map(|(_, l)| Def::Local(*l))
+        let lexical = match self.lexical_lookup(name, ty) {
+            Lookup::Found(def) => Some(def),
+            Lookup::Ambiguous => Some(Def::Unresolved),
+            Lookup::Missing => None,
+        };
+        lexical
             .or_else(|| {
                 self.imports
                     .iter()
@@ -1028,19 +1053,25 @@ impl<'w> R<'w> {
     }
 
     fn indexed_name(&mut self, module: ModuleId, name: Node<'w>) -> Option<Def> {
-        let text = self.text(name);
-        match self
-            .w
-            .imports
-            .lookup(self.w, module, text, self.type_namespace, self.id)
-        {
+        let lookup = self.w.imports.lookup(
+            self.w,
+            module,
+            self.text(name),
+            self.type_namespace,
+            self.id,
+        );
+        self.select_name(name, lookup)
+    }
+
+    fn select_name(&mut self, name: Node<'w>, lookup: Lookup) -> Option<Def> {
+        match lookup {
             Lookup::Missing => None,
             Lookup::Found(def) => Some(def),
             Lookup::Ambiguous => {
                 self.error(
                     Diagnostic::new(
                         codes::UNRESOLVED,
-                        format!("`{text}` is ambiguous"),
+                        format!("`{}` is ambiguous", self.text(name)),
                         name.span(),
                         "more than one declaration is imported here",
                     )
@@ -1119,13 +1150,9 @@ impl<'w> R<'w> {
             }
             return Def::SelfType;
         }
-        if let Some((_, local)) = self
-            .locals
-            .iter()
-            .rev()
-            .find(|(n, l)| *n == text && l.type_namespace == self.type_namespace)
-        {
-            return Def::Local(*local);
+        let lexical = self.lexical_lookup(text, self.type_namespace);
+        if let Some(def) = self.select_name(name, lexical) {
+            return def;
         }
         if name.kind() == Kind::SelfLower {
             self.error(
@@ -2245,7 +2272,24 @@ impl<'w> R<'w> {
                 self.type_namespace = false;
             }
         }
+        let explicit = self.w.organized_modules.contains_key(&self.f.module);
+        if explicit {
+            let (imports, names) = BlockImports::resolve(
+                self.w,
+                self.id,
+                n,
+                scope,
+                &self.locals[scope..],
+                &self.blocks,
+            );
+            self.diags.extend(names.diags);
+            self.uses.extend(names.uses);
+            self.blocks.push(imports);
+        }
         self.children(n);
+        if explicit {
+            self.blocks.pop();
+        }
         self.leave(scope);
         self.in_block = outer_block;
     }
@@ -2253,17 +2297,6 @@ impl<'w> R<'w> {
     fn walk(&mut self, n: Node<'w>) {
         match n.kind() {
             k if k.is_token() => {}
-            Kind::UseItem if self.w.organized_modules.contains_key(&self.f.module) => {
-                self.error(
-                    Diagnostic::new(
-                        codes::BAD_IMPORT,
-                        "block-local imports are not supported yet",
-                        n.span(),
-                        "use inside a block",
-                    )
-                    .help("Move the import to module scope."),
-                );
-            }
             Kind::Error | Kind::Attr | Kind::Vis | Kind::UseItem | Kind::TrustedNote => {}
             Kind::Block => self.block(n),
             k if ItemKind::of(k).is_some() || k == Kind::ImplItem => {

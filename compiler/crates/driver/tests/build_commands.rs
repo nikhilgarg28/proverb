@@ -1333,3 +1333,50 @@ fn glob_imports_deduplicate_and_only_diagnose_used_ambiguity() {
     let self_glob = w.run(&["check"]);
     assert!(!self_glob.status.success() && text(&self_glob).contains("cannot import itself"));
 }
+
+#[test]
+fn block_imports_are_lexical_and_visible_before_their_written_position() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"lexical\"\n");
+    let source = "
+        mod a { pub fn pick() -> u32 { 2u32 } }
+        mod b { pub fn pick() -> u32 { 3u32 } }
+        use crate::a::pick;
+        fn main() -> u32 {
+            let before = pick();
+            use crate::b::pick;
+            let nested = { use crate::a::pick; pick() };
+            pub use crate::b::pick as exposed;
+            before + nested + exposed()
+        }
+    ";
+    w.write("src/main.prvb", source);
+    let result = w.run(&["run"]);
+    assert_eq!(result.status.code(), Some(8), "{}", text(&result));
+
+    w.write(
+        "src/main.prvb",
+        format!("{source} fn outside() -> u32 {{ exposed() }}"),
+    );
+    let escaped = w.run(&["check"]);
+    assert!(!escaped.status.success() && text(&escaped).contains("exposed"));
+
+    w.write(
+        "src/main.prvb",
+        "mod a { pub fn pick() {} }
+        fn main() { fn pick() {} use crate::a::pick; }",
+    );
+    let conflict = w.run(&["check"]);
+    assert!(!conflict.status.success() && text(&conflict).contains("already a name in this block"));
+
+    w.write(
+        "src/main.prvb",
+        "fn main() { let local = 1u32; use local as alias; }",
+    );
+    let capture = w.run(&["check"]);
+    assert!(
+        !capture.status.success()
+            && text(&capture).contains("cannot resolve `local` in this import")
+    );
+}
