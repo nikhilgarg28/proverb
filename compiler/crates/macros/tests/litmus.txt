@@ -1,4 +1,4 @@
-# 47 fails, 44 not yet, 30 passes, 7 unparsed
+# 45 fails, 44 not yet, 32 passes, 7 unparsed
 passes    argument-names-template-local.reject
 not yet   argument-returns.accept
 passes    argument-type.reject
@@ -63,7 +63,7 @@ passes    macro-as-value.reject
 unparsed  macro-in-template.reject
 fails     macro-on-field.reject
 not yet   macro-on-generated.accept
-fails     members-collide.reject
+passes    members-collide.reject
 not yet   mixed-element-types.reject
 fails     name-not-identifier.reject
 fails     names-from-attributes.accept
@@ -110,7 +110,7 @@ passes    template-with-type.accept
 passes    template-without-type.reject
 unparsed  trusted-call.reject
 passes    two-derive-macros.reject
-fails     two-macros-one-name.reject
+passes    two-macros-one-name.reject
 fails     type-as-expression.reject
 fails     type-decides-member.reject
 not yet   typed-check.accept

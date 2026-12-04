@@ -585,19 +585,33 @@ fn rewrite(
                     format!("); while {i} < {e} {{ let {p} = {i}; {i} = {i} + 1; "),
                 ));
             } else {
-                let a = format!("{GENERATED}a{k}");
+                // a place is read where it is, so that it can be looped over
+                // again; anything else is held first
+                let place = is_place(over.text(text));
+                let a = if place {
+                    over.text(text).to_string()
+                } else {
+                    format!("{GENERATED}a{k}")
+                };
                 edits.push((
                     kw.span().start,
                     over.span().start,
-                    format!("{{ let {a} = ("),
+                    if place {
+                        "{ ".to_string()
+                    } else {
+                        format!("{{ let {a} = (")
+                    },
                 ));
-                edits.push((
-                    over.span().end,
-                    open,
-                    format!(
-                        "); let mut {i} = 0usize; while {i} < {GENERATED}len(&{a}) {{ let {p} = {GENERATED}get(&{a}, {i}); {i} = {i} + 1usize; "
-                    ),
-                ));
+                let rest = format!(
+                    "let mut {i} = 0usize; while {i} < {GENERATED}len(&{a}) {{ let {p} = {GENERATED}get(&{a}, {i}); {i} = {i} + 1usize; "
+                );
+                if place {
+                    // the place itself stays written, then is passed over
+                    edits.push((over.span().start, over.span().end, String::new()));
+                    edits.push((over.span().end, open, rest));
+                } else {
+                    edits.push((over.span().end, open, format!("); {rest}")));
+                }
             }
             edits.push((block.span().end, block.span().end, " }".into()));
         } else if n.kind() == Kind::AssignExpr

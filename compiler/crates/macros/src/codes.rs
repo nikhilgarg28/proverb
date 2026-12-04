@@ -23,6 +23,8 @@ pub const INELIGIBLE: Code = Code(413);
 /// A derive macro, or a derive of a trait, that is not as `macro.derive`
 /// says.
 pub const DERIVE: Code = Code(414);
+/// A name a macro generates that is already declared or generated.
+pub const COLLISION: Code = Code(415);
 
 /// Every code of this crate's range that it reports.
 pub const ALL: &[Code] = &[
@@ -40,6 +42,7 @@ pub const ALL: &[Code] = &[
     NOT_IN_MACROS,
     EVALUATION,
     DERIVE,
+    COLLISION,
     // INELIGIBLE needs a static or a `trusted` function in the macro's
     // code, which elaboration does not translate yet: no case reaches it
 ];

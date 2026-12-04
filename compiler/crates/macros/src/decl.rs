@@ -188,3 +188,37 @@ pub fn derive_entries(item: Node, text: &str) -> Vec<(String, Span, Span)> {
     }
     out
 }
+
+/// The names declarations give, as a collision is judged
+/// (`macro.collision`): items by name, and the functions of an inherent
+/// implementation by its type and name. A name a use imported a
+/// declaration under (`Pꞏd123`) is the declaration's own.
+pub fn names_of(text: &str) -> (Vec<(String, Span)>, Vec<(String, String, Span)>) {
+    let parsed = proverb_syntax::parse(text);
+    let mut items = Vec::new();
+    let mut members = Vec::new();
+    let own = |t: &str| t.split('\u{A78F}').next().unwrap_or(t).to_string();
+    for item in parsed.tree.root().children() {
+        if item.kind() == Kind::ImplItem {
+            // an implementation of a trait adds no names of its own
+            if item.child(Kind::For).is_some() {
+                continue;
+            }
+            let Some(ty) = item.child(Kind::PathType) else {
+                continue;
+            };
+            let ty = own(ty.text(text).split('<').next().unwrap_or("").trim());
+            if let Some(list) = item.child(Kind::ItemList) {
+                for f in list.children().filter(|c| c.kind() == Kind::FnItem) {
+                    if let Some(id) = f.child(Kind::Ident) {
+                        members.push((ty.clone(), id.text(text).to_string(), id.span()));
+                    }
+                }
+            }
+        } else if let Some(n) = crate::names::item_name(item, text) {
+            let at = item.child(Kind::Ident).map_or(item.span(), |i| i.span());
+            items.push((own(n), at));
+        }
+    }
+    (items, members)
+}
