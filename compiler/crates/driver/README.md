@@ -176,7 +176,10 @@ outputs, other client-selectable impls and C layouts require subsequent work.
 integration targets with cfg(test). The C runner builds one executable per target,
 runs selected tests in fresh children, and requires an outcome and a successful
 exit. It runs the remaining tests in a failing target. Use `--no-fail-fast` to
-continue to later targets. For example:
+continue to later targets. Failed tests display up to 8 KiB each from their
+separately spooled stdout and stderr. Output from passing tests stays hidden.
+
+For example:
 
 ```sh
 proverb test --test public_api

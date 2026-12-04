@@ -487,11 +487,24 @@ fn run_target(
     results.sort_by_key(|(i, _)| *i);
     let mut ok = true;
     for (i, outcome) in results {
+        let name = &tests[i].name;
         match outcome {
-            Ok(()) => println!("test {} ... ok", tests[i].name),
-            Err(reason) => {
+            Ok(None) => println!("test {name} ... ok"),
+            Ok(Some(reason)) => {
                 ok = false;
-                println!("test {} ... FAILED ({reason})", tests[i].name);
+                println!("test {name} ... FAILED ({reason})");
+                for stream in ["stdout", "stderr"] {
+                    if let Err(error) =
+                        show_capture(&capture_path(&scratch.path, i, stream), stream)
+                    {
+                        pipeline::render_failure(&error, options);
+                    }
+                }
+            }
+            Err(mut error) => {
+                ok = false;
+                error.message = format!("test `{name}`: {}", error.message);
+                pipeline::render_failure(&error, options);
             }
         }
     }
@@ -659,27 +672,56 @@ fn decode_frame(frame: &[u8]) -> std::result::Result<(), String> {
     }
 }
 
+fn capture_path(scratch: &Path, id: usize, stream: &str) -> PathBuf {
+    scratch.join(format!("{stream}-{id}"))
+}
+
+fn show_capture(path: &Path, stream: &str) -> Result<()> {
+    const LIMIT: usize = 8192;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take((LIMIT + 1) as u64).read_to_end(&mut bytes))
+        .map_err(|e| Failure::io(path, e))?;
+    if !bytes.is_empty() {
+        let truncated = bytes.len() > LIMIT;
+        bytes.truncate(LIMIT);
+        println!("  {stream}:\n{}", String::from_utf8_lossy(&bytes));
+        if truncated {
+            println!("  [{stream} truncated]");
+        }
+    }
+    Ok(())
+}
+
+// A failed test has a reason. An infrastructure error is a command diagnostic.
 fn child(
     executable: &Path,
     id: usize,
     scratch: &Path,
     directory: &Path,
     timeout: Duration,
-) -> std::result::Result<(), String> {
+) -> Result<Option<String>> {
     let report = scratch.join(format!("result-{id}"));
-    let output = scratch.join(format!("output-{id}"));
-    let file = fs::File::create(&output).map_err(|e| e.to_string())?;
-    let err = file.try_clone().map_err(|e| e.to_string())?;
+    let stdout = capture_path(scratch, id, "stdout");
+    let stderr = capture_path(scratch, id, "stderr");
+    let out = fs::File::create(&stdout).map_err(|e| Failure::io(&stdout, e))?;
+    let err = fs::File::create(&stderr).map_err(|e| Failure::io(&stderr, e))?;
     let start = Instant::now();
     let mut child = Command::new(executable)
         .arg(id.to_string())
         .arg(&report)
         .current_dir(directory)
         .stdin(Stdio::null())
-        .stdout(file)
+        .stdout(out)
         .stderr(err)
         .spawn()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            Failure::new(
+                903,
+                format!("cannot start test executable {}: {e}", executable.display()),
+                "Check whether the test executable is available and runnable.",
+            )
+        })?;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -687,27 +729,30 @@ fn child(
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(e.to_string());
+                return Err(Failure::new(
+                    903,
+                    format!(
+                        "cannot wait for test executable {}: {e}",
+                        executable.display()
+                    ),
+                    "Check whether the test process can be monitored.",
+                ));
             }
         }
         if start.elapsed() >= timeout {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("timeout".into());
+            return Ok(Some("timeout".into()));
         }
         thread::sleep(Duration::from_millis(5));
     };
     if !status.success() {
-        let mut text = Vec::new();
-        if let Ok(file) = fs::File::open(output) {
-            let _ = file.take(8192).read_to_end(&mut text);
-        }
-        return Err(format!("{status} {}", String::from_utf8_lossy(&text)));
+        return Ok(Some(status.to_string()));
     }
     let mut frame = Vec::new();
     let read = fs::File::open(report).and_then(|f| f.take(6).read_to_end(&mut frame));
     if read.is_err() {
-        return Err("missing or malformed test outcome".into());
+        return Ok(Some("missing or malformed test outcome".into()));
     }
-    decode_frame(&frame)
+    Ok(decode_frame(&frame).err())
 }

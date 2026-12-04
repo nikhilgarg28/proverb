@@ -198,6 +198,11 @@ def childOutcome (exit : ChildExit) (frame : OutcomeFrame) : TestOutcome :=
   | .spawnFailed, _ => .infrastructureFailure
   | _, _ => .failed "abnormal child exit"
 
+/-- Each spooled stream independently keeps at most its displayed byte budget. -/
+def capturePrefix (limit : Nat) (bytes : List UInt8) : List UInt8 × Bool :=
+  let retained := bytes.take limit
+  (retained, retained.length < bytes.length)
+
 /-- Given reported target outcomes, which target launches are permitted?
 Individual children are finished by each target before reporting its outcome. -/
 def launchedTargets (noFailFast : Bool) : List (String × Bool) → List String
