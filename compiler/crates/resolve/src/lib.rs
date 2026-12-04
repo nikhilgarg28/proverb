@@ -18,7 +18,7 @@ mod resolve;
 pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
 };
-pub use resolve::{Def, Local, LocalKind, Use};
+pub use resolve::{Def, Local, LocalKind, Use, to_come};
 
 use proverb_syntax::{Diagnostic, Parsed, Source};
 use std::sync::Mutex;

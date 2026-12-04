@@ -442,3 +442,11 @@ mixed package changes +0.079% with the same diagnostics and small-core
 checking changes -0.0175%. The new recursive input uses 66.64 million
 elaboration instructions at head and rejects at the baseline. The artifact
 retains sources, hashes, verdicts and all samples. These are compiler costs.
+
+`lifetime-foundations.json` compares the compiler on main at 4309e06 with the
+source lifetime type and referenced std function selection. The unchanged
+192-function package changes +0.125% in resolution, +0.047% in type checking
+and +1.213% in elaboration instructions. The new lifetime proof uses 9.38
+million elaboration instructions. The baseline rejects that fixture.
+Small-core checking changes +0.015%. The artifact retains sources, binary
+hashes, verdicts and samples.

@@ -270,7 +270,7 @@ fn standing_noun(s: Standing) -> &'static str {
 }
 
 /// A body written `{ .. }`: to be written (`mod.std.pending`).
-pub(crate) fn to_come(block: Node<'_>) -> bool {
+pub fn to_come(block: Node<'_>) -> bool {
     let mut parts = block.children().filter(|c| !c.is_token());
     match (parts.next(), parts.next()) {
         (Some(s), None) => s

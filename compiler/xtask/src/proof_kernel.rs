@@ -190,6 +190,8 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "generic-logical-if.prvb",
         "generic-logical-match.prvb",
         "generic-logical-forall.prvb",
+        "logical-value-parameters.prvb",
+        "opaque-lifetime.prvb",
         "generic-overwrite.prvb",
         "generic-diverging-initializers.prvb",
         "generic-explicit-model.prvb",

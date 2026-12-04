@@ -1,0 +1,71 @@
+# Compile the source lifetime library
+
+- **Kind:** task
+- **Status:** open
+- **Rules:** `types.logical.opaque`, `types.param.logical`, `perm.define`, `perm.index-eq`, `life.types`, `life.rules`, `mod.std.pending`, `mod.std.trusted`
+
+## Goal
+
+A normal source program can pass, borrow and return lifetime-indexed
+references and their required permissions through checked generic code.
+The source lifetime library is compiled with that program. Its keys and
+permissions erase in both build profiles.
+
+## Dependencies
+
+1. Compile referenced std source functions and allow explicit logical value
+   parameters in pure logical functions. Define opaque `Lifetime` in source
+   and check its identity in the kernel.
+2. Carry erased logical terms through runtime signatures, applications and
+   associated families. Implement indexed shape slots through the Core
+   checker, dictionary lowering and specialization. Checked source argument
+   equality and declaration identity precede selection of shared layouts.
+3. Check permission values at source. Lower named and type-selected permission
+   transfers from `needs` and `gives`, fields and calls. Keep multiplicity,
+   borrow modes and exact index equality when converting these uses into Core.
+   Ordinary permissions derive from `Token`. Coordinate the signature
+   determination rules with the RFC 0003 stream.
+4. Validate and emit the authorized trust declarations from std.
+   [The source spelling question](std-trusted-declarations.md) remains open.
+   Keep E8's accepted explicit trust marking in the Core. Preserve
+   [the freshness decision](lifetime-key-fresh.md): each execution of New
+   creates a distinct key. A new binder does not establish a distinct value.
+5. Assemble `Ref`, `RefMut`, `Lent`, `Alive` and `Dead` from the accepted
+   operations. Test mismatched keys, ended scopes, transfer and erasure
+   through both build profiles and every supported backend. Integrate
+   borrowing and cleanup according to the settled using decisions, including
+   E9 where it applies.
+
+## Log
+
+### 2026-12-04, initial foundation
+
+The compiler selects referenced ordinary std functions with source
+bodies, including their direct transitive free-function dependencies.
+An imported pending declaration is available for resolution. Calling it
+still fails elaboration. Explicit logical value parameters of pure free
+functions use checked binder identities, and the standard source now
+declares the opaque logical type `Lifetime`. The kernel checks a pure
+function polymorphic over a lifetime value. A Nat and a separately
+declared opaque type with the same private representation each fail to
+substitute for a lifetime. The new std path does not confer trust.
+
+The Rust rejection controls distinguish an opaque type from Nat and from a
+second opaque type, reject substituting an unrelated logical argument, and
+detect loss of a std function's transitive source dependency. Each check was
+weakened and restored. An imported but unreferenced std function stays outside
+the generated program. Calling a pending std declaration reports P0300.
+
+The normal driver checks the shipped opaque Lifetime declaration and builds
+the source-std fixture through C, Cranelift and LLVM. All backend and build-profile
+combinations return 42. The test harness also checks the C path with sanitizers.
+`perf/lifetime-foundations.json` measures the controlled baseline and head.
+A separate Lean term check verifies logical binder selection and rejects using
+an unrelated binder. The existing Core lifetime and permission tests remain
+the next stage's checks.
+
+The actual-kernel comparison checks 6,797 terms and rechecks 2,390 Rust
+accepts in Lean, with 356 direct contexts and zero disagreements.
+Core compares 890 fixed and 2,000 generated programs, eleven certificate
+families and 2,000 proof-search questions with zero disagreements.
+No decided litmus expectation changes.

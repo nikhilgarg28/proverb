@@ -591,7 +591,11 @@ impl Traits {
                                 &result,
                                 fid,
                                 None,
-                                CheckedLogicEnv::new(vec![]).unwrap(),
+                                CheckedLogicEnv::new(program.logical_definitions.clone()).map_err(
+                                    |message| {
+                                        Box::new(crate::codes::core_rejected(decl.span(), &message))
+                                    },
+                                )?,
                             );
                             if self_model {
                                 cx.bind_model(Receiver::SelfType);

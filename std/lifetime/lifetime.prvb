@@ -1,5 +1,11 @@
 // Lifetimes (chapter 10 of the specification).
 //
-// Still to be written here: `Lifetime`, `Ref`, `RefMut`, `Lent`, `Scope`,
-// `Alive` and `Dead`, and the rules of `life.rules`. Until then the compiler
-// finds these names here with no declaration (`issues/compiler-reads-std.md`).
+use std::class::{Copy, Logical};
+use std::logical::Nat;
+
+// The key's representation is private. Freshness belongs to the rule New.
+#[derive(Logical, Copy)]
+pub struct Lifetime { key: Nat }
+
+// Remaining declarations: Ref, RefMut, Lent, Scope, Alive, Dead and the
+// rules of life.rules.

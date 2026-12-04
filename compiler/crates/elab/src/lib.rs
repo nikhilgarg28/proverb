@@ -19,6 +19,7 @@ pub mod codes;
 mod logic;
 pub mod logical_access;
 mod lower;
+mod source_std;
 
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};
@@ -68,6 +69,7 @@ impl Elaborated {
 pub(crate) struct Names {
     items: HashMap<ItemId, String>,
     fns: HashMap<FnId, String>,
+    logical_types: HashMap<ItemId, String>,
 }
 
 /// The core name of a declaration; `modules` holds each module's path,
@@ -193,14 +195,25 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     let mut names = Names {
         items: HashMap::default(),
         fns: HashMap::default(),
+        logical_types: HashMap::default(),
     };
     let modules: Vec<String> = resolved.world.modules.iter().map(|m| m.shown()).collect();
     // the standard library is declared, and translated only where it is
     // written (`mod.std.pending`)
     let in_std = |file: FileId| resolved.world.in_std(resolved.world.file(file).module);
+    let source_std = source_std::select(resolved, sigs);
+    let emit_function = |i: usize| !in_std(sigs.fns[i].file) || source_std.functions[i];
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
+    let mut logical_definitions = Vec::new();
     for (id, adt) in &adts {
+        if (!in_std(adt.file) || source_std.logical_types.contains(id))
+            && let Some(definition) = logic::opaque_type(resolved, adt)
+        {
+            names.logical_types.insert(**id, definition.name.clone());
+            logical_definitions.push(definition);
+            continue;
+        }
         if in_std(adt.file) {
             continue;
         }
@@ -215,7 +228,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     }
     let item_of_fn: HashMap<FnId, ItemId> = sigs.fn_of_item.iter().map(|(i, f)| (*f, *i)).collect();
     for (i, f) in sigs.fns.iter().enumerate() {
-        if in_std(f.file) {
+        if !emit_function(i) {
             continue;
         }
         let name = if let Some(tr) = f.trait_owner {
@@ -247,7 +260,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     }
 
     let mut program = Program {
-        logical_definitions: Vec::new(),
+        logical_definitions,
         generics: Default::default(),
         target: Some(checked.sigs.target),
         scopes: Vec::new(),
@@ -259,7 +272,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         fns: Vec::new(),
     };
     for (id, adt) in adts {
-        if in_std(adt.file) {
+        if in_std(adt.file) || names.logical_types.contains_key(id) {
             continue;
         }
         let lw = lower::Types {
@@ -504,12 +517,11 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     }
     // each function on its own, on whichever thread takes it
     let typed_contracts = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
-        (!in_std(sigs.fns[i].file))
-            .then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
+        emit_function(i).then(|| logic::typed_postcondition(resolved, checked, FnId(i as u32)))
     });
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
-        if in_std(f.file) || f.logic {
+        if !emit_function(i) || f.logic {
             return None;
         }
         let empty = proverb_types::Body::default();

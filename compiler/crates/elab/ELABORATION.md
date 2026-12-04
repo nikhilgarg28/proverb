@@ -515,3 +515,22 @@ An arbitrary `Prop` parameter does not supply an arm declaration to match.
 Generic trait bounds, `Seq` and other unmodeled logical types, inferred
 proof-match result types, and witness destructuring directly in a runtime body
 remain open. Automatic proposition-arm unfolding is a separate design.
+
+### Logical value parameters and std source
+
+A pure free function can explicitly bind a logical value parameter and apply
+another pure free function to a named logical binding. Type parameters and
+logical values occupy their own positions in the checked binder telescope.
+Applications and proofs are checked by the kernel and erase in runtime code.
+The implemented opaque logical struct shape has a private scalar representation
+and a distinct sealed type in the kernel. The source declaration of
+`std::lifetime::Lifetime` uses this shape. A client can bind a key and prove
+equalities about it. Construction and observation of the private representation
+through source fields require later elaboration.
+
+Referenced std free functions with source bodies are selected by resolved
+declaration identity, including transitive calls and pure proof helpers.
+Imports alone introduce names. Unwritten std bodies are rejected when used,
+and this path does not admit assumptions. Executable logical generics,
+indexed layout checking, permission contracts and the lifetime operations
+remain open.

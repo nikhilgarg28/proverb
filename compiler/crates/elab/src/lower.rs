@@ -1984,14 +1984,15 @@ impl<'a> Lw<'a> {
         }
     }
 
-    /// A function of the standard library is declared and not yet
-    /// written (`mod.std.pending`), so it has no core form to call.
-    fn not_std(&self, f: FnId, at: Span) -> R<()> {
+    /// A referenced std declaration needs a selected source body or a
+    /// separately implemented intrinsic before it can become a core call.
+    fn check_std_source(&self, f: FnId, at: Span) -> R<()> {
         let file = self.checked.sigs.fns[f.0 as usize].file;
         if self
             .resolved
             .world
             .in_std(self.resolved.world.file(file).module)
+            && !self.tys.names.fns.contains_key(&f)
         {
             return Err(ny(
                 at,
@@ -2110,7 +2111,7 @@ impl<'a> Lw<'a> {
                 "a call of something other than a function of the program",
             )
         })?;
-        self.not_std(fid, callee.span())?;
+        self.check_std_source(fid, callee.span())?;
         let modes = Self::modes_of(f);
         let args = self.args(e, &modes)?;
         if !f.generics.is_empty()
@@ -2267,7 +2268,7 @@ impl<'a> Lw<'a> {
                     "a method without retained checked declaration identity",
                 )
             })?;
-        self.not_std(found, name_tok.span())?;
+        self.check_std_source(found, name_tok.span())?;
         let f = &sigs.fns[found.0 as usize];
         let Some((mode, _)) = f.receiver else {
             return Err(ny(name_tok.span(), "here", "this call"));
