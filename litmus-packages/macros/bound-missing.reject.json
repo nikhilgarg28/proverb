@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\ntrait Same { fn eq(&self, other: &Self) -> bool; }\n\nmacro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {\n    s.require_fields(Same);\n    `impl<$(for g in s.generics { `$g,` })> Same for S {\n        fn eq(&self, other: &Self) -> bool { $(for f in s.fields { `if !self.$f.eq(&other.$f) { return false; }` }) true }\n    }`\n}\n\nderive Same using same;\n\n#[derive(Same)]\nstruct Wrap<T> { inner: T }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\ntrait Same { fn same(&self, other: &Self) -> bool; }\n\nmacro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {\n    let me: Var<S> = Var::receiver();\n    let other: Var<S> = Var::new(\"other\");\n    let mut gens: Generics = ``;\n    for g in s.generics { gens += `$g,`; }\n    let mut body: Stmts = ``;\n    for f in s.fields {\n        f.ty.require(Same);\n        body += `if !$me.$f.same(&$other.$f) { return false; }`;\n    }\n    `impl<$gens> Same for S { fn same(&$me, $other: &Self) -> bool { $body true } }`\n}\n\nderive Same using same;\n\n#[derive(Same)]\nstruct Wrap<T> { inner: T }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

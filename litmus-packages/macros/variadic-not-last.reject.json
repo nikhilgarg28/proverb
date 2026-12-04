@@ -1,18 +1,18 @@
 {
-  "question": "May a variadic parameter be followed by another?",
+  "question": "May a positional parameter follow a variadic one?",
   "spec": [
     "macro.use.variadic"
   ],
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn odd(..xs: List<Expr<u32>>, last: Expr<u32>) -> Expr<u32> { `$last` }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nmacro fn odd(..xs: ConstArray<Expr<u32>>, last: Expr<u32>) -> Expr<u32> { `$last` }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "a variadic parameter is the last parameter"
+    "contains": "a variadic parameter is the last positional parameter"
   }
 }

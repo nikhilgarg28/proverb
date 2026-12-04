@@ -7,7 +7,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nuse std::shape::{Shaped, ShapeOf, Pair, Field, Unit};\n\ntrait Count { fn count(&self) -> usize; }\nimpl Count for Unit { fn count(&self) -> usize { 0usize } }\nimpl<A, B: Count> Count for Pair<A, B> { fn count(&self) -> usize { 1usize + self.rest().count() } }\n\nmacro fn count_by_shape<S>(s: Struct<S>) -> TraitImpl<S, Count> {\n    `impl Count for S { fn count(&self) -> usize { self.shape().count() } }`\n}\n\nderive Count using count_by_shape;\n\n#[derive(Count)]\nstruct P { x: u32, y: u32 }\n\nfn f(p: &P) -> usize { p.count() }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nuse std::shape::{Shaped, ShapeOf, Pair, Field, Unit};\n\ntrait Count { fn count(&self) -> usize; }\nimpl Count for Unit { fn count(&self) -> usize { 0usize } }\nimpl<A, B: Count> Count for Pair<A, B> { fn count(&self) -> usize { 1usize + self.rest().count() } }\n\nmacro fn count_by_shape<S>(s: Struct<S>) -> TraitImpl<S, Count> {\n    `impl Count for S { fn count(&self) -> usize { self.shape().count() } }`\n}\n\nderive Count using count_by_shape;\n\n#[derive(Count)]\nstruct P { x: u32, y: u32 }\n\nfn f(p: &P) -> usize { p.count() }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

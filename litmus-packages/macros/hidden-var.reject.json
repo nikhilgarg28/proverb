@@ -1,0 +1,18 @@
+{
+  "question": "May argument code refer to a variable created with Var::new?",
+  "spec": [
+    "macro.value.var"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nmacro fn each<T>(x: str, xs: Expr<Vec<T>>, body: Expr<()>) -> Expr<()> {\n    let item: Var<T> = Var::new(x);\n    `for $item in $xs { $body }`\n}\n\nfn f(nums: Vec<u32>) -> u32 {\n    let mut total = 0u32;\n    each!(\"n\", nums, { total = total + n; });\n    total\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "n is not in scope"
+  }
+}

@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\ntrait Same { fn eq(&self, other: &Self) -> bool; }\n\nmacro fn maybe<S>(s: Struct<S>) -> Impl<S> {\n    `impl S { $(for f in s.fields {\n        if f.ty.require(Same) { `fn $(\"same_\" + f.name)(&self) {}` }\n    }) }`\n}\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\ntrait Same { fn same(&self, other: &Self) -> bool; }\n\nmacro fn maybe<S>(s: Struct<S>) -> Impl<S> {\n    let mut gs: Items = ``;\n    for f in s.fields {\n        if f.ty.require(Same) { gs += `fn $(\"same_\" + f.name)(&self) {}`; }\n    }\n    `impl S { $gs }`\n}\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

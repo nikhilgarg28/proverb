@@ -42,7 +42,7 @@ generic parameters, and a rule for which expressions may be generic
 arguments (both tracked on the RFC 0003 branch).
 
 Its proposed rules are [chapter 19](../../spec/19-macros.md) of the
-specification, with 95 package cases as paper examples. No part of the
+specification, with 121 package cases as paper examples. No part of the
 compiler implements it. What has been run is four
 spikes on toy languages, under [spikes/macros](../../spikes/macros/README.md).
 The repository uses "package" for the unit of compilation; the owner
@@ -108,303 +108,213 @@ below is aimed at those two.
 
 ## Design
 
+The proposed rules are [chapter 19](../../spec/19-macros.md); they are the
+precise statement. This section explains the design and the reasons for
+it, and points to rules by identifier.
+
 ### A macro is a function
 
 ```proverb
+use macros::{Struct, Fields, Items};
+
 macro fn builder<S>(s: Struct<S>) -> Struct {
-    let mut b: Struct = `struct $(s.name + "Builder") {
-        $(for f in s.fields { `$f: Option<$f.ty>,` })
-    }`;
-    b.add_impl(`impl $b.ty {
-        $(for f in s.fields {
-            `fn $("with_" + f.name)(mut self, v: $f.ty) -> Self {
-                self.$f = Some(v); self
-            }`
-        })
-        fn build(self) -> Option<S> {
-            Some(S { $(for f in s.fields { `$f: self.$f?,` }) })
-        }
-    }`);
+    let mut fields: Fields = ``;
+    let mut setters: Items = ``;
+    for f in s.fields {
+        fields += `$(f.name): Option<$(f.ty)>,`;
+        setters += `fn $("with_" + f.name)(mut self, v: $(f.ty)) -> Self {
+            self.$(f.name) = Some(v); self
+        }`;
+    }
+    let mut b: Struct = `struct $(s.name + "Builder") { $fields }`;
+    b.add_impl(`impl $(b.ty) { $setters }`);
     b
 }
 ```
 
-A macro function has two kinds of code, and the compiler treats them
-differently throughout.
+A macro function has two kinds of code (`macro.fn`).
 
-- **Ordinary code** is everything outside backticks. It is Proverb,
-  restricted to what the compile-time evaluator can run: pure functions
-  over constants, strings, lists, options, user structs and enums, and
-  the values below. It may call such functions from any package. It has
-  no I/O, no foreign or trusted calls, and its evaluation is bounded. It
-  decides *what* is generated: which items, which members, their names.
-- **Template insides** are the code between backticks. They are the code
-  that is generated.
+- **Ordinary code** is everything outside backticks. It is Proverb, run by
+  the compile-time evaluator, with no I/O, no foreign or trusted calls and
+  no permissions (`macro.fn.code`). It decides what is generated.
+- **Templates** are the code between backticks: the code that is
+  generated.
 
-Names are strings. `s.name + "Builder"` is a `str`; placed where a name is
-expected it becomes that name. Whether it is a legal identifier is checked
-when the macro is used.
+Names are strings: `s.name + "Builder"` placed where a name is expected
+is that name. The types macros work with are declared by the compiler in
+the module `macros`, so the compiler needs nothing from `std` for them.
 
 ### Values
 
-**Declarations** describe things that exist.
+| Family | Types | What can be done |
+|---|---|---|
+| Declarations | `Struct<S>`, `Enum<S>`, `Fn`, `Trait`, `Impl<S>`, `TraitImpl<S, X>`, `Static`, `Decl<S>`; parts `Field<S>`, `Variant<S>`, `Param` | Read names, parts, attributes, visibility, modes. `v.bind()` gives `{ pat, fields }`. Generated ones also `add_impl`. `f.body` assignable under `&mut Fn` (`macro.value.decl`, `macro.value.generated`) |
+| Code | `Expr<T>`, `Pat<T>`, `Type<T>`, `Prop` | Place in a template; read `source`, and `ty` of an `Expr`. Nothing else about their structure (`macro.value.code`) |
+| Variables | `Var<T>` | `Var::new`, `Var::exposed`, `Var::receiver`; placed in a binding position to declare, elsewhere to refer (`macro.value.var`) |
+| Signatures | `f.sig` | Opaque and complete. `named(n)` with fresh `params`; `args()` forwards them (`macro.value.sig`) |
+| Fragments | `Fields`, `Arms`, `Stmts`, `Items` and one per repeated position | Start empty with ``` `` ```, grow with `+=`, place in order (`macro.template.fragment`) |
+| Sequences | `ConstArray<T>` | Immutable, value semantics: `len`, indexing, iteration, `map`, `filter`, `zip`, `concat`, `sum`. Exists only in macro code (`macro.value.array`) |
+| Constants | Types in the class `Literal` | Structural equality; placed as the literal that builds them (`macro.literal`) |
 
-```proverb
-enum Decl<S = Any> {
-    Struct(Struct<S>), Enum(Enum<S>), Fn(Fn), Trait(Trait),
-    Impl(Impl<S>), TraitImpl(TraitImpl<S>), Static(Static),
-}
+Points that are not what the syntax suggests:
 
-struct Struct<S = Any>  { name: str, ty: Type<S>, generics: List<Generic>,
-                              fields: List<Field<S>>, attrs: Attrs, vis: Vis, span: Span }
-struct Enum<S = Any>    { name: str, ty: Type<S>, generics: List<Generic>,
-                              variants: List<Variant<S>>, attrs: Attrs, vis: Vis, span: Span }
-struct Variant<S = Any> { name: str, index: usize, owner: Type<S>,
-                              fields: List<Field<S>>, attrs: Attrs, span: Span }
-struct Field<S = Any>   { name: str, index: usize, owner: Type<S>,
-                              ty: Type, attrs: Attrs, vis: Vis, span: Span }
+- **`Any` is an index, not a type** (`macro.value.any`). `Expr` is
+  `Expr<Any>`: "an expression of a type the compiler knows and this macro
+  did not name". `typed<T>()` recovers the index or gives `None`.
+- **Identity, not spelling** (`macro.value.identity`). A placed `Field` is
+  that member of its own type: in the builder, `self.$(f.name)` names the
+  builder's field and `self.$f` would be rejected, because `f` is a field
+  of `S`. A name written in a template means what it means where the
+  macro is declared. A template's variables are invisible to arguments.
+- **`Var` for shared variables.** A fragment written apart from the
+  template that declares a variable refers to it through a `Var`, which
+  has a type so that the fragment can be checked where it is written:
 
-struct Fn      { name: str, sig: Signature, params: List<Param>, body: Expr,
-                 is_method: bool, attrs: Attrs, vis: Vis, span: Span }
-struct Param   { name: str, index: usize, mode: Mode, ty: Type, attrs: Attrs, span: Span }
-enum   Mode    { Value, Ref, RefMut }
+  ```proverb
+  let me: Var<S> = Var::receiver();
+  let other: Var<S> = Var::new("other");
+  let mut body: Stmts = ``;
+  for f in s.fields {
+      f.ty.require(PartialEq);
+      body += `if $me.$f != $other.$f { return false; }`;
+  }
+  `impl PartialEq for S { fn eq(&$me, $other: &Self) -> bool { $body true } }`
+  ```
 
-struct Trait   { name: str, generics: List<Generic>, methods: List<Fn>, attrs: Attrs, span: Span }
-struct Impl<S = Any>
-               { self_ty: Type<S>, methods: List<Fn>, attrs: Attrs, span: Span }
-struct TraitImpl<S = Any, Tr = Any>
-               { self_ty: Type<S>, of: Trait, methods: List<Fn>, attrs: Attrs, span: Span }
-struct Static  { name: str, ty: Type, attrs: Attrs, vis: Vis, span: Span }
-```
-
-- A tuple struct has fields named `"0"`, `"1"`.
-- `&` is a mode of a parameter or of a `needs` or `gives` entry, never
-  part of a type. `Param.ty` is the type alone.
-- **`Signature` is opaque and complete** (M21). It holds everything a
-  function's signature has: generics, parameters with modes, the result
-  and its mode, `needs` and `gives` with their names and modes, dependent
-  results. `f.sig` can be placed whole in a template, to declare a
-  function with the same signature. The public fields of `Fn` are a
-  summary for reading. A macro does not rebuild a signature from them.
-
-**Code** can be placed in a template and asked for the fields shown.
-
-```proverb
-struct Expr<T = Any> { span: Span, source: str }
-struct Pat<T = Any>  { span: Span, source: str }
-struct Type<T = Any> { .. }
-```
-
-**Constants** are everything else a macro may take: `bool`, integers,
-`str`, and enums, structs, tuples, `Option` and `List` built from them.
-The argument is a constant expression in the caller's scope.
-
-Four things about these values are not what the struct syntax suggests,
-and the compiler supplies them (M22):
-
-- **`Any` is an index, not a type a value has.** `Expr<Any>`, which is
-  what plain `Expr` means, is "an expression of some type the compiler
-  knows and this macro has not named". `Expr<T>` is an expression known to have type `T`. A value
-  indexed by a type converts implicitly to the same value indexed by
-  `Any`.
-- **A value carries identity, not spelling.** A `Field` placed in a
-  template is that field, not a name to be looked up again. A local a
-  template introduces is a new binding no other code can name. A
-  reference written in a template resolves where the macro is defined.
-- **A type created by a macro is named through its binding.** After
-  ``let b: Struct = `struct ..`;`` the type is `b.ty`, `b.fields` are its fields,
-  and `b.add_impl(i)` requires `i`'s self type to be `b.ty`. Two generated
-  types are different types even if their names are the same string.
-- **`v.bind()` returns one value** for a variant: a pattern, and the
-  expressions it binds, one per field, each known to have that field's
-  type. Two calls give two patterns with separate bindings whose parts
-  correspond field by field.
-
-`TraitImpl`'s second parameter is a value parameter of type `Trait`, so
-`TraitImpl<S, PartialEq>` is an implementation of `PartialEq` for `S`.
-
-**What a macro may not see** (M18, M20). `Type` cannot be compared or
-matched, and cannot be traced back to a declaration. In code that decides
-names or signatures, nothing about a type can be inspected at all. In
-code that generates the inside of a function body, a type with no open
-type parameter may be compared for equality and asked its size, which is
-the target's.
+  `Var::exposed(n)` is the one way argument code can see a macro's
+  variable, by the name `n`, for macros like `each!("n", xs, { .. n .. })`.
+- **A body stays in its function.** `f.body` mentions `f`'s parameters,
+  so the scope rule keeps it inside `f`. A second function with the same
+  signature forwards: ``let s = f.sig.named(n); `fn $s { $f($(s.args())) }` ``.
+- **Types are opaque where it matters** (`macro.value.type`). Nothing
+  about a type can decide what is generated. Inside a body, closed types
+  may be compared and their target size asked.
+- **`Literal`** has the shape of Rust's `ConstParamTy`: `bool`, integers,
+  `str`, `()`, tuples, `Option`, `ConstArray` of members, and structs and
+  enums that derive it with member fields; structural equality; no
+  floats, permissions, linear types or references (`&` is a mode in
+  Proverb, not a type). It is meant to serve const generics later too.
 
 ### Templates
 
-A template is code between backticks. It is an ordinary expression of the
-code around it, and its value is an `Expr`, `Pat`, `Type` or declaration
-value. Which one, and so how it is parsed, comes from the type expected
-of it: in `Ok(`impl S {}`)` with a result of `Result<Impl<S>, Error>`,
-`Ok` expects an `Impl<S>`, so the template is an implementation. A
-template must have an expected type. A `let` that binds one states it:
-``let b: Struct = `struct ..`;``.
+A template is an expression of the code around it, parsed in the
+category its expected type names: expression, pattern, type, proposition,
+declaration or fragment (`macro.template`). Every template must have an
+expected type; a `let` binding one states it. `Ok(`..`)` gets its type
+from the macro's declared result.
 
-`$( .. )` is the one way to leave a template. What is inside it is
-ordinary code, evaluated when the macro runs, and its value is placed at
-that position. `$name` and `$name.field` are short for `$(name)` and
-`$(name.field)`.
+`$( e )` is the only way out of a template; `$x` abbreviates `$(x)` for an
+identifier only, so `self.$f.clone()` is the field `f` followed by a call
+(`macro.template.splice`). What a placed value becomes depends on the
+position: a `str` in a name position is a name and in an expression
+position a string literal; a `Literal` value in an expression position is
+the literal that builds it.
 
-| Value | Position | Becomes |
-|---|---|---|
-| `str` | a name | that name |
-| `str`, integer, `bool`, other constants | an expression | a literal |
-| `Field`, `Variant` | a member or constructor | that member |
-| `Type` | a type | that type |
-| `Expr`, `Pat` | an expression, a pattern | itself |
-| `Signature` | after `fn` | the whole signature, name included |
-| `Fn`, `Static` | an expression | a reference to it |
-| `Trait` | a trait position | a reference to it |
+A fragment is one entry of a repeated position of the grammar, with its
+separator. There is no special grammar: the parser enters the rule it
+already has for that position. Fragments are built in ordinary code, in
+loops, conditionally and in helpers, and are checked where they are
+written (`macro.template.fragment`).
 
-Rules particular to templates:
-
-- A `for` directly inside `$( .. )` collects: its value is the values of
-  its body, in order. An `if` without `else` contributes nothing when
-  false.
-- A template for part of a construct (one field, one match arm, one
-  statement) may appear only inside the `$( .. )` whose position gives it
-  a category. It cannot be bound, stored or returned. Whole expressions,
-  patterns, types and declarations can.
-- An expression that mentions a variable bound inside a template must not
-  be placed outside the scope of that binding. The definition is rejected
-  where this can be seen; a check when the macro runs is the backstop.
+A variable declared by a template, and code mentioning it, stays within
+its scope (`macro.template.scope`). Storing such code where it could
+escape is rejected at the definition; a placement outside the scope is
+rejected at the use. A macro whose definition shows no such code can
+escape skips the check at uses.
 
 ### Using a macro
-
-The signature decides where a macro may be used.
 
 | Signature | Use | Effect |
 |---|---|---|
 | First parameter is a declaration type | `#[name(..)]` on an item of that kind | Returned declarations are added beside the item |
-| First parameter is `&mut` a declaration type | the same | The macro may also change the item |
-| No declaration parameter; returns `Expr` | `name!(..)` in an expression | Replaced by the result |
-| The same; returns `Type`, `Pat` or declarations | `name!(..)` in a type, a pattern or a module | Replaced by the result |
+| First parameter is `&mut Fn` | the same | The macro may also assign the function's body |
+| No declaration parameter | `name!(..)` where the result's category is expected | Replaced by the result |
 
-- **Data attributes.** Attributes on fields, variants and parameters are
-  never macros. They are written `#[attr(Value)]` with a constant of a
-  declared type and read with `f.attrs.has<Skip>()` and
-  `f.attrs.get<Rename>()`. `attr` is also allowed on statics and
-  functions.
-- **Arguments** are parsed by the parameter's type: `Expr` takes an
-  expression, `Pat` a pattern, `Type` a type, anything else a constant
-  expression. The arguments of `name!(..)` are kept as balanced text until
-  `name` is resolved. A macro cannot define a macro.
-- **Variadics.** A last parameter written `..xs: List<X>` takes the
-  remaining arguments.
-- **Options** are one struct parameter; `key = value` in an attribute
-  fills its fields, and unwritten fields take the struct's default.
-- **Changing an item.** A macro with a `&mut` subject may assign a
-  function's `body` and nothing else. Name, signature and contract are
-  unchanged by construction. Macros without `&mut` on one item do not
-  depend on their order; those with it run in the order written.
-- **`needs` on a macro** states what its result takes from the scope
-  where it is used.
-- **`#[derive(X)]`** (M10). `derive X using m;`, written in the package
-  that declares the trait `X`, makes the macro `m` the derive macro of
-  `X`. `m` takes a struct, enum or declaration of `S` and gives
-  `TraitImpl<S, X>`. A trait has at most one. `#[derive(X)]` on an item
-  runs it, and is an error for a trait with none. `derive impl` is
-  retired (M24): a trait whose implementation follows from its shape
-  gets a derive macro that goes through the shape, as in
-  `gen.derive.impl`. The classes and `Model` are derived by the compiler
-  as before. Which macro derives
-  a trait is part of the package's signature and is read while
-  declarations are collected; finding it never requires checking a body
-  or a generated implementation. A macro that implements a trait by
-  another route is used by its own name.
+- **Parameters** (`macro.use.params`): after the subject, each is a code
+  value, a `Literal` type or a `ConstArray` of either. The last may be the
+  options.
+- **Options** (`macro.use.options`): a struct-typed last parameter, which
+  must be `Literal`, given by `key = value` after the positional
+  arguments, also after a variadic. Missing fields come from `Default`
+  if the struct implements it and must otherwise be given. A top-level
+  `x = 1` in arguments is always an option; an assignment passed as an
+  expression goes in braces.
+- **Variadics** (`macro.use.variadic`): the last positional parameter
+  may be `..xs: ConstArray<X>`.
+- **Calls** (`macro.use.call`): a macro returning `Expr<T>` is checked at a
+  use like a generic function with that signature, so the expected type
+  flows into its arguments.
+- **`needs`** on a macro states what its result takes from the use's
+  scope (`macro.use.needs`).
+- **Data attributes** (`macro.attr`): `#[attr(v)]` on fields, variants,
+  parameters, statics and functions, read by type with `attrs.has<A>()`
+  and `attrs.get<A>()`.
+- **Derive** (`macro.derive`): `derive X using m;`, written in the
+  package that declares the trait `X`, makes `m` its derive macro.
+  `#[derive(X)]` runs it. `derive impl` is retired (M24); a trait that
+  follows from its shape gets a derive macro that goes through the shape
+  (`gen.derive.impl`).
+
+**A use means its expansion** (`macro.use.expansion`): it is accepted
+exactly when the generated code is, and behaves as it does. An argument
+placed twice is evaluated twice.
 
 ### Obligations and errors
 
-`require` states a condition on the macro's arguments that the compiler
-must establish at each use.
-
-```proverb
-f.ty.require(Serialize);       // this field's type implements Serialize
-d.require_fields(PartialEq);   // every field's type implements PartialEq
-args[i].require(Display);      // this argument's type implements Display
-```
-
-It returns nothing. A macro cannot ask whether a trait is implemented and
-branch on the answer. When it fails at a use, the compiler reports it at
-the field or argument, naming the macro that required it.
-
-For a generic type, the bounds of a generated implementation
-(`impl<A: Eq> Eq for Pair<A>`) are written in the template. They are not
-inferred from `require`; a `require` is checked under them.
-
-Errors (M8). A macro's ordinary code is typed as any function's is, so a
-macro that can fail says so in its result and returns `Ok` or `Err` on
-every path; one whose result is not a `Result` cannot return `Err`.
-
-```proverb
-struct Error { span: Span, message: str, notes: List<(Span, str)> }
-
-macro fn format(fmt: str, ..args: List<Expr>) -> Result<Expr<String>, Error>
-```
-
-- A helper's `Err` is an ordinary value its caller can handle.
-- An `Err` returned by the macro itself becomes a compiler error at its
-  span, with the use of the macro noted.
-- A failed `require`, or any other failed obligation, is not a `Result`
-  and cannot be observed by the macro.
-- **A use that fails publishes nothing.** If a macro changes its subject
-  and then returns `Err`, the subject is unchanged and no declaration it
-  built is added. The same holds when an obligation fails or the macro
-  aborts.
-- An abort while the macro runs is reported as a fault in the macro, with
-  the chain of calls inside it.
+- **`t.require(X)`** on a `Type` (`macro.require`) states that `t` must
+  implement `X` at this use, optionally with a message. It gives no value:
+  a macro cannot ask whether a trait is implemented, because the answer
+  could depend on impls other macros generate or other crates add.
+  Bounds of a generated generic impl are written in its template
+  (`macro.require.bounds`).
+- **Errors** (`macro.error`): a macro that can fail declares
+  `Result<T, Error>` and returns `Ok` or `Err` like any function.
+  `Error::at(v, msg)` names the value the error is about (the subject, a
+  field, an attribute or an argument). The compiler builds the
+  diagnostic: it reports at `v`'s place in the program, with `msg`, the
+  macro's name and the use. There is no `Span` type. `require` covers
+  types and traits; `Err` covers what only the macro understands:
+  unsupported shapes, conflicting attributes, malformed contents of
+  string arguments, arguments that disagree, and domain rules.
+- **A failed use publishes nothing** (`macro.error.atomic`): no
+  declaration it built is added and no change to its subject is kept.
 
 ### Two stages
 
-A use of an item macro is evaluated once, as a pure function of its
-inputs, but its result is consumed in two stages with different powers
-(M20). The compiler enforces the difference by what each stage can reach.
-
-**The names stage** produces an outline: the items and members the macro
-generates, their names, their signatures and the heads of generated
-implementations. Function bodies in it are not yet generated.
-
-- It can read: the item's own declaration as written, its attributes, the
-  attribute's arguments, and the results of ordinary compile-time
-  functions.
-- It cannot read: any type's resolution; a function body or its source
-  text; whether a trait is implemented; the list of a type's
-  implementations; anything about another item.
-- So its result depends on nothing but the item and the macro, and can be
-  computed before names and types are resolved.
-
-**The body stage** fills the outline. It can read resolved types as
-allowed above. It cannot add, remove or rename anything in the outline;
-doing so is an error in the macro.
+A use is evaluated once, and its result is consumed in two stages
+(`macro.stage`, M20). The names stage produces an outline: generated
+items and members, their names, signatures and impl heads. It reads only
+the item as written, its attributes and the use's arguments. The body
+stage fills bodies and cannot change the outline. Enforcement is at run
+time: values that need resolution (a field's type, type comparisons and
+sizes, a body's source) come back as deferred handles, and using one to
+decide a name, a signature or whether something is generated is an error
+in the macro. Placing one inside a template is fine. So no name depends
+on a type or a body: names come out the same in any order, and editing a
+body never reruns a names stage. A macro cannot choose names by type; it
+chooses by attribute.
 
 ### Which macros can run, and name collisions
 
-A macro's ordinary code is checked like any other code, but earlier: when
-collecting a package's declarations first needs it (M17). A macro can be
-used in the module and package that define it.
+A macro may be used where it is declared (`macro.ready`, M17). Its
+ordinary code is checked when collecting declarations first needs it.
+Which macros can run is a least fixed point: one whose ordinary code
+mentions only written names can run; one that mentions a generated name
+can run once an item whose macros can all run generates it. A macro left
+out is an error naming what it needs.
 
-- A macro whose ordinary code mentions only names written in source can
-  run.
-- A macro whose ordinary code mentions a generated name can run once some
-  item, all of whose macros can run, generates that name.
-- This is a least fixed point. A macro left out of it is an error: either
-  it needs a name only its own expansion would provide, or nothing
-  provides the name.
+Collisions are separate (`macro.collision`): after every macro that can
+run has run, a generated name that is written or generated twice in the
+same scope rejects the item whose macro generated it. That a macro could
+run says nothing about whether its names are free.
 
-That a macro can run says nothing about whether the names it generates
-are free. **Collisions are checked separately, over the whole package,
-after every macro that can run has run**: a generated name that is
-already written, or generated twice, rejects the item whose macro
-generated it.
-
-For a macro defined in another package, the checked form of its ordinary
-code is part of that package's signature. A package that defines macros
-must check them, and the functions they call, before its signature
-exists.
+For a macro in another package, the checked form of its ordinary code is
+part of that package's signature.
 
 ### What a use must check
 
-This is the rule (M19):
+`macro.use.expansion` is the rule. Its second half allows the compiler to
+check less at a use, on conditions (M19):
 
 > A template may reuse checking performed at its definition. Each use
 > checks the actual arguments and every obligation that arises from their
@@ -416,27 +326,34 @@ This is the rule (M19):
 > the work that remains but is not a condition for correctness. Generated
 > core is checked by the core checker as any other core is.
 
-How the definition is checked (M15): in place. Each template is checked
-where it is written, with its holes at the types the macro's code gives
-them. A `require` is an assumption for a template only where control flow
-guarantees it ran, or a helper's contract says it did. Running the macro
-on an invented representative input is a testing aid; it does not justify
-accepting a definition.
+A compiler that always expands and checks conforms. Generated core is
+always core-checked (M4), so a mistake in any shortcut can cause a
+rejection, never an unsound acceptance.
 
-What the spikes established about the split, as a starting point for the
-compiler and not as part of the language:
+How a definition is checked (M15): in place. Each template and fragment
+is checked where it is written, with holes at the types the macro's code
+gives them: a `Field<S>` is a member of `S` of type `f.ty`, an `Expr<T>`
+has type `T`, a `Var<T>` is a variable of type `T`. A `require` is an
+assumption only after it, in the same function, where control flow
+guarantees it ran. A `require` in a helper or an earlier separate loop is
+sound but sends the fragment it supports to per-use checking. Anything
+the checker cannot decide sends that template, not the whole macro, to
+per-use checking. Running the macro on an invented sample is a testing
+aid only.
+
+What the spikes established about the split, as implementation guidance
+and not as part of the language:
 
 | | |
 |---|---|
-| **Reused from the definition** | Typing and ownership of the template's own code; scope of its quotations; private computation nothing later depends on; requirements the template proves about itself |
-| **Checked at every use** | Each argument in full wherever it is placed, including its value when the template ignores the result; the template's operations on argument places and exposed binders; its permission operations; exits; the conditions of branches around any of these; the private computation those depend on; requirements the definition could not establish; every `require`; legality and distinctness of computed names; that a construction names every field once and a `match` covers every variant; the macro's `needs` |
-| **Checked by expansion** | A use whose arguments may designate overlapping storage where the definition assumed they do not; arguments captured by a closure; an argument whose result is a borrow or a moved value; a macro that selects among quotations by computing on its input; any use of a macro whose definition could not be checked |
+| **Reused from the definition** | Typing and ownership of the template's own code; scope of its variables; private computation nothing later depends on; requirements the template proves about itself |
+| **Checked at every use** | Each argument in full wherever it is placed, including its value when the template ignores the result; the template's operations on argument places and exposed variables; its permission operations; exits; the conditions of branches around any of these; the private computation those depend on; requirements the definition could not establish; every `require`; legality and distinctness of computed names; that a construction names every field once and a `match` covers every variant; the macro's `needs` |
+| **Checked by expansion** | A use whose arguments may designate overlapping storage where the definition assumed they do not; arguments captured by a closure; an argument whose result is a borrow or a moved value; argument code that mentions an exposed variable; a macro that selects among templates by computing on its input; any template whose definition could not be checked |
 
 Anything proved at the definition was proved under assumptions about the
 arguments. It may be reused only where those assumptions hold after the
 arguments are substituted. Distinct places is one such assumption, and
-identical spelling is not the test for it: a whole value and one of its
-fields overlap, as may two indexed elements.
+identical spelling is not the test for it.
 
 ### Tools
 
@@ -453,33 +370,40 @@ There is no way yet for a macro to print or to warn.
 
 ### Worked cases
 
-These are paper examples. None has been parsed or run.
+Paper examples; none has been parsed or run. The package cases under
+`litmus-packages/macros/` have many more.
 
-A derive over structs and enums:
+A derive for structs and enums, with an error for other items:
 
 ```proverb
 macro fn partial_eq<S>(d: Decl<S>) -> Result<TraitImpl<S, PartialEq>, Error> {
-    d.require_fields(PartialEq);
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
     let body: Expr<bool> = match d {
-        Decl::Struct(s) => `{
-            $(for f in s.fields { `if self.$f != other.$f { return false; }` })
-            true
-        }`,
-        Decl::Enum(e) => `match (self, other) {
-            $(for v in e.variants {
+        Decl::Struct(s) => {
+            let mut tests: Stmts = ``;
+            for f in s.fields {
+                f.ty.require(PartialEq);
+                tests += `if $me.$f != $other.$f { return false; }`;
+            }
+            `{ $tests true }`
+        }
+        Decl::Enum(e) => {
+            let mut arms: Arms = ``;
+            for v in e.variants {
                 let (a, b) = (v.bind(), v.bind());
-                `($a.pat, $b.pat) => {
-                    $(for (x, y) in a.fields.zip(b.fields) { `if $x != $y { return false; }` })
-                    true
-                }`
-            })
-            _ => false,
-        }`,
-        _ => return Err(Error::at(d.span, "PartialEq is derived for structs and enums")),
+                let mut tests: Stmts = ``;
+                for (x, y) in a.fields.zip(b.fields) {
+                    x.ty.require(PartialEq);
+                    tests += `if $x != $y { return false; }`;
+                }
+                arms += `($(a.pat), $(b.pat)) => { $tests true }`;
+            }
+            `match ($me, $other) { $arms _ => false }`
+        }
+        _ => return Err(Error::at(d, "PartialEq is derived for structs and enums")),
     };
-    Ok(`impl PartialEq for S {
-        fn eq(&self, other: &Self) -> bool { $body }
-    }`)
+    Ok(`impl PartialEq for S { fn eq(&$me, $other: &Self) -> bool { $body } }`)
 }
 
 derive PartialEq using partial_eq;
@@ -492,57 +416,59 @@ M2, parked.
 Per-field options:
 
 ```proverb
-macro fn derive_serialize<S>(s: Struct<S>) -> TraitImpl<S, Serialize> {
-    let fs = s.fields.filter(|f| !f.attrs.has<Skip>());
-    fs.require_all(Serialize);
+struct Skip;
+struct Rename { to: str }
+
+macro fn serialize<S>(s: Struct<S>) -> TraitImpl<S, Serialize> {
+    let w: Var<Writer> = Var::new("w");
+    let mut fields: Stmts = ``;
+    let mut n = 0;
+    for f in s.fields {
+        if f.attrs.has<Skip>() { continue; }
+        f.ty.require(Serialize, "mark the field Skip to leave it out");
+        let key = f.attrs.get<Rename>().map(|r| r.to).unwrap_or(f.name);
+        fields += `$w.field($key, &self.$f);`;
+        n = n + 1;
+    }
     `impl Serialize for S {
-        fn serialize<W: Writer>(&self, w: &mut W) {
-            w.begin($(s.name), $(fs.len()));
-            $(for f in fs {
-                let key = f.attrs.get<Rename>().map(|r| r.to).unwrap_or(f.name);
-                `w.field($key, &self.$f);`
-            })
-            w.end();
-        }
+        fn serialize(&self, $w: &mut Writer) { $w.begin($(s.name), $n); $fields $w.end(); }
     }`
 }
+
+derive Serialize using serialize;
 ```
 
-Expression macros. In `vec`, the element type flows from the expected
-type of the call into each argument, and the macro does not run until
-types are known.
+An expression macro: the element type flows from the expected type of
+the use into each argument, and the macro does not run until types are
+known.
 
 ```proverb
-macro fn vec<T>(..elems: List<Expr<T>>) -> Expr<Vec<T>> {
-    `{ let mut v = Vec::with_capacity($(elems.len()));
-       $(for e in elems { `v.push($e);` })
-       v }`
-}
-
-macro fn matches<T>(e: Expr<T>, p: Pat<T>) -> Expr<bool> {
-    `match $e { $p => true, _ => false }`
+macro fn vec<T>(..elems: ConstArray<Expr<T>>) -> Expr<Vec<T>> {
+    let mut pushes: Stmts = ``;
+    for e in elems { pushes += `v.push($e);`; }
+    `{ let mut v = Vec::new(); $pushes v }`
 }
 ```
 
 A wrapper, and a failed use that leaves nothing behind:
 
 ```proverb
+#[derive(Default, Literal)]
 struct InstrumentOpts { level: Level }
 
 macro fn instrument(f: &mut Fn, opts: InstrumentOpts) -> Result<(), Error> {
     f.body = `{ let _span = trace::enter($(f.name), $(opts.level)); $(f.body) }`;
     if f.attrs.has<NoTrace>() {
-        return Err(Error::at(f.span, "instrument on a function marked NoTrace"));
+        return Err(Error::at(f, "instrument on a function marked NoTrace"));
     }
     Ok(())
 }
 ```
 
-The assignment to `f.body` precedes the `Err`. The function keeps its
+The assignment to `f.body` precedes the `Err`; the function keeps its
 original body.
 
-An argument placed twice evaluates twice. A macro that wants a value
-twice binds it first:
+A macro that wants an argument's value twice binds it first:
 
 ```proverb
 macro fn square(e: Expr<i64>) -> Expr<i64> { `{ let x = $e; x * x }` }
@@ -606,30 +532,33 @@ implementer to extend.
 | `macro.fn` | `litmus-packages/macros/square.accept.json`, `litmus-packages/macros/macro-as-value.reject.json` |
 | `macro.fn.code` | `litmus-packages/macros/helper-call.accept.json`, `litmus-packages/macros/trusted-call.reject.json`, `litmus-packages/macros/unbounded.reject.json` |
 | `macro.fn.no-macro` | `litmus-packages/macros/macro-in-template.reject.json`, `litmus-packages/macros/plain-fn-in-template.accept.json` |
-| `macro.value.decl` | `litmus-packages/macros/read-declaration.accept.json`, `litmus-packages/macros/write-declaration.reject.json`, `litmus-packages/macros/param-mode.accept.json` |
-| `macro.value.code` | `litmus-packages/macros/expr-source.accept.json`, `litmus-packages/macros/expr-structure.reject.json` |
+| `macro.value.decl` | `litmus-packages/macros/read-declaration.accept.json`, `litmus-packages/macros/write-declaration.reject.json`, `litmus-packages/macros/param-mode.accept.json`, `litmus-packages/macros/bind-variant.accept.json` |
+| `macro.value.code` | `litmus-packages/macros/expr-source.accept.json`, `litmus-packages/macros/expr-structure.reject.json`, `litmus-packages/macros/prop-argument.accept.json` |
 | `macro.value.any` | `litmus-packages/macros/forget-index.accept.json`, `litmus-packages/macros/assume-index.reject.json`, `litmus-packages/macros/typed-check.accept.json` |
-| `macro.value.identity` | `litmus-packages/macros/local-does-not-capture.accept.json`, `litmus-packages/macros/argument-names-template-local.reject.json`, `litmus-packages/macros/definition-site-name.accept.json` |
+| `macro.value.identity` | `litmus-packages/macros/local-does-not-capture.accept.json`, `litmus-packages/macros/argument-names-template-local.reject.json`, `litmus-packages/macros/definition-site-name.accept.json`, `litmus-packages/macros/field-of-other-type.reject.json`, `litmus-packages/macros/unshared-name.reject.json` |
+| `macro.value.var` | `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/unshared-name.reject.json`, `litmus-packages/macros/var-wrong-type.reject.json`, `litmus-packages/macros/var-never-declared.reject.json`, `litmus-packages/macros/exposed-var.accept.json`, `litmus-packages/macros/hidden-var.reject.json` |
 | `macro.value.generated` | `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/impl-for-other-type.reject.json`, `litmus-packages/macros/macro-on-generated.accept.json` |
-| `macro.value.sig` | `litmus-packages/macros/same-signature.accept.json`, `litmus-packages/macros/signature-as-expression.reject.json` |
+| `macro.value.sig` | `litmus-packages/macros/forward-signature.accept.json`, `litmus-packages/macros/body-in-other-fn.reject.json`, `litmus-packages/macros/signature-as-expression.reject.json` |
 | `macro.value.type` | `litmus-packages/macros/type-decides-member.reject.json`, `litmus-packages/macros/size-in-body.accept.json`, `litmus-packages/macros/size-of-open-type.reject.json` |
-| `macro.template` | `litmus-packages/macros/plain-fn-in-template.accept.json`, `litmus-packages/macros/template-without-type.reject.json`, `litmus-packages/macros/template-with-type.accept.json`, `litmus-packages/macros/template-ok-result.accept.json`, `litmus-packages/macros/template-category.reject.json` |
-| `macro.template.splice` | `litmus-packages/macros/signature-as-expression.reject.json`, `litmus-packages/macros/constant-as-literal.accept.json`, `litmus-packages/macros/name-not-identifier.reject.json`, `litmus-packages/macros/type-as-expression.reject.json` |
-| `macro.template.for` | `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/no-fields.accept.json`, `litmus-packages/macros/conditional-member.accept.json`, `litmus-packages/macros/skipped-member-absent.reject.json` |
-| `macro.template.part` | `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/stored-arm.reject.json` |
-| `macro.template.scope` | `litmus-packages/macros/stored-in-scope.accept.json`, `litmus-packages/macros/escapes-scope.reject.json` |
+| `macro.value.array` | `litmus-packages/macros/array-operations.accept.json`, `litmus-packages/macros/array-at-run-time.reject.json` |
+| `macro.literal` | `litmus-packages/macros/literal-struct.accept.json`, `litmus-packages/macros/literal-with-vec.reject.json`, `litmus-packages/macros/literal-with-float.reject.json`, `litmus-packages/macros/literal-placed.accept.json` |
+| `macro.template` | `litmus-packages/macros/plain-fn-in-template.accept.json`, `litmus-packages/macros/template-category.reject.json`, `litmus-packages/macros/template-without-type.reject.json`, `litmus-packages/macros/template-with-type.accept.json`, `litmus-packages/macros/template-ok-result.accept.json` |
+| `macro.template.splice` | `litmus-packages/macros/signature-as-expression.reject.json`, `litmus-packages/macros/literal-placed.accept.json`, `litmus-packages/macros/constant-as-literal.accept.json`, `litmus-packages/macros/shorthand-is-identifier-only.accept.json`, `litmus-packages/macros/name-not-identifier.reject.json`, `litmus-packages/macros/type-as-expression.reject.json`, `litmus-packages/macros/sequence-in-wrong-position.reject.json` |
+| `macro.template.fragment` | `litmus-packages/macros/bind-variant.accept.json`, `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/empty-sequence.accept.json`, `litmus-packages/macros/conditional-member.accept.json`, `litmus-packages/macros/skipped-member-absent.reject.json`, `litmus-packages/macros/wrong-sequence.reject.json`, `litmus-packages/macros/sequence-in-wrong-position.reject.json`, `litmus-packages/macros/fragment-from-helper.accept.json` |
+| `macro.template.scope` | `litmus-packages/macros/body-in-other-fn.reject.json`, `litmus-packages/macros/used-in-scope.accept.json`, `litmus-packages/macros/escapes-scope.reject.json` |
+| `macro.use.params` | `litmus-packages/macros/prop-argument.accept.json`, `litmus-packages/macros/vec-parameter.reject.json`, `litmus-packages/macros/options-with-code.reject.json` |
 | `macro.use.call` | `litmus-packages/macros/square.accept.json`, `litmus-packages/macros/expected-type-flows.accept.json`, `litmus-packages/macros/pattern-argument.accept.json`, `litmus-packages/macros/wrong-position.reject.json`, `litmus-packages/macros/argument-type.reject.json`, `litmus-packages/macros/mixed-element-types.reject.json` |
 | `macro.use.attribute` | `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/wrong-subject.reject.json`, `litmus-packages/macros/macro-on-field.reject.json`, `litmus-packages/macros/derive-wrong-subject.reject.json`, `litmus-packages/macros/derive-macro-by-name.accept.json` |
 | `macro.use.subject-mut` | `litmus-packages/macros/wrap-body.accept.json`, `litmus-packages/macros/assign-name.reject.json`, `litmus-packages/macros/new-body-type.reject.json`, `litmus-packages/macros/successful-use-changes-body.accept.json` |
-| `macro.use.variadic` | `litmus-packages/macros/expected-type-flows.accept.json`, `litmus-packages/macros/no-variadic-arguments.accept.json`, `litmus-packages/macros/variadic-not-last.reject.json`, `litmus-packages/macros/mixed-element-types.reject.json`, `litmus-packages/macros/requirement-on-argument.reject.json` |
-| `macro.use.options` | `litmus-packages/macros/options.accept.json`, `litmus-packages/macros/unknown-option.reject.json` |
+| `macro.use.variadic` | `litmus-packages/macros/expected-type-flows.accept.json`, `litmus-packages/macros/no-variadic-arguments.accept.json`, `litmus-packages/macros/variadic-not-last.reject.json`, `litmus-packages/macros/mixed-element-types.reject.json`, `litmus-packages/macros/options-after-variadic.accept.json` |
+| `macro.use.options` | `litmus-packages/macros/literal-struct.accept.json`, `litmus-packages/macros/options-with-code.reject.json`, `litmus-packages/macros/options.accept.json`, `litmus-packages/macros/unknown-option.reject.json`, `litmus-packages/macros/option-required.reject.json`, `litmus-packages/macros/options-after-variadic.accept.json`, `litmus-packages/macros/assignment-needs-braces.reject.json`, `litmus-packages/macros/assignment-in-braces.accept.json` |
 | `macro.use.needs` | `litmus-packages/macros/expr-source.accept.json`, `litmus-packages/macros/needs-missing.reject.json` |
 | `macro.use.expansion` | `litmus-packages/macros/new-body-type.reject.json`, `litmus-packages/macros/bound-once.accept.json`, `litmus-packages/macros/placed-twice.reject.json`, `litmus-packages/macros/borrow-across-argument.reject.json`, `litmus-packages/macros/borrow-ends-first.accept.json`, `litmus-packages/macros/argument-returns.accept.json` |
-| `macro.derive` | `litmus-packages/macros/macro-on-generated.accept.json`, `litmus-packages/macros/derive-by-macro.accept.json`, `litmus-packages/macros/no-way-to-derive.reject.json`, `litmus-packages/macros/two-derive-macros.reject.json`, `litmus-packages/macros/derive-macro-elsewhere.reject.json`, `litmus-packages/macros/derive-wrong-subject.reject.json`, `litmus-packages/macros/derive-macro-wrong-result.reject.json`, `litmus-packages/macros/derive-macro-by-name.accept.json`, `litmus-packages/macros/derive-through-shape.accept.json`, `litmus-packages/macros/requirement-met.accept.json` |
-| `macro.attr` | `litmus-packages/macros/conditional-member.accept.json`, `litmus-packages/macros/skipped-member-absent.reject.json`, `litmus-packages/macros/macro-on-field.reject.json`, `litmus-packages/macros/attribute-value.accept.json`, `litmus-packages/macros/attribute-unknown-type.reject.json`, `litmus-packages/macros/attribute-twice.reject.json`, `litmus-packages/macros/names-from-attributes.accept.json` |
-| `macro.require` | `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/requirement-unmet.reject.json`, `litmus-packages/macros/requirement-as-test.reject.json`, `litmus-packages/macros/requirement-on-argument.reject.json` |
+| `macro.derive` | `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/macro-on-generated.accept.json`, `litmus-packages/macros/derive-by-macro.accept.json`, `litmus-packages/macros/no-way-to-derive.reject.json`, `litmus-packages/macros/two-derive-macros.reject.json`, `litmus-packages/macros/derive-macro-elsewhere.reject.json`, `litmus-packages/macros/derive-wrong-subject.reject.json`, `litmus-packages/macros/derive-macro-wrong-result.reject.json`, `litmus-packages/macros/derive-macro-by-name.accept.json`, `litmus-packages/macros/derive-through-shape.accept.json`, `litmus-packages/macros/requirement-met.accept.json` |
+| `macro.attr` | `litmus-packages/macros/conditional-member.accept.json`, `litmus-packages/macros/skipped-member-absent.reject.json`, `litmus-packages/macros/macro-on-field.reject.json`, `litmus-packages/macros/attribute-value.accept.json`, `litmus-packages/macros/attribute-unknown-type.reject.json`, `litmus-packages/macros/attribute-twice.reject.json`, `litmus-packages/macros/error-at-field.reject.json`, `litmus-packages/macros/names-from-attributes.accept.json` |
+| `macro.require` | `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/requirement-unmet.reject.json`, `litmus-packages/macros/requirement-message.reject.json`, `litmus-packages/macros/requirement-as-test.reject.json` |
 | `macro.require.bounds` | `litmus-packages/macros/bound-written.accept.json`, `litmus-packages/macros/bound-missing.reject.json` |
-| `macro.error` | `litmus-packages/macros/typed-check.accept.json`, `litmus-packages/macros/template-ok-result.accept.json`, `litmus-packages/macros/error-returned.reject.json`, `litmus-packages/macros/error-not-returned.accept.json`, `litmus-packages/macros/err-without-result.reject.json`, `litmus-packages/macros/helper-error-handled.accept.json` |
+| `macro.error` | `litmus-packages/macros/typed-check.accept.json`, `litmus-packages/macros/template-ok-result.accept.json`, `litmus-packages/macros/error-returned.reject.json`, `litmus-packages/macros/error-not-returned.accept.json`, `litmus-packages/macros/error-at-field.reject.json`, `litmus-packages/macros/err-without-result.reject.json`, `litmus-packages/macros/helper-error-handled.accept.json` |
 | `macro.error.atomic` | `litmus-packages/macros/failed-use-adds-nothing.reject.json`, `litmus-packages/macros/successful-use-changes-body.accept.json` |
 | `macro.stage` | `litmus-packages/macros/type-decides-member.reject.json`, `litmus-packages/macros/names-from-body.reject.json`, `litmus-packages/macros/names-from-attributes.accept.json`, `litmus-packages/macros/order-of-items.accept.json` |
 | `macro.ready` | `litmus-packages/macros/order-of-items.accept.json`, `litmus-packages/macros/same-package.accept.json`, `litmus-packages/macros/needs-generated-name.accept.json`, `litmus-packages/macros/needs-own-output.reject.json`, `litmus-packages/macros/needs-each-other.reject.json`, `litmus-packages/macros/later-macro-collides.reject.json` |
@@ -787,7 +716,8 @@ calls. Every read it performs is recorded (step 4 needs this).
 evaluated and compiled.
 
 **Step 1. Expression macros, by expansion.** Rules `macro.fn*`,
-`macro.value.code`, `.unknown`, `.identity`, `macro.template*`,
+`macro.value.code`, `.any`, `.identity`, `.var`, `.array`,
+`macro.literal`, `macro.template*`, `macro.use.params`,
 `macro.use.call`, `.variadic`, `.needs`, `.expansion`. `macro fn`; backtick
 templates parsed in the category their context expects; `$( .. )`;
 `name!(..)` with arguments kept as balanced text until `name` resolves,
@@ -907,40 +837,40 @@ Things to get right that are easy to get wrong:
 
 The owner's queue is [macro-choices](../../issues/macro-choices.md),
 which has the reasoning for each. Status here: **decided** by the owner;
-**working** means adopted for drafting on a reviewer's recommendation and
-awaiting the owner; **open**.
+**open** means not decided and not needed for the first build.
 
 | | Question | Position | Status |
 |---|---|---|---|
 | M1 | Does the structural shape remain? | Yes: the shape types and implementations for them | decided |
 | M2 | Proofs owed by generated implementations | Parked; per instance until shown otherwise | open |
 | M3 | The compile-time evaluator | A marked subset of ordinary functions, shared with constants, built for macros first | decided |
-| M4 | Core-checking generated instances | Always | working |
+| M4 | Core-checking generated instances | Always, in every build; revisit only if profiling shows it | decided |
 | M5 | Sharing one body in development builds | Later | open |
 | M6 | Results of undeclared type | Not in the first build | open |
-| M7 | Expressions escaping a binder | Rejected at the definition; checked again at run | working |
-| M8 | Errors | `Result<T, Error>`, typed as in any function; obligations not observable; a failed use publishes nothing | decided, in outline |
-| M9 | Options | One struct | working |
+| M7 | Code escaping a template's variable | Static rule at the definition (storing such code where it could escape), dynamic check at uses, skipped when the static rule proves no escape | decided |
+| M8 | Errors | `Result<T, Error>`; `Error::at(value, msg)` only; the compiler builds the diagnostic; obligations not observable; a failed use publishes nothing | decided |
+| M9 | Options and parameters | One `Literal` struct, last, filled by `key = value` after positional and variadic arguments; `Default` optional; the class `Literal`; `ConstArray` | decided |
 | M10 | How `#[derive(X)]` finds its macro | `derive X using m;` in the trait's package | decided |
-| M11 | Starting operations on values | `bind`, `sig`, `require`, `require_fields`, `require_all`, `add_impl`, `typed` | working |
-| M12 | Template rules | As written; a template always has an expected type | working |
-| M13 | Spellings | `macro fn`, backticks, `$( .. )`, `name!(..)`, `#[attr(..)]`, `require`, `Any`, `derive X using m;` | decided |
+| M11 | Starting operations on values | As in the Values table; one `require` on a type with an optional message | decided |
+| M12 | Template rules | Typed fragment sequences built with `+=`; `Var` for shared variables; `$ident` only; placement by position; every template has an expected type. To revisit in the build: ergonomics, and an inline accumulating `for` | decided, tentatively |
+| M13 | Spellings | `macro fn`, backticks, `$( .. )`, `name!(..)`, `#[attr(..)]`, `require`, `Any`, `Literal`, `ConstArray`, `Var`, `derive X using m;`, module `macros` | decided |
 | M14 | Collected items | A separate design | open |
-| M15 | How a definition is checked | In place | working |
+| M15 | How a definition is checked | In place, `require` counting only after it in the same function; anything undecided per use; an invented sample for tests only | decided |
 | M16 | Classes as macros | Not designed | open |
 | M17 | Macros in their own package | Checked on demand; least fixed point; collisions separate | decided |
 | M18 | How opaque a type is | Nothing in names or signatures; equality and size in bodies, closed types, target size | decided |
-| M19 | What a use must check | The rule quoted above | working |
-| M20 | Two stages with different powers | As written | working |
-| M21 | Signatures | Opaque and complete | working |
-| M22 | Identity | Carried by values | working |
-| M23 | Stating the names a macro generates | Dropped: it would restrict what a macro can name for a saving the name index already gives | decided |
+| M19 | What a use must check | `macro.use.expansion`; the table above is guidance only | decided |
+| M20 | Two stages | As written, enforced when the macro runs; a check at the definition later | decided |
+| M21 | Signatures | Opaque and complete; `named(n)` with fresh `params`, `args()`; a body stays in its function | decided |
+| M22 | Identity | Carried by values; `Var::new` hidden, `Var::exposed` visible to argument code | decided |
+| M23 | Stating the names a macro generates | Dropped | decided |
 | M24 | Should `derive impl` become a derive macro? | Yes: `derive impl` is retired | decided |
 
 ## Unresolved questions
 
-Blocking acceptance: the owner's confirmation of the working positions
-above.
+Blocking acceptance: an adversarial review of the rules and examples in a
+fresh session, after which the RFC is marked `proposed` for the owner's
+decision.
 
 Blocking the build: the rules; the evaluator; generic parameter defaults.
 

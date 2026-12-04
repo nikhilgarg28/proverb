@@ -7,7 +7,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn one(name: str) -> Fn { `fn $name() -> u32 { 1u32 }` }\n\none!(\"uno\");\n\nfn f() -> u32 { uno() }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nmacro fn one(name: str) -> Fn { `fn $name() -> u32 { 1u32 }` }\n\none!(\"uno\");\n\nfn f() -> u32 { uno() }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

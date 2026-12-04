@@ -1,0 +1,19 @@
+{
+  "question": "Is an error about a field reported at that field?",
+  "spec": [
+    "macro.error",
+    "macro.attr"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nstruct Skip;\nstruct Rename { to: str }\n\nmacro fn serial<S>(s: Struct<S>) -> Result<Impl<S>, Error> {\n    for f in s.fields {\n        if f.attrs.has<Skip>() && f.attrs.has<Rename>() { return Err(Error::at(f, \"a skipped field is not renamed\")); }\n    }\n    Ok(`impl S {}`)\n}\n\n#[serial]\nstruct P { #[attr(Skip)] #[attr(Rename { to: \"y\" })] x: u32 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a skipped field is not renamed"
+  }
+}

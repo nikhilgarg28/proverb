@@ -1,0 +1,15 @@
+{
+  "question": "May ordinary run-time code use a ConstArray?",
+  "spec": [
+    "macro.value.array"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nfn names() -> ConstArray<str> { ConstArray::new() }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "ConstArray exists only in macro code"
+  }
+}

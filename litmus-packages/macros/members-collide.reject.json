@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn accessors<S>(s: Struct<S>) -> Impl<S> {\n    `impl S {\n        $(for f in s.fields { `fn $(\"with_\" + f.name)(&self) {}` })\n        $(for f in s.fields { `fn $(\"with_a_\" + f.name)(&self) {}` })\n    }`\n}\n\n#[accessors]\nstruct P { a_b: u32, b: u32 }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nmacro fn accessors<S>(s: Struct<S>) -> Impl<S> {\n    let mut gs: Items = ``;\n    for f in s.fields { gs += `fn $(\"with_\" + f.name)(&self) {}`; }\n    for f in s.fields { gs += `fn $(\"with_a_\" + f.name)(&self) {}`; }\n    `impl S { $gs }`\n}\n\n#[accessors]\nstruct P { a_b: u32, b: u32 }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

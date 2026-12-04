@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nfn note(what: str) {}\n\nmacro fn traced(f: &mut Fn) { f.body = `{ note($(f.name)); $(f.body) }`; }\n\n#[traced]\nfn add(a: u32, b: u32) -> u32 needs Panic { a + b }\n\nfn g() -> u32 needs Panic { add(1u32, 2u32) }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nfn note(what: str) {}\n\nmacro fn traced(f: &mut Fn) { f.body = `{ note($(f.name)); $(f.body) }`; }\n\n#[traced]\nfn add(a: u32, b: u32) -> u32 needs Panic { a + b }\n\nfn g() -> u32 needs Panic { add(1u32, 2u32) }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

@@ -757,3 +757,59 @@ code and in examples and documents. The implementation guide now has
 that as part of step 2, with the places to change: the parser accepts
 the form in two places and treats it as a plain `impl`, nothing later in
 the compiler knows it, and no standard-library source uses it.
+
+### 2026-12-03, owner's walk through the remaining positions
+
+The owner went through the ten working positions one by one. Decided:
+
+- **M4:** always core-check generated instances, in every build. Core
+  checking is not that costly; revisit only if profiling shows it.
+- **M7:** a static rule at the definition (code mentioning a template's
+  variable must not be stored where it could escape), a dynamic check at
+  uses, and no dynamic check for a macro whose static check shows no
+  escape, so only unusual macros pay for it.
+- **M9:** the options are one struct, the last parameter, after any
+  variadic, given by `key = value` after positional arguments in both
+  attribute and call forms; `Default` is optional, and without it every
+  field is given; a top-level `x = 1` in arguments is an option, and an
+  assignment argument goes in braces. The options struct must be in a new
+  class `Literal` (the owner's name, over `Const` and `ConstParam`),
+  modelled on Rust's `ConstParamTy`: structural equality, recursive over
+  fields, no floats, permissions, linear types or references (`&` is a
+  mode in Proverb), meant for const generics later too. Code values are
+  not in it: the owner wanted it to match Rust's class, and found code in
+  options unjustified, so code values are positional parameters only.
+  The compile-time sequence is `ConstArray`, a compiler-provided type:
+  the owner rejected `Vec` because the compiler should not know `std`,
+  and asked for a new type. The macro types live in a compiler-provided
+  module `macros`. `Prop` is a fourth code kind.
+- **M11:** errors are `Error::at(value, msg)` only; the compiler builds
+  the diagnostic and there is no `Span` type. One `require`, on a type,
+  with an optional message, never inspectable; `require_fields`,
+  `require_all` and `all_fields` are dropped. An enumeration of what a
+  macro returns `Err` for is in the RFC.
+- **M12** (tentatively): the owner proposed building templates explicitly
+  by accumulation (`q += `..``) and returning them. Fragments become typed
+  sequences (`Stmts`, `Items`, `Fields`, `Arms` ...); a variable shared
+  between separately written templates is a `Var` (the owner's name, over
+  `Binder`), which has a type, and `self` is a `Var` too. The shorthand is
+  `$ident` only, because `$f.clone()` was ambiguous. Code in `$( .. )` is
+  ordinary Proverb, and fragments need no new grammar: the parser enters
+  the rule it already has. To explore in the build: the ergonomics, and an
+  inline accumulating `for` if needed.
+- **M15:** in place, with `require` counting only after it in the same
+  function; anything undecided goes to per-use checking for that template.
+- **M19:** the obligation wording is the rule, in `macro.use.expansion`;
+  the table of what is reused is guidance only.
+- **M20:** as written, enforced when the macro runs; a check at the
+  definition later.
+- **M21:** signatures opaque and complete; `named(n)` gives fresh
+  parameter `Var`s and `args()` forwards them; a body stays in its own
+  function by the scope rule.
+- **M22:** identity carried by values; `Var::new` is invisible to argument
+  code and `Var::exposed(n)` is visible to it by name (both declare a
+  variable; argument code mentioning an exposed name is resolved where it
+  is placed, and is checked at each use).
+
+The chapter and its cases are regenerated to these decisions: 34 rules,
+121 package cases. The RFC is still `draft` until an adversarial review.

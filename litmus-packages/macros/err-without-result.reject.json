@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn nonempty<S>(s: Struct<S>) -> Impl<S> {\n    if s.fields.len() == 0 { return Err(Error::at(s.span, \"empty\")); }\n    `impl S {}`\n}\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nmacro fn nonempty<S>(s: Struct<S>) -> Impl<S> {\n    if s.fields.is_empty() { return Err(Error::at(s, \"empty\")); }\n    `impl S {}`\n}\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

@@ -1,0 +1,15 @@
+{
+  "question": "May a proposition be passed to a macro and placed in a contract?",
+  "spec": [
+    "macro.value.code",
+    "macro.use.params"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nmacro fn checked<S>(s: Struct<S>, inv: Prop) -> Impl<S> {\n    `impl S { fn valid(&self) -> bool gives(@($inv)) { true } }`\n}\n\n#[checked(self.len > 0u32)]\nstruct Buf { len: u32 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  }
+}

@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\n#[derive(!Discard)]\nstruct Token { id: u32 }\n\nfn spend(t: Token) -> i64 { let Token { id } = t; 2 }\n\nmacro fn twice(e: Expr<i64>) -> Expr<i64> { `$e + $e` }\n\nfn f(t: Token) -> i64 { twice!(spend(t)) }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\n#[derive(!Discard)]\nstruct Token { id: u32 }\n\nfn spend(t: Token) -> i64 { let Token { id } = t; 2 }\n\nmacro fn twice(e: Expr<i64>) -> Expr<i64> { `$e + $e` }\n\nfn f(t: Token) -> i64 { twice!(spend(t)) }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

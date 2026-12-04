@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nuse std::clone::Clone;\n\nmacro fn my_clone<S>(s: Struct<S>) -> TraitImpl<S, Clone> {\n    `impl Clone for S { fn clone(&self) -> Self { S { $(for f in s.fields { `$f: self.$f.clone(),` }) } } }`\n}\n\nderive Clone using my_clone;\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nuse std::clone::Clone;\n\nmacro fn my_clone<S>(s: Struct<S>) -> TraitImpl<S, Clone> {\n    let mut inits: Fields = ``;\n    for f in s.fields { inits += `$f: self.$f.clone(),`; }\n    `impl Clone for S { fn clone(&self) -> Self { S { $inits } } }`\n}\n\nderive Clone using my_clone;\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."

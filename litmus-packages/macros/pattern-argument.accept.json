@@ -6,7 +6,7 @@
   "rfc": "0006",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Error};\nmacro fn matches<T>(e: Expr<T>, p: Pat<T>) -> Expr<bool> { `match $e { $p => true, _ => false }` }\n\nfn f(o: Option<u32>) -> bool { matches!(o, Some(_)) }\n"
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Arms};\nmacro fn matches<T>(e: Expr<T>, p: Pat<T>) -> Expr<bool> { `match $e { $p => true, _ => false }` }\n\nfn f(o: Option<u32>) -> bool { matches!(o, Some(_)) }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
