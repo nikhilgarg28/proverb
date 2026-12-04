@@ -226,6 +226,16 @@ def featureDemands : List FeatureDemand :=
 #guard uniteFeatureDemands hostJson featureDemands == (["build"], false)
 #guard uniteFeatureDemands windowsJson featureDemands == (["win"], false)
 
+def optionalDemands : List FeatureDemand :=
+  [⟨targetJson, ["diagnostics"], false⟩, ⟨targetJson, ["enable"], false⟩]
+
+#guard (let (names, defaults) := uniteFeatureDemands targetJson optionalDemands
+  (activateFeatures ⟨.normal, false⟩ [optJson] features names defaults).toOption.map
+    (fun p => p.requests.map (·.features))) == some [["logs"]]
+#guard (activateFeatures ⟨.normal, false⟩ [{optJson with crateSelected := false}]
+    features ["fast", "diagnostics"] false).toOption.map
+    (fun p => (p.enabled, p.requests)) == some (["fast", "diagnostics"], [])
+
 def codec : Request := {
   key := "codec"
   instanceId := "codec@1"
