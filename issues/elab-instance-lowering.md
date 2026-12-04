@@ -27,3 +27,7 @@ Macros (RFC 0006, `issues/macros-build.md`) check a template once, where the mac
 ### 2026-12-04
 
 Opened from the macro build, at the owner's request for the generic gaps it needs.
+
+### 2026-12-04
+
+Gap 2 is built for macros in #69: `Types::instance` makes elaboration see each type parameter as its argument, and a generic macro's definition check is lowered at each use's type arguments. It covers type arguments that are global types with no parameter in them; types interned in a caller's local interner are still reported. Gap 1 (a `match` on a value of a type parameter, lowered generically) is not needed by macros and is not done.
