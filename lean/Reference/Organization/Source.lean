@@ -172,6 +172,15 @@ inductive OutcomeFrame where
   | report (result : TestReport)
   deriving BEq, Repr
 
+/-- Numeric failures are encoded with one tag and four little-endian bytes. -/
+def decodeTestFrame : List UInt8 → OutcomeFrame
+  | [] => .absent
+  | [80, 10] => .report .passed
+  | [70, a, b, c, d] =>
+    let code := a.toNat + 256 * (b.toNat + 256 * (c.toNat + 256 * d.toNat))
+    .report (.failed s!"error code {code}")
+  | _ => .malformed
+
 inductive TestOutcome where
   | passed
   | failed (diagnostic : String)

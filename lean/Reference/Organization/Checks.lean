@@ -44,6 +44,10 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard childOutcome .signaled (.report .passed) == .failed "abnormal child exit"
 #guard childOutcome .timedOut (.report .passed) == .failed "timeout"
 #guard childOutcome .spawnFailed .absent == .infrastructureFailure
+#guard childOutcome .success (decodeTestFrame [70, 2, 1, 0, 0]) == .failed "error code 258"
+#guard childOutcome .success (decodeTestFrame [70, 2, 1, 0]) == .failed "missing or malformed test outcome"
+#guard childOutcome .success (decodeTestFrame [80, 10, 0]) == .failed "missing or malformed test outcome"
+#guard childOutcome .signaled (decodeTestFrame [70, 2, 1, 0, 0]) == .failed "abnormal child exit"
 
 #guard resolveBuiltin ["assert_eq"] == some .assertEq
 #guard resolveBuiltin ["abort"] == some .abort
