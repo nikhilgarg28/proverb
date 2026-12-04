@@ -1,5 +1,5 @@
 {
-  "question": "Are simultaneously matching identical platform entries still ambiguous?",
+  "question": "Are identical matching requests idempotent?",
   "spec": [
     "pkg.target-dependencies.unique",
     "pkg.target-dependencies"
@@ -11,10 +11,6 @@
     "app/src/lib.prvb": "fn f() { codec::value(); }\n",
     "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\n",
     "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
-    "app/scenario.txt": "Select app library on x86_64-unknown-linux-gnu. Both identical entries match and must be rejected; equality does not authorize deduplication or merging. Removing either entry leaves a valid program. Paper specification; no semantic execution is claimed.\n"
-  },
-  "error": {
-    "path": "app/Proverb.toml",
-    "contains": "dependency key codec has multiple matching declarations"
+    "app/scenario.txt": "Select the app library on Linux. Require one codec alias with both recorded origins and no duplicate build instance. Paper scenario."
   }
 }

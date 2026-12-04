@@ -5,17 +5,17 @@ These are syntax and lowering rules, not a macro implementation.
 
 r[builtin.syntax]
 The bare forms snap!(...), model!(...), final!(...), held!(...), prove!(...),
-unfold!(...), debug!(...), abort!(), assert!(...) and assert_eq!(...) are fixed compiler-known
+unfold!(...), cfg!(...), debug!(...), abort!(), assert!(...) and assert_eq!(...) are fixed compiler-known
 syntax. Parentheses are required. Unknown names, qualified paths and user
 definitions in this bang namespace are rejected. Ordinary bindings with the
-same name neither shadow nor implement a bang form. Their checked lowerings
-refer to designated standard-library declarations, independently of imports.
+same name neither shadow nor implement a bang form. Lowerings that call designated standard-library declarations resolve them
+independently of imports.
 Bang marks special capture/evaluation syntax; it says nothing about whether
 the form runs, has effects or is logical. No general macro facility is provided.
 Logical forms and debug/abort use these spellings; a plain call resolves only
 as an ordinary function call. The library assert remains an ordinary function. unfold! retains the explicit
 opening, authority and proof rules of chapter 22; this spelling inventory does
-not extend them.
+not extend them. cfg! uses the selection rules in cfg.helpers.
 
 r[builtin.assert]
 assert!(condition[, message]) and assert_eq!(left, right[, message]) lower to

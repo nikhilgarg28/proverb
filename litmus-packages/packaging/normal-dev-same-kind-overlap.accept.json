@@ -1,5 +1,5 @@
 {
-  "question": "Does allowing normal/dev reuse preserve platform uniqueness within a kind?",
+  "question": "Does platform composition precede normal/dev composition?",
   "spec": [
     "pkg.dev-dependencies.alias",
     "pkg.target-dependencies.unique"
@@ -11,10 +11,6 @@
     "app/src/lib.prvb": "fn f() {}\n",
     "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\ndefault=[\"baseline\"]\nbaseline=[]\nbase=[]\ntest_support=[]\ndiagnostics=[]\n[cfg]\nflags=[\"trace\"]\n",
     "codec/src/lib.prvb": "pub fn value() {}\npub struct Value { pub n: u32 }\n#[cfg(feature=\"baseline\")]\npub fn baseline() {}\n#[cfg(feature=\"base\")]\npub fn base() {}\n#[cfg(feature=\"test_support\")]\npub fn test_support() {}\n#[cfg(feature=\"diagnostics\")]\npub fn diagnostics() {}\n",
-    "app/scenario.txt": "Select app tests on x86_64-unknown-linux-gnu. Both normal entries match, which is forbidden before cross-kind composition. The one compatible dev entry cannot make the two normal declarations mergeable. Removing either normal entry produces a valid normal/dev pair. Paper specification; verdict not executed.\n"
-  },
-  "error": {
-    "path": "app/Proverb.toml",
-    "contains": "dependency key codec has multiple matching declarations"
+    "app/scenario.txt": "Select Linux unit tests. Compose matching normal declarations into one alias, then compose its compatible dev declaration. Production excludes the dev request. Paper scenario."
   }
 }

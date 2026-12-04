@@ -1,0 +1,16 @@
+{
+  "question": "Do matching disabled optional declarations remain inactive?",
+  "spec": [
+    "pkg.target-dependencies.unique",
+    "pkg.optional-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"base\"]}\n[target.'cfg(unix)'.dependencies]\ncodec={path=\"../codec\",optional=true,features=[\"windows_support\"]}\n[target.'cfg(all(unix, target_arch=\"x86_64\"))'.dependencies]\ncodec={path=\"../codec\",optional=true,features=[\"windows_support\"]}\n",
+    "app/src/lib.prvb": "fn f() {}\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\nbase=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
+    "app/scenario.txt": "On Linux, require base only with no root features. Enable the implicit codec feature and additionally require windows_support. Both builds have one codec alias. Paper scenario.\n"
+  }
+}

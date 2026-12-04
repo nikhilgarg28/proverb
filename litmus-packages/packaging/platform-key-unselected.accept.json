@@ -1,5 +1,5 @@
 {
-  "question": "Is a platform overlap in an unselected sibling crate deferred?",
+  "question": "Select only the app library on Linux?",
   "spec": [
     "pkg.target-dependencies.unique",
     "pkg.crate.dependencies"
@@ -12,6 +12,6 @@
     "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\n",
     "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
     "app/src/bin/tool.prvb": "fn main() { codec::value(); }\n",
-    "app/scenario.txt": "Select only the app library on x86_64-unknown-linux-gnu. The unselected tool crate has overlapping platform declarations, but neither enters this selected graph. All manifests are valid. Do not run the selected-target overlap check for tool; explicitly selecting tool would reject. The separate eager unconditional shared/local duplicate rule is unchanged. Paper specification; no semantic execution is claimed.\n"
+    "app/scenario.txt": "Select only the app library on Linux. Require no requests from either of the tool crate\u2019s matching platform declarations. Select tool instead and require both compose into one alias. Paper scenario.\n"
   }
 }

@@ -1,5 +1,5 @@
 {
-  "question": "Are metadata-only packages excluded from selected-build overlap checks?",
+  "question": "Select the app library on Linux?",
   "spec": [
     "pkg.target-dependencies.unique",
     "pkg.resolve.platforms"
@@ -13,6 +13,6 @@
     "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
     "helper/Proverb.toml": "manifest-version=1\n[package]\nname=\"helper\"\n[dependencies]\ncodec={path=\"../codec\"}\n[target.'cfg(unix)'.dependencies]\ncodec={path=\"../codec\"}\n",
     "helper/src/lib.prvb": "pub fn value() { codec::value(); }\n",
-    "app/scenario.txt": "Select app library on x86_64-unknown-linux-gnu. helper and codec appear in resolution through the off-platform edge. helper would have two matching codec declarations if built for Linux, but it is not selected for this build. Do not reject the root build for that overlap. On Windows, helper is built with exactly one matching unconditional codec declaration. Resolution still uses both of helper's requirements. Paper specification; no semantic execution is claimed.\n"
+    "app/scenario.txt": "Select the app library on Linux. Resolve helper and codec through the Windows-only edge, but require no helper source check or build requests from either codec declaration. On Windows, helper is selected and supplies only the unconditional codec request. Both requirements contribute to resolution. Paper scenario.\n"
   }
 }

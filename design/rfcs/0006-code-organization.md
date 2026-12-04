@@ -7,8 +7,7 @@
 ## Summary
 
 Use explicit modules, descendant privacy and distinct package/crate identities.
-Add registry-free packages, crate-specific public/private dependencies, whole-
-declaration cfg, and ordinary tests with a return-value protocol and isolated
+Add registry-free packages, crate-specific public/private dependencies, structural cfg, and ordinary tests with a return-value protocol and isolated
 processes. Keep the incremental edit/run workflow fine-grained.
 A module remains separately compilable; items remain independently checked
 and cached inside it. File layout does not make a crate a body-compilation unit.
@@ -272,7 +271,7 @@ implementation prerequisites; this table does not claim those protocols exist.
 | features | Keys declare feature names; values contain local feature names and dep:alias / alias/feature / alias?/feature entries under cfg.feature-forwarding. Optional dependencies may synthesize same-named features. `name = []` declares a leaf. The optional `default` group is automatically requested under cfg.feature-defaults. |
 | workspace | `members` paths/globs and literal-directory `exclude` entries (literal members take precedence); in-tree path dependencies join automatically unless excluded; conflicting workspace ownership fails. Optional `default-members` selects root-invocation defaults; root may also contain package. Membership grants no aliases or private access. |
 | workspace.package | Inheritable version/publish and descriptive fields. Members opt in per field with `field.workspace = true`; no implicit identity/name/target/cfg inheritance. |
-| workspace.dependencies | Reusable source definitions, not edges. Members opt in with `alias = { workspace = true }` in any supported dependency table. Features add; a consuming default-features value overrides the definition for that entry. optional/public are omitted/false on the definition, and belong to consuming entries. Source fields on an inheriting entry are unused (warn/ignore); exact cfg cannot be restated. |
+| workspace.dependencies | Reusable source definitions, not edges. Members opt in with `alias = { workspace = true }` in any supported dependency table. Features add; a consuming default-features value overrides the definition for that entry. optional/public are omitted/false on the definition, and belong to consuming entries. Source fields on an inheriting entry are unused (warn/ignore); exact cfg cannot be restated only with the same normalized set. |
 | patch."SOURCE" | Root-only candidate table keyed by the original authorized Git repository URL. Each entry label supplies `package="canonical/identity"` and `path` or a replacement `git` locator/selector. Labels are not aliases; replacement identity must match. Version constraints and lock/update rules govern selection; explicit snapshots and path inputs are not retargeted. The old `overrides` table is retired. |
 | package.metadata, workspace.metadata | Uninterpreted user tables; do not affect resolution or execute code |
 
@@ -334,10 +333,9 @@ Shared public=true applies to each inherited edge. A crate-local public field
 authorizes only that crate's edge and cannot authorize a sibling's independently
 declared dependency. P06c1 rejects repeated keys between unconditional shared and
 crate-local dependency tables, even when both entries are identical. There is no
-field merge or override. P06c2 permits platform alternatives with at most one
-matching declaration per selected crate/target/kind, as described below. Automatic
-library aliases are reserved under P06c3. Reusable source definitions without shared
-edges are a separate inheritance question, not a meaning of [dependencies].
+field merge or override for that unconditional pair. Matching platform entries
+otherwise compose as described below. Automatic library aliases remain reserved.
+Reusable source definitions live in workspace.dependencies and create no edges.
 
 For a separate package named app, to request different codec features in different
 crates, move the shared entry into each crate that needs it:
@@ -443,11 +441,10 @@ conflicting exact cfg on one instance or incompatible same-line version pins.
 Those requests must agree under their existing rules. Existing normalized-alias collision
 rules still reject different keys normalizing to the same source name.
 
-Composition is per selected crate's test environment after shared/local scope,
-platform matching, within-kind uniqueness and optional activation. The earlier
-shared/local and overlapping-platform bans still run before optional activation
-within each kind. This permission cannot merge two normal declarations or replace
-the own-library alias. A dev entry may supply codec while an optional normal codec
+Composition is per selected crate after workspace inheritance, crate scope,
+platform matching and optional activation. Compose each kind before composing
+normal and dev requests. The unconditional shared/local duplicate ban and
+automatic own-library reservation still apply. A dev entry may supply codec while an optional normal codec
 entry is disabled; that does not activate the normal entry, its associated local
 feature or its ordinary requests. Per-declaration forwarding is described under
 P05 below. No development alias or request enters a normal production graph merely
@@ -496,39 +493,24 @@ additions. Dev requirements additionally need the package's tests to be selected
 Eligible tables add requirements; they never replace unconditional declarations.
 Source cfg alone does not remove an otherwise active manifest edge.
 
-P06c2 permits the same key in platform alternatives for the same package and
-source, with at most one matching declaration per selected crate, target and
-directly available dependency kind:
+Matching platform declarations compose as in Cargo. An unconditional codec entry
+can request base features while a matching Unix entry adds unix_support:
 
 ```toml
-[target.'cfg(windows)'.dependencies]
-codec = { path = "../codec", features = ["windows_support"] }
+[dependencies]
+codec = { path = "../codec", features = ["base"] }
 
-[target.'cfg(not(windows))'.dependencies]
-codec = { path = "../codec" }
+[target.'cfg(unix)'.dependencies]
+codec = { path = "../codec", features = ["unix_support"] }
 ```
 
-Each platform supplies one complete entry. There is no field merge or override.
-Adding an unconditional codec declaration would cause an overlap on both targets;
-using cfg(unix) and cfg(target_os="linux") would overlap on Linux. Even identical
-entries are errors. Count shared and crate-local declarations inherited by the
-same selected crate, before optional-feature activation. Disabling an optional
-dependency cannot hide its overlapping declarations. Diagnostics show the crate,
-target and both locations, suggesting complementary conditions or distinct aliases.
-Exact-target and cfg selectors have equal standing; neither takes priority.
+Active requests supply one alias for one resolved instance. Features union,
+defaults apply if any active declaration requests them, and exact cfg must
+agree. An active public normal declaration supplies public authorization.
+Identical requests are idempotent. Neither exact selector nor table order gives
+precedence. Disabled optional and unmatched declarations contribute no build
+requests. P16 still requires one source family across retained declarations.
 
-This check evaluates selected target facts, without proving global predicate
-disjointness. An overlap confined to another target or an unselected sibling
-crate does not fail this check. Development-table overlaps are checked only in
-graphs where those edges are directly available. Packages visited only for
-resolution metadata are not thereby selected for build-overlap checking. The
-P06c1 unconditional shared/local ban and ordinary manifest validation still apply
-independently. No match supplies no alias; one match supplies the entry subject
-to ordinary optional/kind gating. Existing normalized-alias rules are unchanged.
-
-This rule checks normal and development kinds separately; P07 composes them
-afterward. P16 requires the same canonical package/source family behind a key across
-configurations, including inactive alternatives; version constraints may differ. Own-library alias collisions follow P06c3 as described above.
 P04b adopts across-platform version resolution: platform-inactive requirements still constrain selected
 versions and belong in the lock. P11 also covers every workspace member
 and all root crate/development/optional/feature requirements. Excluding compilation does not promise that no metadata acquisition is
@@ -764,8 +746,8 @@ The inherited path is relative to the workspace root. Only codec's library gains
 that edge; placing it in package dependencies would share it with all crates.
 The base feature remains enabled; disabling defaults affects that entry's request,
 not another active edge's requests. Expansion precedes every existing duplicate,
-platform, optionality, dev and public-edge check. Exact cfg is inherited unchanged:
-it has no Cargo counterpart, so this adds no new cfg merging policy. Fetched
+platform, optionality, dev and public-edge check. An identical normalized exact cfg restatement is allowed. A different set is
+rejected, preserving the workspace definition as the source of the request. Fetched
 packages read definitions from their own snapshot, not their consumer's workspace.
 
 Invoking from a member's subdirectory, selecting its directory, using
@@ -937,7 +919,7 @@ No predecessor operational scenario is relabelled as an executed package test.
 
 ### Conditional compilation
 
-Use Rust-shaped attributes and boolean predicates, but gate complete entities:
+Use Rust-shaped attributes and Boolean predicates to gate syntactic forms:
 
 ```proverb
 #[cfg(all(test, not(target_os = "windows")))]
@@ -1093,7 +1075,7 @@ normal optional entry or its local feature. The normal entry's own features,
 defaults and exact cfg requests remain absent until it is activated. Presence of
 the instance only through another consuming package still cannot satisfy this
 local weak-forwarding condition.
-No host build mechanism is introduced. P11 includes disabled root optional
+The declared host-task boundary above leaves its concrete protocol to package-formats. P11 includes disabled root optional
 requirements in resolution/locking; build activation still follows P05 and P03b.
 P04b retains off-platform requirements even when they have no current build edge.
 
@@ -1117,7 +1099,7 @@ malformed entries and optional-only syntax applied to non-optional dependencies
 are errors even in unused groups. Forwarded feature availability is checked in
 candidate resolution when its request participates, including all root feature
 groups under P11. Only the actual selected build is typed and proved.
-The source guards for optional APIs remain ordinary whole-declaration cfg.
+The source guards for optional APIs remain ordinary structural cfg.
 
 P03b sets feature-union boundaries for a validation graph with one selected
 target platform: requests share a union per package instance and compilation role. Host
@@ -1157,11 +1139,19 @@ sharing requires equal actual inputs under cfg.identity; a test-only body edit
 can retain unchanged production checking/proof results. The additional cold work
 is the deliberate cost of catching a feature-masked production error.
 
-Functions, types/traits, constants/statics, imports, whole impls and module
-containers can be gated. Fields, enum variants, parameters, contract clauses,
-individual members, statements and expressions cannot. To choose a different
-shape, gate whole type declarations. Module grouping supplies the requested
-cfg block without conditional token fragments or a new block-expression form.
+Cfg also applies to fields, variants, parameters, individual trait/impl members,
+statements, expressions and the corresponding construction and pattern forms.
+The selected declaration determines the signature and layout checked by its users.
+Keep needs/gives clauses together with their function. Selection operates on
+whole syntactic forms, with no arbitrary token insertion.
+
+The fixed built-in cfg! evaluates a declared predicate to a Boolean. In
+`if cfg!(unix) { unix_only() }`, unix_only still has to resolve and check.
+Use #[cfg(unix)] to exclude the call from another build. cfg_attr supplies
+supported attributes before discovery and checking. For example,
+`#[cfg_attr(unix, path = "posix.prvb")]` chooses a module file subject to source
+containment. Unknown predicates in loaded source remain errors. General
+cfg_select-style token selection is deferred.
 
 A loaded file must parse even where inactive. False out-of-line modules are not
 opened. Selection precedes name/type/proof checking: only the selected program
@@ -1284,6 +1274,7 @@ function named assert or snap may coexist and cannot hijack a bang form.
 | `final!(x)` | Name the value at the end of an exclusive borrow; existing pending-value restrictions apply |
 | `held!(x)` | Consume an owned value into Held, with existing erasure semantics |
 | `prove!(P)`, including `by e`, `by compute`, `by linear` | Existing checked proof forms |
+| `cfg!(predicate)` | Evaluate a declared configuration predicate to a Boolean |
 | `unfold!(call)` | Explicit proof-producing opening under RFC 0008; its authority and opacity rules are unchanged here |
 | `debug!(f"...")` | Removable diagnostic output from observational place captures |
 | `abort!()` | Terminate the process without unwinding |
@@ -1363,30 +1354,30 @@ filesystem/network effects and detached child processes remain the test's proble
 fresh processes are isolation, not a sandbox or automatic rollback.
 
 ```sh
-proverb test                         # normal targets, unit and integration tests
-proverb test --lib parser            # library unit tests matching parser
+proverb test
+proverb test --lib parser
 proverb test --test public_api
-proverb test --exact sample::lib::sample::parser::tests::empty
-proverb test --list
+proverb test -p sample --lib parser::tests::empty -- --exact --require-match
+proverb test -- --list
 proverb test --no-run
-proverb test --jobs 4 --test-jobs 8 --timeout 30s
-proverb test --ignored
-proverb test --include-ignored
-proverb test --watch --exact sample::lib::sample::parser::tests::empty
+proverb test --jobs 4 -- --test-threads 8 --timeout 30s
+proverb test -- --ignored
+proverb test --no-fail-fast
 ```
 
-Names consist of package, target kind, target name and module/function path; diagnostics print the
-canonical identity. `--lib`, `--bin NAME` and `--test NAME` select the target
-kind. `-j`/`--jobs` controls build concurrency; `--test-jobs` controls concurrent
-test processes. `#[ignore]` and `#[ignore = "reason"]` use Rust’s attribute
-spelling. Substring filters are convenience; exact mode is reliable for
-editor reruns. Explicit filters with zero matches fail. Default command success
-means every selected nonignored test passed, normal selected production targets
-checked, and no infrastructure error occurred. `--no-run` reports build success,
-not passed tests. Machine-readable output should include individual status,
-duration, output/artifact references and stable failure categories; human output
-shows the failure message and source first. JSON schema versioning is an ordinary
-tooling contract, not a language syntax rule.
+People select packages and targets with Cargo-style flags and filter ordinary
+module/function paths. Reports retain the full unique discovery identity.
+Exact filtering compares paths in the selected scope. Zero results succeeds
+by default, while --require-match makes zero selected tests an error. Invalid
+package/target selectors remain errors. Build --jobs and harness --test-threads
+control separate limits. The latter bounds child processes and accepts
+--test-jobs as an alias. Watch and timeout extend the familiar interface.
+
+The harness finishes the selected tests of a target even after a child fails.
+By default a failed target stops subsequent target launches. --no-fail-fast
+continues to the remaining targets, and any failure still fails the command.
+Reports distinguish discovery/build success from an executed passing test.
+Machine-readable output retains identity, status, duration and diagnostics.
 
 Unit mode compiles the selected crate with test enabled. Integration tests are
 separate crates depending on the normal library with test disabled. Dependencies
@@ -1516,7 +1507,7 @@ an error through the fixed exit signature. Abort need not produce a report.
 | `mod.use.glob` | `litmus-packages/code-organization/glob-imports.accept.json`, `litmus-packages/code-organization/glob-imports.reject.json`, `litmus-packages/code-organization/glob-reexports.accept.json`, `litmus-packages/code-organization/glob-private.reject.json`, `litmus-packages/code-organization/glob-self.reject.json` |
 | `mod.path` | `litmus-packages/code-organization/module-path.accept.json`, `litmus-packages/code-organization/module-path.reject.json`, `litmus-packages/code-organization/module-path-boundary.reject.json` |
 | `pkg.metadata` | `litmus-packages/packaging/workspace-inheritance.accept.json`, `litmus-packages/packaging/manifest-conventions.accept.json`, `litmus-packages/packaging/manifest-metadata-type.reject.json` |
-| `pkg.workspace.inheritance` | `litmus-packages/packaging/workspace-inheritance.accept.json`, `litmus-packages/packaging/workspace-inheritance.reject.json`, `litmus-packages/packaging/workspace-inheritance-override.accept.json`, `litmus-packages/packaging/workspace-inheritance-duplicate.reject.json`, `litmus-packages/packaging/workspace-inheritance-cfg.reject.json` |
+| `pkg.workspace.inheritance` | `litmus-packages/packaging/workspace-inheritance.accept.json`, `litmus-packages/packaging/workspace-inheritance.reject.json`, `litmus-packages/packaging/workspace-inheritance-override.accept.json`, `litmus-packages/packaging/workspace-inheritance-duplicate.reject.json`, `litmus-packages/packaging/workspace-inheritance-cfg.reject.json`, `litmus-packages/packaging/workspace-inheritance-cfg.accept.json` |
 | `pkg.workspace.selection` | `litmus-packages/packaging/workspace-default-members.accept.json`, `litmus-packages/packaging/workspace-default-members.reject.json`, `litmus-packages/packaging/workspace-discovery.accept.json` |
 | `mod.module` | `litmus-packages/code-organization/namespaces.accept.json`, `litmus-packages/code-organization/namespaces.reject.json` |
 | `mod.names.collision` | `litmus-packages/code-organization/namespaces.accept.json`, `litmus-packages/code-organization/namespaces.reject.json`, `litmus-packages/code-organization/use-tree.accept.json`, `litmus-packages/code-organization/glob-imports.accept.json` |
@@ -1547,23 +1538,24 @@ an error through the fixed exit signature. Abort need not produce a report.
 | `mod.check` | `litmus-packages/code-organization/logic-opacity.accept.json`, `litmus-packages/code-organization/logic-opacity.reject.json`, `litmus-packages/code-organization/module-cycle.accept.json` |
 | `mod.signature` | `litmus-packages/code-organization/logic-opacity.accept.json`, `litmus-packages/code-organization/logic-opacity.reject.json`, `litmus-packages/code-organization/module-cycle.accept.json` |
 | `cfg.predicate` | `litmus-packages/code-organization/cfg-predicate.accept.json`, `litmus-packages/code-organization/cfg-predicate.reject.json`, `litmus-packages/code-organization/cfg-rust-grammar.accept.json`, `litmus-packages/code-organization/cfg-builtin-input.reject.json`, `litmus-packages/packaging/feature-union.accept.json`, `litmus-packages/packaging/feature-unknown-predicate.reject.json`, `litmus-packages/packaging/feature-cfg-declaration.reject.json` |
-| `cfg.inputs` | `litmus-packages/code-organization/cfg-predicate.accept.json`, `litmus-packages/code-organization/cfg-predicate.reject.json`, `litmus-packages/code-organization/cfg-builtin-input.reject.json`, `litmus-packages/packaging/version-cfg.accept.json`, `litmus-packages/packaging/version-cfg.reject.json`, `litmus-packages/packaging/feature-union.accept.json`, `litmus-packages/packaging/feature-cfg-injection.reject.json`, `litmus-packages/packaging/feature-exact-cfg.reject.json`, `litmus-packages/packaging/platform-resolution-cfg.accept.json`, `litmus-packages/packaging/normal-dev-cfg-conflict.reject.json` |
-| `cfg.placement` | `litmus-packages/code-organization/cfg-placement.accept.json`, `litmus-packages/code-organization/cfg-placement.reject.json`, `litmus-packages/code-organization/cfg-unopened.accept.json` |
-| `cfg.selection` | `litmus-packages/code-organization/cfg-selection.accept.json`, `litmus-packages/code-organization/cfg-selection.reject.json`, `litmus-packages/code-organization/cfg-unopened.accept.json`, `litmus-packages/packaging/feature-combination.reject.json` |
+| `cfg.inputs` | `litmus-packages/code-organization/cfg-predicate.accept.json`, `litmus-packages/code-organization/cfg-predicate.reject.json`, `litmus-packages/code-organization/cfg-builtin-input.reject.json`, `litmus-packages/packaging/version-cfg.accept.json`, `litmus-packages/packaging/version-cfg.reject.json`, `litmus-packages/packaging/feature-union.accept.json`, `litmus-packages/packaging/feature-cfg-injection.reject.json`, `litmus-packages/packaging/feature-exact-cfg.reject.json`, `litmus-packages/packaging/platform-resolution-cfg.accept.json`, `litmus-packages/packaging/normal-dev-cfg-conflict.reject.json`, `litmus-packages/packaging/platform-key-cfg.reject.json` |
+| `cfg.helpers` | `litmus-packages/code-organization/cfg-helpers.accept.json`, `litmus-packages/code-organization/cfg-helpers.reject.json` |
+| `cfg.placement` | `litmus-packages/code-organization/cfg-placement.accept.json`, `litmus-packages/code-organization/cfg-placement.reject.json`, `litmus-packages/code-organization/cfg-unopened.accept.json`, `litmus-packages/code-organization/cfg-structural.accept.json` |
+| `cfg.selection` | `litmus-packages/code-organization/cfg-selection.accept.json`, `litmus-packages/code-organization/cfg-selection.reject.json`, `litmus-packages/code-organization/cfg-unopened.accept.json`, `litmus-packages/packaging/feature-combination.reject.json`, `litmus-packages/code-organization/cfg-structural.accept.json` |
 | `cfg.identity` | `litmus-packages/code-organization/cfg-cache.accept.json`, `litmus-packages/packaging/feature-cache.accept.json`, `litmus-packages/packaging/feature-context-cache.accept.json`, `litmus-packages/packaging/feature-host-context.accept.json`, `litmus-packages/packaging/own-library-test-config.accept.json`, `litmus-packages/packaging/multi-target-contexts.accept.json` |
-| `test.declaration` | `litmus-packages/code-organization/test-signature.accept.json`, `litmus-packages/code-organization/test-signature.reject.json`, `litmus-packages/code-organization/wrong-result.reject.json`, `litmus-packages/code-organization/termination.accept.json` |
+| `test.declaration` | `litmus-packages/code-organization/test-signature.accept.json`, `litmus-packages/code-organization/test-signature.reject.json`, `litmus-packages/code-organization/wrong-result.reject.json`, `litmus-packages/code-organization/termination.accept.json`, `litmus-packages/code-organization/nested-test.reject.json` |
 | `test.inclusion` | `litmus-packages/code-organization/test-inclusion.accept.json`, `litmus-packages/code-organization/test-inclusion.reject.json`, `litmus-packages/code-organization/result-normal-code.accept.json` |
 | `test.result` | `litmus-packages/code-organization/test-result.accept.json`, `litmus-packages/code-organization/result-normal-code.accept.json`, `litmus-packages/code-organization/expect-failure-fact.reject.json` |
 | `test.permissions` | `litmus-packages/code-organization/test-entry-needs.accept.json`, `litmus-packages/code-organization/test-entry-needs.reject.json` |
 | `test.cleanup` | `litmus-packages/code-organization/test-cleanup.accept.json`, `litmus-packages/code-organization/test-cleanup.reject.json`, `litmus-packages/code-organization/linear-error.accept.json`, `litmus-packages/code-organization/linear-error.reject.json` |
-| `test.isolation` | `litmus-packages/code-organization/process-isolation.accept.json`, `litmus-packages/code-organization/report-abort.accept.json` |
+| `test.isolation` | `litmus-packages/code-organization/process-isolation.accept.json`, `litmus-packages/code-organization/report-abort.accept.json`, `litmus-packages/code-organization/target-failure-scheduling.accept.json` |
 | `test.integration` | `litmus-packages/code-organization/integration.accept.json`, `litmus-packages/code-organization/integration.reject.json`, `litmus-packages/packaging/feature-dev-context.accept.json`, `litmus-packages/packaging/feature-integration-context.accept.json`, `litmus-packages/packaging/feature-production-mask.reject.json`, `litmus-packages/packaging/feature-context-cache.accept.json`, `litmus-packages/packaging/own-library-tables.accept.json`, `litmus-packages/packaging/own-library-test-config.accept.json` |
 | `test.selection` | `litmus-packages/code-organization/workflow.accept.json`, `litmus-packages/packaging/own-library-unit-test-exposure.accept.json` |
 | `test.cache` | `litmus-packages/code-organization/workflow.accept.json`, `litmus-packages/packaging/feature-context-cache.accept.json` |
 | `test.termination` | `litmus-packages/code-organization/termination.accept.json`, `litmus-packages/code-organization/wrong-result.reject.json`, `litmus-packages/code-organization/linear-error.accept.json`, `litmus-packages/code-organization/linear-error.reject.json` |
 | `test.report` | `litmus-packages/code-organization/report-abort.accept.json`, `litmus-packages/code-organization/test-result.accept.json` |
 | `ops.abort` | `litmus-packages/code-organization/report-abort.accept.json`, `litmus-packages/code-organization/assert-evaluation.accept.json` |
-| `builtin.syntax` | `litmus-packages/code-organization/bang-namespace.accept.json`, `litmus-packages/code-organization/bang-namespace.reject.json` |
+| `builtin.syntax` | `litmus-packages/code-organization/bang-namespace.accept.json`, `litmus-packages/code-organization/bang-namespace.reject.json`, `litmus-packages/code-organization/cfg-helpers.accept.json` |
 | `mod.std.builtin` | `litmus-packages/code-organization/bang-namespace.accept.json`, `litmus-packages/code-organization/builtin-import.reject.json` |
 | `logic.forms` | `litmus-packages/code-organization/logical-capture.accept.json`, `litmus-packages/code-organization/logical-held.accept.json`, `litmus-packages/code-organization/logical-held.reject.json` |
 | `logic.capture` | `litmus-packages/code-organization/logical-capture.accept.json`, `litmus-packages/code-organization/logical-capture.reject.json` |
@@ -1571,21 +1563,21 @@ an error through the fixed exit signature. Abort need not produce a report.
 | `ops.assert` | `litmus-packages/code-organization/assert-library.accept.json`, `litmus-packages/code-organization/assert-library.reject.json` |
 | `builtin.assert` | `litmus-packages/code-organization/assert-evaluation.accept.json`, `litmus-packages/code-organization/assert-borrow.accept.json`, `litmus-packages/code-organization/assert-borrow.reject.json`, `litmus-packages/code-organization/assert-message-escape.reject.json` |
 | `text.debug` | `litmus-packages/code-organization/debug-elision.accept.json`, `litmus-packages/code-organization/debug-elision.reject.json`, `litmus-packages/code-organization/debug-proof.reject.json`, `litmus-packages/code-organization/debug-format.reject.json` |
-| `mod.dependency.exposure` | `litmus-packages/dependency-visibility/private-interface.reject.json`, `litmus-packages/dependency-visibility/private-result.reject.json`, `litmus-packages/dependency-visibility/public-interface.accept.json`, `litmus-packages/dependency-visibility/public-result.accept.json`, `litmus-packages/dependency-visibility/transitive-private.reject.json`, `litmus-packages/dependency-visibility/transitive-public.accept.json`, `litmus-packages/packaging/re-export.accept.json`, `litmus-packages/packaging/re-export.reject.json`, `litmus-packages/packaging/sibling-exposure.accept.json`, `litmus-packages/packaging/sibling-exposure.reject.json`, `litmus-packages/packaging/cross-version-exposure.reject.json`, `litmus-packages/packaging/additive-shared-public.accept.json`, `litmus-packages/packaging/own-library-exposure.accept.json`, `litmus-packages/packaging/own-library-executable-exposure.accept.json`, `litmus-packages/packaging/own-library-library-exposure.reject.json`, `litmus-packages/packaging/own-library-unit-test-exposure.accept.json`, `litmus-packages/packaging/own-library-c-exposure.accept.json`, `litmus-packages/packaging/normal-dev-public-normal.accept.json`, `litmus-packages/packaging/api-hidden-pub.accept.json`, `litmus-packages/packaging/api-hidden-pub.reject.json`, `litmus-packages/packaging/api-inferred-type.accept.json`, `litmus-packages/packaging/api-inferred-type.reject.json`, `litmus-packages/packaging/api-hidden-impl.accept.json`, `litmus-packages/packaging/api-hidden-impl.reject.json`, `litmus-packages/packaging/api-hidden-contract.accept.json`, `litmus-packages/packaging/api-hidden-contract.reject.json` |
+| `mod.dependency.exposure` | `litmus-packages/dependency-visibility/private-interface.reject.json`, `litmus-packages/dependency-visibility/private-result.reject.json`, `litmus-packages/dependency-visibility/public-interface.accept.json`, `litmus-packages/dependency-visibility/public-result.accept.json`, `litmus-packages/dependency-visibility/transitive-private.reject.json`, `litmus-packages/dependency-visibility/transitive-public.accept.json`, `litmus-packages/packaging/re-export.accept.json`, `litmus-packages/packaging/re-export.reject.json`, `litmus-packages/packaging/sibling-exposure.accept.json`, `litmus-packages/packaging/sibling-exposure.reject.json`, `litmus-packages/packaging/cross-version-exposure.reject.json`, `litmus-packages/packaging/additive-shared-public.accept.json`, `litmus-packages/packaging/own-library-exposure.accept.json`, `litmus-packages/packaging/own-library-executable-exposure.accept.json`, `litmus-packages/packaging/own-library-library-exposure.reject.json`, `litmus-packages/packaging/own-library-unit-test-exposure.accept.json`, `litmus-packages/packaging/own-library-c-exposure.accept.json`, `litmus-packages/packaging/normal-dev-public-normal.accept.json`, `litmus-packages/packaging/api-hidden-pub.accept.json`, `litmus-packages/packaging/api-hidden-pub.reject.json`, `litmus-packages/packaging/api-inferred-type.accept.json`, `litmus-packages/packaging/api-inferred-type.reject.json`, `litmus-packages/packaging/api-hidden-impl.accept.json`, `litmus-packages/packaging/api-hidden-impl.reject.json`, `litmus-packages/packaging/api-hidden-contract.accept.json`, `litmus-packages/packaging/api-hidden-contract.reject.json`, `litmus-packages/packaging/platform-key-public.accept.json`, `litmus-packages/packaging/platform-key-public.reject.json` |
 | `mod.dependency.identity` | `litmus-packages/dependency-visibility/distinct-identities.reject.json`, `litmus-packages/dependency-visibility/same-identity.accept.json`, `litmus-packages/packaging/re-export-consumer.accept.json`, `litmus-packages/packaging/re-export-consumer.reject.json`, `litmus-packages/packaging/coexisting-versions.accept.json`, `litmus-packages/packaging/coexisting-types.reject.json`, `litmus-packages/packaging/compatible-unification.accept.json`, `litmus-packages/packaging/cross-version-exposure.reject.json` |
 | `mod.dependency.import` | `litmus-packages/dependency-visibility/direct-import.accept.json`, `litmus-packages/dependency-visibility/inferred-result.accept.json`, `litmus-packages/dependency-visibility/transitive-import.reject.json`, `litmus-packages/packaging/re-export-consumer.accept.json`, `litmus-packages/packaging/re-export-consumer.reject.json`, `litmus-packages/packaging/re-export.accept.json`, `litmus-packages/packaging/re-export.reject.json` |
 | `mod.dependency.logical` | `litmus-packages/dependency-visibility/private-contract.reject.json`, `litmus-packages/dependency-visibility/private-model.reject.json`, `litmus-packages/dependency-visibility/private-proof.accept.json`, `litmus-packages/dependency-visibility/public-contract.accept.json`, `litmus-packages/dependency-visibility/public-model.accept.json`, `litmus-packages/packaging/api-hidden-contract.accept.json`, `litmus-packages/packaging/api-hidden-contract.reject.json` |
 | `mod.dependency.representation` | `litmus-packages/dependency-visibility/private-abi.reject.json`, `litmus-packages/dependency-visibility/private-storage.accept.json`, `litmus-packages/dependency-visibility/public-abi.accept.json`, `litmus-packages/dependency-visibility/public-field.reject.json`, `litmus-packages/packaging/own-library-c-exposure.accept.json`, `litmus-packages/packaging/own-library-c-transitive.accept.json`, `litmus-packages/packaging/own-library-c-transitive.reject.json` |
-| `mod.dependency.visibility` | `litmus-packages/dependency-visibility/default-private-result.reject.json`, `litmus-packages/dependency-visibility/default-private.accept.json`, `litmus-packages/dependency-visibility/non-boolean.reject.json`, `litmus-packages/packaging/sibling-exposure.accept.json`, `litmus-packages/packaging/sibling-exposure.reject.json`, `litmus-packages/packaging/catalogue-public.reject.json`, `litmus-packages/code-organization/catalogue-public-sibling.accept.json`, `litmus-packages/packaging/additive-shared-public.accept.json`, `litmus-packages/packaging/own-library-exposure.accept.json`, `litmus-packages/packaging/own-library-executable-exposure.accept.json`, `litmus-packages/packaging/normal-dev-public-normal.accept.json`, `litmus-packages/packaging/own-library-c-exposure.accept.json`, `litmus-packages/packaging/own-library-c-transitive.accept.json` |
+| `mod.dependency.visibility` | `litmus-packages/dependency-visibility/default-private-result.reject.json`, `litmus-packages/dependency-visibility/default-private.accept.json`, `litmus-packages/dependency-visibility/non-boolean.reject.json`, `litmus-packages/packaging/sibling-exposure.accept.json`, `litmus-packages/packaging/sibling-exposure.reject.json`, `litmus-packages/packaging/catalogue-public.reject.json`, `litmus-packages/code-organization/catalogue-public-sibling.accept.json`, `litmus-packages/packaging/additive-shared-public.accept.json`, `litmus-packages/packaging/own-library-exposure.accept.json`, `litmus-packages/packaging/own-library-executable-exposure.accept.json`, `litmus-packages/packaging/normal-dev-public-normal.accept.json`, `litmus-packages/packaging/own-library-c-exposure.accept.json`, `litmus-packages/packaging/own-library-c-transitive.accept.json`, `litmus-packages/packaging/platform-key-public.accept.json`, `litmus-packages/packaging/platform-key-public.reject.json` |
 | `pkg.cache` | `litmus-packages/packaging/cache-boundaries.accept.json`, `litmus-packages/packaging/binary-only-fetch.accept.json`, `litmus-packages/packaging/build-task.accept.json` |
 | `pkg.check` | `litmus-packages/packaging/dependency-check.accept.json`, `litmus-packages/packaging/dependency-check.reject.json`, `litmus-packages/packaging/no-hooks.reject.json`, `litmus-packages/packaging/platform-resolution-bodies.accept.json`, `litmus-packages/packaging/additive-shared-check.reject.json`, `litmus-packages/packaging/own-library-unused-check.reject.json`, `litmus-packages/packaging/generated-source-check.accept.json`, `litmus-packages/packaging/generated-source-check.reject.json` |
 | `pkg.compatibility` | `litmus-packages/packaging/compatibility.accept.json` |
-| `pkg.crate.dependencies` | `litmus-packages/packaging/explicit-edge.accept.json`, `litmus-packages/packaging/explicit-edge.reject.json`, `litmus-packages/packaging/missing-catalogue.reject.json`, `litmus-packages/packaging/reserved-alias.reject.json`, `litmus-packages/code-organization/library-alias.accept.json`, `litmus-packages/code-organization/alias-normalization.accept.json`, `litmus-packages/code-organization/alias-normalization.reject.json`, `litmus-packages/packaging/feature-union.accept.json`, `litmus-packages/packaging/feature-unused-catalogue.accept.json`, `litmus-packages/packaging/feature-own-library-default.accept.json`, `litmus-packages/packaging/platform-explicit-edge.accept.json`, `litmus-packages/packaging/feature-optional-crate.accept.json`, `litmus-packages/packaging/feature-optional.accept.json`, `litmus-packages/packaging/feature-forward-alias.accept.json`, `litmus-packages/packaging/additive-crate-dependencies.accept.json`, `litmus-packages/packaging/additive-empty-tables.accept.json`, `litmus-packages/packaging/additive-shared-check.reject.json`, `litmus-packages/packaging/additive-shared-public.accept.json`, `litmus-packages/packaging/own-library-transitive.accept.json`, `litmus-packages/packaging/shared-local-key-distinct-aliases.accept.json`, `litmus-packages/packaging/shared-local-key-refactored.accept.json`, `litmus-packages/packaging/platform-key-crate-scope.accept.json`, `litmus-packages/packaging/platform-key-scope-overlap.reject.json`, `litmus-packages/packaging/platform-key-unselected.accept.json`, `litmus-packages/packaging/own-library-local-entry.reject.json`, `litmus-packages/packaging/own-library-self-path.reject.json`, `litmus-packages/packaging/normal-dev-crate-scope.accept.json`, `litmus-packages/packaging/workspace-inheritance.accept.json`, `litmus-packages/packaging/resolution-workspace-scope.accept.json`, `litmus-packages/packaging/binary-only-fetch.accept.json`, `litmus-packages/packaging/platform-resolution-unused.accept.json` |
+| `pkg.crate.dependencies` | `litmus-packages/packaging/explicit-edge.accept.json`, `litmus-packages/packaging/explicit-edge.reject.json`, `litmus-packages/packaging/missing-catalogue.reject.json`, `litmus-packages/packaging/reserved-alias.reject.json`, `litmus-packages/code-organization/library-alias.accept.json`, `litmus-packages/code-organization/alias-normalization.accept.json`, `litmus-packages/code-organization/alias-normalization.reject.json`, `litmus-packages/packaging/feature-union.accept.json`, `litmus-packages/packaging/feature-unused-catalogue.accept.json`, `litmus-packages/packaging/feature-own-library-default.accept.json`, `litmus-packages/packaging/platform-explicit-edge.accept.json`, `litmus-packages/packaging/feature-optional-crate.accept.json`, `litmus-packages/packaging/feature-optional.accept.json`, `litmus-packages/packaging/feature-forward-alias.accept.json`, `litmus-packages/packaging/additive-crate-dependencies.accept.json`, `litmus-packages/packaging/additive-empty-tables.accept.json`, `litmus-packages/packaging/additive-shared-check.reject.json`, `litmus-packages/packaging/additive-shared-public.accept.json`, `litmus-packages/packaging/own-library-transitive.accept.json`, `litmus-packages/packaging/shared-local-key-distinct-aliases.accept.json`, `litmus-packages/packaging/shared-local-key-refactored.accept.json`, `litmus-packages/packaging/platform-key-crate-scope.accept.json`, `litmus-packages/packaging/platform-key-scope-overlap.accept.json`, `litmus-packages/packaging/platform-key-unselected.accept.json`, `litmus-packages/packaging/own-library-local-entry.reject.json`, `litmus-packages/packaging/own-library-self-path.reject.json`, `litmus-packages/packaging/normal-dev-crate-scope.accept.json`, `litmus-packages/packaging/workspace-inheritance.accept.json`, `litmus-packages/packaging/resolution-workspace-scope.accept.json`, `litmus-packages/packaging/binary-only-fetch.accept.json`, `litmus-packages/packaging/platform-resolution-unused.accept.json` |
 | `pkg.crate.dependency-keys` | `litmus-packages/packaging/shared-local-key-distinct-aliases.accept.json`, `litmus-packages/packaging/shared-local-key-features.reject.json`, `litmus-packages/packaging/shared-local-key-identical.reject.json`, `litmus-packages/packaging/shared-local-key-optional.reject.json`, `litmus-packages/packaging/shared-local-key-refactored.accept.json`, `litmus-packages/packaging/shared-local-key-test.reject.json`, `litmus-packages/packaging/shared-local-key-unselected.reject.json`, `litmus-packages/packaging/workspace-inheritance-duplicate.reject.json` |
 | `pkg.crate.own-library` | `litmus-packages/packaging/additive-crate-dependencies.accept.json`, `litmus-packages/packaging/additive-empty-tables.accept.json`, `litmus-packages/packaging/feature-own-library-default.accept.json`, `litmus-packages/packaging/own-library-absent.accept.json`, `litmus-packages/packaging/own-library-crate-item.reject.json`, `litmus-packages/packaging/own-library-exposure.accept.json`, `litmus-packages/packaging/own-library-private-item.reject.json`, `litmus-packages/packaging/own-library-tables.accept.json`, `litmus-packages/packaging/own-library-test-config.accept.json`, `litmus-packages/packaging/own-library-transitive-alias.reject.json`, `litmus-packages/packaging/own-library-transitive.accept.json`, `litmus-packages/packaging/own-library-unused-check.reject.json`, `litmus-packages/code-organization/library-alias.accept.json`, `litmus-packages/packaging/platform-key-crate-scope.accept.json`, `litmus-packages/packaging/own-library-dev-alias.reject.json`, `litmus-packages/packaging/own-library-executable-exposure.accept.json`, `litmus-packages/packaging/own-library-external-alias.reject.json`, `litmus-packages/packaging/own-library-library-exposure.reject.json`, `litmus-packages/packaging/own-library-no-self-alias.accept.json`, `litmus-packages/packaging/own-library-normalized-alias.reject.json`, `litmus-packages/packaging/own-library-optional-alias.reject.json`, `litmus-packages/packaging/own-library-platform-alias.accept.json`, `litmus-packages/packaging/own-library-renamed-external.accept.json`, `litmus-packages/packaging/own-library-unselected-alias.accept.json`, `litmus-packages/packaging/own-library-c-exposure.accept.json` |
 | `pkg.crate.own-library.alias` | `litmus-packages/packaging/own-library-dev-alias.reject.json`, `litmus-packages/packaging/own-library-external-alias.reject.json`, `litmus-packages/packaging/own-library-no-self-alias.accept.json`, `litmus-packages/packaging/own-library-normalized-alias.reject.json`, `litmus-packages/packaging/own-library-optional-alias.reject.json`, `litmus-packages/packaging/own-library-platform-alias.accept.json`, `litmus-packages/packaging/own-library-renamed-external.accept.json`, `litmus-packages/packaging/own-library-unselected-alias.accept.json` |
-| `pkg.dev-dependencies` | `litmus-packages/packaging/development-edge.accept.json`, `litmus-packages/packaging/development-edge.reject.json`, `litmus-packages/packaging/feature-dev-context.accept.json`, `litmus-packages/packaging/feature-integration-context.accept.json`, `litmus-packages/packaging/feature-dev-transitive.accept.json`, `litmus-packages/packaging/platform-dev.accept.json`, `litmus-packages/packaging/additive-crate-dependencies.accept.json`, `litmus-packages/packaging/platform-key-dev-active.reject.json`, `litmus-packages/packaging/platform-key-dev-inactive.accept.json`, `litmus-packages/packaging/own-library-unit-test-exposure.accept.json`, `litmus-packages/packaging/normal-dev-augmentation.accept.json`, `litmus-packages/packaging/normal-dev-source-conflict.reject.json` |
-| `pkg.dev-dependencies.alias` | `litmus-packages/packaging/normal-dev-augmentation.accept.json`, `litmus-packages/packaging/normal-dev-cfg-conflict.reject.json`, `litmus-packages/packaging/normal-dev-compatible-versions.accept.json`, `litmus-packages/packaging/normal-dev-crate-scope.accept.json`, `litmus-packages/packaging/normal-dev-dev-default.accept.json`, `litmus-packages/packaging/normal-dev-different-versions.reject.json`, `litmus-packages/packaging/normal-dev-normal-default.accept.json`, `litmus-packages/packaging/normal-dev-optional-production.reject.json`, `litmus-packages/packaging/normal-dev-optional-weak.accept.json`, `litmus-packages/packaging/normal-dev-platform.accept.json`, `litmus-packages/packaging/normal-dev-production.reject.json`, `litmus-packages/packaging/normal-dev-public-normal.accept.json`, `litmus-packages/packaging/normal-dev-same-kind-overlap.reject.json`, `litmus-packages/packaging/normal-dev-source-conflict.reject.json` |
+| `pkg.dev-dependencies` | `litmus-packages/packaging/development-edge.accept.json`, `litmus-packages/packaging/development-edge.reject.json`, `litmus-packages/packaging/feature-dev-context.accept.json`, `litmus-packages/packaging/feature-integration-context.accept.json`, `litmus-packages/packaging/feature-dev-transitive.accept.json`, `litmus-packages/packaging/platform-dev.accept.json`, `litmus-packages/packaging/additive-crate-dependencies.accept.json`, `litmus-packages/packaging/platform-key-dev-active.accept.json`, `litmus-packages/packaging/platform-key-dev-inactive.accept.json`, `litmus-packages/packaging/own-library-unit-test-exposure.accept.json`, `litmus-packages/packaging/normal-dev-augmentation.accept.json`, `litmus-packages/packaging/normal-dev-source-conflict.reject.json` |
+| `pkg.dev-dependencies.alias` | `litmus-packages/packaging/normal-dev-augmentation.accept.json`, `litmus-packages/packaging/normal-dev-cfg-conflict.reject.json`, `litmus-packages/packaging/normal-dev-compatible-versions.accept.json`, `litmus-packages/packaging/normal-dev-crate-scope.accept.json`, `litmus-packages/packaging/normal-dev-dev-default.accept.json`, `litmus-packages/packaging/normal-dev-different-versions.reject.json`, `litmus-packages/packaging/normal-dev-normal-default.accept.json`, `litmus-packages/packaging/normal-dev-optional-production.reject.json`, `litmus-packages/packaging/normal-dev-optional-weak.accept.json`, `litmus-packages/packaging/normal-dev-platform.accept.json`, `litmus-packages/packaging/normal-dev-production.reject.json`, `litmus-packages/packaging/normal-dev-public-normal.accept.json`, `litmus-packages/packaging/normal-dev-same-kind-overlap.accept.json`, `litmus-packages/packaging/normal-dev-source-conflict.reject.json` |
 | `pkg.discovery` | `litmus-packages/packaging/authorized-domain.accept.json`, `litmus-packages/packaging/authorized-domain.reject.json` |
 | `pkg.fetch` | `litmus-packages/packaging/git-path-snapshot.accept.json`, `litmus-packages/packaging/multi-package-repo.accept.json`, `litmus-packages/packaging/binary-only-fetch.accept.json`, `litmus-packages/packaging/platform-resolution-unused.accept.json` |
 | `pkg.git` | `litmus-packages/packaging/exclusive-selectors.accept.json`, `litmus-packages/packaging/moved-tag.accept.json`, `litmus-packages/packaging/git-version-assertion.accept.json`, `litmus-packages/packaging/git-version-assertion.reject.json`, `litmus-packages/packaging/git-multiple-selectors.reject.json`, `litmus-packages/packaging/git-default-and-short-revision.accept.json`, `litmus-packages/packaging/git-short-ambiguous.reject.json` |
@@ -1619,14 +1611,14 @@ an error through the fixed exit signature. Abort need not produce a report.
 
 | `cfg.feature-groups` | `litmus-packages/packaging/feature-default.accept.json`, `litmus-packages/packaging/feature-default-opt-out.accept.json`, `litmus-packages/packaging/feature-group-transitive.accept.json`, `litmus-packages/packaging/feature-group-cycle.accept.json`, `litmus-packages/packaging/feature-group-self.reject.json`, `litmus-packages/packaging/feature-group-unknown.reject.json`, `litmus-packages/packaging/feature-root-cli.accept.json`, `litmus-packages/packaging/feature-optional-explicit-name.accept.json`, `litmus-packages/packaging/feature-optional-implicit.accept.json` |
 | `cfg.feature-forwarding` | `litmus-packages/packaging/feature-optional-crate.accept.json`, `litmus-packages/packaging/feature-optional-explicit-name.accept.json`, `litmus-packages/packaging/feature-optional-hidden-name.reject.json`, `litmus-packages/packaging/feature-optional-implicit.accept.json`, `litmus-packages/packaging/feature-optional-platform.accept.json`, `litmus-packages/packaging/feature-optional-shadow.reject.json`, `litmus-packages/packaging/feature-optional-suppressed.accept.json`, `litmus-packages/packaging/feature-optional.accept.json`, `litmus-packages/packaging/feature-forward-alias.accept.json`, `litmus-packages/packaging/feature-forward-dev.accept.json`, `litmus-packages/packaging/feature-forward-missing.reject.json`, `litmus-packages/packaging/feature-forward-nested.reject.json`, `litmus-packages/packaging/feature-forward-nonoptional.reject.json`, `litmus-packages/packaging/feature-forward-unknown-feature.reject.json`, `litmus-packages/packaging/feature-forward-weak-nonoptional.reject.json`, `litmus-packages/packaging/feature-forward-weak-other-caller.accept.json`, `litmus-packages/packaging/feature-forward-weak-union.accept.json`, `litmus-packages/packaging/feature-forward-weak.accept.json`, `litmus-packages/packaging/normal-dev-optional-production.reject.json`, `litmus-packages/packaging/normal-dev-optional-weak.accept.json`, `litmus-packages/packaging/resolution-feature-availability.reject.json` |
-| `pkg.optional-dependencies` | `litmus-packages/packaging/feature-optional-boolean.reject.json`, `litmus-packages/packaging/feature-optional-crate.accept.json`, `litmus-packages/packaging/feature-optional-dev.reject.json`, `litmus-packages/packaging/feature-optional-inactive-alias.reject.json`, `litmus-packages/packaging/feature-optional-platform.accept.json`, `litmus-packages/packaging/feature-optional.accept.json`, `litmus-packages/packaging/feature-forward-dev.accept.json`, `litmus-packages/packaging/feature-forward-weak.accept.json`, `litmus-packages/packaging/platform-key-disabled-optional.reject.json`, `litmus-packages/packaging/normal-dev-optional-production.reject.json`, `litmus-packages/packaging/normal-dev-optional-weak.accept.json` |
+| `pkg.optional-dependencies` | `litmus-packages/packaging/feature-optional-boolean.reject.json`, `litmus-packages/packaging/feature-optional-crate.accept.json`, `litmus-packages/packaging/feature-optional-dev.reject.json`, `litmus-packages/packaging/feature-optional-inactive-alias.reject.json`, `litmus-packages/packaging/feature-optional-platform.accept.json`, `litmus-packages/packaging/feature-optional.accept.json`, `litmus-packages/packaging/feature-forward-dev.accept.json`, `litmus-packages/packaging/feature-forward-weak.accept.json`, `litmus-packages/packaging/platform-key-disabled-optional.accept.json`, `litmus-packages/packaging/normal-dev-optional-production.reject.json`, `litmus-packages/packaging/normal-dev-optional-weak.accept.json` |
 
 | `cfg.feature-contexts` | `litmus-packages/packaging/feature-dev-context.accept.json`, `litmus-packages/packaging/feature-production-mask.reject.json`, `litmus-packages/packaging/feature-integration-context.accept.json`, `litmus-packages/packaging/feature-dev-transitive.accept.json`, `litmus-packages/packaging/feature-context-cache.accept.json`, `litmus-packages/packaging/feature-host-context.accept.json`, `litmus-packages/packaging/feature-inactive-context.accept.json`, `litmus-packages/packaging/platform-dev.accept.json`, `litmus-packages/packaging/platform-feature-requests.accept.json`, `litmus-packages/packaging/platform-resolution-feature.accept.json`, `litmus-packages/packaging/feature-forward-dev.accept.json`, `litmus-packages/packaging/feature-forward-weak-other-caller.accept.json`, `litmus-packages/packaging/feature-forward-weak-union.accept.json`, `litmus-packages/packaging/shared-local-key-refactored.accept.json`, `litmus-packages/packaging/normal-dev-augmentation.accept.json`, `litmus-packages/packaging/normal-dev-crate-scope.accept.json`, `litmus-packages/packaging/normal-dev-optional-weak.accept.json`, `litmus-packages/packaging/normal-dev-platform.accept.json`, `litmus-packages/packaging/normal-dev-production.reject.json`, `litmus-packages/packaging/multi-target-contexts.accept.json` |
 
 | `pkg.target-predicate` | `litmus-packages/packaging/platform-selection.accept.json`, `litmus-packages/packaging/platform-selectors.accept.json`, `litmus-packages/packaging/platform-predicate-custom.reject.json`, `litmus-packages/packaging/platform-predicate-feature.reject.json`, `litmus-packages/packaging/platform-predicate-test.reject.json`, `litmus-packages/packaging/platform-predicate-unknown.reject.json` |
 
-| `pkg.target-dependencies` | `litmus-packages/packaging/platform-selection.accept.json`, `litmus-packages/packaging/platform-inactive-alias.reject.json`, `litmus-packages/packaging/platform-selectors.accept.json`, `litmus-packages/packaging/platform-explicit-edge.accept.json`, `litmus-packages/packaging/platform-dev.accept.json`, `litmus-packages/packaging/platform-feature-requests.accept.json`, `litmus-packages/packaging/platform-resolution.accept.json`, `litmus-packages/packaging/feature-optional-platform.accept.json`, `litmus-packages/packaging/platform-key-complementary.accept.json`, `litmus-packages/packaging/platform-key-crate-scope.accept.json`, `litmus-packages/packaging/platform-key-elsewhere.accept.json`, `litmus-packages/packaging/platform-key-exact-overlap.reject.json`, `litmus-packages/packaging/platform-key-identical.reject.json`, `litmus-packages/packaging/platform-key-unconditional.reject.json`, `litmus-packages/packaging/normal-dev-platform.accept.json`, `litmus-packages/packaging/dependency-source-family.accept.json`, `litmus-packages/packaging/dependency-source-family.reject.json` |
-| `pkg.target-dependencies.unique` | `litmus-packages/packaging/platform-key-complementary.accept.json`, `litmus-packages/packaging/platform-key-crate-scope.accept.json`, `litmus-packages/packaging/platform-key-dev-active.reject.json`, `litmus-packages/packaging/platform-key-dev-inactive.accept.json`, `litmus-packages/packaging/platform-key-disabled-optional.reject.json`, `litmus-packages/packaging/platform-key-elsewhere.accept.json`, `litmus-packages/packaging/platform-key-exact-overlap.reject.json`, `litmus-packages/packaging/platform-key-identical.reject.json`, `litmus-packages/packaging/platform-key-resolution-only.accept.json`, `litmus-packages/packaging/platform-key-scope-overlap.reject.json`, `litmus-packages/packaging/platform-key-unconditional.reject.json`, `litmus-packages/packaging/platform-key-unselected.accept.json`, `litmus-packages/packaging/platform-key-version-conflict.reject.json`, `litmus-packages/packaging/platform-key-version-select.accept.json`, `litmus-packages/packaging/normal-dev-same-kind-overlap.reject.json` |
+| `pkg.target-dependencies` | `litmus-packages/packaging/platform-selection.accept.json`, `litmus-packages/packaging/platform-inactive-alias.reject.json`, `litmus-packages/packaging/platform-selectors.accept.json`, `litmus-packages/packaging/platform-explicit-edge.accept.json`, `litmus-packages/packaging/platform-dev.accept.json`, `litmus-packages/packaging/platform-feature-requests.accept.json`, `litmus-packages/packaging/platform-resolution.accept.json`, `litmus-packages/packaging/feature-optional-platform.accept.json`, `litmus-packages/packaging/platform-key-complementary.accept.json`, `litmus-packages/packaging/platform-key-crate-scope.accept.json`, `litmus-packages/packaging/platform-key-elsewhere.accept.json`, `litmus-packages/packaging/platform-key-exact-overlap.accept.json`, `litmus-packages/packaging/platform-key-identical.accept.json`, `litmus-packages/packaging/platform-key-unconditional.accept.json`, `litmus-packages/packaging/normal-dev-platform.accept.json`, `litmus-packages/packaging/dependency-source-family.accept.json`, `litmus-packages/packaging/dependency-source-family.reject.json` |
+| `pkg.target-dependencies.unique` | `litmus-packages/packaging/platform-key-complementary.accept.json`, `litmus-packages/packaging/platform-key-crate-scope.accept.json`, `litmus-packages/packaging/platform-key-dev-active.accept.json`, `litmus-packages/packaging/platform-key-dev-inactive.accept.json`, `litmus-packages/packaging/platform-key-disabled-optional.accept.json`, `litmus-packages/packaging/platform-key-elsewhere.accept.json`, `litmus-packages/packaging/platform-key-exact-overlap.accept.json`, `litmus-packages/packaging/platform-key-identical.accept.json`, `litmus-packages/packaging/platform-key-resolution-only.accept.json`, `litmus-packages/packaging/platform-key-scope-overlap.accept.json`, `litmus-packages/packaging/platform-key-unconditional.accept.json`, `litmus-packages/packaging/platform-key-unselected.accept.json`, `litmus-packages/packaging/platform-key-version-conflict.reject.json`, `litmus-packages/packaging/platform-key-version-select.accept.json`, `litmus-packages/packaging/normal-dev-same-kind-overlap.accept.json`, `litmus-packages/packaging/platform-key-public.accept.json`, `litmus-packages/packaging/platform-key-public.reject.json`, `litmus-packages/packaging/platform-key-cfg.reject.json` |
 
 The packaging root/fetch/lock/cache scenarios describe observable operations,
 not fabricated source-rejection verdicts. pkg.root, pkg.fetch, pkg.lock and its
@@ -1707,12 +1699,9 @@ there is no scope rule change in this PR alone.
   visibility composition rules. P06c1 instead rejects repetition and permits
   independent entries in the crates that need them. This does not change graph
   feature union after those entries resolve.
-- Merge matching platform declarations as Cargo does: convenient for augmenting a
-  shared dependency on one platform, but requires the composition rules P06c1
-  avoided. P06c2 instead allows complementary complete declarations and rejects
-  simultaneous matches. Banning all platform repetition would also reject those
-  simple alternatives. Proving global disjointness would add work unrelated to
-  the selected-program checking contract.
+- Require complementary platform entries: simplifies one dependency edge but
+  duplicates the base declaration to add a platform feature. Active composition
+  follows Cargo and checks Proverb-specific exact cfg and public authorization.
 - Allow a matching local-crate declaration to configure the generated library
   edge: would let an executable explicitly authorize public exposure, but P06c3
   removes that executable-only requirement and its configuration syntax. Retaining
@@ -1721,7 +1710,7 @@ there is no scope rule change in this PR alone.
 - Forbid the same key in normal and development dependencies: gives uniform alias
   uniqueness, but tests need another name for the same instance. That extra alias
   still shares its feature union. P07 permits compatible test-only augmentation,
-  preserving within-kind uniqueness and separate production validation.
+  preserving a single instance per selected alias and separate production validation.
 - Require exact-directory manifest lookup and member-local resolution roots:
   avoids ancestor discovery, but changes the lock/cache context depending on how
   the same workspace member is invoked. P08 adopts nearest-manifest discovery and
@@ -1729,8 +1718,9 @@ there is no scope rule change in this PR alone.
   dependence. Explicit paths do not detach members from their workspaces.
 - Keep only canonical public paths: simpler alias resolution, but public API
   structure forces implementation layout. Explicit re-exports bound the work.
-- Adopt all conditional syntax: flexible field/statement changes but many partial
-  entities and harder diagnostics. Whole modules already provide grouping.
+- Limit cfg to whole items: simpler placement but duplicates types and impls.
+  Structural selection produces a complete program before checking while contract
+  clauses remain attached to their function.
 - Check every cfg combination: stronger claim, exponential/config-dependent work;
   not the selected-program contract the owner chose.
 - Threads or recycled worker processes: lower startup cost, but abort containment
@@ -1757,14 +1747,11 @@ P06a retains Cargo's shared package requirements but adds lib/bin/test-local
 dependency tables, including their platform-qualified forms. Cargo does not
 provide these crate-local tables. This deliberate extension limits selected build
 graphs without requiring a new package for every binary-specific dependency.
-P06c2 deliberately differs from Cargo's combination of active platform entries:
-only one declaration per selected crate/target/kind may match a dependency key.
-Two offline Cargo reference cases confirmed that matching shared/Unix entries
-combine their feature requests, while disjoint entries using different local
-source paths are rejected. Cargo source inspection confirms a source-ID check;
-it does not by itself settle canonical-package consistency. Proverb's source and
-identity/source families follow the accepted P16/P17 group. The selected-target overlap check belongs in
-Proverb's manifest/graph adapter; it does not change the adopted version matcher.
+Platform dependency composition follows Cargo's active feature/default requests.
+Proverb additionally checks exact cfg and public authorization. Cargo reference
+cases combined matching platform and unconditional features, and rejected
+disjoint entries using different local sources. Source families here follow
+P16/P17 and the same resolved-instance constraint.
 
 P06c3 follows Cargo's automatic access to the package library without an explicit
 own-library entry. Offline Cargo 1.100.1 checks accepted a binary returning an
@@ -1863,25 +1850,9 @@ This evidence does not establish an implementation choice or change the module/i
 compilation plan. The spike is outside this design change; no production code
 depends on it.
 
-Implementation sequence after acceptance:
-
-1. Model module identities, descendant access, re-exports and impl-index semantics,
-   preserving RFC 0007 overlap and RFC 0008 explicit-opening boundaries;
-   migrate old name-binding/privacy fixtures explicitly with owner authorization.
-2. Model package/crate identities, resolution inputs and the public exposure
-   closure; validate manifest graphs before implementing Git/discovery/locking.
-   Implement module/target discovery, complete signatures and selected cfg; extend
-   the virtual-package runner and prove mutations fail relevant cases.
-3. Implement the fixed bang grammar and checked lowering, with explicit migration
-   of old spellings and a diagnostic-adapter trust audit. Implement std::test,
-   Termination/IntoTestFailure, bounded owned reports and entry checking; local
-   try cleanup follows RFC 0002.
-4. Add harness dispatch, process protocol, abort/timeout/malformed-report tests and
-   normal/unit/integration build selection. Never mark unsupported targets passing.
-5. Add precise item/discovery caching, watch and timings; exercise cold/warm edits,
-   cfg flips, impl additions and negative lookups. Measure process startup separately.
-6. Build the Scope companion model/checker change before frontend lowering and
-   then prototype the two collectors with real runtime storage and platform adapters.
+The [implementation task](../../issues/code-organization-build.md) records
+the reference, compiler, package, testing and cache slices plus the decision
+and protocol dependencies. It tracks the build as one PR with reviewable commits.
 
 Existing historical fixtures are not quietly reinterpreted by adding these new
 ones. An implementation PR must list the old file-private/implicit-directory
@@ -2225,3 +2196,17 @@ coverage warnings. An independent TOML parse covers 724 virtual manifests and al
 rejection and the invalid-nearest-manifest discovery scenario. These are metadata
 checks, not execution of package, proof, task, link, harness or cache semantics.
 The full RFC returns to proposed; its separate acceptance issue remains open.
+
+### Second Rust/Cargo audit
+
+The owner approved the eight revised recommendations. The design now composes
+active platform requests, uses Cargo inheritance for supported fields, permits
+structural cfg and its two helpers, and follows Cargo test flags and target
+scheduling. Invalid registration remains an error. The prior placement and
+platform overlap decisions in the historical reviews above are superseded.
+The fixture verdict changes are confined to this proposed RFC.
+
+A fresh independent review found stale rule text and incomplete boundary cases.
+The revision restores ignore semantics, tests active public and conflicting cfg
+requests, and makes the scheduling case observe children after an abort. Re-review
+found no blocker. The new package scenarios remain paper examples.

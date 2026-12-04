@@ -1,0 +1,19 @@
+{
+  "question": "Does a false cfg! condition leave the branch subject to name checking?",
+  "spec": [
+    "cfg.helpers"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n",
+    "app/src/lib.prvb": "fn value() -> u32 { if cfg!(false) { missing() } else { 0u32 } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC cfg or test syntax awaits implementation."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot resolve missing"
+  }
+}

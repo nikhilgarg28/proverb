@@ -1,0 +1,16 @@
+{
+  "question": "Is a nested #[test] rejected rather than silently skipped?",
+  "spec": [
+    "test.declaration"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n",
+    "app/src/lib.prvb": "fn outer() { #[test] fn inner() {} }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "test must be a module-level function"
+  }
+}

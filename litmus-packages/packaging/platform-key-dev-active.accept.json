@@ -1,5 +1,5 @@
 {
-  "question": "Do selected test environments validate development-table overlaps?",
+  "question": "Do matching development requirements compose in tests?",
   "spec": [
     "pkg.target-dependencies.unique",
     "pkg.dev-dependencies"
@@ -11,10 +11,6 @@
     "app/src/lib.prvb": "#[cfg(test)]\n#[test]\nfn uses_codec() { codec::value(); }\n",
     "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\n",
     "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
-    "app/scenario.txt": "Select the app library unit-test graph on x86_64-unknown-linux-gnu. Both codec development declarations match and are directly available here, so reject. Removing either declaration gives the test a unique valid codec alias. There are no normal codec entries, so this exercises within-kind uniqueness independently of pkg.dev-dependencies.alias. Paper specification; no semantic execution is claimed.\n"
-  },
-  "error": {
-    "path": "app/Proverb.toml",
-    "contains": "dependency key codec has multiple matching declarations"
+    "app/scenario.txt": "Select the Linux app unit-test graph. Both dev declarations contribute to one codec alias. The production graph has no codec alias. Paper scenario."
   }
 }

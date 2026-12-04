@@ -19,11 +19,11 @@ This issue makes the remaining precise boundaries reviewable, not silently accep
 | O3: compilation | Module signatures and separate compilation, item caches within them | Crate-sized body work would violate the compile-time goal |
 | O4: proof opacity | Preserve RFC 0008 explicit opening and its module/receiver authority; track body dependencies | Implicit body visibility would hide proof dependencies |
 | O5: implementation placement | Owner crate, declaration-only coherence index; trait methods require the trait in scope | Keep module-local impls, limiting source rearrangement; covered local trait-argument ownership adopted in P12 |
-| O6: cfg | Declared arbitrary predicates, whole declarations/modules, selected program only | Statement/field cfg creates partial entities; checking all variants is a different contract |
+| O6: cfg | Declared predicates, Rust structural placements, cfg! and cfg_attr, selected program only | Whole-item-only gating duplicates declarations |
 | O7: cfg composition | Additive features plus exact cfg; no per-caller duplicate instances | Defaults/local groups adopted in P03a; context boundaries and independent production validation adopted in P03b; optional activation/forwarding adopted in P05 |
 | O8: test API | #[test] fn() -> R where R: Termination; consuming Report conversion, unit/Result/custom returns; both assert! and expect_eq(...)? | TestResult-only restricts ordinary test functions; an exit code loses structured diagnostics |
 | O9: isolation | Fresh process per test, bounded concurrency, reusable executables | Threads cannot contain abort; process reuse weakens state isolation |
-| O10: workflow | Normal-config validation plus unit/integration test targets; exact filters and warm item caches | Test-only validation can hide production cfg errors |
+| O10: workflow | Normal-config validation plus unit/integration test targets; Cargo-style path filters with optional strict matching and warm item caches | Test-only validation can hide production cfg errors |
 | O11: built-in syntax | Reserve bare name!(...) for fixed built-ins, checked assertion wrappers, no general macros; debug! alone is removable | Ordinary functions cannot provide the same capture and lazy evaluation |
 | O12: error reporting | Explicit consuming IntoTestFailure, bounded owned diagnostics, always-enabled fatal output adapter over existing diagnostic trust boundary | Blanket formatting may discard linear errors; removable debug output loses failures |
 
@@ -60,8 +60,9 @@ P06c3 removes explicit own-library configuration and executable dependency-expos
 checks; matching external aliases are rejected and library API checks remain.
 P06c1 rejects unconditional shared/local key repetition; authors move requirements
 into the individual crates instead of merging declarations.
-P06c2 permits platform alternatives with one matching entry per selected
-crate/target/kind; overlap is an error and all-platform resolution remains.
+Matching platform requests compose per selected crate, target and kind.
+All-platform resolution and the unconditional shared/local ban remain.
+The build tasks are tracked in [code-organization-build](code-organization-build.md).
 P07 allows compatible normal/dev entries to share a key, combining active test
 requests without activating development edges in production. P08 uses nearest
 manifest discovery and an owning workspace resolution context, including when
@@ -271,3 +272,12 @@ open for a separate whole-RFC decision; no implementation or acceptance is impli
 Preserved main's accepted generic-overlap rules and proposed RFC 0008 explicit
 opening policy when reconciling concurrent spec changes. RFC 0006 no longer
 proposes a competing module-only opening boundary; its lemma example uses unfold!.
+
+### 2026-12-03, second Rust/Cargo audit decisions
+
+The owner approved the eight recommendations. Matching platform requests compose.
+Workspace inheritance follows Cargo for supported fields and admits identical exact
+cfg restatements. Structural cfg, cfg! and cfg_attr use declared inputs. Invalid
+test registration remains an error. Test filters use module paths, with unique
+internal identities and optional strict matching. The CLI and target failure
+scheduling follow Cargo.

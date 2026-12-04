@@ -1,0 +1,16 @@
+{
+  "question": "Do base and platform feature requests compose?",
+  "spec": [
+    "pkg.target-dependencies.unique",
+    "pkg.target-dependencies"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ncodec={path=\"../codec\",features=[\"base\"]}\n[target.'cfg(windows)'.dependencies]\ncodec={path=\"../codec\",features=[\"windows_support\"]}\n",
+    "app/src/lib.prvb": "fn f() { codec::value(); }\n",
+    "codec/Proverb.toml": "manifest-version=1\n[package]\nname=\"codec\"\n[features]\nwindows_support=[]\nbase=[]\n",
+    "codec/src/lib.prvb": "pub fn value() {}\n#[cfg(feature=\"windows_support\")]\npub fn windows_support() {}\n",
+    "app/scenario.txt": "Build app on Windows and Linux. Require base and windows_support on Windows and base alone on Linux. Require one codec alias on each target. Paper scenario."
+  }
+}

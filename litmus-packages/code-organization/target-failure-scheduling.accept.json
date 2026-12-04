@@ -1,0 +1,14 @@
+{
+  "question": "Does target-level failure scheduling complete current children and honor --no-fail-fast?",
+  "spec": [
+    "test.isolation"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::test::{TestResult, expect_eq};\n#[test]\nfn aborts() -> TestResult { assert(false); Ok(()) }\n#[test]\nfn survives() -> TestResult { Ok(()) }\n#[test]\nfn also_survives() -> TestResult { Ok(()) }\n",
+    "app/scenario.txt": "Select the app library unit-test and later integration targets, in that order. Arrange for aborts to launch first. Run the aborting child and both successful children of the library target with --test-threads 1. All three must execute, and the abort fails that target. By default later is not launched. With --no-fail-fast later runs as a fresh child and the command still fails. Observe launched children and their verdicts. Paper scenario.\n",
+    "app/tests/later.prvb": "#[test]\nfn later() {}\n"
+  }
+}

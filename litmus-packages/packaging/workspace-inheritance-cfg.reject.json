@@ -17,6 +17,6 @@
   },
   "error": {
     "path": "app/member/Proverb.toml",
-    "contains": "inherited dependency cannot restate cfg"
+    "contains": "inherited exact cfg differs from workspace definition"
   }
 }

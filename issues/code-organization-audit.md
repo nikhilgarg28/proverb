@@ -65,7 +65,7 @@ of unwritten semantics. The grouped plan below maps every remaining row.
 | P06a (D1–D3) | Which external dependencies does each crate inherit? | Shared package requirements plus additive crate-local source entries; no replacement/subtraction | **Decided: additive union** |
 | P06b (D1–D3 boundary) | How does the own-library edge interact with explicit tables? | Automatic own-library dependency for binaries/integration tests; no table-based suppression or opt-out; exposure revised by P06c3 | **Decided: B** |
 | P06c1 | How do shared and crate-local entries with the same key combine? | Reject repetition; move the shared entry into each crate needing its own declaration | **Decided: A** |
-| P06c2 (D6 boundary) | How do repeated platform dependency keys combine? | At most one matching declaration per selected crate/target/kind; all-platform resolution retained | **Decided: B** |
+| P06c2 (D6 boundary) | How do repeated platform dependency keys combine? | Compose active matching declarations per crate/target/kind; all-platform resolution retained | **Revised after second audit** |
 | P06c3 | What if an explicit alias collides with the automatic own-library edge? | Automatic unconfigured edge; reject matching external aliases; executable pub signatures exempt from dependency exposure checks | **Decided: Rust-aligned revision** |
 | P07 (D5) | May dev dependencies share an ordinary alias? | Compatible normal/dev entries supply one alias; test-only requests combine without replacing either entry | **Decided: B** |
 | P08 (R3–R4) | How are the package and workspace roots found? | Nearest ancestor manifest; explicit manifest path; owning workspace lock/cache/override context | **Decided: B** |
@@ -80,9 +80,9 @@ of unwritten semantics. The grouped plan below maps every remaining row.
 | P17 (G5–G8) | How do Git releases, revisions and version assertions interact? | Version-tag convention and exactly one full selector; Cargo selector plus version assertion; default-branch/short-revision conveniences | **Decided: group 1 bundle** |
 | P18 (G9) | What does a root source override mean? | Forced identity-preserving replacement; Cargo patch candidates and resolver selection | **Decided: group 1 bundle** |
 | P19 (R8, gaps) | How are generated code and native dependencies built? | No execution hooks; explicit declared build tasks; Cargo build scripts and native links constraints | **Decided: group 3 bundle** |
-| P20 (C1, C4–C5, C7) | Which cfg placement and validation restrictions remain? | Whole entities, central names, hard errors, no ambient input; cfg!/cfg_attr helpers and Rust's broader placement/check-cfg | **Preserved; additions explicitly deferred** |
+| P20 (C1, C4–C5, C7) | Which cfg placement and validation restrictions remain? | Structural placement, cfg! and cfg_attr; central names and hard errors | **Revised after second audit** |
 | P21 (P2, P7–P8, gaps) | What manifest, publication and source-boundary restrictions are justified? | Optional schema version, unused-key warnings, publish opt-out and metadata; package-contained sources preserved; new target fields deferred | **Recorded: conventional fields; boundaries preserved** |
-| P22 (T1–T3, T7–T9) | Which testing differences and omissions should remain? | Isolated processes, consuming reports, explicit permissions, strict filters and production checks; Rust harness conventions, doctests/custom harness/expected failures | **Preserved; additions explicitly deferred** |
+| P22 (T1–T3, T7–T9) | Which testing differences and omissions should remain? | Isolated processes, consuming reports and production checks; Cargo-style CLI and target scheduling, optional strict filter | **Revised after second audit** |
 | P23 (M1, M11, R9–R10) | Reaffirm or revise the substantial Proverb compilation/proof choices? | Module/item reuse, logical opacity, checked dependencies and proof-aware compatibility; cheaper/weaker boundaries | **Preserved** |
 | P24 (M12, T10, gaps) | Which prelude, built-in and target/toolchain differences need decisions now? | Fixed std/prelude and bang forms; no_std alternatives, output kinds, examples/benches, editions/toolchains, simultaneous multi-target feature unions | **Decided: group 3 bundle** |
 | P25 (G10, gaps) | Which distribution protocols must be settled before implementation? | Discovery/lock/digest encodings, submodules, vendoring and offline mirrors; explicit deferred implementation prerequisites | **Assigned to package-formats follow-up** |
@@ -1001,3 +1001,12 @@ no blocker, including integration with main's accepted generic overlap and propo
 explicit-opening policies. The whole RFC returns to proposed, not accepted; its
 main decision issue remains open. The accumulated revision includes current main
 without altering its implementation, accepted records or existing fixtures.
+
+### 2026-12-03, second Rust/Cargo audit decisions
+
+The owner approved the eight recommendations. Matching platform requests compose.
+Workspace inheritance follows Cargo for supported fields and admits identical exact
+cfg restatements. Structural cfg, cfg! and cfg_attr use declared inputs. Invalid
+test registration remains an error. Test filters use module paths, with unique
+internal identities and optional strict matching. The CLI and target failure
+scheduling follow Cargo.

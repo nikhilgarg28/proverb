@@ -38,16 +38,30 @@ invent target capabilities. The reserved feature key is supplied by cfg.features
 its permitted values come from that package's feature declarations, not cfg.values.
 
 r[cfg.placement]
-Cfg applies to whole module declarations, functions, types, traits, imports,
-constants/statics and impl blocks. A function includes its whole signature,
-contract and body. Cfg on an individual field, variant, parameter, trait/impl
-member, expression, statement or contract clause is rejected. A gated inline
-module gates every descendant without repeating attributes. There is no
-cfg expression, cfg_attr, conditional token insertion or inline cfg block.
+Cfg gates a complete syntactic form at a supported attribute position: modules
+and items, parameters, fields and variants, trait and impl members, statements,
+and expression positions including list elements and the corresponding struct
+field, pattern field and match-arm positions. Removing a list element removes
+its separator. The selected source must form a valid program in that position.
+There is no arbitrary token substitution and no cfg on an individual needs/gives
+clause. A function's complete selected signature and contract are checked
+together. A gated module gates its descendants.
+
+r[cfg.helpers]
+The fixed built-in cfg!(predicate) produces the Boolean literal selected by
+cfg.predicate. It does not remove any surrounding source. Ordinary name, type,
+ownership and proof checks still apply to both branches of an if using cfg!.
+The attribute #[cfg_attr(predicate, attributes...)] supplies its listed attributes
+in place when true and supplies none when false. Supplied attributes, including
+nested cfg_attr, must use supported syntax and be valid for that position.
+Check predicates in loaded source even under an inactive enclosing form or
+attribute. Expand cfg_attr and apply cfg before discovery and semantic checking;
+a selected path attribute obeys the ordinary source boundary. These helpers use
+the same declared inputs as cfg. General token selection is deferred.
 
 r[cfg.selection]
 The compiler parses the syntax and cfg predicates in files it loads, selects
-active declarations, then resolves, types, proves and lowers only those.
+active forms, then resolves, types, proves and lowers only the resulting program.
 Inactive code need not resolve names or discharge proofs and contributes no
 core, runtime code, discovery metadata or implementation. An inactive
 out-of-line module is not opened and need not exist. Inactive inline source
@@ -294,8 +308,9 @@ executes exactly one selected test and reports a framed outcome separate
 from captured stdout/stderr. A parent declares success only after a valid
 success outcome and normal successful child exit. Abort, signal, timeout,
 missing/corrupt outcome and unexpected exit are failures, not passes or
-implicit expected-abort tests. A failing child cannot prevent scheduling
-other selected tests unless fail-fast was requested. The timeout covers
+implicit expected-abort tests. Finish the selected tests in the current target executable despite individual
+test failures. By default a failed target stops launching subsequent target
+executables. With --no-fail-fast, proceed through the remaining targets. The timeout covers
 child startup and execution. Isolation covers process state, not files,
 network services or subprocesses intentionally left running by a test.
 Process pools that reuse a worker for multiple tests are deferred.
@@ -315,18 +330,23 @@ cfg.identity. Production validation requires checking and proving, not an extra
 executable or code generation solely for this validation.
 
 r[test.selection]
-The harness accepts a fully qualified test identity consisting of package,
-target kind, target name and module/function path, with optional name filters.
-`--lib`, `--bin NAME` and `--test NAME` select library-unit, binary-unit and
-integration-test targets respectively. `--exact` requires an
-exact match; an explicit filter matching no tests is an error. `--list`
-reports discovered metadata without executing tests; `--no-run` builds and
-checks the selected test targets. `--ignored` selects only tests marked
-`#[ignore]` or `#[ignore = "reason"]`, and `--include-ignored` includes them
-with normal tests. Ignored tests still type/proof check. `-j N`/`--jobs N`
-bounds build concurrency; `--test-jobs N` independently bounds concurrent
-test children. `--timeout D` sets a per-test limit. An invalid selection or
-unsupported execution platform is diagnosed, never reported as a pass.
+Discovery records a unique identity consisting of the package instance, target
+kind and name, and module/function path. Command-line package and target
+selectors establish the scope: --lib, --bin NAME and --test NAME select library
+unit, binary unit and integration targets. The ordinary positional filter matches
+a substring of the module/function path; the harness flag --exact matches that
+path exactly within the selected targets. --exact does not require one match.
+A filter selecting zero tests is successful if the other command checks pass;
+--require-match makes zero selected tests an error across the command after
+name and ignore filtering. An unknown requested package or target is an error.
+--no-run builds and checks selected test targets. Harness flags after -- include
+--list (discovery without execution), --ignored (only ignored tests) and
+--include-ignored (both ignored and ordinary tests). Mark ignored tests with
+#[ignore] or #[ignore = "reason"]. Ignored tests still type/proof check. -j N or --jobs N controls build concurrency.
+The harness option --test-threads N bounds concurrent test children within
+a target, with --test-jobs as an alias. --timeout D limits each test, including
+startup. --watch can repeat the same selection. Unsupported execution platforms
+are diagnosed. Only tests that execute can report passing verdicts.
 
 r[test.cache]
 Discovery metadata is cached separately from bodies. A body-only test edit

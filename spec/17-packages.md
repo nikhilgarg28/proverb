@@ -192,8 +192,8 @@ checking. Ordinary non-optional edges do not require feature activation. Source
 cfg alone does not activate or deactivate requirements. Dependency activation is
 additive within the existing feature context, not a per-caller choice. Development
 requirements cannot set optional=true; optional=false is permitted. Optionality
-does not change public/private authorization. Whether disabled optional edges
-also participate in a broader resolution/lock closure is a separate decision.
+does not change public/private authorization. Disabled optional edges participate in the resolution closure as specified by
+pkg.resolve.scope.
 
 r[pkg.target-predicate]
 A target table selector is either an exact target identifier or cfg(predicate).
@@ -217,41 +217,34 @@ requirements, test selection. A nonmatching requirement contributes no import
 alias, compiled dependency or feature/default request in this build context.
 An empty crate table cannot suppress a shared platform requirement.
 Matching tables add eligible requirements with distinct keys; repeated keys must
-satisfy pkg.target-dependencies.unique. They do not replace unconditional tables
-or change visibility. Source cfg does not itself remove a manifest edge.
+satisfy pkg.target-dependencies.unique. They do not replace unconditional tables. Public exposure follows the active
+normal declarations. Source cfg does not itself remove a manifest edge.
 Platform-inactive requirements still participate in resolution and lock coverage
 under pkg.resolve.platforms; acquisition may be needed to obtain their metadata.
 This does not activate them for compilation. Repeated aliases must retain one
 package/source family under pkg.dependency.sources, even across inactive entries.
 
 r[pkg.target-dependencies.unique]
-Platform-qualified declarations may repeat a dependency key for the same package
-and source, but for each crate selected in a build/check graph and each dependency
-kind available directly to that crate, at most one declaration of the key may
-match its selected target. Count declarations inherited from shared tables and
-from that crate's own tables; an unconditional declaration always matches.
-Evaluate cfg predicates and exact target identifiers under pkg.target-predicate.
-Count matching declarations before optional-feature activation, so disabling an
-optional dependency cannot hide an overlap. More than one match is an error even
-when all entry fields are identical; there is no override, field merge or preferred
-table. Identify the crate, selected target and conflicting declaration locations,
-and suggest complementary predicates or distinct aliases. No matching declaration
-provides no build edge or alias; one provides that complete entry, subject to
-ordinary optional/kind selection. The existing normalized-alias rules still apply.
+For each selected crate, platform and directly available dependency kind,
+matching declarations of one key compose into one alias for one resolved
+package instance. Apply workspace inheritance, crate scope, platform matching
+and optional activation before composing the active requests. Keep declaration
+origins and kinds. Ordinary version resolution must satisfy the applicable
+requirements; incompatible selected instances cannot share the alias.
+Union explicit features, and request defaults if any active declaration
+requests them. Disabled optional declarations contribute no build requests
+and are not activated merely by another declaration of that key being active.
+Feature activation and forwarding still follow cfg.feature-forwarding.
 
-This is a selected-graph check, not a requirement to prove predicate disjointness
-for every possible target. An overlap only on another target or in an unselected
-crate is not rejected by this rule. Metadata admission and the unconditional
-shared/local ban under pkg.crate.dependency-keys still apply independently.
-Resolution-only packages are not thereby selected for this build-graph check.
-Version resolution and lock coverage retain applicable resolution requirements
-across platforms under pkg.resolve.platforms; that retention is not simultaneous
-build applicability and may still cause a resolution error despite no overlap.
-Development-table overlaps are checked where development edges are directly
-available. This rule checks each dependency kind separately. Cross-kind reuse
-follows pkg.dev-dependencies.alias; own-library collisions follow
-pkg.crate.own-library.alias. Changing package/source behind a key across platform
-configurations remains an identity/source decision.
+Active exact cfg selections must agree under cfg.inputs. Public authorization
+is supplied by any active public normal declaration for that instance and
+crate. A private declaration does not cancel that authorization. Identical
+requests are idempotent. Exact-target and predicate tables have equal standing,
+independent of order. No matching active declaration provides no build alias.
+The unconditional shared/local duplicate ban, source-family consistency across
+retained declarations and own-library reservations still apply. Compose within
+each kind before applying the normal/dev alias rule. All-platform resolution
+retains inactive requirements separately from active request composition.
 
 r[pkg.dev-dependencies]
 The package dev-dependencies table declares additional direct library edges
@@ -285,16 +278,15 @@ rules, including the compatible-line unification constraint.
 Different keys colliding after normalization remain errors under
 pkg.crate.dependencies; this permission is for reuse of the same key.
 
-Determine shared/local ownership, platform matching, within-kind uniqueness and
-optional activation before composing active normal/dev aliases. A development
+Determine shared/local ownership, platform matching, optional activation and active within-kind composition before
+composing normal/dev requests. A development
 edge is non-optional and may supply the alias even when the normal entry is
 optional and disabled. It does not activate that normal entry, its associated
 local feature or its explicit features/defaults/cfg requests. Eligible feature
 forwarding follows cfg.feature-forwarding per declaration. Source/identity
 consistency also applies to inactive entries under pkg.dependency.sources; a key
-cannot switch package or source family between configurations. The existing unconditional shared/local ban and
-platform overlap checks remain in force before optional activation within each
-kind. An own-library alias cannot be replaced by normal/dev composition.
+cannot switch package or source family between configurations. The unconditional shared/local ban and platform composition apply independently
+within each kind. An own-library alias cannot be replaced by normal/dev composition.
 
 Normal production graphs and downstream uses do not activate the development
 entry; test-graph requests still join the existing per-instance feature union.
@@ -319,7 +311,7 @@ not a different family from the authorized location it denotes. An explicit Git
 locator constrains acquisition, not an alias's authority. Different families need
 different aliases even on disjoint platforms. Independently declared same-named
 aliases in separate crates need not share a family. This check does not merge
-requirements or weaken within-kind uniqueness or normal/dev compatibility rules.
+requirements or change within-kind composition or normal/dev compatibility rules.
 
 r[pkg.import]
 Source paths use the consuming crate's direct aliases, not repository URLs,
@@ -482,7 +474,7 @@ the consuming workspace is independently a root and therefore has the broad scop
 Unused workspace source definitions create no requirements. Invalid metadata,
 missing candidates and incompatible release pins fail even when originating in
 an unselected root member/crate/feature; diagnostics identify that origin. Exact
-cfg selections and platform overlap are checked only for selected build graphs,
+cfg selections and platform request composition are checked only for selected build graphs,
 not by pretending all retained declarations are simultaneously active. No body or
 proof is checked solely because its package participates in resolution.
 
@@ -496,8 +488,8 @@ satisfied by candidate metadata; missing candidates or incompatible same-line pi
 are resolution errors showing the requirement chains, including off-platform
 ones. This does not activate features, apply exact user-cfg requests, add aliases
 or check bodies through inactive build edges. Build features and cfg consistency
-follow selected build graphs. The retained requirements are not counted as
-simultaneously matching declarations under pkg.target-dependencies.unique.
+follow selected build graphs. The retained requirements do not enter active request composition under
+pkg.target-dependencies.unique solely by being resolved.
 The lock covers this resolution closure. Required metadata may need acquisition
 for inactive platforms or unselected root crates/features; without sufficient
 locked or local metadata, offline resolution fails rather than dropping those
@@ -659,10 +651,10 @@ Features union with the definition's features; an explicit default-features valu
 overrides the definition's value for that entry only. It cannot subtract explicitly
 listed features or requests from other active edges. Source/version/location come from the definition; unused source fields on the
 inheriting entry are ignored with a warning, never used as an override. Exact cfg
-also comes from the definition; restating it is an error, rather than silently
-ignoring a requested program configuration. Missing definitions are errors.
+also comes from the definition. A consuming entry may explicitly restate the
+same normalized exact selection set. A different set is an error. Missing definitions are errors.
 Expand inherited entries before applying shared/crate-local duplicate keys,
-platform overlap, normal/dev compatibility, own-library alias, optional activation
+platform composition, normal/dev compatibility, own-library alias, optional activation
 and public-dependency rules. Inheritance never replaces a shared requirement or
 waives those checks. A fetched dependency reads inheritance from its own snapshot's
 workspace metadata; that workspace does not become the consuming command's root.
@@ -817,8 +809,8 @@ that declaration. A crate-local requirement's public field applies only to its
 owning crate's edge; it does not authorize a sibling's independently declared
 edge. Table presence does not change the visibility of shared edges. Shared/local
 key repetition is rejected under pkg.crate.dependency-keys, not a way to augment
-or revoke public authorization. Platform alternatives supply at most one complete
-entry under pkg.target-dependencies.unique.
+or revoke public authorization. Matching platform declarations compose public authorization under
+pkg.target-dependencies.unique.
 
 r[mod.dependency.exposure]
 Every external declaration identity in a library build's semantic public surface
@@ -858,8 +850,8 @@ from mod.dependency.exposure; reachable external identities need a public depend
 path even when they occur only in needs/gives, an associated declaration or a law.
 A pub logical declaration in an otherwise unreachable private module does not
 alone make its dependencies public. Missing authorization is a hard error. Ordinary runtime calls and proof-helper uses in bodies do not
-expose a dependency. Logical definitions remain opaque outside their defining
-module under logic.fn.opaque; checked bodies remain proof-replay metadata.
+expose a dependency. Logical calls remain opaque by default under logic.fn.opaque. Authorized explicit
+openings under chapter 22 track proof-body dependencies without publishing them.
 
 r[mod.dependency.representation]
 A private runtime field and its equally private structural-model field do not
