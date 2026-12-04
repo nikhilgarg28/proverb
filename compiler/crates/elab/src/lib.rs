@@ -492,7 +492,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             proverb_resolve::ItemKind::Const => "a constant",
             proverb_resolve::ItemKind::Static => "a static",
             proverb_resolve::ItemKind::Interface => continue,
-            proverb_resolve::ItemKind::Prop => "a proposition",
+            proverb_resolve::ItemKind::Prop => continue,
             proverb_resolve::ItemKind::Perm => "a permission",
             proverb_resolve::ItemKind::Type => "a type alias",
             _ => continue,

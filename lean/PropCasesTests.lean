@@ -35,6 +35,37 @@ example (n : Nat) (_h : holds (choices n)) : Nat := by
 
 example (h : holds []) : False := eliminate [] h True.intro
 
+example (n : Nat) (h : encoded (choices n)) : holds (choices n) :=
+  (encoded_iff (choices n)).1 h
+
+private def zeroVia (n : Nat) : List Arm := [
+  .witness Nat fun i => .evidence (n = i) fun _ => .condition (i = 0)]
+
+example : encoded (zeroVia 0) := (encoded_iff _).2 (introduce .here ⟨0, rfl, rfl⟩)
+example (n : Nat) (h : encoded (zeroVia n)) : n = 0 :=
+  h (n = 0) (fun _i link zero => link.trans zero)
+
+-- An opaque interface preserves the declaration even if two packages have
+-- identical witnesses and arms. Clients need each declaration's own evidence.
+private structure OrderedInterface (A : Type) where
+  relation : A → A → Prop
+  predicate : A → A → Prop
+  pack : ∀ {x y}, relation x y → predicate x y
+  inspect : ∀ {x y}, predicate x y → relation x y
+
+private def orderInterface {A : Type} (relation : A → A → Prop) : OrderedInterface A := {
+  relation, predicate := fun x y => encoded [.condition (relation x y)]
+  pack := fun h _goal caseOrdered => caseOrdered h
+  inspect := fun h => h _ id
+}
+
+private opaque firstOrder : OrderedInterface Nat := orderInterface (· ≤ ·)
+private opaque secondOrder : OrderedInterface Nat := orderInterface (· ≤ ·)
+example (x y : Nat) (h : firstOrder.predicate x y) : firstOrder.relation x y := firstOrder.inspect h
+example (x y : Nat) (_h : firstOrder.predicate x y) : True := by
+  fail_if_success have bad : secondOrder.predicate x y := _h
+  exact True.intro
+
 -- Positivity of a recursive premise is a separate admission problem. The
 -- source arm with A ∧ Reachable(middle, finish) can give its conjunction as
 -- two constructor arguments for kernel admission and form it again in cases.

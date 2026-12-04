@@ -2234,3 +2234,59 @@ supply independently checked range evidence at the actual read. Arrays,
 aggregates with proof fields, permissions, named bounded operations and custom
 models remain outside this scalar reference increment. The P3 checkbox remains
 open.
+
+### 2026-12-04, P4 checked finite user propositions
+
+Source elaboration supports finite nonrecursive `prop` declarations,
+dependent logical witnesses, explicit constructor evidence or holes,
+exhaustive proof matches and single-arm `let` destructuring inside
+proof-producing blocks. The first generic form uses `Logical + Copy`
+carriers. The fixture constructs and eliminates `Related<A>(x, y, le)`
+with an abstract relation, then uses the proofs from a generic executable.
+Import aliases preserve declaration identity.
+
+Each proposition compiles to an opaque bundle of checked terms. The independent
+Lean reference proves equivalence of the curried arms and the witness-and-
+alternative interpretation. The Rust negative control detects removing the
+constructor owner check. Further tests reject false conditions, wrong arities,
+missing arms, and witness escape through a match or through destructuring.
+The `Seq` litmus programs still stop before elaborating their uses. Their
+normative expectations are unchanged.
+
+The [arm unfolding sketch](proposition-arm-unfolding.md) records the direct
+quantified sorting guarantee and the named proof interface. Automatic syntax
+and access rules remain open. Recursive admission, unmodeled logical types,
+generic trait bounds, inferred proof-match result types, runtime destructuring,
+and independent source elaboration also remain open.
+
+The focused fixture runs with actual dictionaries and specialization through
+sanitized C, Cranelift and LLVM O0/O3. The native Lean suite passes, including
+20,000 random programs and eleven certificate families. Actual-kernel
+comparison checks 6,785 terms, with 2,383 accepted and 352 direct contexts.
+Source scope compares 4,052 requests, with 2,028 accepted. Both report zero
+disagreements on the final bundle representation. Core comparison checks 890
+fixed cases, 2,000 random programs, eleven 1,000-case certificate families and
+2,000 search questions with zero disagreements.
+
+Name comparison covers 614 of 615 programs, omitting one C import. The
+represented type comparison covers 615 programs at each width, with 8,022
+types and 243 errors and zero disagreements. It still omits RewriteStmt (5),
+UsingExpr (1), UsingStmt (15), WitnessExpr (3), initializer checks (42), generic
+requirements (9), comparison bounds (3), implementation heads (6), conversion
+declarations (4), logical index identity (12), and universal place signatures
+(5) at each width. No comparison establishes source-to-core preservation.
+The elab litmus snapshot changes two unsupported counts. The witness-escape
+mark now records the missing sequence support before its P0232 check. Neither
+snapshot changes the source examples or their decided outcomes.
+
+`perf/generic-proof-propositions.json` retains the frozen 75eecaf baseline,
+eager implementation and final source-selected introductions. On cases with one
+referenced arm, the 8/16/32-arm workloads change from 43.02/148.50/600.66 million
+eager elaboration instructions to 11.32/18.84/36.22 million. Unreferenced arms
+still have checked conditions and appear in the eliminator interface. The
+real fixture costs 53.88 million elaboration instructions and rejects at the
+baseline, so the times are not equivalent work. Four unchanged accepted cases
+change +0.028% to +0.261% with rounding. The mixed package changes +1.79%
+with 40 fewer elaboration diagnostics. Small core changes +0.0139%.
+Many used constructors still materialize separate telescopes. Long-loop
+stress and generated-runtime speed were not measured.

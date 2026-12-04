@@ -425,3 +425,12 @@ instructions. The mixed package changes +0.436% with identical diagnostics,
 and small-core checking changes -0.0024%. The new fixture accepts at head and
 rejects at baseline. Exact sources, hashes, verdicts and samples are retained.
 Long-loop stress and generated-runtime speed were not measured.
+
+`generic-proof-propositions.json` compares 75eecaf, eager checked proposition
+bundles and source-selected introductions. The synthetic 32-arm case with one
+constructor use falls from 600.66 to 36.22 million elaboration instructions.
+The real fixture accepts only after the feature and costs 53.88 million
+elaboration instructions. Existing accepted sources change less than +0.262%.
+The mixed package uses +1.79% with 40 fewer elaboration diagnostics, and
+small-core checking changes +0.0139%. Sources, hashes, verdicts and all samples
+are retained. These are compiler costs.

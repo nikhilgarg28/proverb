@@ -1,0 +1,23 @@
+prop IsZero(n: Nat) {
+    At(i: Nat, same: @(n === i)) => { i === 0 }
+    Direct => { n === 0 }
+}
+
+logic fn false_condition() -> @IsZero(1) {
+    IsZero::At(1, prove(1 === 1)) @ _
+}
+
+logic fn missing(n: Nat, h: @IsZero(n)) -> @(n === 0) {
+    match h { IsZero::Direct @ zero => zero }
+}
+
+logic fn escaped(h: @IsZero(0)) -> Nat {
+    match h {
+        IsZero::At(i, _) @ _ => i,
+        IsZero::Direct @ _ => 0,
+    }
+}
+
+logic fn named_condition(n: Nat, condition: @(n === 0)) -> @IsZero(n) {
+    IsZero::Direct @ condition
+}

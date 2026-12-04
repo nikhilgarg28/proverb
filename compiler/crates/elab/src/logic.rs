@@ -16,6 +16,7 @@ mod matching;
 mod model_values;
 mod opening;
 mod proof_exports;
+mod propositions;
 mod quantification;
 pub(crate) mod runtime;
 mod search;
@@ -374,7 +375,7 @@ pub(super) fn proof_assignment_value<'a>(
 
 struct Context<'a> {
     traits: &'a Traits,
-    current: FnId,
+    current: Option<FnId>,
     self_impl: Option<usize>,
     witness_parameters: Vec<(Receiver, proverb_resolve::ItemId, usize)>,
     member_parameters: Vec<(proverb_resolve::ItemId, usize, usize)>,
@@ -412,16 +413,29 @@ impl<'a> Context<'a> {
         self_impl: Option<usize>,
         environment: CheckedLogicEnv,
     ) -> Self {
-        let f = &checked.sigs.fns[current.0 as usize];
+        let file = checked.sigs.fns[current.0 as usize].file;
+        let mut cx = Self::at_file(resolved, checked, names, traits, file, environment);
+        cx.current = Some(current);
+        cx.self_impl = self_impl;
+        cx
+    }
+    fn at_file(
+        resolved: &'a Resolved,
+        checked: &'a Checked,
+        names: &'a Names,
+        traits: &'a Traits,
+        file: FileId,
+        environment: CheckedLogicEnv,
+    ) -> Self {
         Self {
             resolved,
             checked,
             names,
             traits,
-            current,
-            self_impl,
-            file: f.file,
-            text: &resolved.world.file(f.file).text,
+            current: None,
+            self_impl: None,
+            file,
+            text: &resolved.world.file(file).text,
             parameters: vec![],
             witness_parameters: vec![],
             member_parameters: vec![],
@@ -435,6 +449,13 @@ impl<'a> Context<'a> {
             join_conditions: None,
             join_rewrites: vec![],
         }
+    }
+    fn scope(&self) -> Option<&proverb_types::FnSig> {
+        self.current.map(|id| &self.checked.sigs.fns[id.0 as usize])
+    }
+    fn function_id(&self) -> FnId {
+        self.current
+            .expect("this operation belongs to a function task")
     }
     fn bind_model(&mut self, receiver: Receiver) {
         if !self.runtime_models.iter().any(|(r, _)| *r == receiver) {
@@ -485,7 +506,7 @@ impl<'a> Context<'a> {
         }
         let needed = self
             .traits
-            .default_members(self.resolved, self.checked, self.current);
+            .default_members(self.resolved, self.checked, self.function_id());
         for member in needed {
             let ty = self.member_type(tr, member);
             self.member_parameters
@@ -566,6 +587,19 @@ impl<'a> Context<'a> {
     }
     fn path(&mut self, n: Node<'_>) -> Result<Term> {
         let segments: Vec<_> = n.children().filter(|n| n.kind() == K::PathSeg).collect();
+        if let Some(segment) = segments.last()
+            && let Some(token) = segment.child(K::Ident)
+            && let Some(Def::Item(item)) = resolved_at(self.resolved, self.file, token.index())
+            && self.resolved.world.item(item).kind == proverb_resolve::ItemKind::Prop
+        {
+            if segments.iter().any(|s| {
+                s.child(K::ValueArgs).is_some()
+                    || s.index() != segment.index() && s.child(K::GenericArgs).is_some()
+            }) {
+                return Err(unsupported(n, "indexed arguments on this proposition path"));
+            }
+            return self.proposition_path(n, *segment, item);
+        }
         if n.child(K::ValueArgs).is_some()
             || segments.iter().any(|s| s.child(K::ValueArgs).is_some())
         {
@@ -912,6 +946,9 @@ impl<'a> Context<'a> {
         if body.kind() == K::ParenExpr {
             return self.logical_value(one(body)?, ty, result);
         }
+        if body.kind() == K::WitnessExpr {
+            return self.proposition_constructor(body, ty);
+        }
         if body.kind() == K::ClosureExpr {
             let value = self.logical_closure(body, Some(ty))?;
             return self.convert(value, ty).ok_or_else(|| self.mismatch(body));
@@ -963,10 +1000,6 @@ impl<'a> Context<'a> {
             let Some((tail, prefix)) = statements.split_last() else {
                 return Err(unsupported(block, "an empty logical body"));
             };
-            let mut checks = Vec::new();
-            for statement in prefix {
-                checks.push(self.logical_statement(*statement)?);
-            }
             if let Some(semi) = tail.child(K::Semi) {
                 return Err(Box::new(
                     Diagnostic::new(
@@ -979,15 +1012,43 @@ impl<'a> Context<'a> {
                     .help("remove the final semicolon to return the value"),
                 ));
             }
-            let mut value = self.logical_value(one(*tail)?, expected, result)?;
-            for (ty, checked) in checks.into_iter().rev() {
-                value = sequence::checked_let(ty, checked, value);
-            }
-            Ok(value)
+            self.logical_block_steps(prefix, one(*tail)?, expected, result)
         })();
         self.local_values.truncate(local_values);
         self.rewrites.truncate(rewrites);
         answer
+    }
+    fn logical_block_steps(
+        &mut self,
+        prefix: &[Node<'_>],
+        tail: Node<'_>,
+        goal: &Term,
+        result: Node<'_>,
+    ) -> Result<Term> {
+        let mut checks = Vec::new();
+        let mut destructured = None;
+        for (index, statement) in prefix.iter().copied().enumerate() {
+            if statement.kind() == K::LetStmt
+                && let Some(pattern) = statement.child(K::WitnessPat)
+            {
+                destructured = Some(self.destructure_proposition(
+                    statement,
+                    pattern,
+                    goal,
+                    |cx, goal| cx.logical_block_steps(&prefix[index + 1..], tail, goal, result),
+                )?);
+                break;
+            }
+            checks.push(self.logical_statement(statement)?);
+        }
+        let mut value = match destructured {
+            Some(value) => value,
+            None => self.logical_value(tail, goal, result)?,
+        };
+        for (ty, checked) in checks.into_iter().rev() {
+            value = sequence::checked_let(ty, checked, value);
+        }
+        Ok(value)
     }
     fn logical_statement(&mut self, statement: Node<'_>) -> Result<(Term, Term)> {
         if let Some(checked) = self.assign_kept(statement)? {
@@ -1191,6 +1252,11 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
             }
             match u.def {
                 Def::Member => true,
+                Def::Item(item)
+                    if resolved.world.item(item).kind == proverb_resolve::ItemKind::Prop =>
+                {
+                    true
+                }
                 Def::Item(item) => checked
                     .sigs
                     .fn_of_item
@@ -1368,11 +1434,12 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         let Def::Item(item) = u.def else {
             return false;
         };
-        checked
-            .sigs
-            .fn_of_item
-            .get(&item)
-            .is_some_and(|id| checked.sigs.fns[id.0 as usize].logic)
+        resolved.world.item(item).kind == proverb_resolve::ItemKind::Prop
+            || checked
+                .sigs
+                .fn_of_item
+                .get(&item)
+                .is_some_and(|id| checked.sigs.fns[id.0 as usize].logic)
     })
 }
 
@@ -1419,6 +1486,7 @@ pub(crate) fn elaborate(
                 id.0,
                 traits::Task {
                     function: Some(id),
+                    proposition: None,
                     default_for: None,
                     witness_for: None,
                     file: f.file,
@@ -1543,6 +1611,32 @@ pub(crate) fn elaborate(
                 break;
             }
         };
+        if let Some(prop) = task.proposition {
+            let item = resolved.world.item(prop);
+            let mut cx = Context::at_file(resolved, checked, names, &traits, item.file, admitted);
+            let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
+            match propositions::declaration(&mut cx, prop, decl) {
+                Ok(definitions) => {
+                    environment = definitions.into_iter().try_fold(cx.environment, |env, d| {
+                        let env = env.with_definition(d.clone())?;
+                        program.logical_definitions.push(d);
+                        Ok(env)
+                    });
+                }
+                Err(diagnostic) => {
+                    diags.push((item.file, *diagnostic));
+                    failures.insert(part);
+                    environment = Ok(cx.environment);
+                }
+            }
+            completed.insert(part);
+            if let Err(error) = &environment {
+                diags.push((item.file, codes::core_rejected(item.name_span, error)));
+                handled.extend(dependencies.keys().map(|part| part.id()));
+                break;
+            }
+            continue;
+        }
         let (lowered, mut next, source_arity) = if let Some(source) = task.witness_for {
             (Ok(traits.witness_definition(source)), admitted, None)
         } else if let Some(source) = task.default_for {
@@ -1729,8 +1823,10 @@ fn signature<'s>(
     }
     if bind_traits
         && cx.self_impl.is_none()
-        && cx.checked.sigs.fns[cx.current.0 as usize].owner.is_none()
-        && let Some(tr) = cx.checked.sigs.fns[cx.current.0 as usize].trait_owner
+        && cx.checked.sigs.fns[cx.function_id().0 as usize]
+            .owner
+            .is_none()
+        && let Some(tr) = cx.checked.sigs.fns[cx.function_id().0 as usize].trait_owner
         && cx.traits.interfaces.contains_key(&tr)
     {
         cx.bind_default_members(tr);
@@ -1878,7 +1974,7 @@ fn postcondition(
     declaration_only: bool,
 ) -> Result<(Definition, u32)> {
     use proverb_core::{Ty, TypedPostcondition};
-    let f = &cx.checked.sigs.fns[cx.current.0 as usize];
+    let f = &cx.checked.sigs.fns[cx.function_id().0 as usize];
     let generic = &scope.parameters;
     let bounds = &scope.bounds;
     for source in &f.generics {
@@ -2044,7 +2140,7 @@ fn postcondition(
             return Err(cx.mismatch(gives));
         };
         let definition = Definition {
-            name: format!("$source predicate {}", cx.current.0),
+            name: format!("$source predicate {}", cx.function_id().0),
             r#type: type_,
             value: post.condition.clone(),
             opaque_body: false,
@@ -2133,7 +2229,7 @@ fn postcondition(
         })?
     };
     let name = if f.owner.is_some() || f.trait_owner.is_some() {
-        format!("$source postcondition member {}", cx.current.0)
+        format!("$source postcondition member {}", cx.function_id().0)
     } else {
         format!("$source postcondition {}", core.name)
     };

@@ -87,7 +87,7 @@ fn targets(cx: &Context<'_>, node: Node<'_>, ports: &BTreeMap<u32, Ports>) -> Ve
     if !matches!(node.kind(), K::PathExpr | K::QualifiedExpr) {
         return vec![];
     }
-    let source = &ports[&cx.current.0];
+    let source = &ports[&cx.function_id().0];
     if let Ok(Some(target)) = cx.traits.method_target(cx, node) {
         let Some(from) = source.origin(&target.receiver) else {
             return vec![];

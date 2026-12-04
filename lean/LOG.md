@@ -1103,3 +1103,12 @@ and exposes its range separately. The tests check both target widths, unsigned
 irrelevance. Widening the signed bound makes the lower-edge rejection test
 fail. No compiler snapshot capture or range-certificate elaboration is added
 by these definitions.
+
+### 2026-12-04 — finite proposition bundles in source elaboration
+
+The independent PropCases reference proves that curried handlers and the
+witness-and-alternative interpretation are equivalent. It covers proof-valued
+witnesses and opaque generic interfaces with identical conditions and distinct
+predicates. Native tests check construction, exhaustive proof elimination and
+forbidden witness extraction. Real emitted certificates reach the actual Lean
+kernel separately from these proofs and the source resolver comparison.

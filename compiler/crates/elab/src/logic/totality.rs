@@ -5,7 +5,7 @@ mod cycles;
 pub(super) use cycles::check as check_mutual_defaults;
 
 pub(super) fn check_default(cx: &Context<'_>, decl: Node<'_>) -> Result<()> {
-    let f = &cx.checked.sigs.fns[cx.current.0 as usize];
+    let f = &cx.checked.sigs.fns[cx.function_id().0 as usize];
     if f.owner.is_some() || f.trait_owner.is_none() {
         return Ok(());
     }
@@ -25,11 +25,11 @@ pub(super) fn check_default(cx: &Context<'_>, decl: Node<'_>) -> Result<()> {
                 .ok()
                 .flatten()
                 .is_some_and(|target| {
-                    target.receiver == Receiver::SelfType && target.function == cx.current
+                    target.receiver == Receiver::SelfType && target.function == cx.function_id()
                 })
     }
     fn unchanged(cx: &Context<'_>, args: &[Node<'_>]) -> bool {
-        let params = &cx.checked.sigs.fns[cx.current.0 as usize].params;
+        let params = &cx.checked.sigs.fns[cx.function_id().0 as usize].params;
         args.len() == params.len()
             && args.iter().zip(params).all(|(arg, param)| {
                 let arg = unparen(*arg);
@@ -50,7 +50,7 @@ pub(super) fn check_default(cx: &Context<'_>, decl: Node<'_>) -> Result<()> {
             {
                 let args = node.child(K::Args).map(children).unwrap_or_default();
                 if !measured && unchanged(cx, &args) {
-                    let f = &cx.checked.sigs.fns[cx.current.0 as usize];
+                    let f = &cx.checked.sigs.fns[cx.function_id().0 as usize];
                     return Err(Box::new(Diagnostic::new(
                         codes::PROOF_NOT_FOUND,
                         format!("logical default `{}` calls itself without smaller arguments", f.name),
