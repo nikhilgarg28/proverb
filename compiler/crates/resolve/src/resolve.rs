@@ -2325,10 +2325,10 @@ impl<'w> R<'w> {
                     let def = self.path_type(c);
                     self.type_namespace = false;
                     types.push((c, def));
-                    if let [(iface, i), (ty, t)] = types[..] {
-                        if !self.w.organized_modules.contains_key(&self.f.module) {
-                            self.coherence(iface, i, ty, t);
-                        }
+                    if let [(iface, i), (ty, t)] = types[..]
+                        && !self.w.organized_modules.contains_key(&self.f.module)
+                    {
+                        self.coherence(iface, i, ty, t);
                     }
                 }
                 Kind::PathType if n.kind() == Kind::ImplItem && types.is_empty() => {
