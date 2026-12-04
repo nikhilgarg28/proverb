@@ -78,6 +78,7 @@ impl PackageGraph {
             dependency.paths.clear();
             dependency.lib = true;
             dependency.bin = None;
+            dependency.integration = None;
             dependency.cfg = cfg;
             let target = manifest::select(&dependency)?
                 .ok_or_else(|| Failure::io(&path, "dependency did not select a library"))?;

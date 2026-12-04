@@ -496,7 +496,7 @@ fn help_and_invalid_options() {
 #[test]
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
-    for page in ["P0902", "P0903"] {
+    for page in ["P0902", "P0903", "P0904"] {
         success(w.run(&["explain", page]));
         let text = fs::read_to_string(root().join(format!("diagnostics/{page}.md"))).unwrap();
         let mut examples = 0;
@@ -504,26 +504,43 @@ fn cli_diagnostic_pages_are_executable_examples() {
             let (kind, rest) = rest.split_once('\n').unwrap();
             let code = rest.split_once("```").unwrap().0;
             let example: Value = serde_json::from_str(code).unwrap();
-            w.write("main.prvb", example["source"].as_str().unwrap());
+            if let Some(files) = example["files"].as_object() {
+                for (name, contents) in files {
+                    let path = w.0.join(name);
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    w.write(name, contents.as_str().unwrap());
+                }
+            } else {
+                w.write("main.prvb", example["source"].as_str().unwrap());
+            }
             let mut args: Vec<&str> = example["args"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|v| v.as_str().unwrap())
                 .collect();
-            args.push("--json");
+            let testing = args.first() == Some(&"test");
+            if !testing {
+                args.push("--json");
+            }
             let out = w.run(&args);
             if kind == "check" {
                 success(out);
             } else {
                 assert_eq!(kind, format!("reject {page}"));
                 assert!(!out.status.success());
-                let d: Value = serde_json::from_slice(&out.stdout).unwrap();
-                assert_eq!(d["code"], page, "{d}");
+                if testing {
+                    assert!(
+                        String::from_utf8_lossy(&out.stderr).contains(&format!("error[{page}]"))
+                    );
+                } else {
+                    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+                    assert_eq!(d["code"], page, "{d}");
+                }
             }
             examples += 1;
         }
-        assert!(examples >= 2);
+        assert!(examples >= if page == "P0904" { 1 } else { 2 });
     }
 }
 
@@ -916,4 +933,46 @@ fn unit_tests_use_cfg_and_require_a_normal_exit_and_report() {
     assert!(!strict.status.success() && text(&strict).contains("no tests match the selection"));
     let listed = success(w.run(&["test", "--", "--list", "--ignored"]));
     assert_eq!(String::from_utf8_lossy(&listed.stdout), "ignored: test\n");
+}
+
+#[test]
+fn test_targets_validate_production_and_stop_between_targets() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    fs::create_dir(w.0.join("tests")).unwrap();
+    w.write("Proverb.toml", "[package]\nname=\"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        "pub fn value() -> u32 { 1u32 }\n\
+        #[test] fn aborts() { assert(false); }\n\
+        #[test] fn later_in_unit_target() {}\n",
+    );
+    w.write(
+        "tests/integration.prvb",
+        "#[test] fn integration() { assert(suite::value() == 1u32); }",
+    );
+    let output = w.run(&["test", "--", "--test-threads", "1"]);
+    let log = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !output.status.success()
+            && log.contains("later_in_unit_target ... ok")
+            && !log.contains("integration ..."),
+        "{log}\n{}",
+        text(&output)
+    );
+    let output = w.run(&["test", "--no-fail-fast"]);
+    let log = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !output.status.success() && log.contains("integration ... ok"),
+        "{log}\n{}",
+        text(&output)
+    );
+    success(w.run(&["test", "--test", "integration"]));
+    w.write(
+        "src/lib.prvb",
+        "#[cfg(not(test))] fn production() { missing(); }\n\
+        #[test] fn passing() {}\n",
+    );
+    let output = w.run(&["test", "--lib", "passing"]);
+    assert!(!output.status.success() && text(&output).contains("missing"));
 }

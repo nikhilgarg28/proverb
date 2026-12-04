@@ -116,6 +116,7 @@ struct HarnessOptions {
     exact: bool,
     list: bool,
     no_run: bool,
+    no_fail_fast: bool,
     ignored: bool,
     include_ignored: bool,
     require_match: bool,
@@ -136,18 +137,22 @@ impl HarnessOptions {
     }
 }
 
-const HELP: &str = "usage: proverb test [--manifest-path PATH] [--lib | --bin NAME] [FILTER] [--no-run]\n\
+const HELP: &str = "usage: proverb test [--manifest-path PATH] [--lib | --bin NAME | --test NAME] [FILTER] [--no-run]\n\
     \x20      [-- --exact --list --ignored --include-ignored --require-match --test-threads N --timeout D]\n";
 
 fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), String> {
     let mut flags = HarnessOptions::default();
     let mut build = Vec::new();
+    let mut integration = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--" => break,
             "--no-run" => flags.no_run = true,
-            "--no-fail-fast" => {} // One target in the initial harness.
+            "--no-fail-fast" => flags.no_fail_fast = true,
+            "--test" => {
+                integration = Some(args.next().ok_or("--test needs a target name")?.clone())
+            }
             "--lib" => build.push(arg.clone()),
             "-j" | "--jobs" => {
                 build.push("--threads".into());
@@ -200,7 +205,12 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
     if flags.ignored && flags.include_ignored {
         return Err("use only one of --ignored and --include-ignored".into());
     }
-    Ok((Options::parse(Mode::Check, &build)?, flags))
+    let mut options = Options::parse(Mode::Check, &build)?;
+    if integration.is_some() && (options.lib || options.bin.is_some()) {
+        return Err("select one target with --lib, --bin or --test".into());
+    }
+    options.integration = integration;
+    Ok((options, flags))
 }
 
 pub fn command(args: &[String]) -> ExitCode {
@@ -228,39 +238,57 @@ pub fn command(args: &[String]) -> ExitCode {
 fn run(options: &mut Options, flags: HarnessOptions) -> Result<bool> {
     let mut inputs = Vec::new();
     let mut timings = Timings::new();
-    let selected = crate::manifest::select(options)?.ok_or_else(|| {
-        Failure::new(
-            904,
-            "unit tests need Proverb.toml",
-            "Select a manifest package.",
-        )
-    })?;
-    let directory = selected
-        .manifest
-        .parent()
-        .expect("selected manifest has a parent");
-    // Independently validate the production graph before enabling test markers.
-    pipeline::load(options, &mut timings, &mut inputs)?;
-    options.test_build = true;
-    let loaded = pipeline::load(options, &mut timings, &mut inputs)?;
-    let tests: Vec<_> = loaded.tests.iter().filter(|t| flags.matches(t)).collect();
-    if tests.is_empty() && flags.require_match {
-        return Err(Failure::new(
-            904,
-            "no tests match the selection",
-            "Check the package, target and name filter.",
-        ));
+    let (directory, production, targets) = crate::manifest::test_targets(options)?;
+    // Validate all production and test inputs before filtering or launching a target.
+    for config in production {
+        pipeline::load(&config, &mut timings, &mut inputs)?;
     }
-    if flags.list {
-        for test in &tests {
-            println!("{}: test", test.name);
+    let mut plans = Vec::new();
+    for config in targets {
+        plans.push((pipeline::load(&config, &mut timings, &mut inputs)?, config));
+    }
+    let count = plans
+        .iter()
+        .map(|(loaded, _)| loaded.tests.iter().filter(|t| flags.matches(t)).count())
+        .sum::<usize>();
+    if count == 0 {
+        if flags.require_match {
+            return Err(Failure::new(
+                904,
+                "no tests match the selection",
+                "Check the package, target and name filter.",
+            ));
         }
-        return Ok(true);
-    }
-    if tests.is_empty() {
         println!("running 0 tests");
         return Ok(true);
     }
+    let mut results = true;
+    for (loaded, config) in plans {
+        let tests: Vec<_> = loaded.tests.iter().filter(|t| flags.matches(t)).collect();
+        if flags.list {
+            for test in &tests {
+                println!("{}: test", test.name);
+            }
+            continue;
+        }
+        if tests.is_empty() {
+            continue;
+        }
+        results &= run_target(&loaded, &tests, &directory, &config, &flags)?;
+        if !results && !flags.no_fail_fast {
+            break;
+        }
+    }
+    Ok(results)
+}
+
+fn run_target(
+    loaded: &Loaded,
+    tests: &[&Test],
+    directory: &Path,
+    options: &Options,
+    flags: &HarnessOptions,
+) -> Result<bool> {
     let scratch = Scratch::new(&directory.join("target/test/harness"))?;
     struct Cleanup<'a>(&'a Path);
     impl Drop for Cleanup<'_> {
@@ -269,12 +297,9 @@ fn run(options: &mut Options, flags: HarnessOptions) -> Result<bool> {
         }
     }
     let _cleanup = Cleanup(&scratch.path);
-    let executable = build(&loaded, &tests, options, &scratch)?;
+    let executable = build(loaded, tests, options, &scratch)?;
     if flags.no_run {
-        println!(
-            "built unit-test executable for {} selected tests",
-            tests.len()
-        );
+        println!("built test executable for {} selected tests", tests.len());
         return Ok(true);
     }
 

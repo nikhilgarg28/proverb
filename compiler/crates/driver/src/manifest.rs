@@ -263,9 +263,9 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
     }
     for key in manifest.keys() {
         match key.as_str() {
-            "manifest-version" | "package" | "lib" | "bin" | "cfg" | "dependencies" | "target" => {}
-            "dev-dependencies" | "workspace" | "features" | "test" | "patch" | "build"
-            | "overrides" => {
+            "manifest-version" | "package" | "lib" | "bin" | "test" | "cfg" | "dependencies"
+            | "target" => {}
+            "dev-dependencies" | "workspace" | "features" | "patch" | "build" | "overrides" => {
                 if !manifest[key].as_table().is_some_and(toml::Table::is_empty) {
                     return Err(bad(
                         &path,
@@ -278,73 +278,13 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
     }
     let dir = path.parent().expect("absolute manifest has a parent");
     let lib = table(&manifest, "lib", &path)?;
-    let main_exists = boolean(package, "autobins", &path)? && dir.join("src/main.prvb").is_file();
     let lib_exists =
         lib.is_some() || boolean(package, "autolib", &path)? && dir.join("src/lib.prvb").is_file();
-    let bins = manifest
-        .get("bin")
-        .map(|v| {
-            v.as_array()
-                .ok_or_else(|| bad(&path, "`bin` must be a list of target tables"))
-        })
-        .transpose()?;
-    let mut binaries = std::collections::BTreeMap::new();
-    if main_exists {
-        binaries.insert(name.to_owned(), PathBuf::from("src/main.prvb"));
-    }
-    if boolean(package, "autobins", &path)? {
-        let bin_dir = dir.join("src/bin");
-        if bin_dir.try_exists().map_err(|e| Failure::io(&bin_dir, e))? {
-            for entry in fs::read_dir(&bin_dir).map_err(|e| Failure::io(&bin_dir, e))? {
-                let entry = entry.map_err(|e| Failure::io(&bin_dir, e))?;
-                let file = entry.path();
-                let root = if file.is_dir() && file.join("main.prvb").is_file() {
-                    Some((file.file_name(), file.join("main.prvb")))
-                } else if file.extension().is_some_and(|s| s == "prvb") && file.is_file() {
-                    Some((file.file_stem(), file.clone()))
-                } else {
-                    None
-                };
-                if let Some((Some(target), root)) = root {
-                    let target = target
-                        .to_str()
-                        .ok_or_else(|| bad(&path, "binary name must be Unicode"))?;
-                    let relative = root
-                        .strip_prefix(dir)
-                        .expect("discovered root is in package");
-                    if binaries
-                        .insert(target.to_owned(), relative.into())
-                        .is_some()
-                    {
-                        return Err(bad(
-                            &path,
-                            format!("duplicate inferred binary target `{target}`"),
-                        ));
-                    }
-                }
-            }
-        }
-    }
-    let mut explicit = std::collections::BTreeMap::new();
-    for bin in bins.into_iter().flatten() {
-        let bin = bin
-            .as_table()
-            .ok_or_else(|| bad(&path, "expected a binary target table"))?;
-        unsupported_target_fields(bin, &path)?;
-        let target =
-            string(bin, "name", &path)?.ok_or_else(|| bad(&path, "binary target needs a name"))?;
-        if explicit.insert(target, bin).is_some() {
-            return Err(bad(&path, format!("duplicate binary target `{target}`")));
-        }
-        let root = string(bin, "path", &path)?
-            .map(PathBuf::from)
-            .or_else(|| binaries.get(target).cloned())
-            .ok_or_else(|| bad(&path, format!("binary target `{target}` needs a path")))?;
-        binaries.retain(|other, candidate| other == target || *candidate != root);
-        binaries.insert(target.to_owned(), root);
-    }
+    let (binaries, explicit) = targets(&manifest, package, name, &path, false)?;
+    let (integrations, explicit_tests) = targets(&manifest, package, name, &path, true)?;
+    let chosen_test = options.integration.as_deref();
     let chosen_bin = options.bin.as_deref().or_else(|| {
-        if options.lib || binaries.is_empty() {
+        if options.lib || chosen_test.is_some() || binaries.is_empty() {
             None
         } else if options.needs_entry() && binaries.contains_key(name) {
             Some(name)
@@ -354,7 +294,15 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
             None
         }
     });
-    let (root, crate_name) = if let Some(bin) = chosen_bin {
+    let (root, crate_name) = if let Some(test) = chosen_test {
+        (
+            integrations
+                .get(test)
+                .cloned()
+                .ok_or_else(|| bad(&path, format!("no integration test target `{test}`")))?,
+            named(test, &path)?,
+        )
+    } else if let Some(bin) = chosen_bin {
         (
             binaries
                 .get(bin)
@@ -381,10 +329,14 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
         return Err(bad(&path, "target path must be relative to its package"));
     }
     let configuration = build_cfg(&manifest, options, &path)?;
-    let own_library = lib_exists && chosen_bin.is_some();
-    let target = match chosen_bin {
-        Some(bin) => explicit.get(bin).copied(),
-        None => lib,
+    let library = chosen_bin.is_none() && chosen_test.is_none();
+    let own_library = lib_exists && !library;
+    let target = if let Some(test) = chosen_test {
+        explicit_tests.get(test).copied()
+    } else if let Some(bin) = chosen_bin {
+        explicit.get(bin).copied()
+    } else {
+        lib
     };
     let dependencies = active_dependencies(&manifest, target, &configuration, &path)?;
     Ok(Some(Selected {
@@ -392,10 +344,155 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
         root,
         name: crate_name,
         configuration,
-        library: chosen_bin.is_none(),
+        library,
         own_library,
         dependencies,
     }))
+}
+
+type TargetPaths = std::collections::BTreeMap<String, PathBuf>;
+type TargetTables<'a> = std::collections::BTreeMap<&'a str, &'a Table>;
+
+fn targets<'a>(
+    manifest: &'a Table,
+    package: &Table,
+    name: &str,
+    path: &Path,
+    integration: bool,
+) -> Result<(TargetPaths, TargetTables<'a>)> {
+    let directory = path.parent().expect("manifest has a parent");
+    let (table_name, directory_name, switch) = if integration {
+        ("test", "tests", "autotests")
+    } else {
+        ("bin", "src/bin", "autobins")
+    };
+    let mut paths = TargetPaths::new();
+    if boolean(package, switch, path)? {
+        if !integration && directory.join("src/main.prvb").is_file() {
+            paths.insert(name.into(), PathBuf::from("src/main.prvb"));
+        }
+        let scan = directory.join(directory_name);
+        if scan.try_exists().map_err(|e| Failure::io(&scan, e))? {
+            for entry in fs::read_dir(&scan).map_err(|e| Failure::io(&scan, e))? {
+                let file = entry.map_err(|e| Failure::io(&scan, e))?.path();
+                let (name, root) = if file.is_dir() && file.join("main.prvb").is_file() {
+                    (file.file_name(), file.join("main.prvb"))
+                } else if file.extension().is_some_and(|s| s == "prvb") && file.is_file() {
+                    (file.file_stem(), file.clone())
+                } else {
+                    continue;
+                };
+                let name = name
+                    .and_then(|n| n.to_str())
+                    .ok_or_else(|| bad(path, "target name must be Unicode"))?;
+                let root = root.strip_prefix(directory).expect("target within package");
+                if paths.insert(name.into(), root.into()).is_some() {
+                    return Err(bad(
+                        path,
+                        format!("duplicate inferred {table_name} target `{name}`"),
+                    ));
+                }
+            }
+        }
+    }
+    let mut tables = TargetTables::new();
+    let explicit = manifest
+        .get(table_name)
+        .map(|v| {
+            v.as_array().ok_or_else(|| {
+                bad(
+                    path,
+                    format!("`{table_name}` must be a list of target tables"),
+                )
+            })
+        })
+        .transpose()?;
+    for entry in explicit.into_iter().flatten() {
+        let entry = entry
+            .as_table()
+            .ok_or_else(|| bad(path, "expected a target table"))?;
+        unsupported_target_fields(entry, path)?;
+        let name = string(entry, "name", path)?.ok_or_else(|| bad(path, "target needs a name"))?;
+        if tables.insert(name, entry).is_some() {
+            return Err(bad(path, format!("duplicate {table_name} target `{name}`")));
+        }
+        let root = string(entry, "path", path)?
+            .map(PathBuf::from)
+            .or_else(|| paths.get(name).cloned())
+            .ok_or_else(|| bad(path, format!("{table_name} target `{name}` needs a path")))?;
+        paths.retain(|other, candidate| other == name || *candidate != root);
+        paths.insert(name.into(), root);
+    }
+    Ok((paths, tables))
+}
+
+pub fn test_targets(options: &Options) -> Result<(PathBuf, Vec<Options>, Vec<Options>)> {
+    let path = discover(options)?
+        .ok_or_else(|| bad(Path::new("Proverb.toml"), "tests need a package manifest"))?;
+    let path = path.canonicalize().map_err(|e| Failure::io(&path, e))?;
+    let text = fs::read_to_string(&path).map_err(|e| Failure::io(&path, e))?;
+    let manifest = text
+        .parse::<Table>()
+        .map_err(|e| bad(&path, e.to_string()))?;
+    let package = table(&manifest, "package", &path)?
+        .ok_or_else(|| bad(&path, "test targets need a package"))?;
+    let name =
+        string(package, "name", &path)?.ok_or_else(|| bad(&path, "package.name is required"))?;
+    let directory = path.parent().expect("absolute manifest has a parent");
+    let mut production = Vec::new();
+    let selection = options.lib || options.bin.is_some() || options.integration.is_some();
+    let mut base = options.clone();
+    base.manifest = Some(path.clone());
+    base.paths.clear();
+    base.lib = false;
+    base.bin = None;
+    base.integration = None;
+    let has_lib = table(&manifest, "lib", &path)?.is_some()
+        || boolean(package, "autolib", &path)? && directory.join("src/lib.prvb").is_file();
+    if has_lib && (!selection || options.lib || options.integration.is_some()) {
+        let mut lib = base.clone();
+        lib.lib = true;
+        production.push(lib);
+    } else if options.lib {
+        return Err(bad(&path, "this package has no library"));
+    }
+    let (binaries, _) = targets(&manifest, package, name, &path, false)?;
+    if let Some(bin) = &options.bin
+        && !binaries.contains_key(bin)
+    {
+        return Err(bad(&path, format!("no binary target `{bin}`")));
+    }
+    for bin in binaries
+        .into_keys()
+        .filter(|bin| !selection || options.bin.as_ref() == Some(bin))
+    {
+        let mut config = base.clone();
+        config.bin = Some(bin);
+        production.push(config);
+    }
+    let mut tests = if options.integration.is_none() {
+        production.clone()
+    } else {
+        vec![]
+    };
+    let (integrations, _) = targets(&manifest, package, name, &path, true)?;
+    if let Some(test) = &options.integration
+        && !integrations.contains_key(test)
+    {
+        return Err(bad(&path, format!("no integration test target `{test}`")));
+    }
+    for test in integrations
+        .into_keys()
+        .filter(|test| !selection || options.integration.as_ref() == Some(test))
+    {
+        let mut config = base.clone();
+        config.integration = Some(test);
+        tests.push(config);
+    }
+    for config in &mut tests {
+        config.test_build = true;
+    }
+    Ok((directory.to_path_buf(), production, tests))
 }
 
 fn active_dependencies(

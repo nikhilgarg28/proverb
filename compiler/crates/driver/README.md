@@ -1,10 +1,12 @@
 # Proverb command
 
 `build`, `check` and `run` accept source paths, defaulting to the current
-directory (`.`) when none are supplied. They do not search parent directories.
+directory (`.`) when none are supplied. A single directory input searches its
+ancestors for the nearest `Proverb.toml`. `--manifest-path` selects an exact
+manifest. A file input continues to use loose-source mode.
 Their aliases are `b`, `c` and `r`, with the same options and defaults.
-Each directory is a package; a file is a package of one file. The first
-package supplies the executable entry. Source flows through parsing, resolution,
+In loose-source mode, a directory is a package and a file is a package of one
+file. The first package supplies the executable entry. Source flows through parsing, resolution,
 typing, elaboration, core checking, erasure and runtime IR verification. Unsupported
 source constructs fail with their existing diagnostic; this CLI does not
 extend the elaborator's fragment. `--core` instead reads one raw core JSON
@@ -118,3 +120,34 @@ This is not a cross-toolchain installer or a new Rust backend. `--emit c`
 can produce source for a different supported target, but compiling it needs
 a matching C toolchain. Artifacts carry the assumptions; no persistent
 proof/build cache is implemented. Any future cache must key them too.
+
+
+## RFC 0006 implementation progress
+
+Manifest builds support conventional or declared library and binary roots,
+explicit inline and file module declarations, path attributes, descendant
+module visibility, exact cfg inputs, and cfg selection before name and proof
+checking. Use `--lib` or `--bin NAME` when a package has several targets.
+Active local path dependencies use direct aliases. Matching platform entries
+compose for one selected local instance. Disagreeing exact cfg selections fail.
+Library signatures naming a declaration from a private dependency are checked
+for a public path. Full semantic exposure through associated items, re-exports
+and C layouts requires subsequent work.
+
+`proverb test` checks production targets independently, then compiles unit and
+integration targets with cfg(test). The C runner builds one executable per target,
+runs selected tests in fresh children, and requires an outcome and a successful
+exit. It runs the remaining tests in a failing target. Use `--no-fail-fast` to
+continue to later targets. For example:
+
+```sh
+proverb test --test public_api
+proverb test --lib parsing::empty -- --exact --require-match
+proverb test --no-fail-fast -- --test-threads 2 --timeout 10s
+```
+
+The current runner supports unit-returning tests without contracts. Termination
+and structured Result reports, remaining bang forms, full imports/coherence,
+workspace inheritance, additive feature resolution, Git and lock protocols,
+host tasks, and cross-invocation caches remain implementation work. Unsupported
+manifest behavior is diagnosed. Build progress is reviewed in PR #72.
