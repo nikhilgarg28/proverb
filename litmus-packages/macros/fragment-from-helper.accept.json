@@ -1,0 +1,14 @@
+{
+  "question": "May a helper build and return a fragment sequence?",
+  "spec": [
+    "macro.template.fragment"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nfn getters_for(fs: ConstArray<Field>) -> Items {\n    let mut out: Items = ``;\n    for f in fs { out += `fn $(\"get_\" + f.name)(&self) -> &$(f.ty) { &self.$f }`; }\n    out\n}\n\nmacro fn getters<S>(s: Struct<S>) -> Impl<S> { `impl S { $(getters_for(s.fields)) }` }\n\n#[getters]\nstruct P { x: u32 }\n\nfn f(p: &P) -> &u32 { p.get_x() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  }
+}

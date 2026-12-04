@@ -1,0 +1,14 @@
+{
+  "question": "Are computed names that differ accepted?",
+  "spec": [
+    "macro.collision"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn builder<S>(s: Struct<S>) -> Struct {\n    let mut fields: Fields = ``;\n    let mut setters: Items = ``;\n    for f in s.fields {\n        fields += `$(f.name): Option<$(f.ty)>,`;\n        setters += `fn $(\"with_\" + f.name)(mut self, v: $(f.ty)) -> Self { self.$(f.name) = Some(v); self }`;\n    }\n    let mut b: Struct = `struct $(s.name + \"Builder\") { $fields }`;\n    b.add_impl(`impl $(b.ty) { $setters }`);\n    b\n}\n\n#[builder]\nstruct P { a: u32, a_b: u32, b: u32 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  }
+}

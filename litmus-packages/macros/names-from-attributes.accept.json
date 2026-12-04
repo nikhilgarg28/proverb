@@ -1,0 +1,15 @@
+{
+  "question": "May generated names depend on the item's attributes and field names?",
+  "spec": [
+    "macro.stage",
+    "macro.attr"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nstruct Rename { to: str }\n\nmacro fn getters<S>(s: Struct<S>) -> Impl<S> {\n    let mut gs: Items = ``;\n    for f in s.fields {\n        let n = f.attrs.get<Rename>().map(|r| r.to).unwrap_or(f.name);\n        gs += `fn $(\"get_\" + n)(&self) -> &$(f.ty) { &self.$f }`;\n    }\n    `impl S { $gs }`\n}\n\n#[getters]\nstruct User { #[attr(Rename { to: \"id\" })] user_id: u64 }\n\nfn f(u: &User) -> &u64 { u.get_id() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  }
+}

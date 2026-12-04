@@ -1,0 +1,14 @@
+{
+  "question": "May a macro's ordinary code use a type another macro generates?",
+  "spec": [
+    "macro.ready"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn builder<S>(s: Struct<S>) -> Struct {\n    let mut fields: Fields = ``;\n    let mut setters: Items = ``;\n    for f in s.fields {\n        fields += `$(f.name): Option<$(f.ty)>,`;\n        setters += `fn $(\"with_\" + f.name)(mut self, v: $(f.ty)) -> Self { self.$(f.name) = Some(v); self }`;\n    }\n    let mut b: Struct = `struct $(s.name + \"Builder\") { $fields }`;\n    b.add_impl(`impl $(b.ty) { $setters }`);\n    b\n}\n\n#[builder]\nstruct Opts { prefix: u32 }\n\nfn fresh() -> OptsBuilder { OptsBuilder { prefix: None } }\n\nmacro fn tagged<S>(s: Struct<S>) -> Impl<S> {\n    let o = fresh();\n    `impl S { fn tagged() -> bool { $(o.prefix.is_none()) } }`\n}\n\n#[tagged]\nstruct P { x: u32 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  }
+}

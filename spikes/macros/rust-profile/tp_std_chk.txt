@@ -1,0 +1,31 @@
+    Checking prof v0.1.0 (/home/claude/prof)
+time:   0.009; rss:   36MB ->   42MB (   +6MB)	parse_crate
+time:   0.000; rss:   46MB ->   47MB (   +0MB)	crate_injection
+time:   0.024; rss:   47MB ->   66MB (  +19MB)	expand_crate
+time:   0.024; rss:   47MB ->   66MB (  +19MB)	macro_expand_crate
+time:   0.000; rss:   66MB ->   66MB (   +0MB)	finalize_imports
+time:   0.000; rss:   66MB ->   66MB (   +0MB)	compute_effective_visibilities
+time:   0.001; rss:   66MB ->   67MB (   +1MB)	finalize_macro_resolutions
+time:   0.017; rss:   67MB ->   79MB (  +12MB)	late_resolve_crate
+time:   0.020; rss:   66MB ->   79MB (  +13MB)	resolve_crate
+time:   0.001; rss:   79MB ->   79MB (   +0MB)	write_dep_info
+time:   0.000; rss:   79MB ->   79MB (   +0MB)	complete_gated_feature_checking
+time:   0.002; rss:   88MB ->   88MB (   +0MB)	drop_ast
+time:   0.000; rss:   88MB ->   88MB (   +0MB)	check_externally_implementable_items
+time:   0.000; rss:   88MB ->   88MB (   +0MB)	looking_for_derive_registrar
+time:   0.000; rss:   88MB ->   88MB (   +0MB)	unused_lib_feature_checking
+time:   0.006; rss:   88MB ->   88MB (   +0MB)	misc_checking_1
+time:   0.000; rss:   88MB ->   88MB (   +0MB)	emit_ast_lowering_delayed_lints
+time:   0.041; rss:   88MB ->  103MB (  +14MB)	coherence_checking
+time:   0.168; rss:   88MB ->  114MB (  +26MB)	type_check_crate
+time:   0.238; rss:  114MB ->  146MB (  +32MB)	MIR_borrow_checking
+time:   0.011; rss:  147MB ->  149MB (   +2MB)	module_lints
+time:   0.011; rss:  147MB ->  149MB (   +2MB)	lint_checking
+time:   0.006; rss:  149MB ->  149MB (   +0MB)	privacy_checking_modules
+time:   0.025; rss:  146MB ->  149MB (   +3MB)	misc_checking_3
+time:   0.009; rss:  149MB ->  154MB (   +4MB)	generate_crate_metadata
+time:   0.000; rss:  129MB ->  129MB (   +0MB)	link_binary
+time:   0.000; rss:  129MB ->  129MB (   +0MB)	link_crate
+time:   0.000; rss:  129MB ->  129MB (   +0MB)	link
+time:   0.548; rss:   27MB ->   59MB (  +32MB)	total
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.57s

@@ -36,6 +36,7 @@ predate numbered RFCs without changing their status.
 | [17-generic-declarations](17-generic-declarations.md) | Accepted generic checking and compilation boundaries (RFC 0007) |
 | [22-logical-unfolding](22-logical-unfolding.md) | Proposed explicit proof-body access and implementation contexts (RFC 0008) |
 | [18-try-blocks](18-try-blocks.md) | Proposed local propagation and lawful Try protocol (RFC 0002) |
+| [19-macros](19-macros.md) | Proposed macros: functions the compiler runs, and templates (RFC 0006) |
 
 ## Conventions
 

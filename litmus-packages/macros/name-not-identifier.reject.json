@@ -1,0 +1,18 @@
+{
+  "question": "Is a computed name that is not an identifier rejected at the use?",
+  "spec": [
+    "macro.template.splice"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn dashed<S>(s: Struct<S>) -> Impl<S> {\n    let mut fs: Items = ``;\n    for f in s.fields { fs += `fn $(\"get-\" + f.name)(&self) {}`; }\n    `impl S { $fs }`\n}\n\n#[dashed]\nstruct P { x: u32 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "get-x is not an identifier"
+  }
+}

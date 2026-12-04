@@ -1,0 +1,18 @@
+{
+  "question": "Is an argument of the wrong type rejected like a function argument?",
+  "spec": [
+    "macro.use.call"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn square(e: Expr<i64>) -> Expr<i64> { `{ let x = $e; x * x }` }\n\nfn f() -> i64 { square!(true) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected i64, found bool"
+  }
+}

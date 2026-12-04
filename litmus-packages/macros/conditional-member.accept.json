@@ -1,0 +1,15 @@
+{
+  "question": "May a macro append a fragment only for some fields?",
+  "spec": [
+    "macro.template.fragment",
+    "macro.attr"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nstruct Skip;\n\nmacro fn getters<S>(s: Struct<S>) -> Impl<S> {\n    let mut gs: Items = ``;\n    for f in s.fields {\n        if !f.attrs.has<Skip>() { gs += `fn $(\"get_\" + f.name)(&self) -> &$(f.ty) { &self.$f }`; }\n    }\n    `impl S { $gs }`\n}\n\n#[getters]\nstruct P { x: u32, #[attr(Skip)] secret: u32 }\n\nfn f(p: &P) -> &u32 { p.get_x() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
+  }
+}
