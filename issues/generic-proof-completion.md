@@ -606,3 +606,63 @@ increment on the same machine: eight existing source workloads range from
 13,846,777 to 13,857,577 (+0.078%). Automatic source-loop traversal is still
 not enabled, so these are existing-path regression measurements, not helper
 throughput or typed source-loop runtime measurements.
+
+### 2026-12-03, P2 historical named captures and loop recipes
+
+Named proofs now survive joins even when every branch overwrites the runtime
+place which supplied the proof's older value. The Lean model was extended first;
+Rust recovers explicit erased arguments for missing historical values, with
+dependent models before their values and shared images for repeated occurrences.
+The stored witness is checked on every incoming path. Current runtime places
+are never retargeted. Known constants and the proposition's structure remain
+available, so an independent consequence of the old proof can still be used.
+Anonymous branch facts retain their lexical lifetime.
+
+A generic source fixture updates a conjunction proof on each arm, overwrites
+its flag capture before the join, and uses its other component afterward. It
+repeats the join with a different version, so an initial fact cannot supply the
+later goal. Both profiles execute through sanitized C, Cranelift and LLVM.
+Omitting the explicit proof updates or claiming the old proof describes the
+new flag rejects. Fixed Rust/Lean tests cover mixed literal/variable captures,
+dependent models, nested logical binders and missing/forged named witnesses.
+The explicit snapshot-family transport helper in Lean also checks lexical
+ownership and all capture arguments; its loop-exit frontend use remains pending.
+
+The optional loop trace now retains a structured certificate recipe over the
+same actual points. Erasure checks exact loop-head and jump-continuation goals
+against the ordinary obligation. Tests detect a missing head premise, a forged
+standalone break continuation and extra terminal goals. This prepares automatic
+source assembly; it does not yet enable typed source loops.
+
+All 149 logical tests, 19 generic execution tests and the full Rust workspace
+pass. Formatting and workspace clippy pass. The full Lean litmus/random suite
+and focused join/capture suites pass. Mutation controls detect missing capture
+recovery, incorrect dependent-model shifting and an unchecked break continuation;
+all originals are restored. Recovery diagnoses repeated model dependencies
+rather than looping on malformed internal capture metadata.
+
+P2 remains open for automatic source-loop traversal, complete shared exits,
+mixed runtime/proof exports and the broader model/ownership representations.
+Historical recovery currently follows matching proposition structure and
+context values or scalar literals; differing compound-expression captures with
+no shared image still require extension. P3–P9 and the parent reconciliation
+remain open. No decided litmus program or outcome changed and no new trust or
+runtime proof storage was introduced.
+
+Loop comparison checks 1,232 requests and 968 exact accepted obligations/traces,
+with zero disagreements. Actual-kernel comparison includes the new source
+fixture: 3,447 terms, 1,230 Rust-accepted terms rechecked by Lean, zero
+disagreements. Source-scope comparison checks 8,010 requests with 4,005 accepted
+and zero disagreements. These additions use fixed independent model tests and
+actual emitted certificates; randomized control-event comparison still omits
+named-capture recovery and later forks. No preservation theorem is claimed.
+Repository checks retain 547 rules, 362 examples, 106 issues, zero errors and
+two existing warnings.
+
+`perf/generic-proof-historical.json` retains paired frozen binaries against
+baa0e03, exact sources, hashes and raw measurements. The eight previously
+accepted inputs change by +0.016% to +0.156% in elaboration instructions.
+Small-core checking changes from 13,857,577 to 13,871,821 (+0.103%). The new
+historical fixture rejects at baseline; its shorter rejection time is not
+presented as equivalent checking work or a speed regression. Generated runtime
+performance and automatic source-loop throughput are not measured here.

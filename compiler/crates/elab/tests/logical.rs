@@ -2499,3 +2499,28 @@ fn generic_kept_joins_reach_checked_core() {
     assert!(core.diags.is_empty(), "{}", core.render(&resolved));
     assert!(proverb_elab::check_core(&resolved, &core).is_none());
 }
+
+#[test]
+fn historical_kept_proofs_survive_overwrites_on_every_predecessor() {
+    let source = include_str!("generic-historical-proofs.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(core.diags.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    // The retained conjunction still describes the old flag. Its independent
+    // consequence is usable, but its first component cannot be retargeted.
+    let stale = source.replace(
+        "prove(same<Nat>(version, version));",
+        "prove(same<ModelOf<bool>>(flag, flag));",
+    );
+    let missing = source.replace("evidence = _;", "");
+    for invalid in [stale, missing] {
+        let (core, diagnostics) = elaborate(&invalid);
+        assert!(!core.diags.is_empty(), "{diagnostics}");
+        assert!(
+            core.diags
+                .iter()
+                .all(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+            "{diagnostics}"
+        );
+    }
+}

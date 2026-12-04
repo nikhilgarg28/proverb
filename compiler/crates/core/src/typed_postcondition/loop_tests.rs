@@ -482,12 +482,12 @@ fn loop_point(
     path: &[usize],
     phase: super::control::Phase,
 ) -> trace::Point {
-    report
+    (**report
         .points
         .iter()
         .find(|p| p.boundary.path == path && p.boundary.phase == phase)
-        .unwrap()
-        .clone()
+        .unwrap())
+    .clone()
 }
 fn source_kept(context: &source::Context, id: u32) -> &super::control::Fact {
     context
@@ -992,4 +992,88 @@ fn loop_source_kept_templates_mix_changed_and_read_only_captures() {
         ),
     )
     .unwrap();
+}
+
+#[test]
+fn loop_recipe_retains_every_trace_point_and_exact_loop_and_jump_goals() {
+    use std::collections::VecDeque;
+    use trace::Step;
+    fn points<'a>(steps: &'a VecDeque<Step>, out: &mut Vec<&'a trace::Point>) {
+        for step in steps {
+            match step {
+                Step::Point(p) => out.push(p),
+                Step::Split(a, b) => {
+                    points(a, out);
+                    points(b, out);
+                }
+                Step::Loop { body, .. } => points(body, out),
+                Step::Jump {
+                    continuation: Some(rest),
+                    ..
+                } => points(rest, out),
+                _ => {}
+            }
+        }
+    }
+    fn change_break(steps: &mut VecDeque<Step>) -> Option<Step> {
+        for step in steps {
+            match step {
+                Step::Jump { jump, .. } if jump.kind == trace::JumpKind::Break => {
+                    jump.goal = c("False");
+                    return Some(step.clone());
+                }
+                Step::Split(a, b) => {
+                    if let Some(step) = change_break(a).or_else(|| change_break(b)) {
+                        return Some(step);
+                    }
+                }
+                Step::Loop { body, .. } => {
+                    if let Some(step) = change_break(body) {
+                        return Some(step);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    for generic in [false, true] {
+        let (p, f, parameters) = fixture(generic);
+        let plan = trace::derive(
+            &p,
+            &f,
+            f.typed_postcondition.as_ref().unwrap(),
+            &parameters,
+            &[],
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan.erased().unwrap(), plan.report.goal);
+        let mut actual = vec![];
+        points(&plan.report.steps, &mut actual);
+        assert_eq!(actual.len(), plan.report.points.len());
+        for (a, b) in actual.iter().zip(&plan.report.points) {
+            assert!(
+                std::ptr::eq(*a, &**b),
+                "recipe and comparison trace must share the same actual point"
+            );
+        }
+        let mut missing_premise = plan.report.steps.clone();
+        let cutpoint = missing_premise
+            .iter_mut()
+            .find(|s| matches!(s, Step::Loop { .. }))
+            .unwrap();
+        let Step::Loop { head_binders, .. } = cutpoint else {
+            unreachable!()
+        };
+        head_binders.pop();
+        assert!(trace::erase(&missing_premise).is_err());
+        let mut wrong_exit = plan.report.steps.clone();
+        let bad_jump = change_break(&mut wrong_exit).unwrap();
+        assert!(trace::erase(&VecDeque::from([bad_jump])).is_err());
+        assert!(trace::erase(&wrong_exit).is_err());
+        let mut extra = plan.report.steps.clone();
+        extra.push_back(Step::Goal(c("True")));
+        assert!(trace::erase(&extra).is_err());
+    }
 }

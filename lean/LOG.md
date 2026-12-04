@@ -727,3 +727,19 @@ then restore the moved-out parameter before a break or backedge. In addition to
 checking the reconstructed proof obligation, both cases now pass ordinary
 whole-program admission, including ownership and the callee's certificate.
 This strengthens helper coverage without claiming automatic source traversal.
+
+## Historical named proof captures
+
+Named source joins can introduce explicitly checked erased arguments for old
+values which no current runtime place represents. Dependencies precede their
+values; repeated occurrences reuse the same edge images. Known constants and
+the proposition's structure remain visible, while current runtime places only
+shift under the new logical binders. Every stored witness checks on every
+predecessor. Anonymous facts still obey their lexical boundary.
+
+The independent Lean join model and capture tests cover overwritten values,
+mixed literal/variable captures, dependent models, nested logical binders,
+missing or forged witnesses and stale current-value claims. A separate explicit
+snapshot-family helper validates declared capture arguments and lexical owners
+for later loop-exit integration. This is checked helper metadata, not runtime
+proof storage or a source-preservation theorem.
