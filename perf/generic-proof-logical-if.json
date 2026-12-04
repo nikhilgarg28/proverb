@@ -1,0 +1,2243 @@
+{
+  "machine": "b038eec645a2",
+  "base_revision": "dbf89f378f64d661ca05497d9e34216945f41a52",
+  "scope": "Fresh same-machine paired elaboration measurements after integrating main eb523bf. Four existing accepted sources, the new logical-if fixture and the same 20-copy package. A rejected baseline is not equivalent checking. Small-core checking is recorded separately below and in perf/log.jsonl; long-loop stress is unchanged and was not repeated. Compiler costs, not runtime speed.",
+  "binaries": {
+    "before_dbf89f3": {
+      "xtask": "bca67384cdff07f91715bcfaf9575d9bb790055b9a8276faddff9b7ef43c56dc",
+      "proverb": "e51669f55885b6049347cce3c15bcc0b6167963c05bacc03bae8126dde4a5885"
+    },
+    "logical_if": {
+      "xtask": "9ace264346a0dd1c895f372e0b7445cde53584d6c0fc8eab75603c9fb086b96b",
+      "proverb": "63c3a391b3006c92d539ada39ec51c0ba713476d6a913117650a4bec549ce313"
+    }
+  },
+  "cases": [
+    {
+      "name": "sparse_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let y8 = identity(x); let y9 = identity(x); let y10 = identity(x); let y11 = identity(x); let y12 = identity(x); let y13 = identity(x); let y14 = identity(x); let y15 = identity(x); let y16 = identity(x); let y17 = identity(x); let y18 = identity(x); let y19 = identity(x); let y20 = identity(x); let y21 = identity(x); let y22 = identity(x); let y23 = identity(x); let y24 = identity(x); let y25 = identity(x); let y26 = identity(x); let y27 = identity(x); let y28 = identity(x); let y29 = identity(x); let y30 = identity(x); let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "elab": {
+        "before_dbf89f3": [
+          {
+            "accepted": true,
+            "check_ms": 4.352791,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13196
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.527599,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12832
+          },
+          {
+            "accepted": true,
+            "check_ms": 3.8616219999999997,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12836
+          }
+        ],
+        "logical_if": [
+          {
+            "accepted": true,
+            "check_ms": 5.743240999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13736
+          },
+          {
+            "accepted": true,
+            "check_ms": 6.992252,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13096
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.518276,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13304
+          }
+        ]
+      },
+      "instructions": {
+        "before_dbf89f3": 25249434,
+        "logical_if": 25247677
+      },
+      "source_check": {
+        "before_dbf89f3": [
+          {
+            "exit_code": 0,
+            "process_ms": 27.00522099621594,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 2.199369,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 6.7260979999999995,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.93029,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 7.32773,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.3791400000000005,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.229652,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.057374999999999995,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.036034000000000004,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 24.179984
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 16.8131859973073,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.126237,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.305421,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.897791,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.626715,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.366391,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.002416,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.039799,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.018808000000000002,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.58221
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 19.18610295979306,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.133558,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.2864130000000005,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.942717,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.602450999999999,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.620267,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.155162,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.038787,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.016375,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 15.960742999999999
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/sparse_32\n"
+          }
+        ],
+        "logical_if": [
+          {
+            "exit_code": 0,
+            "process_ms": 23.73773796716705,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.226376,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.526509,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.0856590000000002,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.991027,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.76305,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.28932,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.035493000000000004,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.084345,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 19.162068
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 19.785501004662365,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.09423,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.886891,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.001985,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.015931999999999,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.422334,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.2483,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.034031,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.011377,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 15.102091
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 17.335812037345022,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.092267,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.910284,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.842378,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.585083,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.109050000000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.085548,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.035623,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.01345,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 13.861002000000001
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/sparse_32\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "generic_join",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn choose<T: Copy>(x: T, y: T, branch: bool) -> T {\n    let result = if branch { x } else { y };\n    let old = result;\n    let h: @(same<ModelOf<T>>(old,old)) = {\n        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));\n        _\n    };\n    let result = identity<T>(result);\n    prove(same<ModelOf<T>>(old,result));\n    { prove(same<ModelOf<T>>(old,old)) by h; };\n    prove(same<ModelOf<T>>(old,old)) by h;\n    result\n}\nfn main() -> u32 {\n    let flag = choose<bool>(false,true,true);\n    if flag { 0 } else { choose<u32>(7,42,false) }\n}\n",
+      "elab": {
+        "before_dbf89f3": [
+          {
+            "accepted": true,
+            "check_ms": 14.736722,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13676
+          },
+          {
+            "accepted": true,
+            "check_ms": 10.490018000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13920
+          },
+          {
+            "accepted": true,
+            "check_ms": 8.580542,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13668
+          }
+        ],
+        "logical_if": [
+          {
+            "accepted": true,
+            "check_ms": 10.382838999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13844
+          },
+          {
+            "accepted": true,
+            "check_ms": 16.313598,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13852
+          },
+          {
+            "accepted": true,
+            "check_ms": 11.35617,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13964
+          }
+        ]
+      },
+      "instructions": {
+        "before_dbf89f3": 56021027,
+        "logical_if": 56018639
+      },
+      "source_check": {
+        "before_dbf89f3": [
+          {
+            "exit_code": 0,
+            "process_ms": 43.17773797083646,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.632697,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.174988,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.967574,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.920858,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 16.01508,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.899359,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.61788,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.650416,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.212284,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 37.722633
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 38.28122100094333,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.193527,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.912050000000001,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.7313859999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 10.688071,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.037452,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.761192,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.2994980000000003,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.252476,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.028462,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 32.516341
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 44.05560501618311,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.17634200000000003,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 8.877267,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 5.99185,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.033839,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.875434,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 4.641729,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.3651150000000003,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.196002,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.029584,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 38.403943000000005
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/generic_join\n"
+          }
+        ],
+        "logical_if": [
+          {
+            "exit_code": 0,
+            "process_ms": 32.32078201835975,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.24907899999999997,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.36069,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.849128,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.259462,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.658323000000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 4.377378,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.699571,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.9680370000000003,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.036224,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 27.224589
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 27.797699032817036,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.10118,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.8448089999999997,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.085779,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.881172,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.952349,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.8161240000000003,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.025852,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.0379180000000001,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.025478,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 24.002354
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 28.816257952712476,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.099357,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.616314,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.840937,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.5663259999999997,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.426308,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.301772,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.1940720000000002,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.1083530000000001,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.025967999999999998,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 24.433132
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/generic_join\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "aggregate_models",
+      "source": "use std::logical::ModelOf;\n#[derive(Copy)] struct Pair { n:u32, b:bool }\n#[derive(Copy)] struct Wrap<T:Copy> { value:T }\nlogic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }\nfn keep<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => x === x using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn pass<T:Copy>(x:Wrap<T>)->(r:Wrap<T>) gives(@(same<ModelOf<Wrap<T>>>(x,r))) {\n    let y=keep<Wrap<T>>(x);\n    prove(same<ModelOf<Wrap<T>>>(x,y));\n    y\n}\nfn through<T:Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    let y=keep<T>(x);\n    let h=prove(same<ModelOf<T>>(x,y));\n    let mut again=again;\n    while again { again=false; }\n    prove(same<ModelOf<T>>(x,y)) by h;\n    y\n}\nfn choose(x:Pair,y:Pair,b:bool)->Pair {\n    let r=if b { keep<Pair>(x) } else { keep<Pair>(y) };\n    let h=unfold!(same<ModelOf<Pair>>(r,r));\n    rewrite same<ModelOf<Pair>>(r,r) => r === r using h;\n    prove(same<ModelOf<Pair>>(r,r));\n    r\n}\ntrait ModelIdentity {\n    logic fn identity(value:ModelOf<Self>)->ModelOf<Self>;\n    logic fn forward(value:ModelOf<Self>)->ModelOf<Self> { Self::identity(value) }\n}\nimpl ModelIdentity for Pair { logic fn identity(value:ModelOf<Pair>)->ModelOf<Pair> { value } }\nlogic fn helper<T:ModelIdentity>(value:ModelOf<T>)->ModelOf<T> { T::forward(value) }\nlogic fn pair(value:ModelOf<Pair>)->ModelOf<Pair> { helper<Pair>(value) }\nfn field(p:Pair)->(r:u32) gives(@(same<Nat>(p.n,r))) {\n    let n=p.n;\n    rewrite same<Nat>(p.n,n) => p.n === n using unfold!(same<Nat>(p.n,n));\n    n\n}\nfn generic_field<T:Copy>(p:Wrap<T>)->(r:T) gives(@(same<ModelOf<T>>(p.value,r))) {\n    let value=p.value;\n    rewrite same<ModelOf<T>>(p.value,value) => p.value === value using unfold!(same<ModelOf<T>>(p.value,value));\n    value\n}\nfn carried_pair(p:Pair,again:bool)->(r:Pair) gives(@(same<ModelOf<Pair>>(p,r))) {\n    let mut current=keep<Pair>(p);\n    let mut h: @(same<ModelOf<Pair>>(p,current)) = _;\n    let mut again=again;\n    while again {\n        current=keep<Pair>(p);\n        h=_;\n        again=false;\n    }\n    prove(same<ModelOf<Pair>>(p,current)) by h;\n    current\n}\nfn main()->u32 {\n    let p=through<Pair>(choose(Pair { n:42, b:true }, Pair { n:7, b:false }, true),true);\n    let w=pass<u32>(Wrap { value:field(carried_pair(p,true)) });\n    let nested=pass<Wrap<u32>>(Wrap { value:w });\n    generic_field<u32>(generic_field<Wrap<u32>>(nested))\n}\n",
+      "elab": {
+        "before_dbf89f3": [
+          {
+            "accepted": true,
+            "check_ms": 78.278273,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18496
+          },
+          {
+            "accepted": true,
+            "check_ms": 62.793399,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18616
+          },
+          {
+            "accepted": true,
+            "check_ms": 79.254854,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18556
+          }
+        ],
+        "logical_if": [
+          {
+            "accepted": true,
+            "check_ms": 63.39555299999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18892
+          },
+          {
+            "accepted": true,
+            "check_ms": 58.341994,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18856
+          },
+          {
+            "accepted": true,
+            "check_ms": 69.237561,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18968
+          }
+        ]
+      },
+      "instructions": {
+        "before_dbf89f3": 472260061,
+        "logical_if": 472157161
+      },
+      "source_check": {
+        "before_dbf89f3": [
+          {
+            "exit_code": 0,
+            "process_ms": 153.88892096234486,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.321747,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.160007,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.035655,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.3596140000000005,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 68.78295600000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 48.063689,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 15.364139,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.114059,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 145.686766
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 116.69261800125241,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.113768,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.184271,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9295669999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.965076,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 60.008582,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 28.096218,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 13.475951,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.08074,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 111.12923199999999
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 489.40308002056554,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.109583,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.943073,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.427646,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.169499,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 325.206027,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 114.405778,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 18.019305,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.242189,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 472.60850500000004
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/aggregate_models\n"
+          }
+        ],
+        "logical_if": [
+          {
+            "exit_code": 0,
+            "process_ms": 129.31741104694083,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.251103,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.745184,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.008896,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.35903,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 65.699357,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 32.770166,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 12.005122,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.173828,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 122.311417
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 125.9591979905963,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.099938,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.865809,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.918291,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.023963999999999,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 62.831998,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 38.669789,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 10.255739,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.060549,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 120.97011
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 108.25102002127096,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.093378,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.9713760000000002,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.896568,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.753262,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 59.113618,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 25.415015,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 10.070805,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.071335,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 103.625525
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/aggregate_models\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bare_contracts",
+      "source": "#[derive(Copy)] struct Pair { a:u32, b:u32 }\n#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }\nenum Split<T:?Discard> { Left(T), Right(T) }\nstruct Payload { n:u32 }\nfn identity<T:?Discard>(x:T)->(r:T) gives(@(x === r)) { x }\nfn pair(x:Pair)->(r:Pair) gives(@((x) === (r))) {\n    Pair { a:x.a, b:x.b }\n}\nfn restore<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(x === r)) {\n    match x { Maybe::Nothing => Maybe::Nothing, Maybe::Value(n) => Maybe::Value(n) }\n}\nfn linear<T:?Discard>(x:Split<T>)->(r:Split<T>) gives(@(x === r)) {\n    loop { return match x { Split::Left(n) => Split::Left(n), Split::Right(n) => Split::Right(n) }; }\n}\nimpl Pair {\n    fn identical(&self)->(r:u32) gives(@(self === self), @(r === self.a)) { self.a }\n}\nfn main()->u32 {\n    let p=identity<Payload>(Payload { n:42 });\n    let p=match linear<Payload>(Split::Right(p)) { Split::Left(p)=>p, Split::Right(p)=>p };\n    let q=pair(Pair { a:p.n,b:17 });\n    match restore<Pair>(Maybe::Value(q)) { Maybe::Nothing=>0, Maybe::Value(q)=>q.identical() }\n}\n",
+      "elab": {
+        "before_dbf89f3": [
+          {
+            "accepted": true,
+            "check_ms": 139.836086,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22364
+          },
+          {
+            "accepted": true,
+            "check_ms": 132.17632,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22204
+          },
+          {
+            "accepted": true,
+            "check_ms": 125.47307099999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22316
+          }
+        ],
+        "logical_if": [
+          {
+            "accepted": true,
+            "check_ms": 138.162072,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22656
+          },
+          {
+            "accepted": true,
+            "check_ms": 115.455489,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22972
+          },
+          {
+            "accepted": true,
+            "check_ms": 361.631967,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22656
+          }
+        ]
+      },
+      "instructions": {
+        "before_dbf89f3": 1112075417,
+        "logical_if": 1112052917
+      },
+      "source_check": {
+        "before_dbf89f3": [
+          {
+            "exit_code": 0,
+            "process_ms": 194.458726036828,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.336318,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.65074,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.870961,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.95923,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 119.914012,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 36.904821999999996,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 21.540954,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.099577,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 188.539374
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 206.28188800765201,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.143983,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.6508399999999996,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.841127,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.923274,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 123.601296,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 48.904426,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 19.818642,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.067701,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 201.192666
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 209.0116780018434,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.131445,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.65078,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.132308,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.763438,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 130.64785,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 44.228787,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 18.82582,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.5527890000000001,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 203.250467
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/bare_contracts\n"
+          }
+        ],
+        "logical_if": [
+          {
+            "exit_code": 0,
+            "process_ms": 214.35237803962082,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.368175,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.39272,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8296589999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.27811,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 127.15997600000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 47.8055,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 22.2599,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.057656,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 207.38762599999998
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 186.39668700052425,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.08602699999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.5160109999999998,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8119730000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.797378,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 119.06734300000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 36.845146,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 16.65194,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.441034,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 181.448524
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 259.24612197559327,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.709201,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.6742749999999997,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.921786,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.877108,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 146.23946199999997,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 66.35504,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 19.869357,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.138355,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 244.644633
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/bare_contracts\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "logical_if",
+      "source": "use std::logical::ModelOf;\nlogic fn select<A: Logical + Copy>(b: bool, x: A, y: A) -> A {\n    if b { x } else { y }\n}\nlogic fn cases(b: bool) -> @(b === true || b === false) {\n    if b { _ } else { _ }\n}\nlogic fn same(n:Nat)->Prop { n === n }\nlogic fn carry_proof(b:bool,n:Nat)->@(same(n)) {\n    let h=if b {\n        rewrite same(n) => (n === n) using unfold!(same(n));\n        prove(same(n))\n    } else {\n        rewrite same(n) => (n === n) using unfold!(same(n));\n        prove(same(n))\n    };\n    h\n}\nlogic fn nested<A: Logical + Copy>(a: bool, b: bool, x: A, y: A) -> A {\n    let selected = if a { x } else if b { x } else { y };\n    selected\n}\nlogic fn selected_true<A: Logical + Copy>(x: A, y: A) -> @(select<A>(true,x,y) === x) {\n    rewrite select<A>(true,x,y) => (if true { x } else { y }) using unfold!(select<A>(true,x,y));\n    _\n}\nfn choose<T: Copy>(b: bool, x: T, y: T) -> (r: T)\n    gives(@(select<ModelOf<T>>(b,x,y) === r)) {\n    rewrite select<ModelOf<T>>(b,x,y) => (if b { x } else { y }) using unfold!(select<ModelOf<T>>(b,x,y));\n    if b {\n        rewrite b => true using prove(b === true);\n        x\n    } else {\n        rewrite b => false using prove(b === false);\n        y\n    }\n}\n#[derive(Copy)] struct Pair { a: u32, b: u32 }\nlogic fn field(b:bool,x:ModelOf<Pair>,y:ModelOf<Pair>)->Nat {\n    let p=if b { x } else { y };\n    p.a\n}\ntrait Choose {\n    logic fn choose(b:bool,x:ModelOf<Self>,y:ModelOf<Self>)->ModelOf<Self> {\n        if b { x } else { y }\n    }\n    logic fn cases(b:bool)->@(b === true || b === false) {\n        if b { _ } else { _ }\n    }\n}\nimpl Choose for Pair {}\nfn main() -> u32 {\n    let flag = choose<bool>(true,true,false);\n    let p = choose<Pair>(flag,Pair { a:42,b:17 },Pair { a:7,b:9 });\n    choose<u32>(false,7,p.a)\n}\n",
+      "elab": {
+        "before_dbf89f3": [
+          {
+            "accepted": true,
+            "check_ms": 3.177129,
+            "errors": 7,
+            "parse_ms": 0.0,
+            "rss_kb": 11516
+          },
+          {
+            "accepted": true,
+            "check_ms": 1.265765,
+            "errors": 7,
+            "parse_ms": 0.0,
+            "rss_kb": 11496
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.8926029999999999,
+            "errors": 7,
+            "parse_ms": 0.0,
+            "rss_kb": 11408
+          }
+        ],
+        "logical_if": [
+          {
+            "accepted": true,
+            "check_ms": 18.563701,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19148
+          },
+          {
+            "accepted": true,
+            "check_ms": 19.684752,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19024
+          },
+          {
+            "accepted": true,
+            "check_ms": 42.476169,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19148
+          }
+        ]
+      },
+      "instructions": {
+        "before_dbf89f3": 3320070,
+        "logical_if": 95132408
+      },
+      "source_check": {
+        "before_dbf89f3": [
+          {
+            "exit_code": 1,
+            "process_ms": 22.24686002591625,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.284632,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 6.5208829999999995,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.587623,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.563578,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 2.0401730000000002,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 17.262592
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:3:5\n  |\n3 |     if b { x } else { y }\n  |     ^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:6:5\n  |\n6 |     if b { _ } else { _ }\n  |     ^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:10:11\n   |\n10 |     let h=if b {\n   |           ^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:20:20\n   |\n20 |     let selected = if a { x } else if b { x } else { y };\n   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:40:11\n   |\n40 |     let p=if b { x } else { y };\n   |           ^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:45:9\n   |\n45 |         if b { x } else { y }\n   |         ^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:48:9\n   |\n48 |         if b { _ } else { _ }\n   |         ^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n"
+          },
+          {
+            "exit_code": 1,
+            "process_ms": 13.790276949293911,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.113929,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.692214,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.964489,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.8582170000000002,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.891231,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 10.833436
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:3:5\n  |\n3 |     if b { x } else { y }\n  |     ^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:6:5\n  |\n6 |     if b { _ } else { _ }\n  |     ^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:10:11\n   |\n10 |     let h=if b {\n   |           ^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:20:20\n   |\n20 |     let selected = if a { x } else if b { x } else { y };\n   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:40:11\n   |\n40 |     let p=if b { x } else { y };\n   |           ^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:45:9\n   |\n45 |         if b { x } else { y }\n   |         ^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:48:9\n   |\n48 |         if b { _ } else { _ }\n   |         ^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n"
+          },
+          {
+            "exit_code": 1,
+            "process_ms": 19.599988008849323,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.098886,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 9.403987,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.873655,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.590074,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.9426869999999999,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 17.245288000000002
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:3:5\n  |\n3 |     if b { x } else { y }\n  |     ^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:6:5\n  |\n6 |     if b { _ } else { _ }\n  |     ^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:10:11\n   |\n10 |     let h=if b {\n   |           ^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:20:20\n   |\n20 |     let selected = if a { x } else if b { x } else { y };\n   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:40:11\n   |\n40 |     let p=if b { x } else { y };\n   |           ^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:45:9\n   |\n45 |         if b { x } else { y }\n   |         ^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-if-perf/logical_if/main.prvb:48:9\n   |\n48 |         if b { _ } else { _ }\n   |         ^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n"
+          }
+        ],
+        "logical_if": [
+          {
+            "exit_code": 0,
+            "process_ms": 475.9473830345087,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.21173399999999998,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.952428,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.832884,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.443264,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 17.469269,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 370.013776,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 56.261078,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.133137,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 453.631767
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/logical_if\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 148.47227605059743,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.5478419999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 6.428127,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.950689,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.908705,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 18.220933000000002,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 62.59156,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 42.218419,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.028492,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 136.265516
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/logical_if\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 189.01185499271378,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 2.656206,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 9.225362,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9012249999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.710875,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 15.372703,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 113.386139,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 32.788501999999994,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.021933,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 181.552651
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-if-perf/logical_if\n"
+          }
+        ]
+      }
+    }
+  ],
+  "standard_package": {
+    "files": 7240,
+    "source_tree_sha256": "57c02485e0b9c50282d7a41e13b8017fec38366a9bbdc268306a98e5f8e77a57",
+    "samples": {
+      "before_dbf89f3": [
+        {
+          "accepted": true,
+          "check_ms": 260.11897,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110448
+        },
+        {
+          "accepted": true,
+          "check_ms": 241.206962,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110652
+        },
+        {
+          "accepted": true,
+          "check_ms": 177.23219,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110540
+        }
+      ],
+      "logical_if": [
+        {
+          "accepted": true,
+          "check_ms": 182.290363,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110888
+        },
+        {
+          "accepted": true,
+          "check_ms": 135.967937,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 111412
+        },
+        {
+          "accepted": true,
+          "check_ms": 185.796292,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 111320
+        }
+      ]
+    },
+    "instructions": {
+      "before_dbf89f3": 443367613,
+      "logical_if": 443338612
+    }
+  },
+  "small_core": [
+    {
+      "commit": "dbf89f3+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Logical-if baseline: frozen dbf89f3 binary; exact hashes in generic-proof-logical-if.json",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.611,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13913096,
+          "output_bytes": null,
+          "parse_ms": 3.993,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9448,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 4675703.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.141,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 3.831,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9640,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 6600750.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.847,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.693,
+          "prepare_ms": 1.833959,
+          "program": "small",
+          "rss_kb": 11664,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 4077143.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.568,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.301,
+          "prepare_ms": 1.802702,
+          "program": "small",
+          "rss_kb": 12016,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 13247305.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.172,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.568,
+          "prepare_ms": 2.019272,
+          "program": "small",
+          "rss_kb": 11684,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 43798889.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.413,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 2.985,
+          "prepare_ms": 1.686079,
+          "program": "small",
+          "rss_kb": 11924,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 18238753.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.954,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 4.444,
+          "prepare_ms": 2.070629,
+          "program": "small",
+          "rss_kb": 12116,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 3854076.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.83,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.969,
+          "prepare_ms": 5.705556,
+          "program": "small",
+          "rss_kb": 12240,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 9069877.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    },
+    {
+      "commit": "dbf89f3+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Logical-if head: frozen checked binary; exact hashes in generic-proof-logical-if.json",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 2.437,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13912863,
+          "output_bytes": null,
+          "parse_ms": 4.647,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9780,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 3089905.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.114,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 10.179,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9656,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 6759389.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.944,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 17.902,
+          "prepare_ms": 3.303954,
+          "program": "small",
+          "rss_kb": 12356,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 3873662.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.848,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 10.927,
+          "prepare_ms": 2.996438,
+          "program": "small",
+          "rss_kb": 12680,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 8876615.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.163,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.144,
+          "prepare_ms": 1.801003,
+          "program": "small",
+          "rss_kb": 12060,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 46088505.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.389,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.564,
+          "prepare_ms": 1.895043,
+          "program": "small",
+          "rss_kb": 12248,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 19349103.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.951,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 4.462,
+          "prepare_ms": 2.024034,
+          "program": "small",
+          "rss_kb": 12556,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 3860080.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.808,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.687,
+          "prepare_ms": 1.757529,
+          "program": "small",
+          "rss_kb": 12840,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 9316509.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    }
+  ]
+}

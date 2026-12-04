@@ -1,5 +1,15 @@
 # Explicit proof terms
 
+Logical Boolean expressions elaborate to existing Bool elimination with checked
+branch equations. A branch's equation is a lambda-bound premise, discharged by
+the recursor and reflexivity before its result leaves the expression. The
+result model/proposition is shared; neither a selected tag nor an unproved
+branch-local fact becomes a global assumption. Native `LogicalIfTests.lean`
+checks generic selection, concrete branch computation, wrong-tag premises and
+invalid evidence export. Source-generated definitions and runtime contracts are
+also submitted to the independent kernel comparison. This adds no primitive,
+trusted definition or source-preservation claim.
+
 `proof_kernel` checks typed dependent expressions independently of the frontend.
 `CheckedLogicEnv` admits a sequence of definitions only after checking each type
 and body. `CheckedTerm` owns the checked term and type and identifies that exact

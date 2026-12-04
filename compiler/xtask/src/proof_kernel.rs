@@ -187,6 +187,7 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         "generic-enum-loops.prvb",
         "generic-enum-joins.prvb",
         "generic-bare-model-contracts.prvb",
+        "generic-logical-if.prvb",
         "logical-struct-models.prvb",
     ] {
         let text =

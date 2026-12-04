@@ -312,6 +312,19 @@ Candidate filters reject only incompatible rigid type heads; non-rigid terms
 still use kernel conversion, including proof irrelevance. More involved proof
 chains can be supplied explicitly. This adds no kernel primitive or assumption.
 
+Logical `if` expressions with Boolean conditions check both arms and return one
+common result type, including generic logical values and proof values. Each arm
+receives only its own condition equation; its facts and rewrite directives end
+at that arm's block. An explicitly returned proof can be bound outside. The
+checked term eliminates Bool and discharges the local equation, using ordinary
+kernel terms. Inferred result types cannot retain a branch-local proof binder.
+Nested conditionals, declared trait defaults and common struct-model provenance
+are represented. Unfolding a logical selector exposes its expression as an
+ordinary equality; runtime callers can explicitly rewrite their branch condition
+to prove the selected result. Proposition-valued conditions, missing-result
+arms and updates to outer logical proof bindings remain explicit unsupported
+cases. These expressions do not change opacity or add runtime code.
+
 The generic max fixtures prove both inputs are below the result using only the
 declared comparison guarantee and reflexivity law. Static and shared-receiver
 comparison calls both execute in both profiles/backends. Concrete Bool instances cover all four input pairs; a u32 instance covers equal,

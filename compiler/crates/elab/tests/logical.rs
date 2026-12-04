@@ -2,6 +2,49 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn logical_conditionals_check_generic_values_and_branch_proofs() {
+    let (core, diagnostics) = elaborate(include_str!("generic-logical-if.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn logical_conditionals_cannot_exchange_or_export_branch_facts() {
+    for (source, code) in [
+        (
+            "logic fn wrong(b:bool)->@(b === true) { if b { _ } else { _ } }",
+            "P0312",
+        ),
+        (
+            "logic fn leak(b:bool)->@(b === true) { let h=if b { prove(b === true || b === false) } else { prove(b === true || b === false) }; _ }",
+            "P0312",
+        ),
+        (
+            "logic fn wrong(b:bool)->Nat { if b { 1 } else { true } }",
+            "P0200",
+        ),
+        (
+            "logic fn pending(n:Nat)->Nat { if n === 0 { 0 } else { n } }",
+            "P0300",
+        ),
+        (
+            "logic fn pending(b:bool)->Nat { if b { 1 } }",
+            "P0300",
+        ),
+        (
+            "logic fn same(n:Nat)->Prop { n === n } logic fn leak(b:bool,n:Nat)->@(same(n)) { let v=if b { rewrite same(n) => (n === n) using unfold!(same(n)); prove(same(n)); n } else { n }; _ }",
+            "P0312",
+        ),
+    ] {
+        let (_, diagnostics) = elaborate(source);
+        assert!(
+            diagnostics.contains(code),
+            "expected {code} for {source}: {diagnostics}"
+        );
+    }
+}
+
+#[test]
 fn bare_model_contracts_reject_wrong_results_without_proof_syntax() {
     let original = include_str!("generic-bare-model-contracts.prvb");
     for source in [
