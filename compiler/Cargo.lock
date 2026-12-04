@@ -589,6 +589,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-package",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-target",
@@ -619,6 +620,14 @@ dependencies = [
  "proverb-target",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "proverb-package"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "semver",
 ]
 
 [[package]]
