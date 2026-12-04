@@ -939,9 +939,10 @@ impl<'a> Context<'a> {
     }
 }
 
-/// Typed calls in a guarantee select the typed kernel path for the complete
-/// guarantee. No failure on this path can fall back to boolean search.
+/// Logical calls, explicit proof code and model-typed capture equalities select
+/// the typed path for the complete guarantee. Failure never falls back to search.
 pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: FnId) -> bool {
+    use proverb_types::ty::Store;
     let f = &checked.sigs.fns[id.0 as usize];
     if f.logic {
         return false;
@@ -1012,6 +1013,77 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     let Some(gives) = decl.child(K::Gives) else {
         return false;
     };
+    // An equality between aggregate/generic captures must use their real model
+    // types even when there is no explicit proof statement in the body. Routing
+    // follows resolved declaration identity, not the spelling of a variable.
+    let requires_model = |ty| {
+        matches!(
+            checked.sigs.interner.kind(ty),
+            proverb_types::Kind::Adt(..) | proverb_types::Kind::Param(_)
+        )
+    };
+    if f.params.iter().any(|p| requires_model(p.ty))
+        || requires_model(f.ret)
+        || f.self_ty.is_some_and(requires_model)
+    {
+        let mut captures = f
+            .params
+            .iter()
+            .map(|p| (p.decl, p.ty))
+            .collect::<BTreeMap<_, _>>();
+        if let (Some((_, token)), Some(ty)) = (f.receiver, f.self_ty) {
+            captures.insert(token, ty);
+        }
+        if let Some(result) = decl.child(K::Ret).and_then(|n| n.child(K::NamedRet)) {
+            let parts = children(result);
+            if let [result] = parts.as_slice()
+                && let Some(token) = result.child(K::Ident)
+            {
+                captures.insert(token.index(), f.ret);
+            }
+        }
+        let model_capture = |mut expression: Node<'_>| {
+            while expression.kind() == K::ParenExpr {
+                let Ok(inner) = one(expression) else {
+                    return false;
+                };
+                expression = inner;
+            }
+            if expression.kind() != K::PathExpr {
+                return false;
+            }
+            let segments = expression
+                .children()
+                .filter(|n| n.kind() == K::PathSeg)
+                .collect::<Vec<_>>();
+            let [segment] = segments.as_slice() else {
+                return false;
+            };
+            let Some(token) = segment
+                .children()
+                .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))
+            else {
+                return false;
+            };
+            let Some(Def::Local(local)) = resolved_at(resolved, f.file, token.index()) else {
+                return false;
+            };
+            captures.get(&local.decl).is_some_and(|ty| {
+                matches!(
+                    checked.sigs.interner.kind(*ty),
+                    proverb_types::Kind::Adt(..) | proverb_types::Kind::Param(_)
+                )
+            })
+        };
+        if any_descendant(gives, &mut |n| {
+            n.kind() == K::BinExpr
+                && n.children()
+                    .any(|t| t.is_token() && t.text(&file.text) == "===")
+                && children(n).into_iter().any(model_capture)
+        }) {
+            return true;
+        }
+    }
     let span = gives.span();
     // Contract calls are not in the runtime BodyCall table. A deferred member
     // call must take the typed path; that path resolves its trait declaration

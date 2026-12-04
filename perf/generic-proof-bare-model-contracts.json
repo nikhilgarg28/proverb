@@ -1,0 +1,2279 @@
+{
+  "machine": "b038eec645a2",
+  "base_revision": "72cbe234bf585e5ad1526220c0606bec61a7e972",
+  "scope": "Fresh same-machine paired elaboration measurements after integrating main eb523bf. Four existing accepted sources, the new bare-contract fixture and the same 20-copy package. A rejected baseline is not equivalent checking. Small-core checking is recorded separately below and in perf/log.jsonl; long-loop stress is unchanged by this frontend routing change and was not repeated. Compiler costs, not runtime speed.",
+  "binaries": {
+    "before_72cbe23": {
+      "xtask": "8f6dd2643f7d881f1dd81040a9a7ed74d1e8a9505f9e82baff44901fb6e921d2",
+      "proverb": "49a061e3c35d446f78a97b70ef9d747092cda1c70558e170edd7d91d80f58115"
+    },
+    "bare_contracts": {
+      "xtask": "bca67384cdff07f91715bcfaf9575d9bb790055b9a8276faddff9b7ef43c56dc",
+      "proverb": "e51669f55885b6049347cce3c15bcc0b6167963c05bacc03bae8126dde4a5885"
+    }
+  },
+  "cases": [
+    {
+      "name": "sparse_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let y8 = identity(x); let y9 = identity(x); let y10 = identity(x); let y11 = identity(x); let y12 = identity(x); let y13 = identity(x); let y14 = identity(x); let y15 = identity(x); let y16 = identity(x); let y17 = identity(x); let y18 = identity(x); let y19 = identity(x); let y20 = identity(x); let y21 = identity(x); let y22 = identity(x); let y23 = identity(x); let y24 = identity(x); let y25 = identity(x); let y26 = identity(x); let y27 = identity(x); let y28 = identity(x); let y29 = identity(x); let y30 = identity(x); let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "elab": {
+        "before_72cbe23": [
+          {
+            "accepted": true,
+            "check_ms": 7.741694000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12980
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.36498,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13032
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.199383,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12920
+          }
+        ],
+        "bare_contracts": [
+          {
+            "accepted": true,
+            "check_ms": 5.567341,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13408
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.107848,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13448
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.583382,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13640
+          }
+        ]
+      },
+      "instructions": {
+        "before_72cbe23": 25258260,
+        "bare_contracts": 25259373
+      },
+      "source_check": {
+        "before_72cbe23": [
+          {
+            "exit_code": 0,
+            "process_ms": 30.45657998882234,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 4.621569,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 8.203828999999999,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.910269,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.9410909999999997,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.692014,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.422378,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.06098,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014572,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 24.068481
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 20.086620992515236,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.119126,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.456385,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9604630000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.328468,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.803253000000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.324463,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.037736,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014681999999999999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 17.290752
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 19.278854015283287,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.12176,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.1684280000000005,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8418479999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.287234,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.0927180000000005,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.198426,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.07012399999999999,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.099307,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 16.125609999999998
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/sparse_32\n"
+          }
+        ],
+        "bare_contracts": [
+          {
+            "exit_code": 0,
+            "process_ms": 55.04327395465225,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 1.8938469999999998,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 20.734879000000003,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.487995,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 7.937392999999999,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 10.093078,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.9448429999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.16142,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.14795,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 45.20564400000001
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 18.745630979537964,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.244663,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.661907,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.985351,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.844578,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.046187,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.150295,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.03321,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.016735,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.418579000000001
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 21.280153014231473,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.102712,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.9329179999999995,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.250384,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.536804,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.339722,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.871293,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.034251000000000004,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014442,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 16.368088
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/sparse_32\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "generic_join",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn choose<T: Copy>(x: T, y: T, branch: bool) -> T {\n    let result = if branch { x } else { y };\n    let old = result;\n    let h: @(same<ModelOf<T>>(old,old)) = {\n        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));\n        _\n    };\n    let result = identity<T>(result);\n    prove(same<ModelOf<T>>(old,result));\n    { prove(same<ModelOf<T>>(old,old)) by h; };\n    prove(same<ModelOf<T>>(old,old)) by h;\n    result\n}\nfn main() -> u32 {\n    let flag = choose<bool>(false,true,true);\n    if flag { 0 } else { choose<u32>(7,42,false) }\n}\n",
+      "elab": {
+        "before_72cbe23": [
+          {
+            "accepted": true,
+            "check_ms": 17.733750999999998,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13588
+          },
+          {
+            "accepted": true,
+            "check_ms": 12.062316,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13616
+          },
+          {
+            "accepted": true,
+            "check_ms": 11.840127,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13656
+          }
+        ],
+        "bare_contracts": [
+          {
+            "accepted": true,
+            "check_ms": 11.365874999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13940
+          },
+          {
+            "accepted": true,
+            "check_ms": 11.058209,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13908
+          },
+          {
+            "accepted": true,
+            "check_ms": 13.064492000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13956
+          }
+        ]
+      },
+      "instructions": {
+        "before_72cbe23": 56013876,
+        "bare_contracts": 56015635
+      },
+      "source_check": {
+        "before_72cbe23": [
+          {
+            "exit_code": 0,
+            "process_ms": 39.698577020317316,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.902197,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.918769,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.902678,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 7.026353,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 11.721471000000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.8910649999999998,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.35466,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.441836,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.032648,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 32.404513
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 38.12451002886519,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.160427,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.402146,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.395278,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.278772999999999,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 11.669745,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.830336,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 3.186072,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.910391,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.045608,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 33.148535
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 41.171550983563066,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.17672200000000002,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.298171,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.05987,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.528133,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 11.701091,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.746071,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 3.32015,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.765537,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.034661,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 33.131972000000005
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/generic_join\n"
+          }
+        ],
+        "bare_contracts": [
+          {
+            "exit_code": 0,
+            "process_ms": 34.66105699772015,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.320095,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.2379929999999995,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.036757,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.955406,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 10.867841,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.284567,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.2592990000000004,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.52522,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.022673000000000002,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 30.761162000000002
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 25.32968297600746,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.10042899999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.6184220000000002,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8609559999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.701996,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.922811,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.110881,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.103557,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.01833,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.049824,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 22.682476
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 29.5711139915511,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.097966,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.623951,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9032279999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.087858,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 10.563756,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.124299,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.5374299999999996,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.324633,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.022634,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 26.584187
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/generic_join\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "aggregate_models",
+      "source": "use std::logical::ModelOf;\n#[derive(Copy)] struct Pair { n:u32, b:bool }\n#[derive(Copy)] struct Wrap<T:Copy> { value:T }\nlogic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }\nfn keep<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => x === x using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn pass<T:Copy>(x:Wrap<T>)->(r:Wrap<T>) gives(@(same<ModelOf<Wrap<T>>>(x,r))) {\n    let y=keep<Wrap<T>>(x);\n    prove(same<ModelOf<Wrap<T>>>(x,y));\n    y\n}\nfn through<T:Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    let y=keep<T>(x);\n    let h=prove(same<ModelOf<T>>(x,y));\n    let mut again=again;\n    while again { again=false; }\n    prove(same<ModelOf<T>>(x,y)) by h;\n    y\n}\nfn choose(x:Pair,y:Pair,b:bool)->Pair {\n    let r=if b { keep<Pair>(x) } else { keep<Pair>(y) };\n    let h=unfold!(same<ModelOf<Pair>>(r,r));\n    rewrite same<ModelOf<Pair>>(r,r) => r === r using h;\n    prove(same<ModelOf<Pair>>(r,r));\n    r\n}\ntrait ModelIdentity {\n    logic fn identity(value:ModelOf<Self>)->ModelOf<Self>;\n    logic fn forward(value:ModelOf<Self>)->ModelOf<Self> { Self::identity(value) }\n}\nimpl ModelIdentity for Pair { logic fn identity(value:ModelOf<Pair>)->ModelOf<Pair> { value } }\nlogic fn helper<T:ModelIdentity>(value:ModelOf<T>)->ModelOf<T> { T::forward(value) }\nlogic fn pair(value:ModelOf<Pair>)->ModelOf<Pair> { helper<Pair>(value) }\nfn field(p:Pair)->(r:u32) gives(@(same<Nat>(p.n,r))) {\n    let n=p.n;\n    rewrite same<Nat>(p.n,n) => p.n === n using unfold!(same<Nat>(p.n,n));\n    n\n}\nfn generic_field<T:Copy>(p:Wrap<T>)->(r:T) gives(@(same<ModelOf<T>>(p.value,r))) {\n    let value=p.value;\n    rewrite same<ModelOf<T>>(p.value,value) => p.value === value using unfold!(same<ModelOf<T>>(p.value,value));\n    value\n}\nfn carried_pair(p:Pair,again:bool)->(r:Pair) gives(@(same<ModelOf<Pair>>(p,r))) {\n    let mut current=keep<Pair>(p);\n    let mut h: @(same<ModelOf<Pair>>(p,current)) = _;\n    let mut again=again;\n    while again {\n        current=keep<Pair>(p);\n        h=_;\n        again=false;\n    }\n    prove(same<ModelOf<Pair>>(p,current)) by h;\n    current\n}\nfn main()->u32 {\n    let p=through<Pair>(choose(Pair { n:42, b:true }, Pair { n:7, b:false }, true),true);\n    let w=pass<u32>(Wrap { value:field(carried_pair(p,true)) });\n    let nested=pass<Wrap<u32>>(Wrap { value:w });\n    generic_field<u32>(generic_field<Wrap<u32>>(nested))\n}\n",
+      "elab": {
+        "before_72cbe23": [
+          {
+            "accepted": true,
+            "check_ms": 69.059345,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18584
+          },
+          {
+            "accepted": true,
+            "check_ms": 63.92548600000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18704
+          },
+          {
+            "accepted": true,
+            "check_ms": 83.701709,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18652
+          }
+        ],
+        "bare_contracts": [
+          {
+            "accepted": true,
+            "check_ms": 64.535573,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19124
+          },
+          {
+            "accepted": true,
+            "check_ms": 76.84344,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19116
+          },
+          {
+            "accepted": true,
+            "check_ms": 209.266237,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19060
+          }
+        ]
+      },
+      "instructions": {
+        "before_72cbe23": 472062501,
+        "bare_contracts": 472188800
+      },
+      "source_check": {
+        "before_72cbe23": [
+          {
+            "exit_code": 0,
+            "process_ms": 149.1036649676971,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.221738,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.771581,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.821219,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.406891,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 71.219717,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 42.316632,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 17.453516,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.072918,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 142.683133
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 166.5100700338371,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.122351,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.734194,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.955095,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.0392459999999994,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 84.626465,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 38.217187,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 28.034001,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.128461,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 160.243914
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 501.058780006133,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.147458,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.991239,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.486924,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.934105000000001,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 88.279108,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 349.57130800000004,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 33.692491,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.077685,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 486.14023099999997
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/aggregate_models\n"
+          }
+        ],
+        "bare_contracts": [
+          {
+            "exit_code": 0,
+            "process_ms": 166.1792590166442,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.565218,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.672596,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.554623,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.827017000000001,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 85.446423,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 38.28811700000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 16.665014999999997,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.08717,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 155.98815599999998
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 121.78262398811057,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.100259,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.8077129999999997,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.005199,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.952253,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 61.973535000000005,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 29.501137,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 15.162058,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.084996,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 116.836238
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 173.268499027472,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 1.334558,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.148549,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.437119,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 7.661283,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 68.01895400000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 60.488675,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 14.513527,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.082512,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 159.38628599999998
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/aggregate_models\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "enum_joins",
+      "source": "use std::logical::ModelOf;\n#[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }\n#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }\nenum Split<T:?Discard> { Left(T), Right(T) }\nstruct Payload { n:u32 }\nlogic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }\nfn rebuild(x:Choice)->(r:Choice) gives(@(x === r)) {\n    let captured=prove(x === x);\n    loop { return match x {\n        Choice::Empty => {\n            let y=Choice::Empty;\n            rewrite same<ModelOf<Choice>>(x,y) => x === y using unfold!(same<ModelOf<Choice>>(x,y));\n            y\n        },\n        Choice::One(n) => {\n            let y=Choice::One(n);\n            rewrite same<ModelOf<Choice>>(x,y) => x === y using unfold!(same<ModelOf<Choice>>(x,y));\n            y\n        },\n        Choice::Other(n) => {\n            let y=Choice::Other(n);\n            rewrite same<ModelOf<Choice>>(x,y) => x === y using unfold!(same<ModelOf<Choice>>(x,y));\n            y\n        },\n    }; }\n}\nfn rebuild_generic<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(same<ModelOf<Maybe<T>>>(x,r))) {\n    match x {\n        Maybe::Nothing => {\n            let y:Maybe<T>=Maybe::Nothing;\n            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using unfold!(same<ModelOf<Maybe<T>>>(x,y));\n            y\n        },\n        Maybe::Value(n) => {\n            let y:Maybe<T>=Maybe::Value(n);\n            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using unfold!(same<ModelOf<Maybe<T>>>(x,y));\n            y\n        },\n    }\n}\nfn inspect(x:Choice)->u32 {\n    match x { Choice::Empty => 0, Choice::One(n) => n, Choice::Other(n) => 99 }\n}\nfn rebuild_linear<T:?Discard>(x:Split<T>)->(r:Split<T>) gives(@(x === r)) {\n    let captured=prove(x === x);\n    loop { return match x {\n        Split::Left(n) => Split::Left(n),\n        Split::Right(n) => Split::Right(n),\n    }; }\n}\nfn continued(x:Choice)->(r:Choice) gives(@(same<ModelOf<Choice>>(x,r))) {\n    let y=match x {\n        Choice::Empty => Choice::Empty,\n        Choice::One(n) => Choice::One(n),\n        Choice::Other(n) => Choice::Other(n),\n    };\n    rewrite same<ModelOf<Choice>>(x,y) => x === y using unfold!(same<ModelOf<Choice>>(x,y));\n    y\n}\nfn cycled<T:Copy>(x:Maybe<T>,go:bool)->(r:Maybe<T>) gives(@(same<ModelOf<Maybe<T>>>(x,r))) {\n    let mut go=go;\n    while go {\n        let y:Maybe<T>=match x {\n            Maybe::Nothing => Maybe::Nothing,\n            Maybe::Value(n) => Maybe::Value(n),\n        };\n        rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using unfold!(same<ModelOf<Maybe<T>>>(x,y));\n        prove(same<ModelOf<Maybe<T>>>(x,y));\n        go=false;\n    }\n    let y:Maybe<T>=match x {\n        Maybe::Nothing => Maybe::Nothing,\n        Maybe::Value(n) => Maybe::Value(n),\n    };\n    rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y using unfold!(same<ModelOf<Maybe<T>>>(x,y));\n    y\n}\nfn selected_payload(x:Choice)->u32 {\n    let captured=prove(x === x);\n    loop {\n        let n=match x { Choice::Empty => 0, Choice::One(n) => n, Choice::Other(n) => n };\n        prove(n === n);\n        return n;\n    }\n}\nfn main()->u32 {\n    let p=match rebuild_linear<Payload>(Split::Right(Payload { n:42 })) {\n        Split::Left(p) => p,\n        Split::Right(p) => p,\n    };\n    if p.n != 42 { return 5; }\n    if selected_payload(Choice::One(42)) != 42 { return 6; }\n\n    if inspect(rebuild(Choice::Empty)) != 0 { return 1; }\n    if inspect(rebuild(Choice::Other(7))) != 99 { return 2; }\n    let c=match rebuild_linear<Choice>(Split::Left(continued(rebuild(Choice::One(42))))) {\n        Split::Left(c) => c,\n        Split::Right(c) => c,\n    };\n    match cycled<Choice>(rebuild_generic<Choice>(Maybe::Value(c)),true) {\n        Maybe::Nothing => 0,\n        Maybe::Value(c) => inspect(c),\n    }\n}\n",
+      "elab": {
+        "before_72cbe23": [
+          {
+            "accepted": true,
+            "check_ms": 1371.9125549999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 56340
+          },
+          {
+            "accepted": true,
+            "check_ms": 1095.533286,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 56460
+          },
+          {
+            "accepted": true,
+            "check_ms": 1126.68624,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 56580
+          }
+        ],
+        "bare_contracts": [
+          {
+            "accepted": true,
+            "check_ms": 904.6134300000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 56876
+          },
+          {
+            "accepted": true,
+            "check_ms": 1458.931771,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 56684
+          },
+          {
+            "accepted": true,
+            "check_ms": 972.178706,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 57068
+          }
+        ]
+      },
+      "instructions": {
+        "before_72cbe23": 7055604294,
+        "bare_contracts": 7055851968
+      },
+      "source_check": {
+        "before_72cbe23": [
+          {
+            "exit_code": 0,
+            "process_ms": 2572.586758004036,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 1.016777,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.686886,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.273346,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.993372,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1299.4635839999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 719.959097,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 318.553493,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 181.50079499999998,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.453422,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 2537.614296
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/enum_joins\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 2350.4939440172166,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.24657500000000002,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 7.340828,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.4718209999999998,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.242169,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1092.1001210000002,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 691.8804250000001,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 316.775935,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 200.81264900000002,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.47263,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 2316.8802299999998
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/enum_joins\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 2357.575410977006,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.124394,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.692802,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.893424,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.890155,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 906.591365,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 631.039913,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 359.574285,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 408.078996,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.753737,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 2315.137001
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/enum_joins\n"
+          }
+        ],
+        "bare_contracts": [
+          {
+            "exit_code": 0,
+            "process_ms": 2820.6764810020104,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.218274,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 6.749503,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.576689,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.993501,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1523.0282379999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 743.285994,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 316.722057,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 181.743133,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.32884800000000003,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 2783.12036
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/enum_joins\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 2251.039929979015,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.487372,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.877019,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.675443,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.128024,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1280.7865789999998,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 432.39234500000003,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 305.968507,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 188.730185,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.326434,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 2222.1175730000004
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/enum_joins\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 2410.01726599643,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.120078,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.580921,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.0585390000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.299794,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1172.601809,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 690.907162,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 267.956477,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 237.692815,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.332434,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 2379.905664
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/enum_joins\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bare_contracts",
+      "source": "#[derive(Copy)] struct Pair { a:u32, b:u32 }\n#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }\nenum Split<T:?Discard> { Left(T), Right(T) }\nstruct Payload { n:u32 }\nfn identity<T:?Discard>(x:T)->(r:T) gives(@(x === r)) { x }\nfn pair(x:Pair)->(r:Pair) gives(@((x) === (r))) {\n    Pair { a:x.a, b:x.b }\n}\nfn restore<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(x === r)) {\n    match x { Maybe::Nothing => Maybe::Nothing, Maybe::Value(n) => Maybe::Value(n) }\n}\nfn linear<T:?Discard>(x:Split<T>)->(r:Split<T>) gives(@(x === r)) {\n    loop { return match x { Split::Left(n) => Split::Left(n), Split::Right(n) => Split::Right(n) }; }\n}\nimpl Pair {\n    fn identical(&self)->(r:u32) gives(@(self === self), @(r === self.a)) { self.a }\n}\nfn main()->u32 {\n    let p=identity<Payload>(Payload { n:42 });\n    let p=match linear<Payload>(Split::Right(p)) { Split::Left(p)=>p, Split::Right(p)=>p };\n    let q=pair(Pair { a:p.n,b:17 });\n    match restore<Pair>(Maybe::Value(q)) { Maybe::Nothing=>0, Maybe::Value(q)=>q.identical() }\n}\n",
+      "elab": {
+        "before_72cbe23": [
+          {
+            "accepted": true,
+            "check_ms": 0.786135,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11220
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.598448,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11228
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.571297,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11192
+          }
+        ],
+        "bare_contracts": [
+          {
+            "accepted": true,
+            "check_ms": 146.73153299999998,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22612
+          },
+          {
+            "accepted": true,
+            "check_ms": 132.20023799999998,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22700
+          },
+          {
+            "accepted": true,
+            "check_ms": 138.481802,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22616
+          }
+        ]
+      },
+      "instructions": {
+        "before_72cbe23": 1320278,
+        "bare_contracts": 1112056518
+      },
+      "source_check": {
+        "before_72cbe23": [
+          {
+            "exit_code": 1,
+            "process_ms": 14.20525397406891,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.420914,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.603123,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.898893,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.388748,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.258916,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.816891,
+                  "stage": "source-proof-scopes"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 11.650236
+            },
+            "diagnostics": "error[P0312]: cannot establish `gives(@((x) === (r)))`\n --> /tmp/proverb-bare-model-perf/bare_contracts/main.prvb:7:5\n  |\n6 | fn pair(x:Pair)->(r:Pair) gives(@((x) === (r))) {\n  |                           --------------------- this guarantee is required on return\n7 |     Pair { a:x.a, b:x.b }\n  |     ^^^^^^^^^^^^^^^^^^^^^ this returned value does not establish the guarantee\n  |\n  = the facts available at this return do not establish the declared guarantee\nhelp: check the returned value and the declared guarantee\n\n"
+          },
+          {
+            "exit_code": 1,
+            "process_ms": 14.255699003115296,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.109512,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.23571,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.986473,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.7220690000000003,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.585828,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.8728940000000001,
+                  "stage": "source-proof-scopes"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 11.052359
+            },
+            "diagnostics": "error[P0312]: cannot establish `gives(@((x) === (r)))`\n --> /tmp/proverb-bare-model-perf/bare_contracts/main.prvb:7:5\n  |\n6 | fn pair(x:Pair)->(r:Pair) gives(@((x) === (r))) {\n  |                           --------------------- this guarantee is required on return\n7 |     Pair { a:x.a, b:x.b }\n  |     ^^^^^^^^^^^^^^^^^^^^^ this returned value does not establish the guarantee\n  |\n  = the facts available at this return do not establish the declared guarantee\nhelp: check the returned value and the declared guarantee\n\n"
+          },
+          {
+            "exit_code": 1,
+            "process_ms": 12.801657954696566,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.104525,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.631435,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.872273,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.158156,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.555093,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.695211,
+                  "stage": "source-proof-scopes"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 10.194998
+            },
+            "diagnostics": "error[P0312]: cannot establish `gives(@((x) === (r)))`\n --> /tmp/proverb-bare-model-perf/bare_contracts/main.prvb:7:5\n  |\n6 | fn pair(x:Pair)->(r:Pair) gives(@((x) === (r))) {\n  |                           --------------------- this guarantee is required on return\n7 |     Pair { a:x.a, b:x.b }\n  |     ^^^^^^^^^^^^^^^^^^^^^ this returned value does not establish the guarantee\n  |\n  = the facts available at this return do not establish the declared guarantee\nhelp: check the returned value and the declared guarantee\n\n"
+          }
+        ],
+        "bare_contracts": [
+          {
+            "exit_code": 0,
+            "process_ms": 251.005313009955,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.71467,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 6.689489,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8509519999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.939074,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 150.195231,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 58.34207,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 20.922354000000002,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.052017,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 243.125658
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 230.45810498297215,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.170212,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.211846,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.868928,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.9182799999999998,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 132.53169400000002,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 54.833403000000004,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 24.660107,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.06279299999999999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 221.933254
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 191.28622603602707,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.091225,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.546158,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.803992,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.431068,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 117.629531,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 38.667406,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 20.919508999999998,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.052658,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 185.861987
+            },
+            "diagnostics": "Checked /tmp/proverb-bare-model-perf/bare_contracts\n"
+          }
+        ]
+      }
+    }
+  ],
+  "standard_package": {
+    "files": 7240,
+    "source_tree_sha256": "57c02485e0b9c50282d7a41e13b8017fec38366a9bbdc268306a98e5f8e77a57",
+    "samples": {
+      "before_72cbe23": [
+        {
+          "accepted": true,
+          "check_ms": 255.567239,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110504
+        },
+        {
+          "accepted": true,
+          "check_ms": 121.248168,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110444
+        },
+        {
+          "accepted": true,
+          "check_ms": 280.58447600000005,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110492
+        }
+      ],
+      "bare_contracts": [
+        {
+          "accepted": true,
+          "check_ms": 129.97763500000002,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 111180
+        },
+        {
+          "accepted": true,
+          "check_ms": 245.628961,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 111280
+        },
+        {
+          "accepted": true,
+          "check_ms": 148.865586,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 111244
+        }
+      ]
+    },
+    "instructions": {
+      "before_72cbe23": 440574791,
+      "bare_contracts": 443380017
+    }
+  },
+  "small_core": [
+    {
+      "commit": "72cbe23+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Bare-model routing baseline: frozen 72cbe23 binary, same-machine pair; exact hashes in generic-proof-bare-model-contracts.json",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.609,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13912819,
+          "output_bytes": null,
+          "parse_ms": 3.283,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9532,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 4681376.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.0,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 3.528,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9440,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 7533403.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.319,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.803,
+          "prepare_ms": 1.981557,
+          "program": "small",
+          "rss_kb": 11720,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 5709693.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.823,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.279,
+          "prepare_ms": 2.144168,
+          "program": "small",
+          "rss_kb": 12428,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 9149890.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.23,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 6.562,
+          "prepare_ms": 2.416001,
+          "program": "small",
+          "rss_kb": 11584,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 32737642.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.325,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.396,
+          "prepare_ms": 1.947366,
+          "program": "small",
+          "rss_kb": 11796,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 23152930.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.793,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 4.734,
+          "prepare_ms": 2.086953,
+          "program": "small",
+          "rss_kb": 12364,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 4200980.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.769,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 2.905,
+          "prepare_ms": 1.650746,
+          "program": "small",
+          "rss_kb": 12464,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 9797583.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    },
+    {
+      "commit": "72cbe23+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Bare-model routing head: frozen checked binary, same-machine pair; exact hashes in generic-proof-bare-model-contracts.json",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.516,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13912874,
+          "output_bytes": null,
+          "parse_ms": 2.877,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9512,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 4968511.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.012,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 3.479,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9956,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 7440156.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.275,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.139,
+          "prepare_ms": 1.571329,
+          "program": "small",
+          "rss_kb": 12040,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 5904722.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.905,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 8.08,
+          "prepare_ms": 1.496918,
+          "program": "small",
+          "rss_kb": 13504,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 8318036.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.174,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.089,
+          "prepare_ms": 1.664637,
+          "program": "small",
+          "rss_kb": 12160,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 43224970.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.332,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.062,
+          "prepare_ms": 1.466444,
+          "program": "small",
+          "rss_kb": 12160,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 22668577.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.195,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 2.896,
+          "prepare_ms": 1.307447,
+          "program": "small",
+          "rss_kb": 12104,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 6304255.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.877,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 2.998,
+          "prepare_ms": 1.454666,
+          "program": "small",
+          "rss_kb": 13028,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 8584391.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    }
+  ]
+}

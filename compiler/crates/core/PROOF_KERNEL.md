@@ -181,9 +181,13 @@ for every changed capture; each actual edge supplies its own value. Reconstructi
 the input constructor can retain equality to the common scrutinee, using only
 checked constructor premises. Other result values remain abstract. No unexecuted
 payload, default inhabitant or private callee fact is invented. Named proof
-transport uses the existing checked substitutions. Logical match expressions
-remain separate work. Bare aggregate-equality contracts still need
-explicit proof syntax to select the typed path; their automatic routing is open.
+transport uses the existing checked substitutions. A bare `===` contract on a
+whole generic or aggregate parameter, shared/value receiver or named result
+selects the typed path without extra proof syntax. The frontend identifies these
+captures by their resolved declarations. Explicit proof/logical-call selection
+is still available; neither route falls back after a failed typed check. Logical
+match expressions and automatic routing for contracts mentioning only calculated
+or projected aggregate values remain separate work.
 
 Runtime certificates may request logical witnesses by full trait application.
 The generic scope quantifies witnesses only from its declared bounds, then

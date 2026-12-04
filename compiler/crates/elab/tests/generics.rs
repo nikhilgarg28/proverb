@@ -26,10 +26,10 @@ fn generic_source_retains_contracts_and_inferred_arguments_in_core() {
     );
     assert_eq!(core.program.generics.functions.len(), 1);
     assert!(
-        !core.program.generics.functions[0]
+        core.program.generics.functions[0]
             .definition
-            .gives_p
-            .is_empty()
+            .typed_postcondition
+            .is_some()
     );
     proverb_core::check_program(&core.program).unwrap();
 }

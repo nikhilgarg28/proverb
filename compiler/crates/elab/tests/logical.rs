@@ -2,6 +2,51 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn bare_model_contracts_reject_wrong_results_without_proof_syntax() {
+    let original = include_str!("generic-bare-model-contracts.prvb");
+    for source in [
+        original.replace("Pair { a:x.a, b:x.b }", "Pair { a:7, b:x.b }"),
+        original.replace("{ self.a }", "{ 7 }"),
+        original.replace(
+            "Split::Left(n) => Split::Left(n)",
+            "Split::Left(n) => Split::Right(n)",
+        ),
+        "fn bad<T:Copy>(x:T,y:T)->(r:T) gives(@(x === r)) { y }".into(),
+    ] {
+        let (_, diagnostics) = elaborate(&source);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn bare_generic_and_aggregate_contracts_use_actual_model_types() {
+    let (core, diagnostics) = elaborate(include_str!("generic-bare-model-contracts.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let mut represented = 0;
+    for f in core.program.fns.iter().chain(
+        core.program
+            .generics
+            .functions
+            .iter()
+            .map(|g| &g.definition),
+    ) {
+        if ["identity", "pair", "restore", "linear", "identical"]
+            .iter()
+            .any(|name| f.name.ends_with(name))
+        {
+            represented += 1;
+            assert!(
+                f.typed_postcondition.is_some(),
+                "{} lost its typed contract",
+                f.name
+            );
+        }
+    }
+    assert_eq!(represented, 5);
+}
+
+#[test]
 fn enum_shared_join_rejects_changed_reconstruction_and_private_rewrites() {
     let original = include_str!("generic-enum-joins.prvb");
     for invalid in [
