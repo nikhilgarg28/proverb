@@ -116,9 +116,21 @@ def foreignCrate : ModuleId := ⟨"bin", ["a"]⟩
   matches .error .foreignHead
 #guard orphanCheck "app" "wire" (.nominal "app") [.parameter "T"] matches .ok ()
 
+#guard flattenImports [] (.group ["crate", "a"]
+  [.leaf .selfName (some "alias"), .group ["b"] [.leaf (.name ["Y"]) (some "Z")],
+    .leaf (.name ["T"]) (some "_"), .leaf (.glob ["b"])]) ==
+  [⟨["crate", "a"], some "alias", true, false⟩,
+   ⟨["crate", "a", "b", "Y"], some "Z", false, false⟩,
+   ⟨["crate", "a", "T"], some "_", false, false⟩,
+   ⟨["crate", "a", "b"], none, false, true⟩]
+
 def x : Binding := ⟨a, "x", .value, "real-x", .everywhere⟩
 def hidden : Binding := ⟨a, "hidden", .value, "hidden", .within a⟩
 def globs : List Glob := [⟨a, b, .everywhere⟩, ⟨b, a, .everywhere⟩, ⟨b, app, .everywhere⟩]
+
+#guard lookupAt a child "hidden" .value [hidden] == ["hidden"]
+#guard lookupAt a b "hidden" .value [hidden] == []
+#guard lookupAt a foreignCrate "hidden" .value [hidden] == []
 
 #guard (namedReexport child "exposed" .everywhere hidden).isNone
 #guard (namedReexport b "renamed" .everywhere x).map (·.identity) == some "real-x"

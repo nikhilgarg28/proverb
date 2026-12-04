@@ -80,6 +80,32 @@ inductive Namespace where
   | type | value
   deriving BEq, Repr
 
+inductive ImportSelector where
+  | name (path : List String)
+  | selfName
+  | glob (path : List String)
+  deriving BEq, Repr
+
+inductive ImportTree where
+  | leaf (selector : ImportSelector) (alias : Option String := none)
+  | group (parentPath : List String) (entries : List ImportTree)
+  deriving Repr
+
+structure ImportRequest where
+  path : List String
+  alias : Option String
+  typesOnly : Bool := false
+  glob : Bool := false
+  deriving BEq, Repr
+
+/-- Brace-list self imports the type binding of the prefix. Anonymous
+bindings retain their request, but do not introduce an alias. -/
+def flattenImports (parentPath : List String) : ImportTree → List ImportRequest
+  | .group parents entries => (entries.map (flattenImports (parentPath ++ parents))).flatten
+  | .leaf (.name path) alias => [⟨parentPath ++ path, alias, false, false⟩]
+  | .leaf .selfName alias => [⟨parentPath, alias, true, false⟩]
+  | .leaf (.glob path) _ => [⟨parentPath ++ path, none, false, true⟩]
+
 structure Binding where
   scope : ModuleId
   name : String
@@ -100,11 +126,15 @@ def namedReexport (scope : ModuleId) (alias : String) (visibility : Visibility)
     some { source with scope, name := alias, visibility }
   else none
 
-def lookup (scope : ModuleId) (name : String) (space : Namespace)
+def lookupAt (scope useSite : ModuleId) (name : String) (space : Namespace)
     (bindings : List Binding) : List String :=
   ((bindings.filter fun b =>
     b.scope == scope && b.name == name && b.space == space &&
-      b.visibility.permits scope).map (·.identity)).eraseDups
+      b.visibility.permits useSite).map (·.identity)).eraseDups
+
+def lookup (scope : ModuleId) (name : String) (space : Namespace)
+    (bindings : List Binding) : List String :=
+  lookupAt scope scope name space bindings
 
 def globStep (named : List Binding) (rules : List Glob) (known : List Binding) :
     List Binding :=
