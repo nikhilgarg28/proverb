@@ -174,7 +174,7 @@ impl Markers {
                                             .push(Code::Located(id, Box::new(group(code))));
                                     }
                                     ProofEvent::Return => {}
-                                    ProofEvent::Statement(_) => {
+                                    ProofEvent::Statement(_) | ProofEvent::Join => {
                                         return Err(
                                             "typed proof code reached the arithmetic scope bridge"
                                                 .into(),

@@ -8,6 +8,9 @@ use proverb_core::typed_postcondition::control::{
 use proverb_core::typed_postcondition::join;
 use std::collections::BTreeMap;
 
+/// Lexical owner and the value/rewrite stack lengths saved on entry.
+type SourceScopes = Vec<(u32, usize, usize)>;
+
 #[derive(Clone)]
 struct Saved {
     parameters: Vec<(u32, Term)>,
@@ -15,6 +18,8 @@ struct Saved {
     rewrites: Vec<opening::Rewrite>,
     runtime: BTreeMap<u32, sequence::RuntimeValue>,
     visible: Option<(usize, Vec<Term>)>,
+    conditions: Option<(usize, Vec<Term>)>,
+    equations: Vec<opening::Rewrite>,
 }
 impl Saved {
     fn new(cx: &Context<'_>) -> Self {
@@ -24,6 +29,8 @@ impl Saved {
             rewrites: cx.rewrites.clone(),
             runtime: cx.runtime_values.clone(),
             visible: cx.visible_facts.clone(),
+            conditions: cx.join_conditions.clone(),
+            equations: cx.join_rewrites.clone(),
         }
     }
     fn restore(&self, cx: &mut Context<'_>) {
@@ -32,6 +39,8 @@ impl Saved {
         cx.rewrites = self.rewrites.clone();
         cx.runtime_values = self.runtime.clone();
         cx.visible_facts = self.visible.clone();
+        cx.join_conditions = self.conditions.clone();
+        cx.join_rewrites = self.equations.clone();
     }
 }
 enum Recipe {
@@ -39,17 +48,27 @@ enum Recipe {
     Hole(usize),
     Intro(Term, Box<Recipe>),
     Check(Term, Term, Box<Recipe>),
+    SharedCheck(usize, Box<Recipe>),
     Pair(Term, Term, Box<Recipe>, Box<Recipe>),
 }
 impl Recipe {
-    fn finish(self, holes: &[Option<Term>]) -> Term {
+    fn finish(self, holes: &[Option<(Term, Term)>]) -> Term {
         match self {
             Self::Value(t) => t,
-            Self::Hole(i) => holes[i]
-                .clone()
-                .expect("every shared source return was proved"),
+            Self::Hole(i) => {
+                holes[i]
+                    .clone()
+                    .expect("every shared source return was proved")
+                    .1
+            }
             Self::Intro(d, p) => lam(d, p.finish(holes)),
             Self::Check(t, v, p) => sequence::checked_let(t, v, p.finish(holes)),
+            Self::SharedCheck(i, p) => {
+                let (ty, value) = holes[i]
+                    .clone()
+                    .expect("every shared proof statement was checked");
+                sequence::checked_let(ty, value, p.finish(holes))
+            }
             Self::Pair(a, b, l, r) => {
                 apps(c("And.intro"), [a, b, l.finish(holes), r.finish(holes)])
             }
@@ -60,21 +79,24 @@ struct Certificate {
     goal: Term,
     proof: Recipe,
 }
-struct ReturnSite {
+struct SharedSite<'a> {
     point: SourcePoint,
     saved: Saved,
-    goal: Term,
+    scopes: SourceScopes,
+    event_index: usize,
+    event: &'a ProofEvent,
+    goal: Option<Term>,
     hole: usize,
 }
 struct Replay<'a, 's> {
     sites: &'a ProofSites,
-    events: BTreeMap<Boundary, Vec<&'a ProofEvent>>,
+    events: BTreeMap<Boundary, Vec<(usize, &'a ProofEvent)>>,
     gives: Node<'s>,
     block: Node<'s>,
     initial: usize,
     consumed: usize,
     counts: BTreeMap<Boundary, usize>,
-    returns: Vec<ReturnSite>,
+    shared: Vec<SharedSite<'a>>,
 }
 fn spine(term: &Term) -> (&Term, Vec<Term>) {
     let mut head = term;
@@ -91,7 +113,11 @@ fn equality(model: Term, left: Term, right: Term) -> Term {
 }
 /// Boolean elimination uses only the shared source context and its checked
 /// conditional equations. Neither arm receives runtime-private guarantees.
-fn proof_by_join_cases(cx: &mut Context<'_>, goal: &Term, conditions: &[Term]) -> Option<Term> {
+pub(super) fn proof_by_join_cases(
+    cx: &mut Context<'_>,
+    goal: &Term,
+    conditions: &[Term],
+) -> Option<Term> {
     if let Some(proof) = cx.proof(goal) {
         return Some(proof);
     }
@@ -103,7 +129,7 @@ fn proof_by_join_cases(cx: &mut Context<'_>, goal: &Term, conditions: &[Term]) -
         let value = c(if tag { "Bool.true" } else { "Bool.false" });
         let guard = equality(c("Bool"), condition.clone(), value.clone());
         cx.parameters.push((u32::MAX, guard.clone()));
-        cx.rewrites.push(opening::Rewrite {
+        cx.join_rewrites.push(opening::Rewrite {
             left: traits::shifted(condition, 1, 0),
             right: value,
             ty: c("Bool"),
@@ -196,11 +222,12 @@ impl Replay<'_, '_> {
         cx: &mut Context<'_>,
         steps: &[Step],
         mut view: SourceContext,
-        mut scopes: Vec<(u32, usize, usize)>,
+        mut scopes: SourceScopes,
     ) -> Result<Certificate> {
         enum Frame {
             Intro(Term),
             Check(Term, Term),
+            SharedCheck(usize),
         }
         let mut frames = vec![];
         let mut result = None;
@@ -215,8 +242,28 @@ impl Replay<'_, '_> {
                 }
                 Step::Point(at, state) => {
                     self.runtime(cx, state);
-                    for event in self.events.get(at).into_iter().flatten().copied() {
+                    for (event_index, event) in self.events.get(at).into_iter().flatten().copied() {
                         self.consumed += 1;
+                        let shared = if self.counts.get(at).is_some_and(|count| *count > 1) {
+                            let hole = self.shared.len();
+                            self.shared.push(SharedSite {
+                                point: SourcePoint {
+                                    id: event_index as u32,
+                                    boundary: at.clone(),
+                                    state: state.clone(),
+                                    source: view.clone(),
+                                },
+                                saved: Saved::new(cx),
+                                scopes: scopes.clone(),
+                                event_index,
+                                event,
+                                goal: None,
+                                hole,
+                            });
+                            Some(hole)
+                        } else {
+                            None
+                        };
                         match event {
                             ProofEvent::Enter { parent, scope } => {
                                 view.event(
@@ -254,6 +301,10 @@ impl Replay<'_, '_> {
                                 cx.rewrites.truncate(rewrites);
                             }
                             ProofEvent::Statement(node) => {
+                                if let Some(hole) = shared {
+                                    frames.push(Frame::SharedCheck(hole));
+                                    continue;
+                                }
                                 self.visible(cx, &view);
                                 let statement =
                                     cx.resolved.world.file(cx.file).parsed.tree.node(*node);
@@ -272,16 +323,8 @@ impl Replay<'_, '_> {
                                     "arithmetic proof code in a typed proof plan",
                                 ));
                             }
-                            ProofEvent::Return => {
-                                if self.counts.get(at).is_some_and(|count| *count > 1) {
-                                    shared_return = Some(SourcePoint {
-                                        id: 0,
-                                        boundary: at.clone(),
-                                        state: state.clone(),
-                                        source: view.clone(),
-                                    });
-                                }
-                            }
+                            ProofEvent::Return => shared_return = shared,
+                            ProofEvent::Join => {}
                         }
                     }
                 }
@@ -303,14 +346,8 @@ impl Replay<'_, '_> {
                 }
                 Step::Goal(goal) => {
                     self.visible(cx, &view);
-                    let proof = if let Some(point) = shared_return.take() {
-                        let hole = self.returns.len();
-                        self.returns.push(ReturnSite {
-                            point,
-                            saved: Saved::new(cx),
-                            goal: goal.clone(),
-                            hole,
-                        });
+                    let proof = if let Some(hole) = shared_return.take() {
+                        self.shared[hole].goal = Some(goal.clone());
                         Recipe::Hole(hole)
                     } else {
                         Recipe::Value(cx.proof(goal).ok_or_else(|| {
@@ -339,199 +376,352 @@ impl Replay<'_, '_> {
                 Frame::Check(ty, value) => {
                     certificate.proof = Recipe::Check(ty, value, Box::new(certificate.proof))
                 }
+                Frame::SharedCheck(hole) => {
+                    certificate.proof = Recipe::SharedCheck(hole, Box::new(certificate.proof))
+                }
             }
         }
         Ok(certificate)
     }
-    fn shared_returns(&self, cx: &mut Context<'_>) -> Result<Vec<Option<Term>>> {
-        let mut holes = vec![None; self.returns.len()];
-        let mut groups = BTreeMap::<Boundary, Vec<&ReturnSite>>::new();
-        for site in &self.returns {
-            groups
-                .entry(site.point.boundary.clone())
-                .or_default()
-                .push(site);
+    fn initial_join(
+        &self,
+        cx: &mut Context<'_>,
+        sites: &[&SharedSite<'_>],
+    ) -> Result<(join::FlowState, SourceScopes)> {
+        let mut points = vec![];
+        for site in sites {
+            site.saved.restore(cx);
+            let mut point = site.point.clone();
+            for (index, (token, value, depth)) in site.saved.values.iter().enumerate() {
+                let proof = traits::shifted(value, (site.saved.parameters.len() - depth) as u32, 0);
+                let ty = cx.infer(proof.clone(), self.block)?;
+                let origin = if *token == u32::MAX {
+                    FactOrigin::Anonymous(index as u32)
+                } else {
+                    FactOrigin::Named(*token)
+                };
+                point.source.facts.push(Fact {
+                    origin,
+                    owner: site
+                        .scopes
+                        .iter()
+                        .rev()
+                        .find(|(_, start, _)| index >= *start)
+                        .map_or(0, |(owner, _, _)| *owner),
+                    ty,
+                    proof,
+                });
+            }
+            points.push(point);
         }
-        for sites in groups.values() {
-            let mut points = vec![];
-            for site in sites {
-                site.saved.restore(cx);
-                let mut point = site.point.clone();
-                for (index, (token, value, depth)) in site.saved.values.iter().enumerate() {
-                    let proof =
-                        traits::shifted(value, (site.saved.parameters.len() - depth) as u32, 0);
-                    let ty = cx.infer(proof.clone(), self.block)?;
-                    let origin = if *token == u32::MAX {
-                        FactOrigin::Anonymous(index as u32)
-                    } else {
-                        FactOrigin::Named(*token)
-                    };
-                    point.source.facts.push(Fact {
-                        origin,
-                        owner: *point.source.scopes.last().unwrap(),
-                        ty,
-                        proof,
-                    });
-                }
-                points.push(point);
-            }
-            let common = points.iter().fold(points[0].state.binders.len(), |n, p| {
-                points[0].state.binders[..n]
-                    .iter()
-                    .zip(&p.state.binders)
-                    .take_while(|(a, b)| a == b)
-                    .count()
-            });
-            let joined = join::merge_conditional(&mut cx.environment, &points).map_err(|_| {
-                unsupported(
-                    self.block,
-                    "proof code at a join with differing captured values",
-                )
-            })?;
-            let depth = joined.point.state.domains.len();
-            let extra = depth - common;
-            let convert = |term: &Term, old_depth: usize| {
-                join::lower(term, old_depth - common).map(|t| traits::shifted(&t, extra as u32, 0))
-            };
-            let goal = join::abstract_images(
-                &joined.edges,
-                &sites.iter().map(|s| s.goal.clone()).collect::<Vec<_>>(),
+        let common = points.iter().fold(points[0].state.binders.len(), |n, p| {
+            points[0].state.binders[..n]
+                .iter()
+                .zip(&p.state.binders)
+                .take_while(|(a, b)| a == b)
+                .count()
+        });
+        let joined = join::merge_conditional(&mut cx.environment, &points).map_err(|_| {
+            unsupported(
+                self.block,
+                "proof code at a join with differing captured values",
             )
-            .map_err(|_| unsupported(self.block, "a shared return with an unrepresented result"))?;
-            let mut rewrites = None;
-            for site in sites {
-                let converted = site
-                    .saved
-                    .rewrites
-                    .iter()
-                    .map(|r| {
-                        let convert_old = |t: &Term| {
-                            convert(
-                                &traits::shifted(
-                                    t,
-                                    (site.saved.parameters.len() - r.parameters) as u32,
-                                    0,
-                                ),
-                                site.saved.parameters.len(),
-                            )
-                        };
-                        Ok(opening::Rewrite {
-                            left: convert_old(&r.left)?,
-                            right: convert_old(&r.right)?,
-                            ty: convert_old(&r.ty)?,
-                            equation: convert_old(&r.equation)?,
-                            level: r.level,
-                            parameters: depth,
-                        })
+        })?;
+        let depth = joined.point.state.domains.len();
+        let extra = depth - common;
+        let convert = |term: &Term, old_depth: usize| {
+            join::lower(term, old_depth - common).map(|t| traits::shifted(&t, extra as u32, 0))
+        };
+        let mut rewrites = None;
+        for site in sites {
+            let converted = site
+                .saved
+                .rewrites
+                .iter()
+                .map(|r| {
+                    let convert_old = |t: &Term| {
+                        convert(
+                            &traits::shifted(
+                                t,
+                                (site.saved.parameters.len() - r.parameters) as u32,
+                                0,
+                            ),
+                            site.saved.parameters.len(),
+                        )
+                    };
+                    Ok(opening::Rewrite {
+                        left: convert_old(&r.left)?,
+                        right: convert_old(&r.right)?,
+                        ty: convert_old(&r.ty)?,
+                        equation: convert_old(&r.equation)?,
+                        level: r.level,
+                        parameters: depth,
                     })
-                    .collect::<std::result::Result<Vec<_>, String>>()
-                    .map_err(|_| {
-                        unsupported(self.block, "a shared rewrite with branch-private captures")
-                    })?;
-                if rewrites.is_none() {
-                    rewrites = Some(converted);
-                } else if rewrites.as_ref() != Some(&converted) {
-                    return Err(unsupported(
-                        self.block,
-                        "different rewrite scopes at a shared return",
-                    ));
-                }
+                })
+                .collect::<std::result::Result<Vec<_>, String>>()
+                .map_err(|_| {
+                    unsupported(self.block, "a shared rewrite with branch-private captures")
+                })?;
+            if rewrites.is_none() {
+                rewrites = Some(converted);
+            } else if rewrites.as_ref() != Some(&converted) {
+                return Err(unsupported(
+                    self.block,
+                    "different rewrite scopes at a shared return",
+                ));
             }
-            sites[0].saved.restore(cx);
-            cx.parameters = joined
+        }
+        sites[0].saved.restore(cx);
+        cx.parameters = joined
+            .point
+            .state
+            .domains
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                (
+                    if i < self.initial {
+                        sites[0].saved.parameters[i].0
+                    } else {
+                        u32::MAX
+                    },
+                    t.clone(),
+                )
+            })
+            .collect();
+        cx.local_values = joined
+            .point
+            .source
+            .facts
+            .iter()
+            .filter_map(|f| match f.origin {
+                FactOrigin::Named(token) => Some((token, f.proof.clone(), depth)),
+                _ => None,
+            })
+            .collect();
+        cx.rewrites = rewrites.unwrap_or_default();
+        let scopes = sites[0]
+            .scopes
+            .iter()
+            .map(|(scope, values, rewrites)| {
+                let outer = &sites[0].saved.values[..*values];
+                let count = cx
+                    .local_values
+                    .iter()
+                    .filter(|(token, _, _)| outer.iter().any(|(t, _, _)| t == token))
+                    .count();
+                (*scope, count, *rewrites)
+            })
+            .collect();
+        Ok((
+            join::FlowState {
+                joined,
+                predecessors: points,
+            },
+            scopes,
+        ))
+    }
+    fn join_equations(
+        &self,
+        joined: &join::JoinedPoint,
+    ) -> Result<(Vec<opening::Rewrite>, Vec<Term>)> {
+        let mut conditions = vec![];
+        let mut equations = vec![];
+        for fact in &joined.point.source.facts {
+            if !matches!(fact.origin, FactOrigin::JoinValue(..)) {
+                continue;
+            }
+            let (head, args) = spine(&fact.ty);
+            if head != &cu("Eq", vec![1]) {
+                return Err(unsupported(
+                    self.block,
+                    "a malformed conditional value equation",
+                ));
+            }
+            let [model, left, right] = args.as_slice() else {
+                return Err(unsupported(
+                    self.block,
+                    "a malformed conditional value equation",
+                ));
+            };
+            let (_, selection) = spine(right);
+            let [_, condition, _, _] = selection.as_slice() else {
+                return Err(unsupported(
+                    self.block,
+                    "a malformed conditional value selection",
+                ));
+            };
+            if !conditions.contains(condition) {
+                conditions.push(condition.clone());
+            }
+            equations.push(opening::Rewrite {
+                left: left.clone(),
+                right: right.clone(),
+                ty: model.clone(),
+                equation: fact.proof.clone(),
+                level: 1,
+                parameters: joined.point.state.domains.len(),
+            });
+        }
+
+        Ok((equations, conditions))
+    }
+    fn shared_proofs(&self, cx: &mut Context<'_>) -> Result<Vec<Option<(Term, Term)>>> {
+        let mut holes = vec![None; self.shared.len()];
+        let mut groups = BTreeMap::<usize, Vec<&SharedSite<'_>>>::new();
+        for site in &self.shared {
+            groups.entry(site.event_index).or_default().push(site);
+        }
+        let mut flow: Option<join::FlowState> = None;
+        let mut scopes = vec![];
+        for sites in groups.values() {
+            let mut current = match flow.take() {
+                None => {
+                    let (initial, active) = self.initial_join(cx, sites)?;
+                    scopes = active;
+                    initial
+                }
+                Some(previous) => previous
+                    .advance_straight(
+                        &mut cx.environment,
+                        sites.iter().map(|s| s.point.clone()).collect(),
+                    )
+                    .map_err(|_| unsupported(self.block, "a later branch in shared proof code"))?,
+            };
+            let depth = current.joined.point.state.domains.len();
+            let initial_names = cx
+                .parameters
+                .iter()
+                .take(self.initial)
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>();
+            cx.parameters = current
+                .joined
                 .point
                 .state
                 .domains
                 .iter()
                 .enumerate()
-                .map(|(i, t)| {
-                    (
-                        if i < self.initial {
-                            sites[0].saved.parameters[i].0
-                        } else {
-                            u32::MAX
-                        },
-                        t.clone(),
-                    )
-                })
+                .map(|(i, d)| (initial_names.get(i).copied().unwrap_or(u32::MAX), d.clone()))
                 .collect();
-            cx.local_values = joined
-                .point
-                .source
-                .facts
-                .iter()
-                .filter_map(|f| match f.origin {
-                    FactOrigin::Named(token) => Some((token, f.proof.clone(), depth)),
-                    _ => None,
-                })
-                .collect();
-            cx.rewrites = rewrites.unwrap_or_default();
-            self.runtime(cx, &joined.point.state);
-            self.visible(cx, &joined.point.source);
-            let mut conditions = vec![];
-            for fact in &joined.point.source.facts {
-                if !matches!(fact.origin, FactOrigin::JoinValue(..)) {
-                    continue;
+            self.runtime(cx, &current.joined.point.state);
+            self.visible(cx, &current.joined.point.source);
+            match sites[0].event {
+                ProofEvent::Join => {}
+                ProofEvent::Enter { parent, scope } => {
+                    current
+                        .event(
+                            &mut cx.environment,
+                            &EventKind::Enter {
+                                parent: *parent,
+                                scope: *scope,
+                            },
+                        )
+                        .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
+                    scopes.push((*scope, cx.local_values.len(), cx.rewrites.len()));
                 }
-                let (head, args) = spine(&fact.ty);
-                if head != &cu("Eq", vec![1]) {
+                ProofEvent::Leave(scope) => {
+                    current
+                        .event(&mut cx.environment, &EventKind::Leave(*scope))
+                        .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
+                    let (expected, values, rewrites) = scopes.pop().ok_or_else(|| {
+                        unsupported(self.block, "a shared proof scope without its entry")
+                    })?;
+                    if expected != *scope {
+                        return Err(unsupported(self.block, "a mismatched shared proof scope"));
+                    }
+                    cx.local_values.truncate(values);
+                    cx.rewrites.truncate(rewrites);
+                }
+                ProofEvent::Statement(_) | ProofEvent::Return => {
+                    let (equations, conditions) = self.join_equations(&current.joined)?;
+                    cx.join_rewrites = equations;
+                    cx.join_conditions = Some((depth, conditions));
+                    let checked = match sites[0].event {
+                        ProofEvent::Statement(node) => {
+                            let statement = cx.resolved.world.file(cx.file).parsed.tree.node(*node);
+                            cx.logical_statement(statement).and_then(|(ty, proof)| {
+                                if cx.check(ty.clone(), Term::Sort { level: 0 }) {
+                                    Ok((ty, proof))
+                                } else {
+                                    Err(unsupported(
+                                        statement,
+                                        "a non-proof binding in shared runtime proof code",
+                                    ))
+                                }
+                            })
+                        }
+                        ProofEvent::Return => {
+                            let goals = sites
+                                .iter()
+                                .map(|s| {
+                                    s.goal.clone().ok_or_else(|| {
+                                        unsupported(
+                                            self.block,
+                                            "a shared return without its actual goal",
+                                        )
+                                    })
+                                })
+                                .collect::<Result<Vec<_>>>()?;
+                            let goal = join::abstract_images(&current.joined.edges, &goals)
+                                .map_err(|_| {
+                                    unsupported(
+                                        self.block,
+                                        "a shared return with an unrepresented result",
+                                    )
+                                })?;
+                            cx.proof(&goal).map(|proof| (goal, proof)).ok_or_else(|| {
+                                Box::new(codes::postcondition_proof(
+                                    self.gives.span(),
+                                    self.gives.text(cx.text),
+                                    self.block.span(),
+                                ))
+                            })
+                        }
+                        _ => unreachable!(),
+                    };
+                    cx.join_rewrites.clear();
+                    cx.join_conditions = None;
+                    let (goal, proof) = checked?;
+                    let lemma = join::SourceLemma {
+                        domains: current.joined.point.state.domains.clone(),
+                        goal: goal.clone(),
+                        proof,
+                    };
+                    let predecessors = current
+                        .joined
+                        .edges
+                        .iter()
+                        .zip(sites)
+                        .map(|(edge, site)| {
+                            let goal = match &site.goal {
+                                Some(goal) => goal.clone(),
+                                None => join::substitute(&edge.arguments, &goal).map_err(|e| {
+                                    Box::new(codes::core_rejected(self.block.span(), &e))
+                                })?,
+                            };
+                            Ok(join::Predecessor {
+                                domains: edge.domains.clone(),
+                                arguments: edge.arguments.clone(),
+                                goal,
+                            })
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    let instances =
+                        join::instantiate(&mut cx.environment, &lemma, &predecessors)
+                            .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
+                    for (site, instance) in sites.iter().zip(instances) {
+                        holes[site.hole] = Some((instance.goal, instance.proof));
+                    }
+                }
+                _ => {
                     return Err(unsupported(
                         self.block,
-                        "a malformed conditional value equation",
+                        "legacy arithmetic code at a typed proof join",
                     ));
                 }
-                let [model, left, right] = args.as_slice() else {
-                    return Err(unsupported(
-                        self.block,
-                        "a malformed conditional value equation",
-                    ));
-                };
-                let (_, selection) = spine(right);
-                let [_, condition, _, _] = selection.as_slice() else {
-                    return Err(unsupported(
-                        self.block,
-                        "a malformed conditional value selection",
-                    ));
-                };
-                if !conditions.contains(condition) {
-                    conditions.push(condition.clone());
-                }
-                cx.rewrites.push(opening::Rewrite {
-                    left: left.clone(),
-                    right: right.clone(),
-                    ty: model.clone(),
-                    equation: fact.proof.clone(),
-                    level: 1,
-                    parameters: depth,
-                });
             }
-            let proof = proof_by_join_cases(cx, &goal, &conditions).ok_or_else(|| {
-                Box::new(codes::postcondition_proof(
-                    self.gives.span(),
-                    self.gives.text(cx.text),
-                    self.block.span(),
-                ))
-            })?;
-            let lemma = join::SourceLemma {
-                domains: joined.point.state.domains,
-                goal,
-                proof,
-            };
-            let predecessors = joined
-                .edges
-                .into_iter()
-                .zip(sites)
-                .map(|(edge, site)| join::Predecessor {
-                    domains: edge.domains,
-                    arguments: edge.arguments,
-                    goal: site.goal.clone(),
-                })
-                .collect::<Vec<_>>();
-            let instances = join::instantiate(&mut cx.environment, &lemma, &predecessors)
-                .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
-            for (site, instance) in sites.iter().zip(instances) {
-                holes[site.hole] = Some(instance.proof);
-            }
+            flow = Some(current);
         }
         Ok(holes)
     }
@@ -559,15 +749,17 @@ pub(super) fn prove(
     }
     let mut counts = BTreeMap::new();
     count(&plan.steps, &mut counts);
-    if sites.events.iter().any(|(at, event)| {
-        counts
-            .get(at)
-            .is_none_or(|n| *n != 1 && !matches!(event, ProofEvent::Return))
+    let first_shared = sites
+        .events
+        .iter()
+        .position(|(at, _)| counts.get(at).is_some_and(|n| *n > 1));
+    let shared_count = first_shared.map(|i| counts[&sites.events[i].0]);
+    if sites.events.iter().enumerate().any(|(i, (at, _))| {
+        counts.get(at).is_none_or(|n| {
+            first_shared.is_some_and(|first| i >= first) && Some(*n) != shared_count
+        })
     }) {
-        return Err(unsupported(
-            block,
-            "proof code at a continuing control-flow join",
-        ));
+        return Err(unsupported(block, "a later fork in shared proof code"));
     }
     if plan.entry_domains
         != cx
@@ -582,9 +774,9 @@ pub(super) fn prove(
         ));
     }
     let saved = Saved::new(cx);
-    let mut events: BTreeMap<Boundary, Vec<&ProofEvent>> = BTreeMap::new();
-    for (at, event) in &sites.events {
-        events.entry(at.clone()).or_default().push(event);
+    let mut events: BTreeMap<Boundary, Vec<(usize, &ProofEvent)>> = BTreeMap::new();
+    for (i, (at, event)) in sites.events.iter().enumerate() {
+        events.entry(at.clone()).or_default().push((i, event));
     }
     let mut replay = Replay {
         sites,
@@ -594,12 +786,12 @@ pub(super) fn prove(
         initial: cx.parameters.len(),
         consumed: 0,
         counts: counts.clone(),
-        returns: vec![],
+        shared: vec![],
     };
     let answer = replay
         .steps(cx, &plan.steps, SourceContext::default(), vec![])
         .and_then(|certificate| {
-            let holes = replay.shared_returns(cx)?;
+            let holes = replay.shared_proofs(cx)?;
             Ok(certificate.proof.finish(&holes))
         });
     saved.restore(cx);

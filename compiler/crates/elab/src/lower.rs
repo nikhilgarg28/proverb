@@ -39,6 +39,7 @@ pub(crate) enum ProofEvent {
     Enter { parent: u32, scope: u32 },
     Leave(u32),
     Return,
+    Join,
     Locate(u32),
     EndLocation(u32),
 }
@@ -3360,6 +3361,9 @@ impl<'a> Lw<'a> {
             .collect();
         self.opened = self.agree(last_token(e), open_reaching)?.unwrap_or(opened);
         self.emit(Stmt::Ite(c, Box::new(a), Box::new(b)));
+        if self.typed_proofs && (!a_ended || !b_ended) {
+            self.proof_event(ProofEvent::Join, e.span())?;
+        }
         Ok(())
     }
 

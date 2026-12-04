@@ -239,3 +239,10 @@ when a nontrivial legacy scope overlay is present; its named stage is included
 in CLI reports. New nested-scope proof cases reject at P1, so its shorter
 rejection time is not equivalent work. Wall samples are noisy and all retained;
 dense proof-context scaling and broader source joins/loops remain follow-ups.
+
+`generic-proof-continuations.json` pairs the published lexical-scope compiler
+with continuing source proof statements. Sparse/dense existing sequences have
+unchanged instruction cost within 0.03%. The generic join and shared maximum
+are new accepted workloads; the preceding compiler rejects them. Their absolute
+cost, all wall samples, CLI stage reports, exact sources and frozen binary hashes
+are retained rather than comparing rejected input as equivalent work.

@@ -441,11 +441,22 @@ impl Context<'_> {
         Ok((expected, equation))
     }
     pub(super) fn rewrite_steps(&mut self, goal: &Term) -> Option<(Term, Vec<(Rewrite, Term)>)> {
+        self.rewrite_steps_with_join(goal, false)
+    }
+    fn rewrite_steps_with_join(
+        &mut self,
+        goal: &Term,
+        include_join: bool,
+    ) -> Option<(Term, Vec<(Rewrite, Term)>)> {
         let mut rewritten = self.comparison_form(goal)?;
         let mut steps = vec![];
         // logic.rewrite.compare: apply each active exact-term rule once, in
         // source order. Do not search for a fixed point or reorder rules.
-        for rewrite in &self.rewrites {
+        for rewrite in self
+            .rewrites
+            .iter()
+            .chain(self.join_rewrites.iter().filter(|_| include_join))
+        {
             let rewrite = rewrite.lift(self.parameters.len());
             let next = replace(&rewritten, &rewrite.left, &rewrite.right, 0);
             if next != rewritten {
@@ -456,13 +467,24 @@ impl Context<'_> {
         Some((self.comparison_form(&rewritten)?, steps))
     }
     pub(super) fn proof_rewritten(&mut self, goal: &Term) -> Option<Term> {
-        let (rewritten, steps) = self.rewrite_steps(goal)?;
+        // Source rewrite order is observable. Try it alone first; compiler
+        // join equations may help search only after those exact source steps.
+        self.proof_rewritten_with_join(goal, false).or_else(|| {
+            (!self.join_rewrites.is_empty())
+                .then(|| self.proof_rewritten_with_join(goal, true))
+                .flatten()
+        })
+    }
+    fn proof_rewritten_with_join(&mut self, goal: &Term, include_join: bool) -> Option<Term> {
+        let (rewritten, steps) = self.rewrite_steps_with_join(goal, include_join)?;
         if steps.is_empty() {
             return None;
         }
         let saved = std::mem::take(&mut self.rewrites);
+        let equations = std::mem::take(&mut self.join_rewrites);
         let proof = self.proof(&rewritten);
         self.rewrites = saved;
+        self.join_rewrites = equations;
         let mut proof = proof?;
         for (opening, original) in steps.into_iter().rev() {
             proof = opening.fold(&original, proof, 0);

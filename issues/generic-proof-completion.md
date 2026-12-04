@@ -240,3 +240,47 @@ nested-scope source. Root-only scope omission avoids redundant source admission
 for eligible functions, but nontrivial legacy scopes still require the source
 policy pass before transformed backend admission. These costs remain visible
 under compile-time-change; no whole-build or runtime speed claim is made.
+
+### 2026-12-04, P2 continuing proof statements implemented
+
+A continuing binary join now establishes one source context before subsequent
+statements, including when the first later action is a runtime call. Shared
+proof bindings, explicit prove/unfold/rewrite operations, nested lexical blocks,
+scalar overwrites and calls extend that context. Old captures and explicitly
+exported proofs retain their original versions. The frontend proves each
+source statement once and transports its checked certificate to every actual
+predecessor; unused statements remain checked lets. Private branch guarantees
+are not promoted, even when both arms happen to establish the same proposition.
+
+Generated conditional equations are separate from source rewrites. Search first
+tries exact source directives in their declared order, then checked compiler
+equations as a fallback. This fixes an exported generic unfold proof whose
+captured argument otherwise changed before its exact source rewrite matched.
+Conditional proof search also proves both bounds of a scalar maximum after the
+join; swapping the selection to minimum rejects at the intended proof boundary.
+
+Validation: the full Rust workspace passes (140 logical tests and 15 generic
+execution tests), with formatting and workspace clippy clean. A focused rerun
+also passes the separate adversarial tests: nine source variants and corruption
+of unused proof checks retained in both predecessor certificates. The new
+source fixture reaches checked core and returns 42 through sanitized C,
+Cranelift and LLVM under both dictionaries and specialization. Repository checks
+remain 547 rules, 362 examples and 104 issues, zero errors and two existing
+warnings. The typed-control comparison also passes 5,009 requests and 2,959 exact
+contexts with zero disagreements. The core/model join helpers were already
+independently checked in the preceding increment; this change integrates their persistent straight-line
+continuation into source replay. It does not claim source preservation.
+
+Paired frozen-binary measurements are in perf/generic-proof-continuations.json;
+standard small-core runs are appended to perf/log.jsonl. Existing sparse/dense
+32-call elaboration costs 43,432,415/282,286,380 instructions versus
+43,440,885/282,305,339 at d9d406d (both changes below 0.03%). New generic-join and
+shared-maximum examples cost 100,980,791 and 385,228,113 instructions. The prior
+binary rejects them, so its lower cost is not equivalent checking work. Wall
+samples are retained and noisy; generated programs carry no proof state.
+
+P2 still excludes subsequent forks, mixed runtime/proof exports and integrated
+kept typed loops. Existing signed runtime logical-model support and assignment
+that discards an old generic Copy value remain gaps for the following model and
+ownership tasks; fixtures annotate numeric types and do not claim those paths
+work. P3–P9 and the parent task remain open. No decided litmus outcome changed.

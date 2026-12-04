@@ -93,6 +93,70 @@ fn arithmetic_scope_diagnostics_keep_trait_and_impl_member_identity() {
     }
 }
 
+#[test]
+fn shared_proof_statements_use_one_context_through_overwrites_and_calls() {
+    for body in [
+        "let mut x = if b { 7 } else { 9 }; let old = x; let h: @(x === old) = _; x = keep(11); prove(old === old) by h; old",
+        "let x = if b { 7 } else { 9 }; let result = keep(x); prove(result === model(x)); result",
+        "let x = if b { 7 } else { 9 }; let h: @(x === x) = _; { prove(x === x) by h; }; prove(x === x) by h; x",
+        "let x = if b { 7 } else { 9 }; { let h: @(x === x) = _; prove(x === x) by h; }; x",
+        "let h: @(model(0) === 0) = { rewrite model(0) => 0 using unfold!(model(0)); _ }; { let x: u32 = if b { 7 } else { 9 }; prove(x === x); }; prove(model(0) === 0) by h; 0",
+    ] {
+        let source = format!("{RUNTIME_POST} fn f(b:bool)->u32 {{ {body} }}");
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{body}\n{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
+fn shared_proof_statements_reject_private_and_stale_facts() {
+    for body in [
+        "let x = if b { keep(7) } else { keep(7) }; prove(x === model(7)); x",
+        "let x = if b { 7 } else { 9 }; let mut y = x; let h: @(y === x) = _; y = keep(11); prove(y === x) by h; y",
+        "let x = if b { 7 } else { 9 }; { let result = keep(x); prove(result === model(x)); }; prove(model(x) === x); x",
+        "let x = if b { 7 } else { 9 }; let unused: @(0 === 1) = _; x",
+        "{ rewrite model(0) => 0 using unfold!(model(0)); let x: u32 = if b { 7 } else { 9 }; prove(model(0) === 0); }; prove(model(0) === 0); 0",
+    ] {
+        let source = format!("{RUNTIME_POST} fn f(b:bool)->u32 {{ {body} }}");
+        let (core, diagnostics) = elaborate(&source);
+        assert!(
+            !core.diags.is_empty(),
+            "a shared statement must reject: {body}\n{diagnostics}"
+        );
+        assert!(
+            core.diags
+                .iter()
+                .all(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND
+                    || d.code == proverb_types::codes::MISMATCH),
+            "rejected for the wrong reason: {diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn generic_shared_continuations_reach_checked_core() {
+    let (core, diagnostics) = elaborate(include_str!("generic-proof-join.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn shared_proofs_can_eliminate_the_checked_join_condition() {
+    let source = "fn maximum(a:u32,b:u32)->u32 { let result = if a < b { b } else { a }; let left: @(a <= result) = _; let right: @(b <= result) = _; prove(a <= result) by left; prove(b <= result) by right; result }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (bad, diagnostics) =
+        elaborate(&source.replace("if a < b { b } else { a }", "if a < b { a } else { b }"));
+    assert!(
+        bad.diags
+            .iter()
+            .any(|(_, d)| d.code == proverb_elab::codes::PROOF_NOT_FOUND),
+        "{diagnostics}"
+    );
+}
+
 const SCOPE_PRELUDE: &str = r#"
 logic fn known(n: Nat) -> Prop { n === n }
 fn learn(n: u32) -> () gives(@(known(n))) {
