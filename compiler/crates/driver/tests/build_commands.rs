@@ -1380,3 +1380,100 @@ fn block_imports_are_lexical_and_visible_before_their_written_position() {
             && text(&capture).contains("cannot resolve `local` in this import")
     );
 }
+
+#[test]
+fn trait_methods_require_lexical_access_and_inherent_methods_take_precedence() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"methods\"\n");
+    let declarations = "
+        mod values {
+            pub struct Data {}
+            pub trait A { fn n(&self) -> u32; }
+            pub trait B { fn n(&self) -> u32; }
+            impl A for Data { fn n(&self) -> u32 { 1u32 } }
+            impl B for Data { fn n(&self) -> u32 { 2u32 } }
+        }
+        mod extensions { pub use crate::values::A as _; }
+    ";
+    w.write(
+        "src/lib.prvb",
+        format!("{declarations} use crate::values as v; fn read(d: &v::Data) -> u32 {{ d.n() }}"),
+    );
+    let missing = w.run(&["check"]);
+    assert!(!missing.status.success() && text(&missing).contains("is not in scope for method"));
+
+    w.write(
+        "src/lib.prvb",
+        format!(
+            "{declarations} fn read(d: &values::Data) -> u32 {{
+             let n = d.n(); use crate::extensions::*; n
+         }}"
+        ),
+    );
+    success(w.run(&["check"]));
+
+    w.write(
+        "src/lib.prvb",
+        format!(
+            "{declarations} use crate::values::{{A as _, B as _}};
+             fn read(d: &values::Data) -> u32 {{ d.n() }}"
+        ),
+    );
+    let ambiguous = w.run(&["check"]);
+    assert!(!ambiguous.status.success() && text(&ambiguous).contains("2 methods named `n`"));
+
+    w.write(
+        "src/lib.prvb",
+        format!(
+            "{declarations} use crate::values::{{A as _, B as _}};
+             impl crate::values::Data {{ pub fn n(&self) -> u32 {{ 3u32 }} }}
+             fn read(d: &values::Data) -> u32 {{ d.n() }}"
+        ),
+    );
+    success(w.run(&["check"]));
+}
+
+#[test]
+fn anchored_paths_distinguish_dependency_aliases_from_local_modules() {
+    let w = Workspace::new();
+    for dir in ["app/src", "wire/src"] {
+        fs::create_dir_all(w.0.join(dir)).unwrap();
+    }
+    w.write(
+        "app/Proverb.toml",
+        "[package]\nname = \"app\"\n[dependencies]\nwire = {path = \"../wire\"}\n",
+    );
+    w.write("wire/Proverb.toml", "[package]\nname = \"wire\"\n");
+    w.write(
+        "wire/src/lib.prvb",
+        "pub struct Number { pub value: u32 }
+         pub fn remote() -> Number { Number { value: 4u32 } }",
+    );
+    w.write(
+        "app/src/main.prvb",
+        "
+        mod wire { pub fn local() -> u32 { 2u32 } }
+        use ::wire::{self as external, Number};
+        mod a { pub(crate) mod b {
+            pub(crate) fn value() -> u32 { super::super::wire::local() }
+        } }
+        fn produce() -> ::wire::Number { ::wire::remote() }
+        fn another() -> self::Number { external::remote() }
+        fn main() -> u32 {
+            let ::wire::Number { value } = produce();
+            let other = another();
+            value + a::b::value() + other.value
+        }
+        ",
+    );
+    let result = w.run(&["run", "app"]);
+    assert_eq!(result.status.code(), Some(10), "{}", text(&result));
+
+    w.write(
+        "app/src/main.prvb",
+        "mod wire {} use wire::{::wire}; fn main() {}",
+    );
+    let invalid = w.run(&["check", "app"]);
+    assert!(!invalid.status.success() && text(&invalid).contains("only at the start of its path"));
+}

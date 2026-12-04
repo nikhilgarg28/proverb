@@ -2986,12 +2986,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Method {
         let receiver = receiver.map(|t| self.zonk(t));
         let sigs = self.cx.sigs;
+        let resolved = self.cx.reader.resolved;
+        let organized = resolved
+            .world
+            .organized_modules
+            .contains_key(&resolved.world.file(self.file).module);
+        let mut missing_trait = None;
         let mut found = vec![];
         for &iid in sigs.impls_of.get(&adt).into_iter().flatten() {
             let implementation = &sigs.impls[iid.0 as usize];
             if receiver.is_some_and(|r| {
                 !crate::coherence::receiver_may_match(sigs, &self.tys, implementation.self_ty, r)
             }) {
+                continue;
+            }
+            if let Some((Def::Item(trait_id), _)) = &implementation.interface
+                && !resolved.trait_in_scope(self.file, at.span(), *trait_id)
+                && !self
+                    .f
+                    .bounds
+                    .iter()
+                    .any(|bound| bound.interface == *trait_id && receiver == Some(bound.receiver))
+            {
+                if sigs.traits.get(trait_id).is_some_and(|tr| {
+                    tr.methods
+                        .iter()
+                        .any(|f| sigs.fns[f.0 as usize].name == name)
+                }) {
+                    missing_trait.get_or_insert(*trait_id);
+                }
                 continue;
             }
             if let Some((Def::Item(trait_id), _)) = &implementation.interface
@@ -3017,8 +3040,45 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let a = &sigs.adts[&adt];
+        if organized {
+            let inherent = |(id, owner): &(FnId, Option<ImplId>)| {
+                owner.is_none()
+                    && sigs.fns[id.0 as usize]
+                        .owner
+                        .is_some_and(|id| sigs.impls[id.0 as usize].interface.is_none())
+            };
+            let visible_inherent = |candidate: &(FnId, Option<ImplId>)| {
+                let sig = &sigs.fns[candidate.0.0 as usize];
+                inherent(candidate)
+                    && self.visible(sig.vis, sig.visibility_file)
+                    && (associated || sig.receiver.is_some())
+            };
+            if found.iter().any(visible_inherent) {
+                found.retain(visible_inherent);
+            } else if found.iter().any(|candidate| !inherent(candidate)) {
+                found.retain(|candidate| !inherent(candidate));
+            }
+        }
         match found.as_slice() {
             [] => {
+                if let Some(id) = missing_trait {
+                    let tr = resolved.world.item(id);
+                    let d = Diagnostic::new(
+                        codes::NO_MEMBER,
+                        format!("trait {} is not in scope for method `{name}`", tr.name),
+                        at.span(),
+                        "the trait supplying this method needs to be in scope",
+                    )
+                    .help("Import the trait or qualify the call through the trait.");
+                    let d = self.point(
+                        d,
+                        tr.file,
+                        tr.name_span,
+                        "the trait is declared here".into(),
+                    );
+                    self.report(d);
+                    return Method::Missing;
+                }
                 // a default body of a trait it implements, or a method
                 // of a standard trait, whose functions are not declared
                 // to this stage

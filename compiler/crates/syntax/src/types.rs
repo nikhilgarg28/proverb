@@ -26,7 +26,13 @@ impl P<'_> {
     pub(crate) fn at_type_start(&self) -> bool {
         self.at_any(&[
             Ident, SelfUpper, Amp, At, LBracket, LParen, Fn, Extern, Pipe, Lt,
-        ])
+        ]) || self.anchored_type()
+    }
+
+    fn anchored_type(&self) -> bool {
+        self.explicit_modules
+            && ((self.at(ColonColon) && self.nth(1) == Ident)
+                || (self.at(SelfLower) && self.nth(1) == ColonColon))
     }
 
     /// A type. `A -> B`, the type of a logic function, binds loosest.
@@ -55,7 +61,7 @@ impl P<'_> {
                 self.bump();
                 if self.at(LParen) {
                     self.paren_expr();
-                } else if self.at(Ident) {
+                } else if self.at(Ident) || self.anchored_type() {
                     self.path_type();
                 } else {
                     self.expected("a proposition after `@`");
@@ -119,6 +125,10 @@ impl P<'_> {
                 self.qualified_path();
                 QualifiedType
             }
+            ColonColon | SelfLower if self.anchored_type() => {
+                self.path_type_here();
+                PathType
+            }
             Ident | SelfUpper => {
                 self.path_type_here();
                 PathType
@@ -140,6 +150,9 @@ impl P<'_> {
     /// `a::B<T>::C(t, u)`: a path, each part with its type arguments, then
     /// the logical indices of a permission or dependent type.
     fn path_type_here(&mut self) {
+        if self.explicit_modules {
+            self.eat(ColonColon);
+        }
         loop {
             let seg = self.open();
             self.bump();

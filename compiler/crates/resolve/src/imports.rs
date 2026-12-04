@@ -174,6 +174,7 @@ type Names = BTreeMap<String, [Bucket; 2]>;
 #[derive(Default)]
 pub(crate) struct ImportIndex {
     scopes: HashMap<ModuleId, Names>,
+    pub(crate) method_traits: HashMap<ModuleId, HashSet<ItemId>>,
     pub(crate) public_items: HashSet<ItemId>,
     pub(crate) public_modules: HashSet<ModuleId>,
 }
@@ -222,12 +223,16 @@ fn block_candidates(names: &Names, name: &str, ty: bool, skip: Option<usize>) ->
         .filter(|(id, _)| Some(*id) != skip)
         .map(|(_, binding)| *binding)
         .collect();
-    if named.is_empty() {
-        bucket
-            .globs
-            .iter()
-            .filter(|(id, _)| Some(*id) != skip)
-            .map(|(_, binding)| *binding)
+    if named.is_empty() || name == "_" {
+        named
+            .into_iter()
+            .chain(
+                bucket
+                    .globs
+                    .iter()
+                    .filter(|(id, _)| Some(*id) != skip)
+                    .map(|(_, binding)| *binding),
+            )
             .collect()
     } else {
         named
@@ -678,6 +683,7 @@ impl ImportIndex {
             }
         }
         index.public_exports(world, &declarations, &mut files);
+        index.collect_method_traits(world);
         (index, files)
     }
 
@@ -716,6 +722,20 @@ impl ImportIndex {
                 );
                 return;
             }
+        }
+    }
+
+    fn collect_method_traits(&mut self, world: &World) {
+        for (&module, names) in &self.scopes {
+            let Some(&file) = world.module(module).files.first() else {
+                continue;
+            };
+            let traits = names
+                .keys()
+                .flat_map(|name| self.candidates(world, module, name, true, file, None))
+                .filter_map(|binding| trait_id(world, binding.def))
+                .collect();
+            self.method_traits.insert(module, traits);
         }
     }
 
@@ -822,6 +842,23 @@ impl BlockImports {
         select_binding(&block_candidates(&self.names, name, ty, None))
     }
 
+    pub(crate) fn method_traits(
+        &self,
+        world: &World,
+        nested: &[(&str, crate::Local)],
+    ) -> HashSet<ItemId> {
+        self.names
+            .keys()
+            .filter(|name| {
+                !nested
+                    .iter()
+                    .any(|(declared, local)| local.type_namespace && *declared == name.as_str())
+            })
+            .flat_map(|name| block_candidates(&self.names, name, true, None))
+            .filter_map(|binding| trait_id(world, binding.def))
+            .collect()
+    }
+
     pub(crate) fn resolve(
         world: &World,
         file: FileId,
@@ -919,6 +956,13 @@ impl BlockImports {
             }
         }
         (scope, output)
+    }
+}
+
+fn trait_id(world: &World, def: Def) -> Option<ItemId> {
+    match def {
+        Def::Item(id) if world.item(id).kind == ItemKind::Interface => Some(id),
+        _ => None,
     }
 }
 

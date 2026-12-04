@@ -13,6 +13,7 @@ use crate::names::{self, BUILTIN, PLANNED, Standing};
 use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World, name_of};
 use crate::{File, FileNames};
 use proverb_syntax::{Diagnostic, Kind, Node, Source, Span};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LocalKind {
@@ -101,6 +102,12 @@ fn is_pattern(kind: Kind) -> bool {
 
 fn is_name(kind: Kind) -> bool {
     matches!(kind, Kind::Ident | Kind::SelfLower | Kind::SelfUpper)
+}
+
+fn absolute_path(path: Node<'_>) -> bool {
+    path.children()
+        .next()
+        .is_some_and(|node| node.kind() == Kind::ColonColon)
 }
 
 /// Whether a declaration binds the type namespace (`mod.names.namespace`).
@@ -200,6 +207,7 @@ struct R<'w> {
     f: &'w File,
     imports: Vec<Imported<'w>>,
     blocks: Vec<BlockImports>,
+    block_traits: Vec<(Span, HashSet<ItemId>)>,
     locals: Vec<(&'w str, Local)>,
     /// the locals of the declaration being resolved that are out of scope
     gone: Vec<(&'w str, Local)>,
@@ -432,6 +440,7 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
     r.local_functions.sort_unstable();
     FileNames {
         local_functions: r.local_functions,
+        block_traits: r.block_traits,
         uses: r.uses,
         diags: r.diags,
     }
@@ -445,6 +454,7 @@ impl<'w> R<'w> {
             f: w.file(id),
             imports: Vec::new(),
             blocks: Vec::new(),
+            block_traits: Vec::new(),
             locals: Vec::new(),
             gone: Vec::new(),
             uses: Vec::new(),
@@ -488,7 +498,7 @@ impl<'w> R<'w> {
             };
             let mut r = Self::imported_file(self.w, item.file);
             r.type_namespace = true;
-            def = r.path(&r.segments(target), false);
+            def = r.path(&r.segments(target), absolute_path(target));
         }
         def
     }
@@ -514,7 +524,7 @@ impl<'w> R<'w> {
                 self.type_namespace,
             );
             self.type_namespace = true;
-            let def = self.path(&self.segments(path), false);
+            let def = self.path(&self.segments(path), absolute_path(path));
             self.uses.truncate(save.0);
             self.diags.truncate(save.1);
             self.missing.truncate(save.2);
@@ -537,7 +547,7 @@ impl<'w> R<'w> {
                         let mut r = Self::imported_file(self.w, it.file);
                         r.type_namespace = true;
                         bs.children().flat_map(|b| b.children()).filter(|b| b.kind() == Kind::PathType)
-                            .any(|p| matches!(r.path(&r.segments(p), false), Def::Builtin(i) if BUILTIN[i as usize].0 == "Logical" && BUILTIN[i as usize].1 == "class"))
+                            .any(|p| matches!(r.path(&r.segments(p), absolute_path(p)), Def::Builtin(i) if BUILTIN[i as usize].0 == "Logical" && BUILTIN[i as usize].1 == "class"))
                     })
                 }
                 _ => false,
@@ -1374,31 +1384,53 @@ impl<'w> R<'w> {
 
     /// A path, given the tokens of its names. The first is looked up; each
     /// later one is a member of the one before.
-    fn path(&mut self, names: &[Node<'w>], alone_ok: bool) -> Def {
+    fn parent_path_step(&mut self, module: ModuleId, at: Node<'w>) -> Def {
+        self.w
+            .parent_module(module)
+            .map(Def::Module)
+            .unwrap_or_else(|| {
+                self.error(Diagnostic::new(
+                    codes::UNRESOLVED,
+                    "the crate root has no parent module",
+                    at.span(),
+                    "no `super` here",
+                ));
+                Def::Unresolved
+            })
+    }
+
+    fn path(&mut self, names: &[Node<'w>], absolute: bool) -> Def {
         let Some(first) = names.first().copied() else {
             return Def::Unresolved;
         };
         let final_namespace = self.type_namespace;
         self.type_namespace = final_namespace || names.len() > 1;
-        let anchor = if names.len() > 1 && self.w.organized_modules.contains_key(&self.f.module) {
+        let mut parent_path = false;
+        let anchor = if absolute {
+            let alias = self.text(first);
+            Some(
+                self.w
+                    .package_named_from(self.f.module, alias)
+                    .map(|id| Def::Module(self.w.packages[id.0 as usize].root))
+                    .unwrap_or_else(|| {
+                        self.error(Diagnostic::new(
+                            codes::UNRESOLVED,
+                            format!("there is no direct dependency named `{alias}`"),
+                            first.span(),
+                            "a path starting with `::` needs a dependency alias",
+                        ));
+                        Def::Unresolved
+                    }),
+            )
+        } else if names.len() > 1 && self.w.organized_modules.contains_key(&self.f.module) {
             let root = self.w.packages[self.w.module(self.f.module).package.0 as usize].root;
             match self.text(first) {
                 "crate" => Some(Def::Module(root)),
                 "self" => Some(Def::Module(self.f.module)),
-                "super" => Some(
-                    self.w
-                        .parent_module(self.f.module)
-                        .map(Def::Module)
-                        .unwrap_or_else(|| {
-                            self.error(Diagnostic::new(
-                                codes::UNRESOLVED,
-                                "the crate root has no parent module",
-                                first.span(),
-                                "no `super` here",
-                            ));
-                            Def::Unresolved
-                        }),
-                ),
+                "super" => {
+                    parent_path = true;
+                    Some(self.parent_path_step(self.f.module, first))
+                }
                 text => {
                     if self.existing(text, true).is_some() {
                         None
@@ -1436,6 +1468,14 @@ impl<'w> R<'w> {
         self.used(first, def);
         self.check_exposed(first, def);
         for (i, name) in names[1..].iter().enumerate() {
+            if parent_path && self.text(*name) == "super" {
+                if let Def::Module(module) = def {
+                    def = self.parent_path_step(module, *name);
+                }
+                self.used(*name, def);
+                continue;
+            }
+            parent_path = false;
             if let Def::Module(m) = def {
                 self.type_namespace = final_namespace || i + 2 < names.len();
                 // `member_of_module` records the use
@@ -1457,7 +1497,7 @@ impl<'w> R<'w> {
             };
             self.used(*name, def);
         }
-        if let (Def::Module(m), false) = (def, alone_ok) {
+        if let Def::Module(m) = def {
             let last = *names.last().expect("a path has a name");
             self.error(
                 Diagnostic::new(
@@ -1590,7 +1630,7 @@ impl<'w> R<'w> {
                     .collect();
                 let old = self.type_namespace;
                 self.type_namespace = p.kind() == Kind::StructPat;
-                self.path(&names, false);
+                self.path(&names, absolute_path(p));
                 self.type_namespace = old;
                 for c in p.children() {
                     if is_pattern(c.kind()) {
@@ -1731,19 +1771,20 @@ impl<'w> R<'w> {
         self.gone.clear();
         let quiet = self.quiet;
         self.quiet = quiet || broken;
-        self.exported_signature = self.w.imports.public_modules.contains(&self.f.module)
-            || name_of(n).is_some_and(|name| {
-                self.w
-                    .module(self.f.module)
-                    .names
-                    .get(self.text(name))
-                    .into_iter()
-                    .flatten()
-                    .any(|id| {
-                        self.w.item(*id).node == n.index()
-                            && self.w.imports.public_items.contains(id)
-                    })
-            });
+        self.exported_signature = self.w.organized_modules.contains_key(&self.f.module)
+            && (self.w.imports.public_modules.contains(&self.f.module)
+                || name_of(n).is_some_and(|name| {
+                    self.w
+                        .module(self.f.module)
+                        .names
+                        .get(self.text(name))
+                        .into_iter()
+                        .flatten()
+                        .any(|id| {
+                            self.w.item(*id).node == n.index()
+                                && self.w.imports.public_items.contains(id)
+                        })
+                }));
         self.declaration(n, true);
         self.quiet = quiet;
     }
@@ -1971,10 +2012,10 @@ impl<'w> R<'w> {
         let def = if let Some(second) = segments.next() {
             let mut names = vec![first.expect("a second segment has a first"), second];
             names.extend(segments);
-            self.path(&names, false)
+            self.path(&names, absolute_path(n))
         } else {
             // Most paths are one name: resolve them without a heap allocation.
-            self.path(first.as_slice(), false)
+            self.path(first.as_slice(), absolute_path(n))
         };
         // type arguments and logical indices are ordinary uses
         let old = self.type_namespace;
@@ -2282,6 +2323,10 @@ impl<'w> R<'w> {
                 &self.locals[scope..],
                 &self.blocks,
             );
+            let traits = imports.method_traits(self.w, &self.locals[scope..]);
+            if !traits.is_empty() {
+                self.block_traits.push((n.span(), traits));
+            }
             self.diags.extend(names.diags);
             self.uses.extend(names.uses);
             self.blocks.push(imports);
