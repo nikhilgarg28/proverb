@@ -207,6 +207,7 @@ pub fn load(
     let resolved = timings.measure("resolve", || {
         proverb_resolve::resolve_parsed(sources, parsed, options.threads)
     });
+    timings.record("expand-macros (in resolve)", resolved.expansion_time);
     for (i, f) in resolved.files.iter().enumerate() {
         for d in &f.diags {
             report_source(&resolved, i, d, options.json);

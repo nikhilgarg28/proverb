@@ -112,6 +112,8 @@ impl Lexer<'_> {
                 b'\'' => self.character(start),
                 b'0'..=b'9' => self.number(start),
                 b'`' => self.template(start),
+                b'a'..=b'z' | b'A'..=b'Z' | b'_' => self.word(start),
+                _ if b.is_ascii() => self.punctuation(start),
                 _ => match self.char_here() {
                     Some(c) if is_ident_start(c) => self.word(start),
                     _ => self.punctuation(start),
@@ -124,17 +126,28 @@ impl Lexer<'_> {
     }
 
     fn word(&mut self, start: usize) {
-        while let Some(c) = self.char_here() {
-            if !is_ident_part(c) {
-                break;
+        loop {
+            // ASCII a byte at a time; anything else a character at a time
+            match self.bytes.get(self.pos) {
+                Some(b) if b.is_ascii_alphanumeric() || *b == b'_' => self.pos += 1,
+                Some(b) if b.is_ascii() => break,
+                Some(_) => match self.char_here() {
+                    Some(c) if is_ident_part(c) => self.pos += c.len_utf8(),
+                    _ => break,
+                },
+                None => break,
             }
-            self.pos += c.len_utf8();
         }
         let word = &self.text[start..self.pos];
+        // every keyword is two to nine letters long and starts with a letter
+        // from `a` to `w`, or is `Self`
+        let first = word.as_bytes()[0];
         let kind = if word == "_" {
             Kind::Underscore
-        } else {
+        } else if (2..=9).contains(&word.len()) && (first.is_ascii_lowercase() || first == b'S') {
             Kind::keyword(word).unwrap_or(Kind::Ident)
+        } else {
+            Kind::Ident
         };
         self.push(kind, start);
     }
@@ -456,9 +469,34 @@ impl Lexer<'_> {
             (b"@", At),
             (b"#", Hash),
         ];
-        if let Some((text, kind)) = TABLE.iter().find(|(text, _)| rest.starts_with(text)) {
-            self.pos += text.len();
-            self.push(*kind, start);
+        // the longest mark that starts here, found by its first two or three
+        // bytes rather than by trying every mark in turn
+        let at = |i: usize| rest.get(i).copied().unwrap_or(0);
+        let found: Option<(usize, Kind)> = match (at(0), at(1), at(2)) {
+            (b'=', b'=', b'=') => Some((3, EqEqEq)),
+            (b'=', b'=', b'>') => Some((3, Implies)),
+            (b'!', b'=', b'=') => Some((3, NeEq)),
+            (b'.', b'.', b'=') => Some((3, DotDotEq)),
+            (b'=', b'=', _) => Some((2, EqEq)),
+            (b'=', b'>', _) => Some((2, FatArrow)),
+            (b'!', b'=', _) => Some((2, Ne)),
+            (b'-', b'>', _) => Some((2, Arrow)),
+            (b':', b':', _) => Some((2, ColonColon)),
+            (b'.', b'.', _) => Some((2, DotDot)),
+            (b'+', b'=', _) => Some((2, PlusEq)),
+            (b'-', b'=', _) => Some((2, MinusEq)),
+            (b'*', b'=', _) => Some((2, StarEq)),
+            (b'/', b'=', _) => Some((2, SlashEq)),
+            (b'%', b'=', _) => Some((2, PercentEq)),
+            (b'^', b'=', _) => Some((2, CaretEq)),
+            (c, _, _) => TABLE
+                .iter()
+                .find(|(text, _)| text.len() == 1 && text[0] == c)
+                .map(|(_, k)| (1, *k)),
+        };
+        if let Some((len, kind)) = found {
+            self.pos += len;
+            self.push(kind, start);
             return;
         }
         // Text that is nothing in Proverb: take all of it that touches.

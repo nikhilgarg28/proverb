@@ -37,6 +37,8 @@ pub struct FileNames {
 }
 
 pub struct Resolved {
+    /// how long expanding macro uses took, inside resolution
+    pub expansion_time: std::time::Duration,
     pub world: World,
     /// one per file of `world.files`
     pub files: Vec<FileNames>,
@@ -125,7 +127,9 @@ pub fn resolve_parsed(
     mut parsed: Vec<Parsed>,
     threads: usize,
 ) -> Resolved {
+    let started = std::time::Instant::now();
     let expanded = expand(&mut sources, &mut parsed);
+    let expansion_time = started.elapsed();
     let mut world = World::new(sources, parsed);
     let mut failed: Vec<Vec<proverb_syntax::Span>> = Vec::new();
     let mut expansion_diags: Vec<Vec<Diagnostic>> = Vec::new();
@@ -183,7 +187,11 @@ pub fn resolve_parsed(
         names.diags.append(&mut expansion_diags[i]);
         names.diags.sort_by_key(|d| d.primary.span.start);
     }
-    Resolved { world, files }
+    Resolved {
+        expansion_time,
+        world,
+        files,
+    }
 }
 
 /// Expand the uses of macros in every package but the standard library's
