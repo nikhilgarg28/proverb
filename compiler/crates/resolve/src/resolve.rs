@@ -1355,6 +1355,7 @@ impl<'w> R<'w> {
                     owner,
                     target: id,
                     span: at.span(),
+                    via_impl: false,
                 });
             }
             return;
@@ -2183,6 +2184,35 @@ impl<'w> R<'w> {
         self.error(d);
     }
 
+    fn record_trait_impl(&mut self, interface: Node<'w>, trait_def: Def, receiver: Def) {
+        if !self.record_signatures || self.in_block || self.quiet {
+            return;
+        }
+        let (Def::Item(target), Def::Item(owner)) = (trait_def, self.canonical(receiver)) else {
+            return;
+        };
+        let implementation_crate = self.w.module(self.f.module).package;
+        let nominal = self.w.item(owner);
+        let tr = self.w.item(target);
+        if tr.kind == ItemKind::Interface
+            && tr.vis == Vis::Public
+            && nominal.vis == Vis::Public
+            && matches!(
+                nominal.kind,
+                ItemKind::Struct | ItemKind::Enum | ItemKind::Union
+            )
+            && implementation_crate == self.w.module(nominal.module).package
+            && implementation_crate != self.w.module(tr.module).package
+        {
+            self.signature_uses.push(SignatureUse {
+                owner,
+                target,
+                span: interface.span(),
+                via_impl: true,
+            });
+        }
+    }
+
     /// A trait or an `impl` block.
     fn container(&mut self, n: Node<'w>) {
         self.in_container = true;
@@ -2201,10 +2231,12 @@ impl<'w> R<'w> {
                     let def = self.path_type(c);
                     self.type_namespace = false;
                     types.push((c, def));
-                    if let [(iface, i), (ty, t)] = types[..]
-                        && !self.w.organized_modules.contains_key(&self.f.module)
-                    {
-                        self.coherence(iface, i, ty, t);
+                    if let [(iface, i), (ty, t)] = types[..] {
+                        if self.w.organized_modules.contains_key(&self.f.module) {
+                            self.record_trait_impl(iface, i, t);
+                        } else {
+                            self.coherence(iface, i, ty, t);
+                        }
                     }
                 }
                 Kind::PathType if n.kind() == Kind::ImplItem && types.is_empty() => {

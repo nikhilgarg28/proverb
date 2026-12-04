@@ -139,8 +139,8 @@ compose for one selected local instance. Disagreeing exact cfg selections fail.
 Library exposure checks follow public aliases and signature references into
 public fields and inherent methods of inferred types. Trait implementation
 ownership uses crate identities and normalized ordinary type heads. Exposure
-through client-selectable trait impls, associated outputs and C layouts requires
-subsequent work.
+includes foreign traits implemented for reachable local nominal types. Associated
+outputs, other client-selectable impls and C layouts require subsequent work.
 
 `proverb test` checks production targets independently, then compiles unit and
 integration targets with cfg(test). The C runner builds one executable per target,

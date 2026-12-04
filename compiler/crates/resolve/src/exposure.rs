@@ -8,6 +8,7 @@ pub(crate) struct SignatureUse {
     pub owner: ItemId,
     pub target: ItemId,
     pub span: Span,
+    pub via_impl: bool,
 }
 
 pub(crate) fn report(world: &World, files: &mut [FileNames]) {
@@ -43,6 +44,7 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
         .collect();
     let mut seen = HashSet::new();
     let mut authorization = HashMap::new();
+    let mut reported = HashSet::new();
     while let Some(id) = pending.pop_front() {
         if !seen.insert(id) {
             continue;
@@ -61,13 +63,20 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
             let allowed = authorization
                 .entry((origin, dependency))
                 .or_insert_with(|| world.public_path(origin, dependency));
-            if !*allowed {
+            if !*allowed
+                && reported.insert((file, reference.owner, reference.target, reference.via_impl))
+            {
+                let subject = if reference.via_impl {
+                    format!("the public implementation for `{}`", owner.name)
+                } else {
+                    format!("`{}`", owner.name)
+                };
                 files[file.0 as usize].diags.push(
                     Diagnostic::new(
                         codes::SIGNATURE_EXPOSES,
                         format!(
-                            "`{}` exposes `{}` from a private dependency",
-                            owner.name, target.name
+                            "{subject} exposes `{}` from a private dependency",
+                            target.name
                         ),
                         reference.span,
                         "this declaration is reachable from the public API",

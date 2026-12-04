@@ -470,6 +470,20 @@ impl P<'_> {
                 |p| p.at_any(&[Ident, SelfLower, ColonColon, LBrace, Star]),
                 |p| p.use_tree(depth + 1, has_prefix),
             );
+            if self.at(As) {
+                let invalid = self.open();
+                self.report(|p| {
+                    Diagnostic::new(
+                        codes::EXPECTED,
+                        "an alias after an import list is not allowed",
+                        p.tok(0).span(),
+                        "rename a single entry instead",
+                    )
+                });
+                self.bump();
+                self.eat(Ident);
+                self.close(invalid, Error);
+            }
         } else if !self.eat(Star) {
             self.expected("a name, `*` or a list of imports");
         }

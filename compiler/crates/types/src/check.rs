@@ -3000,7 +3000,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }) {
                 continue;
             }
-            if let Some((Def::Item(trait_id), _)) = &implementation.interface
+            if organized
+                && let Some((Def::Item(trait_id), _)) = &implementation.interface
                 && !resolved.trait_in_scope(self.file, at.span(), *trait_id)
                 && !self
                     .f
