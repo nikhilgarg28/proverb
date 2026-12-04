@@ -89,7 +89,8 @@ structure FeatureProjection where
 apply forwarding to the eligible edges only. Weak requests are read from
 the final active set, including mandatory development entries. -/
 def activateFeatures (ctx : Context) (decls : List Declaration) (groups : List Feature)
-    (requested : List String) (defaults : Bool) : Except FeatureError FeatureProjection := do
+    (requested : List String) (defaults : Bool) (retainAll : Bool := false) :
+    Except FeatureError FeatureProjection := do
   let groups ← featureCatalogue decls groups
   let names := groups.map (·.name)
   for feature in requested do
@@ -111,7 +112,7 @@ def activateFeatures (ctx : Context) (decls : List Declaration) (groups : List F
     | _ => none
   let requests := decls.filterMap fun d =>
     let request := d.request
-    let active := ({d with activated := activating.contains request.key} : Declaration).active ctx
+    let active := ({d with activated := retainAll || activating.contains request.key} : Declaration).active ctx
     if active then
       let forwarded := members.filterMap fun
         | .forward key feature _ => if key == request.key then some feature else none
@@ -119,5 +120,15 @@ def activateFeatures (ctx : Context) (decls : List Declaration) (groups : List F
       some { request with features := (request.features ++ forwarded).eraseDups }
     else none
   return ⟨enabled, requests⟩
+
+/-- The resolution closure sees all root groups and platforms. A nonmember
+still sees only its library's ordinary declarations through this projection. -/
+def resolutionRequests (root : Bool) (decls : List Declaration) (groups : List Feature)
+    (requested : List String) (defaults : Bool) : Except FeatureError (List Request) := do
+  let catalogue ← featureCatalogue decls groups
+  let names := if root then requested ++ catalogue.map (·.name) else requested
+  let retained := decls.map fun d =>
+    {d with platform := true, crateSelected := root || d.crateSelected}
+  return (← activateFeatures ⟨.normal, root⟩ retained groups names defaults root).requests
 
 end Reference.Organization

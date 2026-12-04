@@ -236,6 +236,14 @@ def optionalDemands : List FeatureDemand :=
     features ["fast", "diagnostics"] false).toOption.map
     (fun p => (p.enabled, p.requests)) == some (["fast", "diagnostics"], [])
 
+#guard (resolutionRequests true [{optJson with platform := false, crateSelected := false}, devJson]
+    features [] false).toOption.map (·.map (fun r => (r.kind, r.features))) ==
+      some [(.normal, ["simd", "logs"]), (.development, ["simd", "logs"])]
+#guard (resolutionRequests false [{optJson with platform := false}, devJson]
+    features ["fast"] false).toOption.map (·.map (fun r => (r.kind, r.features))) ==
+      some [(.normal, ["simd"])]
+#guard resolutionRequests false [optJson, devJson] features ["diagnostics"] false matches .ok []
+
 def codec : Request := {
   key := "codec"
   instanceId := "codec@1"
