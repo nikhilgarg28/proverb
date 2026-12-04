@@ -921,7 +921,7 @@ fn restricted_visibility_names_an_ancestor_and_admits_its_descendants() {
 
     w.write(
         "src/lib.prvb",
-        &format!("{source} fn outside() {{ host::inner::nested::walk(); }}"),
+        format!("{source} fn outside() {{ host::inner::nested::walk(); }}"),
     );
     let inaccessible = w.run(&["check"]);
     assert!(!inaccessible.status.success() && text(&inaccessible).contains("visible"));
