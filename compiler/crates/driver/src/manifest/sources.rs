@@ -22,6 +22,14 @@ pub(super) struct Location {
 }
 
 impl Location {
+    pub fn recorded(record: &Package) -> Option<Self> {
+        let (git, _) = record.git_source()?;
+        Some(Self {
+            git: git.into(),
+            subdirectory: record.subdirectory.clone(),
+        })
+    }
+
     fn check(&self, spec: &Git, origin: &Path) -> Result<()> {
         validate_directory(&self.subdirectory).map_err(|error| bad(origin, error))?;
         if spec.git.as_ref().is_some_and(|git| git != &self.git)
@@ -128,7 +136,7 @@ impl Sources {
     pub fn location(
         &mut self,
         spec: &Git,
-        prior: Option<&Package>,
+        prior: Option<Location>,
         origin: &Path,
     ) -> Result<Location> {
         if let Some(location) = GitHubLocation::from_identity(
@@ -144,14 +152,7 @@ impl Sources {
             });
         }
         // A verified lock binds the exact authorized source for this edge.
-        if let Some(prior) = prior
-            && prior.identity.as_ref() == Some(&spec.package)
-            && let Some((git, _)) = prior.git_source()
-        {
-            let location = Location {
-                git: git.into(),
-                subdirectory: prior.subdirectory.clone(),
-            };
+        if let Some(location) = prior {
             location.check(spec, origin)?;
             return Ok(location);
         }
@@ -323,7 +324,8 @@ impl Sources {
                 tag: None,
                 rev: None,
             };
-            let selected = self.location(&spec, lock.package(&record.id()), owner)?;
+            let prior = lock.package(&record.id()).and_then(Location::recorded);
+            let selected = self.location(&spec, prior, owner)?;
             if record
                 .git_source()
                 .is_none_or(|(repository, _)| repository != selected.git)
@@ -410,7 +412,7 @@ pub(super) fn validate_identity(identity: &str) -> std::result::Result<(), &'sta
     Ok(())
 }
 
-fn validate_directory(path: &str) -> std::result::Result<(), &'static str> {
+pub(super) fn validate_directory(path: &str) -> std::result::Result<(), &'static str> {
     if !path.is_empty()
         && path.split('/').any(|part| {
             matches!(part, "" | "." | "..")

@@ -149,8 +149,9 @@ printf '\n200'
         self.commit()
     }
 
-    fn run(&self, args: &[&str], offline: bool) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_proverb"))
+    fn command(&self, args: &[&str], offline: bool) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_proverb"));
+        command
             .current_dir(&self.app)
             .env("PATH", &self.path)
             .env("PROVERB_TEST_GIT", &self.git)
@@ -158,9 +159,12 @@ printf '\n200'
             .env("PROVERB_TEST_DISCOVERY", self.root.join("discovery.toml"))
             .env("PROVERB_TEST_NET_LOG", self.root.join("network"))
             .env("PROVERB_TEST_OFFLINE", if offline { "1" } else { "0" })
-            .args(args)
-            .output()
-            .unwrap()
+            .args(args);
+        command
+    }
+
+    fn run(&self, args: &[&str], offline: bool) -> Output {
+        self.command(args, offline).output().unwrap()
     }
 
     fn manifest(&self, dependencies: &str) {
@@ -213,6 +217,41 @@ fn fails(output: Output, expected: &str) {
 const CODEC: &str = "github.com/acme/toolkit/codec";
 
 #[test]
+fn simultaneous_checkouts_share_the_first_published_source_selection() {
+    let w = Fixture::new();
+    let commit = w.release(CODEC, "1.0.0", 17, false);
+    w.git(&["tag", "codec/v1.0.0"]);
+    w.manifest(&format!(
+        "codec = {{ package = {CODEC:?}, version = \"^1\" }}"
+    ));
+    write(
+        &w.app,
+        "src/lib.prvb",
+        "pub fn value() -> u32 { codec::value() }",
+    );
+    let start = || {
+        w.command(&["check", "--threads", "1"], false)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let one = start();
+    let two = start();
+    ok(one.wait_with_output().unwrap());
+    ok(two.wait_with_output().unwrap());
+    assert!(w.lock().contains(&commit));
+    // One ref inventory and one commit transfer, even with two resolvers.
+    assert_eq!(
+        fs::read_to_string(w.root.join("network"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn locks_a_nested_release_and_its_sibling_across_moved_tags() {
     let w = Fixture::new();
     let commit = w.release(CODEC, "1.2.3", 17, true);
@@ -244,6 +283,14 @@ fn locks_a_nested_release_and_its_sibling_across_moved_tags() {
     ok(w.run(&["run", "--frozen", "--backend", "c"], true));
     ok(w.run(&["run", "--locked", "--backend", "c"], true));
     assert_eq!(network, fs::read(w.root.join("network")).unwrap());
+    assert_eq!(lock, w.lock());
+
+    // A clean checkout may get the pinned commit online, but frozen replay
+    // must never use the network to fill an empty cache.
+    fs::remove_dir_all(w.app.join("target/proverb-cache/git")).unwrap();
+    fails(w.run(&["check", "--frozen"], true), "offline cache");
+    assert_eq!(network, fs::read(w.root.join("network")).unwrap());
+    ok(w.run(&["run", "--locked", "--backend", "c"], false));
     assert_eq!(lock, w.lock());
 
     w.manifest(&format!(
@@ -416,4 +463,174 @@ fn independent_domain_discovery_has_exact_identity_and_locator() {
         w.run(&["check", "--offline"], true),
         "explicit Git locator disagrees",
     );
+}
+
+#[test]
+fn patches_are_root_candidates_and_do_not_replace_snapshots() {
+    let w = Fixture::new();
+    let first = w.release(CODEC, "1.0.0", 10, false);
+    w.git(&["tag", "codec/v1.0.0"]);
+    let requirements = format!(
+        "release = {{ package = {CODEC:?}, version = \"^1\" }}\n         fixed = {{ package = {CODEC:?}, rev = {first:?} }}",
+    );
+    w.manifest(&requirements);
+    write(
+        &w.app,
+        "src/main.prvb",
+        "fn main() -> u32 { if release::value() == fixed::value() { 0u32 } else { 1u32 } }",
+    );
+    ok(w.run(&["check"], false));
+    let before = w.lock();
+    write(
+        &w.root,
+        "fork/Proverb.toml",
+        format!("[package]\nname = \"fork\"\nidentity = {CODEC:?}\nversion = \"1.5.0\"\n",),
+    );
+    write(
+        &w.root,
+        "fork/src/lib.prvb",
+        "pub fn value() -> u32 { 15u32 }",
+    );
+    let patched = format!(
+        "{requirements}\n[patch.\"https://github.com/acme/toolkit.git\"]\n         candidate = {{ package = {CODEC:?}, path = \"../fork\" }}",
+    );
+    w.manifest(&patched);
+    let output = ok(w.run(&["check", "--frozen"], true));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("patch `candidate`"));
+    assert_eq!(before, w.lock());
+
+    ok(w.run(&["update"], false));
+    let after = w.lock();
+    assert!(
+        after.contains(&first)
+            && after.contains("../fork/Proverb.toml")
+            && after.contains("label = \"candidate\"")
+    );
+    write(
+        &w.app,
+        "src/main.prvb",
+        "fn main() -> u32 { if release::value() == 15u32 && fixed::value() == 10u32 { 0u32 } else { 1u32 } }",
+    );
+    ok(w.run(&["run", "--frozen", "--backend", "c"], true));
+    assert_eq!(after, w.lock());
+
+    write(
+        &w.root,
+        "fork/Proverb.toml",
+        "[package]\nname = \"fork\"\nidentity = \"foreign.example.test/other\"\nversion = \"1.5.0\"\n",
+    );
+    fails(
+        w.run(&["check", "--locked"], true),
+        "patch must declare identity",
+    );
+    assert_eq!(after, w.lock());
+}
+
+#[test]
+fn git_patch_asserts_its_snapshot_version_and_retains_the_old_commit() {
+    let w = Fixture::new();
+    let original = w.release(CODEC, "1.0.0", 10, false);
+    w.git(&["tag", "codec/v1.0.0"]);
+    let replacement = w.release(CODEC, "1.0.0", 42, false);
+    w.git(&["branch", "replacement"]);
+    w.manifest(&format!(
+        "release = {{ package = {CODEC:?}, version = \"^1\" }}\n         [patch.\"https://github.com/acme/toolkit.git\"]\n         fix = {{ package = {CODEC:?}, git = \"https://source.example.test/toolkit.git\",                   subdirectory = \"codec\", branch = \"replacement\", version = \"^1\" }}",
+    ));
+    write(
+        &w.app,
+        "src/main.prvb",
+        "fn main() -> u32 { if release::value() == 42u32 { 0u32 } else { 1u32 } }",
+    );
+    ok(w.run(&["run", "--backend", "c"], false));
+    let lock = w.lock();
+    assert!(lock.contains(&replacement) && !lock.contains(&original));
+    assert!(lock.contains("repository = \"https://github.com/acme/toolkit.git\""));
+    w.git(&["branch", "-f", "replacement", &original]);
+    ok(w.run(&["run", "--frozen", "--backend", "c"], true));
+    assert_eq!(lock, w.lock());
+}
+
+#[test]
+fn resolver_backtracks_when_a_newer_releases_transitive_pin_conflicts() {
+    let w = Fixture::new();
+    let base = "github.com/acme/toolkit/base";
+    for version in ["1.0.0", "1.1.0"] {
+        write(
+            &w.repo,
+            "base/Proverb.toml",
+            format!("[package]\nname = \"base\"\nidentity = {base:?}\nversion = {version:?}\n",),
+        );
+        write(
+            &w.repo,
+            "base/src/lib.prvb",
+            "pub fn value() -> u32 { 10u32 }",
+        );
+        w.commit();
+        w.git(&["tag", &format!("base/v{version}")]);
+    }
+    let mut codec = Vec::new();
+    for version in ["1.0.0", "1.1.0"] {
+        write(
+            &w.repo,
+            "codec/Proverb.toml",
+            format!(
+                "[package]\nname = \"codec\"\nidentity = {CODEC:?}\nversion = {version:?}\n             [dependencies]\nbase = {{ package = {base:?}, version = \"={version}\" }}",
+            ),
+        );
+        write(
+            &w.repo,
+            "codec/src/lib.prvb",
+            "pub fn value() -> u32 { base::value() }",
+        );
+        codec.push(w.commit());
+        w.git(&["tag", &format!("codec/v{version}")]);
+    }
+    w.manifest(&format!(
+        "codec = {{ package = {CODEC:?}, version = \"^1\" }}\n         base = {{ package = {base:?}, version = \"=1.0.0\" }}",
+    ));
+    write(
+        &w.app,
+        "src/main.prvb",
+        "fn main() -> u32 { if codec::value() == base::value() { 0u32 } else { 1u32 } }",
+    );
+    ok(w.run(&["run", "--backend", "c"], false));
+    let lock = w.lock();
+    assert!(lock.contains(&codec[0]) && !lock.contains(&codec[1]));
+    ok(w.run(&["run", "--frozen", "--backend", "c"], true));
+}
+
+#[test]
+fn fetched_source_cannot_read_untracked_paths_or_links() {
+    let w = Fixture::new();
+    w.release(CODEC, "1.0.0", 10, false);
+    write(
+        &w.repo,
+        "codec/Proverb.toml",
+        format!(
+            "[package]\nname = \"codec\"\nidentity = {CODEC:?}\nversion = \"1.0.0\"\n\
+         [dependencies]\nexternal = {{ path = \"../../outside\" }}",
+        ),
+    );
+    w.commit();
+    w.manifest(&format!(
+        "codec = {{ package = {CODEC:?}, branch = \"main\" }}"
+    ));
+    write(
+        &w.app,
+        "src/lib.prvb",
+        "pub fn value() -> u32 { codec::value() }",
+    );
+    fails(
+        w.run(&["check"], false),
+        "tracked package in the same Git snapshot",
+    );
+    assert!(!w.app.join("Proverb.lock").exists());
+
+    std::os::unix::fs::symlink("../../outside", w.repo.join("codec/link")).unwrap();
+    w.commit();
+    fails(
+        w.run(&["check"], false),
+        "unsupported tracked link or submodule",
+    );
+    assert!(!w.app.join("Proverb.lock").exists());
 }

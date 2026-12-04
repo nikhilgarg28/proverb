@@ -1,4 +1,3 @@
-use crate::ReleaseCandidate;
 use semver::{Version, VersionReq};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +11,9 @@ pub struct Demand<'a> {
 
 /// A candidate whose selected manifest agrees with the package identity and tag.
 pub struct Candidate {
-    pub release: ReleaseCandidate,
+    pub version: Version,
+    pub source: String,
+    pub description: String,
     pub features: BTreeSet<String>,
     /// Optional identity for content equivalence within an equal-precedence tie.
     /// A caller can supply a digest of the verified package tree.
@@ -47,10 +48,17 @@ pub fn solve_releases(
     demands: &[Demand<'_>],
     candidates: &[Candidate],
 ) -> Result<Vec<usize>, SelectionError> {
-    let lines: Vec<_> = candidates
-        .iter()
-        .map(|c| Line::of(&c.release.version))
-        .collect();
+    solve_releases_excluding(demands, candidates, |_, _| false)
+}
+
+/// Solve the same problem after the workspace solver rules out choices whose
+/// transitive requirements conflict with the rest of the graph.
+pub fn solve_releases_excluding(
+    demands: &[Demand<'_>],
+    candidates: &[Candidate],
+    excludes: impl Fn(usize, usize) -> bool,
+) -> Result<Vec<usize>, SelectionError> {
+    let lines: Vec<_> = candidates.iter().map(|c| Line::of(&c.version)).collect();
     let mut eligible = Vec::new();
     let mut locked_lines = BTreeMap::new();
     let mut locked = Vec::new();
@@ -59,7 +67,8 @@ pub fn solve_releases(
             .iter()
             .enumerate()
             .filter_map(|(id, candidate)| {
-                (demand.version.matches(&candidate.release.version)
+                (!excludes(index, id)
+                    && demand.version.matches(&candidate.version)
                     && demand
                         .features
                         .iter()
@@ -82,10 +91,10 @@ pub fn solve_releases(
             let (left, right) = (&candidates[a], &candidates[b]);
             (Some(b) == demand.locked)
                 .cmp(&(Some(a) == demand.locked))
-                .then_with(|| right.release.version.cmp_precedence(&left.release.version))
+                .then_with(|| right.version.cmp_precedence(&left.version))
                 .then_with(|| right.patched.cmp(&left.patched))
-                .then_with(|| left.release.tag.cmp(&right.release.tag))
-                .then_with(|| left.release.commit.cmp(&right.release.commit))
+                .then_with(|| left.description.cmp(&right.description))
+                .then_with(|| left.source.cmp(&right.source))
         });
         eligible.push(choices);
     }
@@ -161,13 +170,11 @@ fn check_ties(
         let chosen = &candidates[id];
         for &alternative in &eligible[index] {
             let other = &candidates[alternative];
-            if other
-                .release
-                .version
-                .cmp_precedence(&chosen.release.version)
-                .is_eq()
-                && other.patched == chosen.patched
-                && other.release.commit != chosen.release.commit
+            let patch_preference =
+                other.version == chosen.version && other.patched != chosen.patched;
+            if other.version.cmp_precedence(&chosen.version).is_eq()
+                && !patch_preference
+                && other.source != chosen.source
                 && !chosen
                     .content
                     .as_ref()
@@ -189,11 +196,9 @@ mod tests {
 
     fn candidate(version: &str, hash: char, features: &[&str]) -> Candidate {
         Candidate {
-            release: ReleaseCandidate {
-                version: version.parse().unwrap(),
-                tag: format!("v{version}"),
-                commit: hash.to_string().repeat(40).parse().unwrap(),
-            },
+            version: version.parse().unwrap(),
+            source: hash.to_string(),
+            description: format!("v{version}"),
             content: None,
             patched: false,
             features: features.iter().map(|s| (*s).into()).collect(),
@@ -324,6 +329,11 @@ mod tests {
             Ok(vec![1, 1])
         );
         releases[1].patched = true;
+        assert_eq!(
+            solve_releases(&[fresh()], &releases),
+            Err(SelectionError::AmbiguousRelease(1, 0))
+        );
+        releases[1].version = releases[0].version.clone();
         assert_eq!(solve_releases(&[fresh()], &releases), Ok(vec![1]));
         releases[1].patched = false;
         releases[0].content = Some("same verified tree".into());

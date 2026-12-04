@@ -397,5 +397,10 @@ private def windowsEdge : LockedEdge := ⟨"app", "target.windows.dependencies",
 #guard !replaySource "good" none (some "good") true
 #guard !replaySource "good" (some "bad") (some "good") false
 #guard replaySource "good" none (some "good") false
+#guard patchEligible true "owner.dev/codec" "owner.dev/codec" true
+#guard !patchEligible false "owner.dev/codec" "owner.dev/codec" true
+#guard !patchEligible true "owner.dev/codec" "another.dev/codec" true
+#guard !patchEligible true "owner.dev/codec" "owner.dev/codec" false
+#guard !preferEqualVersionPatch "1.2.0" "1.2.0+fork"
 
 end Reference.Organization.Checks
