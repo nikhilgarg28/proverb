@@ -142,6 +142,7 @@ enum TyTag {
     Generic,
     TargetInt,
     Str,
+    Char,
 }
 
 impl TyNode {

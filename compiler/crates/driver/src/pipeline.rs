@@ -69,7 +69,10 @@ impl Loaded {
         json: bool,
         locate: fn(proverb_syntax::Node<'_>, &str) -> Option<proverb_syntax::Diagnostic>,
     ) -> Option<Failure> {
-        let location = self.locations.iter().find(|location| location.name == name)?;
+        let location = self
+            .locations
+            .iter()
+            .find(|location| location.name == name)?;
         let file = &self.files[location.file];
         let declaration = file.tree.node(location.declaration);
         diagnostic(file, &locate(declaration, &file.text)?, json);
