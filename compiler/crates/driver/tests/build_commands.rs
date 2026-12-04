@@ -59,6 +59,51 @@ fn root() -> PathBuf {
 }
 
 #[test]
+fn float_abi_limitation_is_reported_at_the_declaration() {
+    let w = Workspace::new();
+    for (source, label) in [
+        (
+            "#[derive(Copy)] pub extern struct P { pub x: f32 }\n\
+             pub extern fn first(p: P) -> u32 { 0 }",
+            "this field uses a float in an extern layout",
+        ),
+        (
+            "#[derive(Copy)] extern struct Inner { x: f64 }\n\
+             #[derive(Copy)] pub extern struct Outer { inner: Inner }\n\
+             pub extern fn first(p: Outer) -> u32 { 0 }",
+            "this field uses a float in an extern layout",
+        ),
+        (
+            "#[derive(Copy)] extern struct Unused { x: f32 }",
+            "this field uses a float in an extern layout",
+        ),
+        (
+            "pub extern type Float = f32;",
+            "this extern alias names a float",
+        ),
+    ] {
+        w.write("main.prvb", source);
+        let out = w.run(&["check", "main.prvb"]);
+        let stderr = text(&out);
+        assert!(!out.status.success(), "{source}");
+        assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+        assert!(
+            stderr.contains("error[P0300]: the compiler cannot translate the floating-point C ABI")
+                && stderr.contains(label),
+            "{stderr}"
+        );
+    }
+    w.write(
+        "main.prvb",
+        "#[derive(Copy)] pub extern struct P { pub x: u32 }\n\
+         pub extern fn first(p: P) -> u32 { p.x }\n\
+         #[derive(Copy)] struct Internal { x: f32 }\n\
+         fn bits(x: Internal) -> u32 { x.x.to_bits() }",
+    );
+    success(w.run(&["check", "main.prvb"]));
+}
+
+#[test]
 fn build_run_statuses_profiles_and_stage_timings() {
     let w = Workspace::new();
     for backend in backends() {
