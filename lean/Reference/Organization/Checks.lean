@@ -218,6 +218,15 @@ def features : List Feature :=
 #guard featureCatalogue [] [⟨"bad", [.local "bad"]⟩] matches .error (.directCycle "bad")
 
 def targetJson : FeatureContextKey := ⟨"json@1", "linux", .target⟩
+def selectedRoots : List RootFeatures := [⟨"a", ["shared", "fast"]⟩, ⟨"b", ["shared"]⟩]
+#guard routeRootFeature selectedRoots (.bare "shared") == some [("a", "shared"), ("b", "shared")]
+#guard routeRootFeature selectedRoots (.bare "fast") == some [("a", "fast")]
+#guard routeRootFeature selectedRoots (.qualified "b" "shared") == some [("b", "shared")]
+#guard routeRootFeature selectedRoots (.qualified "b" "fast") == none
+#guard routeRootFeature selectedRoots (.qualified "c" "shared") == none
+#guard routeRootFeature selectedRoots (.bare "absent") == none
+#guard routeRootFeature (⟨"b", []⟩ :: selectedRoots) (.qualified "b" "shared") == none
+
 def hostJson : FeatureContextKey := {targetJson with role := .host}
 def windowsJson : FeatureContextKey := {targetJson with invocationTarget := "windows"}
 def featureDemands : List FeatureDemand :=
