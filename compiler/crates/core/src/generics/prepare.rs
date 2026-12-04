@@ -14,6 +14,7 @@ pub(crate) struct Prepared {
     pub discard_types: Vec<(String, bool)>,
     /// Kept with each generated signature, never guessed from a name/layout.
     pub calls: Vec<(String, CallTarget, calls::ResolvedCall)>,
+    pub bodies: Vec<(crate::source_fact_scope::Declaration, usize)>,
 }
 struct Builder<'p> {
     env: Environment<'p>,
@@ -459,6 +460,7 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
                 abstract_types: vec![],
                 discard_types: vec![],
                 calls: vec![],
+                bodies: vec![],
             },
             names: names.clone(),
             serial: 0,
@@ -469,42 +471,56 @@ pub(crate) fn prepare(program: &Program) -> Result<Vec<Prepared>> {
     let mut b = new_builder();
     let scope = Scope::default();
     let rename = Substitution::default();
-    for f in &program.fns {
+    for (index, f) in program.fns.iter().enumerate() {
         let mut f = b.signature(&scope, &rename, f)?;
         f.body = f
             .body
             .as_ref()
             .map(|s| b.statement(&scope, &rename, s))
             .transpose()?;
+        b.out.bodies.push((
+            crate::source_fact_scope::Declaration::Ordinary(index),
+            b.out.program.fns.len(),
+        ));
         b.out.program.fns.push(f);
     }
     let mut units = vec![b.out];
-    let mut body = |parent: &Scope, m: &GenericFnDecl, original: &str| -> Result<()> {
+    let mut body = |parent: &Scope, m: &GenericFnDecl, original: &str, source| -> Result<()> {
         if m.definition.body.is_some() {
             let mut b = new_builder();
             b.body(parent, m, original)?;
+            b.out.bodies.push((source, b.out.program.fns.len() - 1));
             units.push(b.out);
         }
         Ok(())
     };
-    for f in &program.generics.functions {
-        body(&scope, f, &f.definition.name)?;
+    use crate::source_fact_scope::Declaration;
+    for (index, f) in program.generics.functions.iter().enumerate() {
+        body(&scope, f, &f.definition.name, Declaration::Function(index))?;
     }
-    for t in &program.generics.traits {
-        for m in &t.members {
+    for (declaration, t) in program.generics.traits.iter().enumerate() {
+        for (member, m) in t.members.iter().enumerate() {
             body(
                 &declarations::trait_scope(t),
                 m,
                 &format!("{}::{}", t.name, m.definition.name),
+                Declaration::TraitMember {
+                    declaration,
+                    member,
+                },
             )?;
         }
     }
-    for d in &program.generics.impls {
-        for m in &d.members {
+    for (declaration, d) in program.generics.impls.iter().enumerate() {
+        for (member, m) in d.members.iter().enumerate() {
             body(
                 &declarations::impl_scope(d),
                 m,
                 &format!("{}::{}", d.name, m.definition.name),
+                Declaration::ImplMember {
+                    declaration,
+                    member,
+                },
             )?;
         }
     }

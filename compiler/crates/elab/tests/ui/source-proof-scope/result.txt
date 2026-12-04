@@ -1,0 +1,9 @@
+error[P0312]: cannot prove `(c)`
+  --> app/main.prvb:10:14
+   |
+10 |         prove(c);
+   |              ^^^ this fact is required here
+   |
+   = the available facts do not establish this goal; a called function supplies only the guarantees in its public signature
+help: supply the missing fact in a contract or establish it before this proof statement
+

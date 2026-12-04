@@ -213,6 +213,9 @@ pub struct IArm {
 #[derive(Clone, Copy, Debug)]
 pub enum IStmt {
     Skip,
+    /// Optional frontend policy wrapper. Never produced from serialized core.
+    SourceScope(u32, StmtId),
+    SourceLocation(u32, StmtId),
     Block(Run),
     Var(Name, TyId),
     Assign(IPlace, IRVal),
@@ -264,6 +267,63 @@ pub struct Lower<'a, 'p> {
 }
 
 impl<'p> Lower<'_, 'p> {
+    pub(crate) fn source_stmt(&mut self, code: &'p crate::source_fact_scope::Code) -> IStmt {
+        use crate::source_fact_scope::Code;
+        let placed = |this: &mut Self, code| {
+            let stmt = this.source_stmt(code);
+            this.lists.stmts.push(stmt);
+            StmtId(this.lists.stmts.len() as u32 - 1)
+        };
+        match code {
+            Code::Leaf(stmt) => self.stmt(stmt),
+            Code::Scope(id, body) => IStmt::SourceScope(*id, placed(self, body)),
+            Code::Located(id, body) => IStmt::SourceLocation(*id, placed(self, body)),
+            Code::Block(code) => {
+                let base = self.lists.pending.len();
+                for child in code {
+                    let stmt = self.source_stmt(child);
+                    self.lists.pending.push(stmt);
+                }
+                let at = self.lists.stmts.len() as u32;
+                self.lists.stmts.extend(self.lists.pending.drain(base..));
+                IStmt::Block(Run {
+                    at,
+                    len: code.len() as u32,
+                })
+            }
+            Code::Ite(o, a, b) => {
+                let o = self.operand(o);
+                IStmt::Ite(o, placed(self, a), placed(self, b))
+            }
+            Code::Loop(label, body) => {
+                let label = self.name(label);
+                IStmt::Loop(label, placed(self, body))
+            }
+            Code::Case(o, arms) => {
+                let o = self.operand(o);
+                let base = self.lists.pending_arms.len();
+                for arm in arms {
+                    let arm = IArm {
+                        variant: self.name(&arm.variant),
+                        binds: self.names(&arm.binds),
+                        body: self.source_stmt(&arm.body),
+                    };
+                    self.lists.pending_arms.push(arm);
+                }
+                let at = self.lists.arms.len() as u32;
+                self.lists
+                    .arms
+                    .extend(self.lists.pending_arms.drain(base..));
+                IStmt::Case(
+                    o,
+                    Run {
+                        at,
+                        len: arms.len() as u32,
+                    },
+                )
+            }
+        }
+    }
     fn name(&mut self, s: &'p str) -> Name {
         self.scope.resolve(self.names, s)
     }

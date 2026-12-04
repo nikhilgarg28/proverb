@@ -6,6 +6,8 @@ use crate::logical_witness::Scope;
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::syntax::{FnDecl, Mode, Operand, Place, Stmt, Ty, TypeParameter, TypedPostcondition};
 use std::collections::HashMap;
+pub mod control;
+pub mod join;
 pub mod plan;
 
 type Result<T> = std::result::Result<T, String>;
@@ -298,7 +300,10 @@ impl Derivation<'_> {
             Stmt::Skip => {}
             Stmt::Block(statements) => {
                 if TRACE {
-                    return Err("typed proof plan: nested blocks require a source scope map".into());
+                    trace
+                        .as_mut()
+                        .expect("trace enabled")
+                        .block(statements.len())?;
                 }
                 let mut code = statements.iter().collect::<Vec<_>>();
                 code.extend_from_slice(rest);
@@ -347,8 +352,8 @@ impl Derivation<'_> {
                     .collect::<Result<Vec<_>>>()?;
                 if TRACE {
                     let trace = trace.as_mut().expect("trace enabled");
-                    trace.intro(c("Bool"));
-                    trace.intro(facts.clone());
+                    trace.intro(c("Bool"), control::Origin::ComparisonResult(name.clone()));
+                    trace.intro(facts.clone(), control::Origin::ComparisonFacts);
                 }
                 let goal = self.shifted()?.shifted()?.body::<TRACE>(
                     &mut shifted(&next)?,
@@ -481,10 +486,10 @@ impl Derivation<'_> {
                         .map(|t| shift(t, 0))
                         .collect::<Result<Vec<_>>>()?;
                     if TRACE {
-                        trace
-                            .as_mut()
-                            .expect("trace enabled")
-                            .intro(result_type.clone());
+                        trace.as_mut().expect("trace enabled").intro(
+                            result_type.clone(),
+                            control::Origin::CallResult(name.clone()),
+                        );
                     }
                     let goal = self
                         .shifted()?
@@ -521,8 +526,11 @@ impl Derivation<'_> {
                     .collect::<Result<Vec<_>>>()?;
                 if TRACE {
                     let trace = trace.as_mut().expect("trace enabled");
-                    trace.intro(result_type.clone());
-                    trace.intro(guarantee.clone());
+                    trace.intro(
+                        result_type.clone(),
+                        control::Origin::CallResult(name.clone()),
+                    );
+                    trace.intro(guarantee.clone(), control::Origin::CallGuarantee);
                 }
                 let goal = self.shifted()?.shifted()?.body::<TRACE>(
                     &mut shifted(&next)?,
@@ -547,39 +555,43 @@ impl Derivation<'_> {
                     value(locals, operand)?,
                 );
                 if TRACE {
-                    trace
-                        .as_mut()
-                        .expect("trace enabled")
-                        .steps
-                        .push(plan::Step::Goal(goal.clone()));
+                    trace.as_mut().expect("trace enabled").goal(goal.clone());
                 }
                 return Ok(goal);
             }
             Stmt::Ite(test, yes, no) => {
-                if TRACE {
-                    return Err("typed proof plan: branches require a source join context".into());
-                }
-                return self.branches(locals, inputs, test, yes, no, rest);
+                return self.branches::<TRACE>(
+                    locals,
+                    inputs,
+                    test,
+                    [(0, yes), (1, no)],
+                    rest,
+                    trace,
+                );
             }
             Stmt::CaseE(test, arms) => {
-                if TRACE {
-                    return Err("typed proof plan: branches require a source join context".into());
-                }
-                let yes = arms.iter().find(|a| a.variant == "true");
-                let no = arms.iter().find(|a| a.variant == "false");
+                let yes = arms.iter().enumerate().find(|(_, a)| a.variant == "true");
+                let no = arms.iter().enumerate().find(|(_, a)| a.variant == "false");
                 if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
                     return Err(
                         "typed postcondition: only complete boolean branches are represented"
                             .into(),
                     );
                 }
-                let (Some(yes), Some(no)) = (yes, no) else {
+                let (Some((yes_index, yes)), Some((no_index, no))) = (yes, no) else {
                     return Err(
                         "typed postcondition: only complete boolean branches are represented"
                             .into(),
                     );
                 };
-                return self.branches(locals, inputs, test, &yes.body, &no.body, rest);
+                return self.branches::<TRACE>(
+                    locals,
+                    inputs,
+                    test,
+                    [(yes_index, &yes.body), (no_index, &no.body)],
+                    rest,
+                    trace,
+                );
             }
             _ => {
                 return Err(
@@ -589,17 +601,19 @@ impl Derivation<'_> {
         }
         self.body::<TRACE>(locals, inputs, rest, trace)
     }
-    fn branches(
+    fn branches<const TRACE: bool>(
         &self,
         locals: &Locals,
         inputs: &[Term],
         test: &Operand,
-        yes: &Stmt,
-        no: &Stmt,
+        branches: [(usize, &Stmt); 2],
         rest: &[&Stmt],
+        mut trace: Option<&mut plan::Trace>,
     ) -> Result<Term> {
+        let [yes, no] = branches;
         let test = value(locals, test)?;
-        let branch = |truth, statement| -> Result<Term> {
+        let mut branch_traces = Vec::new();
+        let mut branch = |truth, (arm_index, statement)| -> Result<Term> {
             let premise = [
                 c("Bool"),
                 test.clone(),
@@ -619,12 +633,31 @@ impl Derivation<'_> {
                 .collect::<Result<Vec<_>>>()?;
             let mut code = vec![statement];
             code.extend_from_slice(rest);
-            let goal =
-                self.shifted()?
-                    .body::<false>(&mut shifted(locals)?, &inputs, &code, None)?;
+            let mut child = if TRACE {
+                let mut child = trace.as_ref().expect("trace enabled").fork(arm_index)?;
+                child.intro(premise.clone(), control::Origin::BranchGuard(truth));
+                Some(child)
+            } else {
+                None
+            };
+            let goal = self.shifted()?.body::<TRACE>(
+                &mut shifted(locals)?,
+                &inputs,
+                &code,
+                child.as_mut(),
+            )?;
+            if let Some(child) = child {
+                branch_traces.push(child);
+            }
             Ok(pi(premise, goal))
         };
-        Ok(app(app(c("And"), branch(true, yes)?), branch(false, no)?))
+        let goal = app(app(c("And"), branch(true, yes)?), branch(false, no)?);
+        if TRACE {
+            let no = branch_traces.pop().expect("false branch");
+            let yes = branch_traces.pop().expect("true branch");
+            trace.as_mut().expect("trace enabled").split(yes, no);
+        }
+        Ok(goal)
     }
 }
 
@@ -891,7 +924,7 @@ fn obligation_scoped(
         declarations,
     };
     let goal = if let Some(trace) = trace.as_mut() {
-        trace.entry_domains = scope.domains.iter().chain(&domains).cloned().collect();
+        trace.start(scope.domains.iter().chain(&domains).cloned().collect());
         let code = match code {
             Stmt::Block(statements) => statements.iter().collect::<Vec<_>>(),
             _ => vec![code],

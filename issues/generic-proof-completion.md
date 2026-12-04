@@ -19,7 +19,7 @@ This task does not reopen them or make pending proposals accepted.
 | Task | Required result | Status |
 |---|---|---|
 | P1: proofs after runtime statements | Checked proof bindings, `prove`, `unfold!` and rewrites after ordinary locals and calls, with exact captures and callee evidence; no entry-prefix restriction for straight-line represented code | Complete |
-| P2: proof scope and control flow | Lexical proof/rewrite scopes through branches and early returns, joins, mutation and represented loops; earlier equations keep old snapshots, missing facts cannot cross paths, and unproved statements cannot be silently erased | Open |
+| P2: proof scope and control flow | Lexical proof/rewrite scopes through branches and early returns, joins, mutation and represented loops; earlier equations keep old snapshots, missing facts cannot cross paths, and unproved statements cannot be silently erased | In progress |
 | P3: logical models and identity | Aggregate, associated and indexed model arguments and equality transport; logical indices retain source identity and relationships while erasing at runtime | Open |
 | P4: generic logical interfaces | Self-dependent interfaces, ordinary trait/member parameters, associated logical families, checked operations/laws/defaults and generic evidence composition | Open |
 | P5: frontend completeness | Ordinary transparent type-alias elaboration, parameterized/indexed/cross-module associated lookup, trait-import scope, complete represented requirements and exact source signature diagnostics | Open |
@@ -138,3 +138,105 @@ base. New sparse 8/32/64-call medians are 1.580/4.215/11.827 ms; dense equivalen
 are 3.334/32.028/139.686 ms. Those new cases are rejected at base. Core instruction
 count changes by +0.0032%. Exact binaries, raw samples and the pre-optimization
 standard benchmark checkpoint remain recorded, with no whole-build speed claim.
+
+
+### 2026-12-04, P2 scope clarification accepted
+
+The owner chose lexical scope for anonymous facts in
+[anonymous-fact-block-scope](anonymous-fact-block-scope.md): facts introduced
+inside a source block end there unless a proof is explicitly exported. Outer
+facts remain available; no old capture becomes a fact about a newer value.
+The independent control model and source bridge are being reconciled to that
+choice. P1 is published as commit 63faffb on PR #66; P2 remains in progress.
+
+### 2026-12-04, P2 control-scope implementation in progress
+
+The typed optional control plan now separates the full certificate telescope
+from source-visible facts. Nested scopes, terminal branches, early returns,
+explicit proof exports and captured primitive control dependencies have an
+independent Lean model and Rust comparison. The new generic source fixture
+checks and executes through C, Cranelift and LLVM, in dictionary and specialized
+profiles. Disabling source fact filtering makes the scope-leak rejection test
+fail; restoration makes it pass. The 2,007-request control comparison checks 504
+exact accepted contexts with no disagreements, and the P1 plan comparison stays
+at 2,003 requests / 1,820 exact contexts with no disagreements.
+
+P2 is still open. Shared source joins and kept loops remain under construction.
+Adversarial review also found that legacy arithmetic contracts/proofs bypass the
+typed scope bridge; its independent scope model is being added separately.
+The old implementation test that assigned a call result inside both branches
+and used their private guarantees afterward must be reconciled to the owner's
+explicit scope decision. Conditional value equality does not export an unnamed
+callee guarantee; a direct return before leaving the branch remains valid.
+No complete workspace or performance result is claimed for this unfinished P2
+increment, and P3–P9 retain their stated status.
+
+### 2026-12-04, P2 scope and shared-return increment validated
+
+Source proof/rewrite scopes now follow actual lexical blocks through terminal
+branches and early returns. Shared final returns use one common source context,
+with checked conditional equations for differing returned values, and transport
+one proved source goal to every actual predecessor. Private call guarantees do
+not leave their blocks. Explicit proof values can leave pure proof blocks;
+old captures remain old after writes. Checked-let certificates retain erased
+proof statements, including unused ones. No runtime proof state is introduced.
+
+The legacy arithmetic path also checks lexical fact visibility, including
+calls, assertions, explicit proofs, joins and labeled loop transfers. Generic
+preparation retains the exact source declaration and structural scope overlay.
+Source CLI admission enforces the policy before either erasure strategy. Unique
+source declaration keys keep diagnostics correct when two traits have methods
+with the same spelling on the same receiver. Required bodyless trait members
+never receive body metadata. Tail `if`/`match` returns occur within their source
+arms, preserving both facts and ownership cleanup.
+
+A root-only scope without nested scopes, diagnostic locations or proof
+statements can omit its extra admission pass after marker validation. The
+independent model compares 172 eligible cases with ordinary checking. Removing
+the unreachable-proof exclusion in an isolated mutation makes its test fail.
+Rust marker tests reject missing, duplicated, reshaped or misnested metadata.
+The earlier Rust source-visibility mutation falsely accepts the leaked-fact
+regression and is detected; the check is restored. Adversarial review found and
+fixed bodyless-member registration and member diagnostic identity. Independent
+join mutations test premise/proof admission and exact predecessor substitution.
+
+Validation: the full Rust workspace, all 136 logical tests, formatting and
+workspace clippy pass. The new generic scope fixture executes in both profiles
+through C, Cranelift and LLVM; the complete generic execution suite has 14 tests.
+Lean's full litmus/random suite and focused plan/control/join suites pass. The
+control comparison covers 5,009 requests and 2,959 exact accepted contexts; the
+arithmetic scope comparison covers 4,000 requests with 2,002 accepted, including
+generic functions and trait/impl members. The straight-line plan comparison
+retains 2,003 requests and 1,820 exact contexts. All have zero disagreements.
+Core comparison retains 372 fixtures, 20,000 random programs, six 1,000-case
+certificate generators and 20,000 search questions, with zero disagreements.
+Runtime comparison executes 134 of 200 generated programs through all three
+backends, with zero disagreements. Repository checks cover 547 rules, 362
+examples and 104 issues, with zero errors and the two existing warnings.
+
+Implementation snapshots now reflect tail returns and exact return locations;
+loop/alias core snapshots are unchanged after flattening Blocks. The older
+branch-call test now distinguishes a direct branch return from assigning the
+result and trying to use its private guarantee outside, as the owner decided.
+No decided litmus program, expected error or verdict changes.
+
+P2 remains open: general source proof statements after continuing joins,
+subsequent forks, mixed runtime/proof exports and kept typed loops are not yet
+integrated. Checked persistent join helpers currently cover a first binary join
+followed by straight-line overwrites/calls, with an independently generated
+old-proof-capture control. The independent typed loop model is separate work;
+this increment does not enable typed loop source or core acceptance. P3–P9 and
+the parent reconciliation task remain open. Comparison agreement and marker
+validation are not a proof of source-to-core preservation.
+
+Performance for this increment is recorded in perf/generic-proof-scopes.json
+and perf/log.jsonl with exact frozen binaries and sources. The unchanged
+20-copy package costs +25.39% elaboration instructions versus P1 (392,719,784
+versus 313,204,108), improved from the initial +109.84% checkpoint. Sparse/dense
+32-call proof sequences cost +20.53%/+7.38%; newest-first visible-fact search
+removes the initial dense regression of about 9.7 times P1. Small-core checking
+costs +1.73%. All rejected-input counts remain explicit; P1 rejects the new
+nested-scope source. Root-only scope omission avoids redundant source admission
+for eligible functions, but nontrivial legacy scopes still require the source
+policy pass before transformed backend admission. These costs remain visible
+under compile-time-change; no whole-build or runtime speed claim is made.

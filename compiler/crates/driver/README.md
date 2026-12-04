@@ -88,7 +88,10 @@ erasure, backend preparation, C text/native code generation, native object
 assembly, artifact writes, C compilation and linking as applicable. Native
 C compilation is explicitly zero. LLVM reports `codegen-llvm`, `llvm-verify`,
 `llvm-optimize` and `llvm-object`; release uses O3 without LTO or fast math. Samples do not overlap; total also includes
-setup, diagnostics and small gaps. Timing-report serialization and program
+setup, diagnostics and small gaps. Source programs with arithmetic scope
+metadata additionally report `source-proof-scopes`: core admission with source
+fact visibility enforced before erasure or specialization. Backend admission
+still rechecks the transformed program. Timing-report serialization and program
 execution are excluded. `--threads N` selects workers, with 0 meaning all
 available cores. C compiler and linker processes use their default workers.
 For reproducible synthetic measurements with tool versions and repeated

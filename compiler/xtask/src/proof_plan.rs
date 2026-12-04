@@ -18,28 +18,28 @@ impl Drop for Adapter {
     }
 }
 
-fn constant(name: &str) -> Term {
+pub(super) fn constant(name: &str) -> Term {
     Term::Constant {
         name: name.into(),
         levels: vec![],
     }
 }
-fn lam(domain: Term, body: Term) -> Term {
+pub(super) fn lam(domain: Term, body: Term) -> Term {
     Term::Lam {
         domain: Box::new(domain),
         body: Box::new(body),
     }
 }
-fn app(f: Term, arg: Term) -> Term {
+pub(super) fn app(f: Term, arg: Term) -> Term {
     Term::App {
         r#fn: Box::new(f),
         arg: Box::new(arg),
     }
 }
-fn bound(index: u32) -> Term {
+pub(super) fn bound(index: u32) -> Term {
     Term::Bound { index }
 }
-fn model(ty: &Ty) -> Term {
+pub(super) fn model(ty: &Ty) -> Term {
     match ty {
         Ty::Unit => Term::Constant {
             name: "PUnit".into(),
@@ -49,7 +49,7 @@ fn model(ty: &Ty) -> Term {
         _ => constant("Nat"),
     }
 }
-fn post(ty: &Ty, same: bool) -> TypedPostcondition {
+pub(super) fn post(ty: &Ty, same: bool) -> TypedPostcondition {
     let m = model(ty);
     let predicate = if same {
         [m.clone(), bound(0), bound(1)].into_iter().fold(
@@ -70,7 +70,7 @@ fn post(ty: &Ty, same: bool) -> TypedPostcondition {
         proof: constant("True.intro"),
     }
 }
-fn function(name: &str, ty: &Ty, body: Stmt, typed: bool) -> FnDecl {
+pub(super) fn function(name: &str, ty: &Ty, body: Stmt, typed: bool) -> FnDecl {
     FnDecl {
         name: name.into(),
         linkage: Default::default(),
@@ -91,10 +91,10 @@ fn function(name: &str, ty: &Ty, body: Stmt, typed: bool) -> FnDecl {
         typed_postcondition: typed.then(|| post(ty, name == "identity")),
     }
 }
-fn copy(name: &str) -> Operand {
+pub(super) fn copy(name: &str) -> Operand {
     Operand::Copy(Place::Loc(name.into()))
 }
-fn moved(name: &str) -> Operand {
+pub(super) fn moved(name: &str) -> Operand {
     Operand::Move(Place::Loc(name.into()))
 }
 fn generated(seed: usize) -> Value {

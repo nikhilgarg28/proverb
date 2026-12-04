@@ -125,6 +125,7 @@ struct Sym {
     /// latest last (the model keeps them latest first)
     states: Vec<(Key, TermId)>,
     facts: Vec<TermId>,
+    source_facts: Option<crate::source_fact_scope::State>,
     /// locals lent for a lifetime, the latest first: the key, and whether
     /// exclusively
     lent: Vec<(Name, TermId, bool)>,
@@ -1820,6 +1821,7 @@ impl<'a, 'p> Cx<'a, 'p> {
         }
         // a fact survives if both branches have it; the facts both started
         // with are at the front of both lists, in the same places
+        let source_before = x.source_facts.as_ref().map(|_| x.facts.clone());
         let shared = x
             .facts
             .iter()
@@ -1835,6 +1837,13 @@ impl<'a, 'p> Cx<'a, 'p> {
             }
         }
         x.facts.truncate(keep);
+        match (&x.source_facts, &y.source_facts, source_before) {
+            (Some(a), Some(b), Some(before)) => {
+                x.source_facts = Some(a.joined(&before, b, &y.facts, &x.facts)?)
+            }
+            (None, None, None) => {}
+            _ => return Err("source fact scope: a join lost its source metadata".into()),
+        }
         Ok(())
     }
 
@@ -2062,13 +2071,110 @@ impl<'a, 'p> Cx<'a, 'p> {
     /// `D; J; G; L |- s`. On `true`, `s` is the state after the statement;
     /// on `false`, no path through the statement reaches its end and `s`
     /// means nothing.
+    fn contains_source_proof(&self, stmt: &IStmt) -> bool {
+        match stmt {
+            IStmt::Prove(_) => true,
+            IStmt::Block(code) => self
+                .lists
+                .stmts(*code)
+                .iter()
+                .any(|s| self.contains_source_proof(s)),
+            IStmt::SourceScope(_, body) | IStmt::SourceLocation(_, body) | IStmt::Loop(_, body) => {
+                self.contains_source_proof(self.lists.stmt(*body))
+            }
+            IStmt::Ite(_, a, b) => {
+                self.contains_source_proof(self.lists.stmt(*a))
+                    || self.contains_source_proof(self.lists.stmt(*b))
+            }
+            IStmt::Case(_, arms) => self
+                .lists
+                .arms(*arms)
+                .iter()
+                .any(|a| self.contains_source_proof(&a.body)),
+            _ => false,
+        }
+    }
     fn stmt(&mut self, stmt: &IStmt, s: &mut Sym) -> Chk<bool> {
+        if s.source_facts.is_none() {
+            return self.stmt_inner(stmt, s);
+        }
+        use crate::source_fact_scope::Origin;
+        let structural = matches!(
+            stmt,
+            IStmt::Block(_)
+                | IStmt::SourceScope(..)
+                | IStmt::SourceLocation(..)
+                | IStmt::Ite(..)
+                | IStmt::Case(..)
+                | IStmt::Loop(..)
+        );
+        let before = s.facts.len();
+        let owner = s.source_facts.as_ref().map(|m| m.owner());
+        let continuing = self.stmt_inner(stmt, s)?;
+        if continuing
+            && !structural
+            && let Some(owner) = owner
+        {
+            let origin = if matches!(
+                stmt,
+                IStmt::Assign(_, IRVal::Call { .. })
+                    | IStmt::Step(..)
+                    | IStmt::Prove(_)
+                    | IStmt::Assert(_)
+                    | IStmt::HoldCall { .. }
+                    | IStmt::Release(_)
+                    | IStmt::Enter { .. }
+            ) {
+                Origin::Anonymous(owner)
+            } else {
+                Origin::Ambient
+            };
+            s.source_facts
+                .as_mut()
+                .ok_or("source fact scope: lost fact journal")?
+                .added(before, s.facts.len(), origin)?;
+        }
+        Ok(continuing)
+    }
+    fn stmt_inner(&mut self, stmt: &IStmt, s: &mut Sym) -> Chk<bool> {
         let lists = self.lists;
         match stmt {
             IStmt::Skip => Ok(true),
+            IStmt::SourceLocation(id, body) => self
+                .stmt(lists.stmt(*body), s)
+                .map_err(|e| format!("source site {id}: {e}")),
+            IStmt::SourceScope(id, body) => {
+                s.source_facts
+                    .as_mut()
+                    .ok_or("source fact scope: policy wrapper outside a source check")?
+                    .enter(*id)?;
+                let continuing = self.stmt(lists.stmt(*body), s)?;
+                if continuing {
+                    s.source_facts.as_mut().unwrap().leave(*id, &mut s.facts)?;
+                }
+                for (_, state) in self.breaks.iter_mut().chain(self.conts.iter_mut()) {
+                    if let Some(source) = state.source_facts.as_mut()
+                        && source.scopes.contains(id)
+                    {
+                        source.leave(*id, &mut state.facts)?;
+                    }
+                }
+                Ok(continuing)
+            }
             IStmt::Block(stmts) => {
-                for st in lists.stmts(*stmts) {
+                let source = s.source_facts.is_some();
+                let code = lists.stmts(*stmts);
+                for (index, st) in code.iter().enumerate() {
                     if !self.stmt(st, s)? {
+                        if source
+                            && code[index + 1..]
+                                .iter()
+                                .any(|s| self.contains_source_proof(s))
+                        {
+                            return Err(
+                                "source fact scope: an unreachable proof was not checked".into()
+                            );
+                        }
                         return Ok(false);
                     }
                 }
@@ -2341,6 +2447,12 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let mut other = s.clone();
                 s.facts.push(c);
                 other.facts.push(self.st.negated(c));
+                if let Some(source) = s.source_facts.as_mut() {
+                    source.flow();
+                }
+                if let Some(source) = other.source_facts.as_mut() {
+                    source.flow();
+                }
                 let then_ends = self.stmt(lists.stmt(*t), s)?;
                 let else_ends = self.stmt(lists.stmt(*e), &mut other)?;
                 match (then_ends, else_ends) {
@@ -2383,6 +2495,9 @@ impl<'a, 'p> Cx<'a, 'p> {
                             self.st.negated(c)
                         };
                         a.facts.push(fact);
+                        if let Some(source) = a.source_facts.as_mut() {
+                            source.flow();
+                        }
                         if self.stmt(&arm.body, &mut a)? {
                             outs.push(a);
                         }
@@ -2899,6 +3014,25 @@ impl<'a, 'p> Cx<'a, 'p> {
 impl<'p> Worker<'p> {
     /// A function definition.
     pub fn check_fn(&mut self, d: &Decls<'p>, f: &'p FnDecl, sig: &Sig) -> Chk<()> {
+        self.check_fn_with_source(d, f, sig, None)
+    }
+    pub(crate) fn check_fn_with_source(
+        &mut self,
+        d: &Decls<'p>,
+        f: &'p FnDecl,
+        sig: &Sig,
+        source: Option<&'p crate::source_fact_scope::Code>,
+    ) -> Chk<()> {
+        if let Some(code) = source {
+            if f.typed_postcondition.is_some() {
+                return Err("source fact scope: typed certificates require the typed source-control checker".into());
+            }
+            code.validate()?;
+            if !f.body.as_ref().is_some_and(|body| code.agrees(body)) {
+                return Err("source fact scope: metadata does not erase to the exact body".into());
+            }
+        }
+
         if std::iter::once(sig.ret)
             .chain(sig.params.iter().map(|p| p.ty))
             .chain(sig.needs.iter().map(|p| p.ty))
@@ -2929,13 +3063,16 @@ impl<'p> Worker<'p> {
         self.search.reset();
         self.scope.reset(&d.names);
         self.lists.clear();
-        let body = Lower {
+        let mut lower = Lower {
             names: &d.names,
             scope: &mut self.scope,
             store: &mut self.store,
             lists: &mut self.lists,
-        }
-        .stmt(body);
+        };
+        let body = match source {
+            Some(code) => lower.source_stmt(code),
+            None => lower.stmt(body),
+        };
 
         let st = &mut self.store;
         let mut param_terms = Binds::with_capacity(sig.params.len() + sig.needs.len());
@@ -2977,6 +3114,9 @@ impl<'p> Worker<'p> {
                 .collect(),
             ..Sym::default()
         };
+        if source.is_some() {
+            s.source_facts = Some(crate::source_fact_scope::State::new(s.facts.len()));
+        }
         let mut cx = Cx {
             d,
             sig,
@@ -3032,6 +3172,20 @@ fn weight(f: &FnDecl) -> usize {
 /// machine has. The answer does not depend on the number: if functions are
 /// rejected, the error is that of the first in the program's order.
 pub fn check_program_on(prog: &Program, threads: usize) -> Chk<()> {
+    check_program_with_sources(prog, threads, &[])
+}
+pub(crate) fn check_program_with_sources(
+    prog: &Program,
+    threads: usize,
+    sources: &[crate::source_fact_scope::ScopedFunction],
+) -> Chk<()> {
+    let mut source_ids = std::collections::BTreeSet::new();
+    for source in sources {
+        if !source_ids.insert(source.declaration) {
+            return Err("source fact scope: duplicate source declaration".into());
+        }
+        source.declaration.validate(prog, &source.code)?;
+    }
     let mut logic = (!prog.logical_definitions.is_empty()
         || prog.fns.iter().any(|f| f.typed_postcondition.is_some())
         || prog
@@ -3121,14 +3275,38 @@ pub fn check_program_on(prog: &Program, threads: usize) -> Chk<()> {
     }
 
     if prog.generics.is_empty() {
-        check_prepared(prog, threads, &[], &[])
+        let scoped = sources
+            .iter()
+            .map(|s| match s.declaration {
+                crate::source_fact_scope::Declaration::Ordinary(i) => {
+                    Ok((i, (s.diagnostic_name.clone(), s.code.clone())))
+                }
+                _ => Err("source fact scope: template in an ordinary program".to_string()),
+            })
+            .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
+        check_prepared(prog, threads, &[], &[], &scoped)
     } else {
         for prepared in crate::generics::prepare::prepare(prog)? {
+            let mut scoped = std::collections::BTreeMap::new();
+            for (identity, index) in &prepared.bodies {
+                if let Some(source) = sources.iter().find(|s| s.declaration == *identity) {
+                    let function = &prepared.program.fns[*index];
+                    let body = function
+                        .body
+                        .as_ref()
+                        .ok_or("source fact scope: prepared body is missing")?;
+                    scoped.insert(
+                        *index,
+                        (source.diagnostic_name.clone(), source.code.prepared(body)?),
+                    );
+                }
+            }
             check_prepared(
                 &prepared.program,
                 threads,
                 &prepared.abstract_types,
                 &prepared.discard_types,
+                &scoped,
             )?;
         }
         Ok(())
@@ -3140,6 +3318,7 @@ fn check_prepared(
     threads: usize,
     abstract_types: &[crate::syntax::TypeParameter],
     discard_types: &[(String, bool)],
+    sources: &std::collections::BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
 ) -> Chk<()> {
     crate::generics::declarations::target_widths(prog)?;
     let d = Decls::with_generic_evidence(prog, abstract_types, discard_types);
@@ -3185,9 +3364,14 @@ fn check_prepared(
                 if i > first_bad.load(Ordering::Relaxed) {
                     continue;
                 }
-                let result = foreign
-                    .check_definition(&prog.fns[i])
-                    .and_then(|()| worker.check_fn(&d, &prog.fns[i], &d.fns[i]));
+                let result = foreign.check_definition(&prog.fns[i]).and_then(|()| {
+                    worker.check_fn_with_source(
+                        &d,
+                        &prog.fns[i],
+                        &d.fns[i],
+                        sources.get(&i).map(|(_, code)| code),
+                    )
+                });
                 if let Err(e) = result {
                     first_bad.fetch_min(i, Ordering::Relaxed);
                     let mut slot = error.lock().unwrap_or_else(|p| p.into_inner());
@@ -3205,7 +3389,12 @@ fn check_prepared(
         work();
     });
     match error.into_inner().unwrap_or_else(|p| p.into_inner()) {
-        Some((i, e)) => Err(format!("{}: {e}", prog.fns[i].name)),
+        Some((i, e)) => Err(format!(
+            "{}: {e}",
+            sources
+                .get(&i)
+                .map_or(prog.fns[i].name.as_str(), |(name, _)| name.as_str())
+        )),
         None => Ok(()),
     }
 }

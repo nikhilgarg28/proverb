@@ -80,10 +80,12 @@ jobs:
       - name: Explicit proof terms against Lean's kernel
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
-          (cd lean && lake build proof-kernel proof-plan && lake env lean ProofPlanAdapterTests.lean && lake env lean --run TypedPostconditionPlanTests.lean)
+          (cd lean && lake build proof-kernel proof-plan proof-control source-fact-scope && lake env lean ProofPlanAdapterTests.lean && lake env lean --run TypedPostconditionPlanTests.lean && lake env lean ProofControlTests.lean && lake env lean ProofControlAdapterTests.lean && lake env lean --run ProofJoinTests.lean && lake env lean SourceFactScopeTests.lean && lake env lean SourceFactScopeAdapterTests.lean && lake env lean SourceFactScopeGenericTests.lean)
           cd compiler
           cargo xtask diff-proof --fuzz 2000
           cargo xtask diff-proof-plan --fuzz 2000
+          cargo xtask diff-proof-control --fuzz 2000
+          cargo xtask diff-source-fact-scope --fuzz 2000
       - name: The compiler's name resolution and type checking against their Lean references
         working-directory: ${{ steps.validation.outputs.root }}
         run: |

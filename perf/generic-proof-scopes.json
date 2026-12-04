@@ -1,0 +1,5187 @@
+{
+  "machine": "b038eec645a2",
+  "base_revision": "63faffb",
+  "scope": "elaboration and source-to-core CLI checking measured separately; rejected baseline inputs are not equivalent work",
+  "binaries": {
+    "p1": {
+      "xtask": "379342853e605f7d9532d974fadecbfd2719bfc342c85f6f8557201912299188",
+      "proverb": "6ff40d2aaf6b871b96950af7726d7e742f1066f84e43a82ff2a60330621ca6fe"
+    },
+    "p2_initial": {
+      "xtask": "cc37bcb1397516ae6143a5d08eda014a6b9a2bb3e26b71041678189ef4995be2",
+      "proverb": "022dc7a592f99d2bc79f60fe9ef668e0e37d0550f39b56f7cdaafd1eab00d72c"
+    },
+    "p2_eager_std_scan": {
+      "xtask": "c17df6733eecab3f5502ed2dc818527bd57376743f8f24ce302d7d5a714a68a7",
+      "proverb": "9455875c9c1d8fc16da2c41391bc744716a444210108065a52d80dc40cf64e64"
+    },
+    "p2_final": {
+      "xtask": "82c55836ef64fdf12ff188514b743568e11aeb43c5e5e3f90a347307e6c694c4",
+      "proverb": "d385cde329d48a03170832ee5b19fec48a7675f2dbce7214247c942072a1ee12"
+    }
+  },
+  "cases": [
+    {
+      "name": "existing_prefix_40",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f0(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f1(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f2(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f3(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f4(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f5(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f6(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f7(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f8(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f9(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f10(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f11(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f12(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f13(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f14(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f15(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f16(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f17(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f18(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f19(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f20(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f21(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f22(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f23(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f24(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f25(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f26(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f27(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f28(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f29(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f30(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f31(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f32(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f33(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f34(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f35(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f36(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f37(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f38(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f39(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }",
+      "elab": {
+        "p1": [
+          {
+            "accepted": true,
+            "check_ms": 6.401085,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10660
+          },
+          {
+            "accepted": true,
+            "check_ms": 5.484687,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10728
+          },
+          {
+            "accepted": true,
+            "check_ms": 5.654889,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10728
+          }
+        ],
+        "p2_initial": [
+          {
+            "accepted": true,
+            "check_ms": 6.270942,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11648
+          },
+          {
+            "accepted": true,
+            "check_ms": 7.149033,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11624
+          },
+          {
+            "accepted": true,
+            "check_ms": 7.544419,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11524
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "accepted": true,
+            "check_ms": 7.0438480000000006,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11664
+          },
+          {
+            "accepted": true,
+            "check_ms": 7.129214,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11452
+          },
+          {
+            "accepted": true,
+            "check_ms": 6.501244,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11828
+          }
+        ],
+        "p2_final": [
+          {
+            "accepted": true,
+            "check_ms": 9.146194,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11808
+          },
+          {
+            "accepted": true,
+            "check_ms": 6.348898,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11836
+          },
+          {
+            "accepted": true,
+            "check_ms": 5.757932,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11772
+          }
+        ]
+      },
+      "source_check": {
+        "p1": [
+          {
+            "process_ms": 19.304452987853438,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.223131,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.580816,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.814087,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.475349,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.993621,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.6848670000000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.031107,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.024446,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 16.209807
+            }
+          },
+          {
+            "process_ms": 17.81196301453747,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.10315300000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.161575,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.79626,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.966046,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.868215,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.3055350000000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.034901999999999996,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.019157999999999998,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 15.483873
+            }
+          },
+          {
+            "process_ms": 19.391393987461925,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.120518,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.2287739999999996,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.81632,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.580917,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.989204,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.4795719999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.036474,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.024055,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 16.452889
+            }
+          }
+        ],
+        "p2_initial": [
+          {
+            "process_ms": 19.67760600382462,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.077014,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.164228,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9302779999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.42108,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.489628,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.8792550000000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.02701,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014091,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 17.169390999999997
+            }
+          },
+          {
+            "process_ms": 18.73300800798461,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.07749500000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.368821,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.898281,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.9030430000000003,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.586029,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.292115,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.026059,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014482,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 16.337428000000003
+            }
+          },
+          {
+            "process_ms": 22.028936014976352,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.123082,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.3768230000000004,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.892533,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.104704,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.792316,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.618598,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.027311,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014882000000000001,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 19.157336
+            }
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "process_ms": 19.061014987528324,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.077344,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.120565,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.758154,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.173044,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.090777,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.414527,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.02673,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015312,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 16.843599
+            }
+          },
+          {
+            "process_ms": 19.09342300496064,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.07642299999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.6865029999999996,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9934220000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.744469,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.832325,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.335939,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.026078999999999998,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015382,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 16.905482
+            }
+          },
+          {
+            "process_ms": 17.90044500376098,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.079107,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.466666,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.807136,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.336184,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.614842,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.2785739999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.025568,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014312,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 15.800634
+            }
+          }
+        ],
+        "p2_final": [
+          {
+            "process_ms": 26.2423460080754,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.337531,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 7.007444,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.3988729999999998,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.191241,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.308582999999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.350291,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.047971,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015153,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 22.826466
+            }
+          },
+          {
+            "process_ms": 17.014393000863492,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.11325800000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.1453610000000003,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.7238519999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.188795,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.813565,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.2497120000000002,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.026469,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.016204,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.471544
+            }
+          },
+          {
+            "process_ms": 17.70111097721383,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.06435500000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.405376,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.76242,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.5301109999999998,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.475485,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.2778539999999998,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.024887,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014962,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 15.709369
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "existing_forward_40",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f0(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f1(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f2(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f3(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f4(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f5(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f6(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f7(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f8(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f9(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f10(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f11(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f12(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f13(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f14(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f15(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f16(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f17(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f18(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f19(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f20(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f21(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f22(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f23(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f24(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f25(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f26(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f27(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f28(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f29(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f30(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f31(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f32(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f33(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f34(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f35(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f36(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f37(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f38(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f39(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }",
+      "elab": {
+        "p1": [
+          {
+            "accepted": true,
+            "check_ms": 8.067054,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10340
+          },
+          {
+            "accepted": true,
+            "check_ms": 7.887587,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10516
+          },
+          {
+            "accepted": true,
+            "check_ms": 7.939444,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10516
+          }
+        ],
+        "p2_initial": [
+          {
+            "accepted": true,
+            "check_ms": 5.280234,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11456
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.972939,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11300
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.8119,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11352
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "accepted": true,
+            "check_ms": 4.500449,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11548
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.435563,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11444
+          },
+          {
+            "accepted": true,
+            "check_ms": 5.312622999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11640
+          }
+        ],
+        "p2_final": [
+          {
+            "accepted": true,
+            "check_ms": 3.787462,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11612
+          },
+          {
+            "accepted": true,
+            "check_ms": 3.86042,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11548
+          },
+          {
+            "accepted": true,
+            "check_ms": 7.542306,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11592
+          }
+        ]
+      },
+      "source_check": {
+        "p1": [
+          {
+            "process_ms": 22.384131996659562,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.119557,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.943112,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.12692,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.997474,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.173259999999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.686248,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.055902,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.021692,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 19.36917
+            }
+          },
+          {
+            "process_ms": 19.48853599606082,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.10862100000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.442631,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.0252189999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.65788,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.189522,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.3285479999999998,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.052407999999999996,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.021311,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 17.004876
+            }
+          },
+          {
+            "process_ms": 22.592296008951962,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.119136,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.6170690000000003,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.895477,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.99548,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 9.296249,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.542165,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.052487,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.026679,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 19.749198
+            }
+          }
+        ],
+        "p2_initial": [
+          {
+            "process_ms": 17.04840501770377,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.08875100000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.2596190000000003,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.841707,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.118532,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.94705,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.363881,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.0474,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015864,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.8749
+            }
+          },
+          {
+            "process_ms": 16.035901004215702,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.09423,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 2.964002,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.783511,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.358276,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.674396,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.2240140000000002,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.042493,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.016654,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 13.375229000000001
+            }
+          },
+          {
+            "process_ms": 17.94859502115287,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.11802499999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.1610039999999997,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.893614,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.977613,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.828016,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.2593560000000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.043094,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.016625,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 15.548599
+            }
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "process_ms": 23.393720999592915,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.076624,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.7687950000000003,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.021854,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.668297,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.841248,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.814979,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.055392000000000004,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.023295,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 18.458382
+            }
+          },
+          {
+            "process_ms": 17.404280981281772,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.48811299999999996,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.217978,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.767096,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.5019690000000003,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.66844,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.607983,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.040139999999999995,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.016073999999999998,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 15.519108000000001
+            }
+          },
+          {
+            "process_ms": 15.925443993182853,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.076974,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 2.933377,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.804763,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.4751589999999997,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.237091,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.298183,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.040019,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.017235,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.035399
+            }
+          }
+        ],
+        "p2_final": [
+          {
+            "process_ms": 15.405148005811498,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.06690900000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.088647,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.840295,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.366378,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.597523,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.254739,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.041832,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014963,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 13.40217
+            }
+          },
+          {
+            "process_ms": 27.935587015235797,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.279444,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 7.915719999999999,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.11381,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.569239,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.287177,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 4.773273,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.050895,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.019409,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 24.176244999999998
+            }
+          },
+          {
+            "process_ms": 17.79236100264825,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.16344299999999998,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.3666490000000002,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.78933,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.173062,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.295709,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.243603,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.042403,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.07255700000000001,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 15.29841
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "sparse_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let y8 = identity(x); let y9 = identity(x); let y10 = identity(x); let y11 = identity(x); let y12 = identity(x); let y13 = identity(x); let y14 = identity(x); let y15 = identity(x); let y16 = identity(x); let y17 = identity(x); let y18 = identity(x); let y19 = identity(x); let y20 = identity(x); let y21 = identity(x); let y22 = identity(x); let y23 = identity(x); let y24 = identity(x); let y25 = identity(x); let y26 = identity(x); let y27 = identity(x); let y28 = identity(x); let y29 = identity(x); let y30 = identity(x); let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "elab": {
+        "p1": [
+          {
+            "accepted": true,
+            "check_ms": 4.703378,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10904
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.514139,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10908
+          },
+          {
+            "accepted": true,
+            "check_ms": 10.122499,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11080
+          }
+        ],
+        "p2_initial": [
+          {
+            "accepted": true,
+            "check_ms": 43.736045000000004,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15436
+          },
+          {
+            "accepted": true,
+            "check_ms": 77.201641,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15288
+          },
+          {
+            "accepted": true,
+            "check_ms": 56.276246,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15432
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "accepted": true,
+            "check_ms": 10.583683,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12192
+          },
+          {
+            "accepted": true,
+            "check_ms": 6.539861,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12140
+          },
+          {
+            "accepted": true,
+            "check_ms": 5.356557,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12368
+          }
+        ],
+        "p2_final": [
+          {
+            "accepted": true,
+            "check_ms": 6.168411000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12288
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.969895,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12212
+          },
+          {
+            "accepted": true,
+            "check_ms": 8.414738999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12244
+          }
+        ]
+      },
+      "source_check": {
+        "p1": [
+          {
+            "process_ms": 17.570384981809184,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.105837,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.193642,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.741008,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.801943,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.487859,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.7221719999999998,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.044195,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.021642,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.276985000000002
+            }
+          },
+          {
+            "process_ms": 48.61076801898889,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.11434000000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.46942,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.866855,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.900873,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 17.172174,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 9.416122000000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.514983,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.491999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 40.303849
+            }
+          },
+          {
+            "process_ms": 42.88219500449486,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 1.148482,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 8.367179,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.2095420000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 8.444954,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 10.310306,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.439275,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.41348300000000004,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.185435,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 32.932887
+            }
+          }
+        ],
+        "p2_initial": [
+          {
+            "process_ms": 79.01513899560086,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.090904,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.635408,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.881116,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.497292,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 65.39202900000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.731585,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.036214,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.013259,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 76.504043
+            }
+          },
+          {
+            "process_ms": 68.79805898643099,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.41757900000000003,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.4212190000000002,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.97853,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.348613,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 42.087502,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.723374,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.131055,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.105566,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 54.011399000000004
+            }
+          },
+          {
+            "process_ms": 74.49714897666126,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.264352,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 7.302881,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.1134000000000002,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.956684,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 53.405401999999995,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.697755,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.036955,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012509,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 69.244521
+            }
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "process_ms": 16.16761801415123,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.076984,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.09065,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.687189,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.5715120000000002,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.497567,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.291203,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.031155999999999996,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.032196999999999996,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.418766
+            }
+          },
+          {
+            "process_ms": 17.68547698156908,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.184293,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.255905,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.707488,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.3086830000000003,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.324512,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.584478,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.034872,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.011837,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 15.5611
+            }
+          },
+          {
+            "process_ms": 16.22780700563453,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.0809,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.051882,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.726526,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.44823,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.48598,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.392613,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.033069,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.03372,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.399258
+            }
+          }
+        ],
+        "p2_final": [
+          {
+            "process_ms": 17.022354004438967,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.077004,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 2.981488,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.959101,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.273371,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.806054,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.366255,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.032178000000000005,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.010987,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.723577
+            }
+          },
+          {
+            "process_ms": 20.198851998429745,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.166157,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.7181990000000003,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.718275,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.986147,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.458753000000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.549286,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.061600999999999996,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014151,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 17.854927999999997
+            }
+          },
+          {
+            "process_ms": 18.104948016116396,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.09006399999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.417173,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.760827,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.439507,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.356739999999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.3499,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.032479,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012698,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 15.63612
+            }
+          }
+        ]
+      },
+      "elab_instructions": {
+        "p1": 36070162,
+        "p2_initial": 396577106,
+        "p2_final": 43474936
+      }
+    },
+    {
+      "name": "dense_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let h0: @(same(x,y0)) = _; let y1 = identity(x); let h1: @(same(x,y1)) = _; let y2 = identity(x); let h2: @(same(x,y2)) = _; let y3 = identity(x); let h3: @(same(x,y3)) = _; let y4 = identity(x); let h4: @(same(x,y4)) = _; let y5 = identity(x); let h5: @(same(x,y5)) = _; let y6 = identity(x); let h6: @(same(x,y6)) = _; let y7 = identity(x); let h7: @(same(x,y7)) = _; let y8 = identity(x); let h8: @(same(x,y8)) = _; let y9 = identity(x); let h9: @(same(x,y9)) = _; let y10 = identity(x); let h10: @(same(x,y10)) = _; let y11 = identity(x); let h11: @(same(x,y11)) = _; let y12 = identity(x); let h12: @(same(x,y12)) = _; let y13 = identity(x); let h13: @(same(x,y13)) = _; let y14 = identity(x); let h14: @(same(x,y14)) = _; let y15 = identity(x); let h15: @(same(x,y15)) = _; let y16 = identity(x); let h16: @(same(x,y16)) = _; let y17 = identity(x); let h17: @(same(x,y17)) = _; let y18 = identity(x); let h18: @(same(x,y18)) = _; let y19 = identity(x); let h19: @(same(x,y19)) = _; let y20 = identity(x); let h20: @(same(x,y20)) = _; let y21 = identity(x); let h21: @(same(x,y21)) = _; let y22 = identity(x); let h22: @(same(x,y22)) = _; let y23 = identity(x); let h23: @(same(x,y23)) = _; let y24 = identity(x); let h24: @(same(x,y24)) = _; let y25 = identity(x); let h25: @(same(x,y25)) = _; let y26 = identity(x); let h26: @(same(x,y26)) = _; let y27 = identity(x); let h27: @(same(x,y27)) = _; let y28 = identity(x); let h28: @(same(x,y28)) = _; let y29 = identity(x); let h29: @(same(x,y29)) = _; let y30 = identity(x); let h30: @(same(x,y30)) = _; let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "elab": {
+        "p1": [
+          {
+            "accepted": true,
+            "check_ms": 34.382536,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 16296
+          },
+          {
+            "accepted": true,
+            "check_ms": 37.191583,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 16364
+          },
+          {
+            "accepted": true,
+            "check_ms": 28.556990000000003,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 16336
+          }
+        ],
+        "p2_initial": [
+          {
+            "accepted": true,
+            "check_ms": 465.207296,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 48568
+          },
+          {
+            "accepted": true,
+            "check_ms": 389.008636,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 48548
+          },
+          {
+            "accepted": true,
+            "check_ms": 311.512984,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 48668
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "accepted": true,
+            "check_ms": 33.664466,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18264
+          },
+          {
+            "accepted": true,
+            "check_ms": 42.093396,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18540
+          },
+          {
+            "accepted": true,
+            "check_ms": 40.484192,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18544
+          }
+        ],
+        "p2_final": [
+          {
+            "accepted": true,
+            "check_ms": 51.528166999999996,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18640
+          },
+          {
+            "accepted": true,
+            "check_ms": 51.585175,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18436
+          },
+          {
+            "accepted": true,
+            "check_ms": 32.736964,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18548
+          }
+        ]
+      },
+      "source_check": {
+        "p1": [
+          {
+            "process_ms": 55.75309999403544,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.12909099999999998,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.093283,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.770451,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.010632,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 38.614787,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.7525000000000004,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.058486,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.022994,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 50.951586
+            }
+          },
+          {
+            "process_ms": 44.223831995623186,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.137714,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.1404929999999998,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.7249939999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.6328229999999997,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 30.125504,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.968188,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.06666899999999999,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.023014,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 41.118922000000005
+            }
+          },
+          {
+            "process_ms": 51.442786992993206,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.13297699999999998,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.434609,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8746360000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.8565639999999997,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 34.851493999999995,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.0781099999999997,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.050344,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.018287,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 46.771766
+            }
+          }
+        ],
+        "p2_initial": [
+          {
+            "process_ms": 343.96667598048225,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.097704,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.440768,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.751463,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.7314879999999997,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 327.95867899999996,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.076928,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.04684,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015563,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 339.356195
+            }
+          },
+          {
+            "process_ms": 429.9332140071783,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.090004,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.344646,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.784191,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.554617,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 412.528401,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.054065,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.046299,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015012,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 423.815685
+            }
+          },
+          {
+            "process_ms": 316.43111098674126,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.093939,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.123648,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.769039,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.319237,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 301.897878,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.983911,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.046008,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.013009,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 312.47562
+            }
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "process_ms": 45.895880000898615,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.075041,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.037181,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.7193959999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.733302,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 32.530195,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.838737,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.039448,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014772,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 43.198873
+            }
+          },
+          {
+            "process_ms": 60.55690100765787,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.084425,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.30681,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.763301,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.676608,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 47.170695,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.7142120000000003,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.039558,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012849,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 57.965761
+            }
+          },
+          {
+            "process_ms": 57.359998987521976,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.110003,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.355642,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.7686289999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.5418390000000004,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 42.422083,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 4.255536,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.056242999999999994,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015913,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 54.777541
+            }
+          }
+        ],
+        "p2_final": [
+          {
+            "process_ms": 71.13031699554995,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.151715,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.7885340000000003,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.7458049999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.589309,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 56.834713,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.69905,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.037856,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014301999999999999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 68.052816
+            }
+          },
+          {
+            "process_ms": 42.02524301945232,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.08098999999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.039755,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.717133,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.233502,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 29.822744,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.5450120000000003,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.038838000000000004,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.013380000000000001,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 39.69225
+            }
+          },
+          {
+            "process_ms": 56.56743299914524,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.18995199999999998,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.348192,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.952762,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.286591,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 33.628023999999996,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 5.479699999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.044936,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012879,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 49.130527
+            }
+          }
+        ]
+      },
+      "elab_instructions": {
+        "p1": 263014490,
+        "p2_initial": 2554349005,
+        "p2_final": 282420362
+      }
+    },
+    {
+      "name": "nested_scopes_32",
+      "source": "logic fn known(n:Nat)->Prop { n === n }\nfn learn(n:u32) gives(@(known(n))) { rewrite known(n) => (n === n) using unfold!(known(n)); }\nfn f(n:u32) { learn(n); { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; }\n",
+      "elab": {
+        "p1": [
+          {
+            "accepted": true,
+            "check_ms": 0.600009,
+            "errors": 2,
+            "parse_ms": 0.0,
+            "rss_kb": 9480
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.5263899999999999,
+            "errors": 2,
+            "parse_ms": 0.0,
+            "rss_kb": 9620
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.5278120000000001,
+            "errors": 2,
+            "parse_ms": 0.0,
+            "rss_kb": 9544
+          }
+        ],
+        "p2_initial": [
+          {
+            "accepted": true,
+            "check_ms": 3.276274,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11360
+          },
+          {
+            "accepted": true,
+            "check_ms": 3.294471,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11352
+          },
+          {
+            "accepted": true,
+            "check_ms": 3.223015,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11260
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "accepted": true,
+            "check_ms": 4.887643,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11228
+          },
+          {
+            "accepted": true,
+            "check_ms": 3.402672,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11532
+          },
+          {
+            "accepted": true,
+            "check_ms": 3.770477,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11472
+          }
+        ],
+        "p2_final": [
+          {
+            "accepted": true,
+            "check_ms": 3.114325,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11228
+          },
+          {
+            "accepted": true,
+            "check_ms": 2.791557,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11608
+          },
+          {
+            "accepted": true,
+            "check_ms": 5.889928,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11548
+          }
+        ]
+      },
+      "source_check": {
+        "p1": [
+          {
+            "process_ms": 11.412529012886807,
+            "exit_code": 1,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.12381299999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.126763,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.899452,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.6949650000000003,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.592829,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 8.777425000000001
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate a typed postcondition without one named result to the core yet\n --> /tmp/proverb-p2-paired/nested_scopes_32/main.prvb:2:1\n  |\n2 | fn learn(n:u32) gives(@(known(n))) { rewrite known(n) => (n === n) using unfold!(known(n)); }\n  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this part of a proposition to the core yet\n --> /tmp/proverb-p2-paired/nested_scopes_32/main.prvb:3:33\n  |\n3 | fn f(n:u32) { learn(n); { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; }\n  |                                 ^^^^^^^^ here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\n"
+          },
+          {
+            "process_ms": 11.254368990194052,
+            "exit_code": 1,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.102051,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.0030289999999997,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9114,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.297447,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.571376,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 9.097439000000001
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate a typed postcondition without one named result to the core yet\n --> /tmp/proverb-p2-paired/nested_scopes_32/main.prvb:2:1\n  |\n2 | fn learn(n:u32) gives(@(known(n))) { rewrite known(n) => (n === n) using unfold!(known(n)); }\n  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this part of a proposition to the core yet\n --> /tmp/proverb-p2-paired/nested_scopes_32/main.prvb:3:33\n  |\n3 | fn f(n:u32) { learn(n); { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; }\n  |                                 ^^^^^^^^ here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\n"
+          },
+          {
+            "process_ms": 12.946977018145844,
+            "exit_code": 1,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.090024,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.673894,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.900014,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.325006999999999,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.66845,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 10.100095
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate a typed postcondition without one named result to the core yet\n --> /tmp/proverb-p2-paired/nested_scopes_32/main.prvb:2:1\n  |\n2 | fn learn(n:u32) gives(@(known(n))) { rewrite known(n) => (n === n) using unfold!(known(n)); }\n  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this part of a proposition to the core yet\n --> /tmp/proverb-p2-paired/nested_scopes_32/main.prvb:3:33\n  |\n3 | fn f(n:u32) { learn(n); { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; { prove(known(n)); }; }\n  |                                 ^^^^^^^^ here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\n"
+          }
+        ],
+        "p2_initial": [
+          {
+            "process_ms": 15.539932996034622,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.099647,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.378616,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.872903,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.452845,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 3.9198779999999998,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.802189,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.015814,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012168,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 12.818982
+            }
+          },
+          {
+            "process_ms": 14.8882890061941,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.136853,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 2.920607,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.780266,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.3799170000000003,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 3.692631,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.7550290000000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.014892,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.010165,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 11.851138
+            }
+          },
+          {
+            "process_ms": 13.686477002920583,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.09143499999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.157418,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.76322,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.545843,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 3.2196,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.707148,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.015112,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.010586,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 11.641517
+            }
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "process_ms": 15.001588995801285,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.084935,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.457893,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.726707,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.683539,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 3.727053,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.1188879999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.011998,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.01333,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 12.96387
+            }
+          },
+          {
+            "process_ms": 13.347458007046953,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.090654,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.343825,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.7514839999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.118291,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 3.351326,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.691796,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.012248,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.011447,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 11.489585
+            }
+          },
+          {
+            "process_ms": 13.454106985591352,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.072808,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.008258,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.982455,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.213171,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 3.707194,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.697984,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.013009,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.010275999999999999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 11.840155
+            }
+          }
+        ],
+        "p2_final": [
+          {
+            "process_ms": 12.696374993538484,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.07591300000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 2.967378,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.7627499999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.264198,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 2.932516,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.741418,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.012348,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.010555,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 10.881196
+            }
+          },
+          {
+            "process_ms": 32.36615899368189,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.071135,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 2.927187,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.752075,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.5209719999999995,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.005923999999998,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.460524,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.07788600000000001,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.010475,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 19.484715
+            }
+          },
+          {
+            "process_ms": 125.75642098090611,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.315718,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 12.155674,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 2.203516,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 25.144381,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 45.584502,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 8.721475,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.07107500000000001,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.270331,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 104.07080500000001
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "plain_nested_40",
+      "source": "fn f0(a:u32)->u32 { let b = { a }; b }\nfn f1(a:u32)->u32 { let b = { a }; b }\nfn f2(a:u32)->u32 { let b = { a }; b }\nfn f3(a:u32)->u32 { let b = { a }; b }\nfn f4(a:u32)->u32 { let b = { a }; b }\nfn f5(a:u32)->u32 { let b = { a }; b }\nfn f6(a:u32)->u32 { let b = { a }; b }\nfn f7(a:u32)->u32 { let b = { a }; b }\nfn f8(a:u32)->u32 { let b = { a }; b }\nfn f9(a:u32)->u32 { let b = { a }; b }\nfn f10(a:u32)->u32 { let b = { a }; b }\nfn f11(a:u32)->u32 { let b = { a }; b }\nfn f12(a:u32)->u32 { let b = { a }; b }\nfn f13(a:u32)->u32 { let b = { a }; b }\nfn f14(a:u32)->u32 { let b = { a }; b }\nfn f15(a:u32)->u32 { let b = { a }; b }\nfn f16(a:u32)->u32 { let b = { a }; b }\nfn f17(a:u32)->u32 { let b = { a }; b }\nfn f18(a:u32)->u32 { let b = { a }; b }\nfn f19(a:u32)->u32 { let b = { a }; b }\nfn f20(a:u32)->u32 { let b = { a }; b }\nfn f21(a:u32)->u32 { let b = { a }; b }\nfn f22(a:u32)->u32 { let b = { a }; b }\nfn f23(a:u32)->u32 { let b = { a }; b }\nfn f24(a:u32)->u32 { let b = { a }; b }\nfn f25(a:u32)->u32 { let b = { a }; b }\nfn f26(a:u32)->u32 { let b = { a }; b }\nfn f27(a:u32)->u32 { let b = { a }; b }\nfn f28(a:u32)->u32 { let b = { a }; b }\nfn f29(a:u32)->u32 { let b = { a }; b }\nfn f30(a:u32)->u32 { let b = { a }; b }\nfn f31(a:u32)->u32 { let b = { a }; b }\nfn f32(a:u32)->u32 { let b = { a }; b }\nfn f33(a:u32)->u32 { let b = { a }; b }\nfn f34(a:u32)->u32 { let b = { a }; b }\nfn f35(a:u32)->u32 { let b = { a }; b }\nfn f36(a:u32)->u32 { let b = { a }; b }\nfn f37(a:u32)->u32 { let b = { a }; b }\nfn f38(a:u32)->u32 { let b = { a }; b }\nfn f39(a:u32)->u32 { let b = { a }; b }\nfn main()->u32{f0(0)}",
+      "elab": {
+        "p1": [
+          {
+            "accepted": true,
+            "check_ms": 0.321276,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 9416
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.368506,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 9524
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.329818,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 9384
+          }
+        ],
+        "p2_initial": [
+          {
+            "accepted": true,
+            "check_ms": 0.508724,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10644
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.6260979999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10708
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.5380670000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10600
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "accepted": true,
+            "check_ms": 1.016085,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10704
+          },
+          {
+            "accepted": true,
+            "check_ms": 1.077747,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10796
+          },
+          {
+            "accepted": true,
+            "check_ms": 1.003397,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10824
+          }
+        ],
+        "p2_final": [
+          {
+            "accepted": true,
+            "check_ms": 4.35224,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10764
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.515424,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10912
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.48268500000000003,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10696
+          }
+        ]
+      },
+      "source_check": {
+        "p1": [
+          {
+            "process_ms": 11.63479799288325,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.095141,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.135155,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.924901,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.657008,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.366002,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.17233600000000002,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.055572,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.021011,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.576336
+            }
+          },
+          {
+            "process_ms": 10.697249002987519,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.116162,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 2.961037,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.722811,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.7126799999999998,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.408946,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.15823399999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.132356,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.024936999999999997,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.505441000000001
+            }
+          },
+          {
+            "process_ms": 10.980638995533809,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.103514,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.060855,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.7303919999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.423473,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.361005,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.192084,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.055903,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.020991,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.159059
+            }
+          }
+        ],
+        "p2_initial": [
+          {
+            "process_ms": 10.647875984432176,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.076543,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 2.944092,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.815449,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.289424,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.5644359999999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.19811399999999998,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 0.084926,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.046249,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.016765,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.302902
+            }
+          },
+          {
+            "process_ms": 13.558848993852735,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.18305200000000002,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.478715,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9790599999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.101647,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.788308,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.33467600000000003,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 0.093829,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.043684,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.017646,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 10.524763
+            }
+          },
+          {
+            "process_ms": 11.118056980194524,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.082082,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.334921,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.7322439999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.344846,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.753006,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.19547,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 0.07540100000000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.045468,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.017825999999999998,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.735392
+            }
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "process_ms": 10.372140997787938,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.075092,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 2.8628120000000004,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.74887,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.4738379999999998,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.187449,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.174729,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 0.070424,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.040981,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.018127,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.790727
+            }
+          },
+          {
+            "process_ms": 10.250470018945634,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.06755,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 2.871335,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.825354,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.450874,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.0300159999999998,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.166647,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 0.068672,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.06318299999999999,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014592,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.683036999999999
+            }
+          },
+          {
+            "process_ms": 10.618765983963385,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.068792,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.13132,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.825553,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.390644,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.1577250000000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.201749,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 0.112446,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.042944,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.016884999999999997,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 9.086785
+            }
+          }
+        ],
+        "p2_final": [
+          {
+            "process_ms": 26.599578006425872,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.218774,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 9.380421,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.226478,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 7.749294,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 2.115254,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.41048799999999996,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 0.076223,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.04705,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.017837,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 21.399893
+            }
+          },
+          {
+            "process_ms": 13.531036995118484,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.080429,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.209296,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.753106,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.860742,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.471629,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.571888,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 0.07328899999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.045688,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.016935,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 9.227976
+            }
+          },
+          {
+            "process_ms": 35.45121097704396,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.776621,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 15.785502999999999,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.78769,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.836351,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 2.878256,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.351321,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 0.088841,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.046159000000000006,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.016765,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 28.76699
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "plain_flat_40",
+      "source": "fn f0(a:u32)->u32 { a }\nfn f1(a:u32)->u32 { a }\nfn f2(a:u32)->u32 { a }\nfn f3(a:u32)->u32 { a }\nfn f4(a:u32)->u32 { a }\nfn f5(a:u32)->u32 { a }\nfn f6(a:u32)->u32 { a }\nfn f7(a:u32)->u32 { a }\nfn f8(a:u32)->u32 { a }\nfn f9(a:u32)->u32 { a }\nfn f10(a:u32)->u32 { a }\nfn f11(a:u32)->u32 { a }\nfn f12(a:u32)->u32 { a }\nfn f13(a:u32)->u32 { a }\nfn f14(a:u32)->u32 { a }\nfn f15(a:u32)->u32 { a }\nfn f16(a:u32)->u32 { a }\nfn f17(a:u32)->u32 { a }\nfn f18(a:u32)->u32 { a }\nfn f19(a:u32)->u32 { a }\nfn f20(a:u32)->u32 { a }\nfn f21(a:u32)->u32 { a }\nfn f22(a:u32)->u32 { a }\nfn f23(a:u32)->u32 { a }\nfn f24(a:u32)->u32 { a }\nfn f25(a:u32)->u32 { a }\nfn f26(a:u32)->u32 { a }\nfn f27(a:u32)->u32 { a }\nfn f28(a:u32)->u32 { a }\nfn f29(a:u32)->u32 { a }\nfn f30(a:u32)->u32 { a }\nfn f31(a:u32)->u32 { a }\nfn f32(a:u32)->u32 { a }\nfn f33(a:u32)->u32 { a }\nfn f34(a:u32)->u32 { a }\nfn f35(a:u32)->u32 { a }\nfn f36(a:u32)->u32 { a }\nfn f37(a:u32)->u32 { a }\nfn f38(a:u32)->u32 { a }\nfn f39(a:u32)->u32 { a }\nfn main()->u32{f0(0)}",
+      "elab": {
+        "p1": [
+          {
+            "accepted": true,
+            "check_ms": 0.28381,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 9420
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.29703,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 9612
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.31122099999999997,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 9408
+          }
+        ],
+        "p2_initial": [
+          {
+            "accepted": true,
+            "check_ms": 0.413442,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10632
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.38920699999999997,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10540
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.399472,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10732
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "accepted": true,
+            "check_ms": 0.964249,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10724
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.858282,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10672
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.874677,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10744
+          }
+        ],
+        "p2_final": [
+          {
+            "accepted": true,
+            "check_ms": 0.512279,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10688
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.40623200000000004,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10856
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.42105400000000004,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10796
+          }
+        ]
+      },
+      "source_check": {
+        "p1": [
+          {
+            "process_ms": 12.006714008748531,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.104975,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.256364,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.290342,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.060996,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.37792000000000003,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.138805,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.039168,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.024376,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 9.449821
+            }
+          },
+          {
+            "process_ms": 10.77960099792108,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.107599,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.0873440000000003,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.74854,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.444684,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.339904,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.139737,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.039949,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.022634,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.086791
+            }
+          },
+          {
+            "process_ms": 11.198631982551888,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.11438999999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.157628,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.7468060000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.7274130000000003,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.347555,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.174729,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.045828,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.020671,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.529738
+            }
+          }
+        ],
+        "p2_initial": [
+          {
+            "process_ms": 12.35890100360848,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.078426,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.690298,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.818352,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.947168,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.031047,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.135441,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.031606999999999996,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015252,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 9.910494
+            }
+          },
+          {
+            "process_ms": 10.990032984409481,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.078997,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 2.9953179999999997,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.051838,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.075628,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.460633,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.199405,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.030715,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015853,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 9.097619
+            }
+          },
+          {
+            "process_ms": 10.282223985996097,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.09893700000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.2590879999999998,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.750011,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.358145,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.373954,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.125976,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.030945999999999998,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015413,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.309291
+            }
+          }
+        ],
+        "p2_eager_std_scan": [
+          {
+            "process_ms": 9.906621009577066,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.069373,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 2.8998880000000002,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.728269,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.310285,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.9793619999999998,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.111765,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.026339,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.013279,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.256755
+            }
+          },
+          {
+            "process_ms": 9.975582011975348,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.110203,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 2.972114,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.726877,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.3592079999999997,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.9870530000000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.109783,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.027291,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014432,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.454849000000001
+            }
+          },
+          {
+            "process_ms": 13.093883986584842,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.08894200000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.293362,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.0989280000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.561159,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.913504,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.11497099999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.029964,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.016084,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 11.261538
+            }
+          }
+        ],
+        "p2_final": [
+          {
+            "process_ms": 11.642703990219161,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.071526,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.007357,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.787818,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.298939,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.5050490000000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.119927,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.028523,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014421,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 7.9473970000000005
+            }
+          },
+          {
+            "process_ms": 10.504817997571081,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.072928,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.059695,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.740828,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.463293,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.370258,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.125636,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.028282,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014681000000000001,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.002009
+            }
+          },
+          {
+            "process_ms": 29.026370000792667,
+            "exit_code": 0,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.852222,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 10.809299,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.5343040000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.785105,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 3.635748,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.147138,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.028482,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015191999999999999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 24.030271
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "package": {
+    "copies": 20,
+    "samples": {
+      "p1": [
+        {
+          "accepted": true,
+          "check_ms": 178.970124,
+          "errors": 7860,
+          "parse_ms": 0.0,
+          "rss_kb": 102012
+        },
+        {
+          "accepted": true,
+          "check_ms": 185.145725,
+          "errors": 7860,
+          "parse_ms": 0.0,
+          "rss_kb": 101664
+        },
+        {
+          "accepted": true,
+          "check_ms": 184.030772,
+          "errors": 7860,
+          "parse_ms": 0.0,
+          "rss_kb": 102068
+        }
+      ],
+      "p2_initial": [
+        {
+          "accepted": true,
+          "check_ms": 131.802801,
+          "errors": 7861,
+          "parse_ms": 0.0,
+          "rss_kb": 105448
+        },
+        {
+          "accepted": true,
+          "check_ms": 177.316653,
+          "errors": 7861,
+          "parse_ms": 0.0,
+          "rss_kb": 105292
+        },
+        {
+          "accepted": true,
+          "check_ms": 150.593107,
+          "errors": 7861,
+          "parse_ms": 0.0,
+          "rss_kb": 105320
+        }
+      ],
+      "p2_eager_std_scan": [
+        {
+          "accepted": true,
+          "check_ms": 222.88682400000002,
+          "errors": 7861,
+          "parse_ms": 0.0,
+          "rss_kb": 105384
+        },
+        {
+          "accepted": true,
+          "check_ms": 204.153175,
+          "errors": 7861,
+          "parse_ms": 0.0,
+          "rss_kb": 105448
+        },
+        {
+          "accepted": true,
+          "check_ms": 192.552456,
+          "errors": 7861,
+          "parse_ms": 0.0,
+          "rss_kb": 105572
+        }
+      ],
+      "p2_final": [
+        {
+          "accepted": true,
+          "check_ms": 233.400702,
+          "errors": 7861,
+          "parse_ms": 0.0,
+          "rss_kb": 105524
+        },
+        {
+          "accepted": true,
+          "check_ms": 263.655863,
+          "errors": 7861,
+          "parse_ms": 0.0,
+          "rss_kb": 105564
+        },
+        {
+          "accepted": true,
+          "check_ms": 105.630566,
+          "errors": 7861,
+          "parse_ms": 0.0,
+          "rss_kb": 105348
+        }
+      ]
+    },
+    "instructions": {
+      "p1": 313204108,
+      "p2_initial": 657209818,
+      "p2_eager_std_scan": 399432616,
+      "p2_final": 392719784
+    }
+  },
+  "notes": [
+    "p2_initial precedes candidate-order, lookup and scope-policy optimization.",
+    "p2_eager_std_scan is an intermediate checkpoint that unnecessarily scans all standard-library bodies; p2_final restores lazy handling for std declarations while caching user declarations.",
+    "bench-run executes the frozen optimized binary directly; bench would rebuild the current checkout. All samples retain exact binary hashes.",
+    "Wall samples share a machine and remain noisy; measured-region instruction counts supplement timings."
+  ]
+}

@@ -1,0 +1,385 @@
+//! Optional frontend scope overlay for the legacy arithmetic checker. This is
+//! not serialized core syntax or evidence. The ordinary checker remains the
+//! admission boundary; source scopes only remove ambient proof availability.
+use crate::store::TermId;
+use crate::{Arm, Operand, Stmt};
+
+/// Source declaration identity survives generic preparation and member aliases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Declaration {
+    Ordinary(usize),
+    Function(usize),
+    TraitMember { declaration: usize, member: usize },
+    ImplMember { declaration: usize, member: usize },
+}
+impl Declaration {
+    pub fn definition(self, p: &crate::Program) -> Result<&crate::FnDecl, String> {
+        let (f, logical) = match self {
+            Self::Ordinary(i) => (p.fns.get(i), false),
+            Self::Function(i) => {
+                let g = p.generics.functions.get(i);
+                (g.map(|g| &g.definition), g.is_some_and(|g| g.logical))
+            }
+            Self::TraitMember {
+                declaration,
+                member,
+            } => {
+                let g = p
+                    .generics
+                    .traits
+                    .get(declaration)
+                    .and_then(|t| t.members.get(member));
+                (g.map(|g| &g.definition), g.is_some_and(|g| g.logical))
+            }
+            Self::ImplMember {
+                declaration,
+                member,
+            } => {
+                let g = p
+                    .generics
+                    .impls
+                    .get(declaration)
+                    .and_then(|t| t.members.get(member));
+                (g.map(|g| &g.definition), g.is_some_and(|g| g.logical))
+            }
+        };
+        if logical {
+            return Err(
+                "source fact scope: logical definitions use their own proof checker".into(),
+            );
+        }
+        f.ok_or_else(|| "source fact scope: missing source declaration".into())
+    }
+    pub(crate) fn validate(self, p: &crate::Program, code: &Code) -> Result<(), String> {
+        let f = self.definition(p)?;
+        if f.typed_postcondition.is_some() {
+            return Err(
+                "source fact scope: typed certificates require the typed source-control checker"
+                    .into(),
+            );
+        }
+        code.validate()?;
+        if !f.body.as_ref().is_some_and(|b| code.agrees(b)) {
+            return Err("source fact scope: metadata does not erase to the exact body".into());
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Debug)]
+pub struct ScopedFunction {
+    pub declaration: Declaration,
+    /// Frontend diagnostic key only; selection uses `declaration`, never this name.
+    pub diagnostic_name: String,
+    pub code: Code,
+}
+/// Ordinary core admission and optional source-scope checking share declaration
+/// preparation. The metadata can only remove source proof availability.
+pub fn check_program(program: &crate::Program, sources: &[ScopedFunction]) -> Result<(), String> {
+    crate::check::check_program_with_sources(program, 0, sources)
+}
+pub fn check(program: &crate::Program, name: &str, code: &Code) -> Result<(), String> {
+    let matches = program
+        .fns
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.name == name)
+        .collect::<Vec<_>>();
+    let [(index, _)] = matches.as_slice() else {
+        return Err("source fact scope: a unique function is required".into());
+    };
+    crate::check::check_program_with_sources(
+        program,
+        1,
+        &[ScopedFunction {
+            declaration: Declaration::Ordinary(*index),
+            diagnostic_name: name.into(),
+            code: code.clone(),
+        }],
+    )
+}
+
+#[derive(Clone, Debug)]
+pub enum Code {
+    Leaf(Stmt),
+    Block(Vec<Code>),
+    Ite(Operand, Box<Code>, Box<Code>),
+    Case(Operand, Vec<Case>),
+    Loop(String, Box<Code>),
+    Scope(u32, Box<Code>),
+    Located(u32, Box<Code>),
+}
+#[derive(Clone, Debug)]
+pub struct Case {
+    pub variant: String,
+    pub binds: Vec<String>,
+    pub body: Code,
+}
+impl Code {
+    /// A validated root-only scope never retires facts before an obligation.
+    /// Keep proof/location overlays even here: unlike ordinary core admission,
+    /// they also reject proof statements in an unreachable suffix.
+    pub fn root_scope_is_redundant(&self) -> bool {
+        fn plain(code: &Code) -> bool {
+            match code {
+                Code::Scope(..) | Code::Located(..) | Code::Leaf(Stmt::Prove(_)) => false,
+                Code::Block(ss) => ss.iter().all(plain),
+                Code::Ite(_, a, b) => plain(a) && plain(b),
+                Code::Case(_, arms) => arms.iter().all(|a| plain(&a.body)),
+                Code::Loop(_, body) => plain(body),
+                Code::Leaf(_) => true,
+            }
+        }
+        let mut code = self;
+        while let Self::Block(ss) = code {
+            let [body] = ss.as_slice() else {
+                return false;
+            };
+            code = body;
+        }
+        matches!(code, Self::Scope(_, body) if plain(body))
+    }
+    pub fn has_scopes(&self) -> bool {
+        match self {
+            Self::Scope(..) => true,
+            Self::Located(_, b) | Self::Loop(_, b) => b.has_scopes(),
+            Self::Block(ss) => ss.iter().any(Self::has_scopes),
+            Self::Ite(_, a, b) => a.has_scopes() || b.has_scopes(),
+            Self::Case(_, arms) => arms.iter().any(|a| a.body.has_scopes()),
+            Self::Leaf(_) => false,
+        }
+    }
+    pub fn agrees(&self, stmt: &Stmt) -> bool {
+        match (self, stmt) {
+            (Self::Scope(_, body) | Self::Located(_, body), stmt) => body.agrees(stmt),
+            (Self::Leaf(a), b) => {
+                !matches!(
+                    a,
+                    Stmt::Block(_) | Stmt::Ite(..) | Stmt::CaseE(..) | Stmt::Loop(..)
+                ) && a == b
+            }
+            (Self::Block(a), Stmt::Block(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.agrees(b))
+            }
+            (Self::Ite(o, a, b), Stmt::Ite(p, c, d)) => o == p && a.agrees(c) && b.agrees(d),
+            (Self::Case(o, a), Stmt::CaseE(p, b)) => {
+                o == p
+                    && a.len() == b.len()
+                    && a.iter().zip(b).all(|(a, b)| {
+                        a.variant == b.variant && a.binds == b.binds && a.body.agrees(&b.body)
+                    })
+            }
+            (Self::Loop(l, a), Stmt::Loop(m, b)) => l == m && a.agrees(b),
+            _ => false,
+        }
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        fn go(code: &Code, active: &mut Vec<u32>) -> Result<(), String> {
+            match code {
+                Code::Leaf(Stmt::Block(_) | Stmt::Ite(..) | Stmt::CaseE(..) | Stmt::Loop(..)) => {
+                    return Err("source fact scope: a leaf hides nested control".into());
+                }
+                Code::Leaf(_) => {}
+                Code::Block(code) => {
+                    for child in code {
+                        go(child, active)?;
+                    }
+                }
+                Code::Ite(_, a, b) => {
+                    go(a, active)?;
+                    go(b, active)?;
+                }
+                Code::Case(_, arms) => {
+                    for arm in arms {
+                        go(&arm.body, active)?;
+                    }
+                }
+                Code::Loop(_, body) | Code::Located(_, body) => go(body, active)?,
+                Code::Scope(id, body) => {
+                    if active.contains(id) {
+                        return Err("source fact scope: duplicate active scope".into());
+                    }
+                    active.push(*id);
+                    go(body, active)?;
+                    active.pop();
+                }
+            }
+            Ok(())
+        }
+        go(self, &mut vec![0])
+    }
+    /// Generic preparation changes leaf declarations/types but preserves the
+    /// complete control tree. Transport only along that exact structure.
+    pub(crate) fn prepared(&self, body: &Stmt) -> Result<Self, String> {
+        let fail =
+            || "source fact scope: generic preparation changed control structure".to_string();
+        Ok(match (self, body) {
+            (Self::Scope(id, inner), body) => Self::Scope(*id, Box::new(inner.prepared(body)?)),
+            (Self::Located(id, inner), body) => Self::Located(*id, Box::new(inner.prepared(body)?)),
+            (Self::Leaf(_), body)
+                if !matches!(
+                    body,
+                    Stmt::Block(_) | Stmt::Ite(..) | Stmt::CaseE(..) | Stmt::Loop(..)
+                ) =>
+            {
+                Self::Leaf(body.clone())
+            }
+            (Self::Block(a), Stmt::Block(b)) if a.len() == b.len() => Self::Block(
+                a.iter()
+                    .zip(b)
+                    .map(|(a, b)| a.prepared(b))
+                    .collect::<Result<_, _>>()?,
+            ),
+            (Self::Ite(_, a, b), Stmt::Ite(o, c, d)) => Self::Ite(
+                o.clone(),
+                Box::new(a.prepared(c)?),
+                Box::new(b.prepared(d)?),
+            ),
+            (Self::Case(_, a), Stmt::CaseE(o, b)) if a.len() == b.len() => Self::Case(
+                o.clone(),
+                a.iter()
+                    .zip(b)
+                    .map(|(a, b)| {
+                        if a.variant != b.variant || a.binds != b.binds {
+                            return Err(fail());
+                        }
+                        Ok(Case {
+                            variant: b.variant.clone(),
+                            binds: b.binds.clone(),
+                            body: a.body.prepared(&b.body)?,
+                        })
+                    })
+                    .collect::<Result<_, String>>()?,
+            ),
+            (Self::Loop(a, b), Stmt::Loop(c, d)) if a == c => {
+                Self::Loop(c.clone(), Box::new(b.prepared(d)?))
+            }
+            _ => return Err(fail()),
+        })
+    }
+    pub fn erase(&self) -> Stmt {
+        match self {
+            Self::Leaf(s) => s.clone(),
+            Self::Block(code) => Stmt::Block(code.iter().map(Self::erase).collect()),
+            Self::Ite(o, a, b) => Stmt::Ite(o.clone(), Box::new(a.erase()), Box::new(b.erase())),
+            Self::Case(o, arms) => Stmt::CaseE(
+                o.clone(),
+                arms.iter()
+                    .map(|a| Arm {
+                        variant: a.variant.clone(),
+                        binds: a.binds.clone(),
+                        body: a.body.erase(),
+                    })
+                    .collect(),
+            ),
+            Self::Loop(l, b) => Stmt::Loop(l.clone(), Box::new(b.erase())),
+            Self::Scope(_, b) | Self::Located(_, b) => b.erase(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Origin {
+    Ambient,
+    Flow,
+    Anonymous(u32),
+}
+#[derive(Clone, Debug)]
+pub(crate) struct State {
+    pub scopes: Vec<u32>,
+    origins: Vec<Origin>,
+}
+impl State {
+    pub fn new(facts: usize) -> Self {
+        Self {
+            scopes: vec![0],
+            origins: vec![Origin::Ambient; facts],
+        }
+    }
+    pub fn owner(&self) -> u32 {
+        *self.scopes.last().expect("permanent source scope")
+    }
+    pub fn added(&mut self, before: usize, after: usize, origin: Origin) -> Result<(), String> {
+        if before != self.origins.len() || after < before {
+            return Err("source fact scope: inconsistent fact journal".into());
+        }
+        self.origins.resize(after, origin);
+        Ok(())
+    }
+    pub fn flow(&mut self) {
+        self.origins.push(Origin::Flow);
+    }
+    pub fn enter(&mut self, id: u32) -> Result<(), String> {
+        if self.scopes.contains(&id) {
+            return Err("source fact scope: duplicate active scope".into());
+        }
+        self.scopes.push(id);
+        Ok(())
+    }
+    pub fn leave(&mut self, id: u32, facts: &mut Vec<TermId>) -> Result<(), String> {
+        if id == 0 || self.scopes.last() != Some(&id) || facts.len() != self.origins.len() {
+            return Err("source fact scope: invalid lexical exit".into());
+        }
+        self.scopes.pop();
+        let mut keep = 0;
+        for i in 0..facts.len() {
+            if matches!(self.origins[i],Origin::Anonymous(owner) if owner==id) {
+                continue;
+            }
+            facts[keep] = facts[i];
+            self.origins[keep] = self.origins[i];
+            keep += 1;
+        }
+        facts.truncate(keep);
+        self.origins.truncate(keep);
+        Ok(())
+    }
+    fn lifetime(&self, origin: Origin) -> usize {
+        match origin {
+            Origin::Ambient | Origin::Flow => 0,
+            Origin::Anonymous(owner) => self
+                .scopes
+                .iter()
+                .position(|id| *id == owner)
+                .map_or(usize::MAX, |i| i + 1),
+        }
+    }
+    fn best(&self, facts: &[TermId], term: TermId) -> Result<Origin, String> {
+        if facts.len() != self.origins.len() {
+            return Err("source fact scope: inconsistent fact journal at join".into());
+        }
+        facts
+            .iter()
+            .zip(&self.origins)
+            .filter(|(t, _)| **t == term)
+            .map(|(_, o)| *o)
+            .min_by_key(|o| self.lifetime(*o))
+            .ok_or_else(|| "source fact scope: join lost fact provenance".into())
+    }
+    pub fn joined(
+        &self,
+        left: &[TermId],
+        other: &Self,
+        right: &[TermId],
+        out: &[TermId],
+    ) -> Result<Self, String> {
+        if self.scopes != other.scopes {
+            return Err("source fact scope: branches have different lexical scopes".into());
+        }
+        let origins = out
+            .iter()
+            .map(|term| {
+                let a = self.best(left, *term)?;
+                let b = other.best(right, *term)?;
+                Ok(if self.lifetime(a) < self.lifetime(b) {
+                    b
+                } else {
+                    a
+                })
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(Self {
+            scopes: self.scopes.clone(),
+            origins,
+        })
+    }
+}

@@ -60,3 +60,27 @@ include both supplied and inherited generic implementation laws.
 The core proof-case exporter and proof-kernel reference run from `lean/`,
 where Elan can find the pinned `lean-toolchain`. Neither command requires a
 global/default Elan toolchain; output paths remain rooted in the repository.
+
+`diff-proof-control --fuzz N` compares optional runtime-boundary/source-scope
+metadata with the independent `proof-control` adapter. It checks exact kernel
+contexts separately from source-visible facts and rewrites. The corpus covers
+nested/empty scopes, terminal Boolean branches, early returns, explicit proof
+exports, generic moves, captured control dependencies, and binary conditional
+value joins. Persistent join contexts retain proofs through later straight-line
+assignments and calls; a fixed independently generated request checks that an
+old value equation survives overwriting its runtime place. Invalid scope stacks,
+forged proofs, unreachable/duplicate sites, later forks and loops are explicit
+rejections in this adapter. The frontend currently uses the shared context for
+final returns; general source proof statements after continuing joins remain
+unfinished. Source events grant no core evidence: final terms still check in the
+ordinary kernels.
+
+`diff-source-fact-scope --fuzz N` compares arithmetic source-scope overlays with
+independent `source-fact-scope` checking. Cases include scoped call/assert/prove
+facts, surviving actual control guards, joins, labeled loop transfers, duplicate
+outer facts, malformed overlays, and generic functions/trait/impl members.
+Generic preparation preserves declaration identity and exact structural overlays;
+logical definitions and typed certificates reject this legacy scope entry.
+Both comparisons count unsupported constructs as rejections. Neither establishes
+source-map preservation, and unsupported shared-decoder forms remain outside the
+compared fragment.

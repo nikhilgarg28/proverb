@@ -213,3 +213,29 @@ P1 checkpoint (xtask SHA 954fe8d6), before that lookup optimization; the paired
 20-copy artifact records the final binary separately. Core instructions at that
 checkpoint change from 13,492,122 to 13,492,552 (+0.0032%). Shared-host wall times
 are noisy and retained without being presented as a speed guarantee.
+
+## Lexical proof scopes and checked source joins
+
+`generic-proof-scopes.json` retains paired P1 and P2 binaries, exact inputs,
+all wall samples, source-to-core CLI stage reports and measured-region
+instruction counts. `p2_initial` exposes an avoidable oldest-first proof search;
+`p2_eager_std_scan` is a second intermediate checkpoint. The `p2_final` samples
+include newest-visible-fact search, one streaming classification per user
+function, lazy std classification, indexed declaration lookup and validated
+root-only scope omission. The frozen binaries are hashed; `bench-run` executes
+them directly, whereas `bench` rebuilds the current checkout.
+
+On the unchanged 20-copy package, final elaboration executes 392,719,784
+instructions versus P1's 313,204,108 (+25.39%; 7,861 diagnostics versus 7,860 at P1), down
+from 657,209,818 before optimization. The 32-call sparse/dense sources execute
+43,474,936 / 282,420,362 instructions versus 36,070,162 / 263,014,490 at P1
+(+20.53% / +7.38%). The initial P2 dense implementation took 2,554,349,005
+instructions because it tried old facts before the immediately relevant call
+guarantee. Small-core checking changes from 13,492,415 to 13,726,340 (+1.73%).
+
+These are compiler costs, not runtime costs or a complete-build speed claim.
+Source visibility checking retains a second admission before backend admission
+when a nontrivial legacy scope overlay is present; its named stage is included
+in CLI reports. New nested-scope proof cases reject at P1, so its shorter
+rejection time is not equivalent work. Wall samples are noisy and all retained;
+dense proof-context scaling and broader source joins/loops remain follow-ups.

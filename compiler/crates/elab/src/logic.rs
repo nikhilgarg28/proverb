@@ -7,9 +7,10 @@ use proverb_resolve::{Def, FileId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
 use proverb_types::{Checked, FnId};
 use std::collections::{BTreeMap, BTreeSet};
+mod control_sequence;
 mod equality;
 mod opening;
-mod runtime;
+pub(crate) mod runtime;
 mod search;
 mod sequence;
 mod traits;
@@ -84,6 +85,12 @@ pub(super) fn entry_proof_statement(n: Node<'_>) -> bool {
         fn proof_expression(n: Node<'_>) -> bool {
             matches!(n.kind(), K::UnfoldExpr | K::ProveExpr)
                 || (n.kind() == K::ParenExpr && children(n).into_iter().any(proof_expression))
+                || (n.kind() == K::Block
+                    && children(n).last().is_some_and(|tail| {
+                        tail.kind() == K::ExprStmt
+                            && tail.child(K::Semi).is_none()
+                            && children(*tail).into_iter().any(proof_expression)
+                    }))
         }
         return children(n).into_iter().any(proof_expression);
     }
@@ -111,6 +118,15 @@ fn logical_call_statement(
             return children(n)
                 .into_iter()
                 .any(|n| logical_call(resolved, checked, body, file, n));
+        }
+        if n.kind() == K::Block {
+            return children(n).last().is_some_and(|tail| {
+                tail.kind() == K::ExprStmt
+                    && tail.child(K::Semi).is_none()
+                    && children(*tail)
+                        .into_iter()
+                        .any(|n| logical_call(resolved, checked, body, file, n))
+            });
         }
         if !matches!(n.kind(), K::CallExpr | K::MethodCall) {
             return false;
@@ -174,6 +190,7 @@ struct Context<'a> {
     /// proof search instead of turning a known value into an arbitrary input.
     local_values: Vec<(u32, Term, usize)>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
+    visible_facts: Option<(usize, Vec<Term>)>,
 }
 impl<'a> Context<'a> {
     fn new(
@@ -203,6 +220,7 @@ impl<'a> Context<'a> {
             rewrites: vec![],
             local_values: vec![],
             runtime_values: BTreeMap::new(),
+            visible_facts: None,
         }
     }
     fn bind_model(&mut self, receiver: Receiver) {
@@ -779,11 +797,28 @@ impl<'a> Context<'a> {
             };
             goal = body;
         }
-        let mut candidates = (0..self.parameters.len())
-            .map(|index| Term::Bound {
-                index: index as u32,
-            })
-            .collect::<Vec<_>>();
+        let mut candidates = if let Some((depth, facts)) = &self.visible_facts {
+            facts
+                .iter()
+                .map(|p| traits::shifted(p, (self.parameters.len() - depth) as u32, 0))
+                .chain((0..self.parameters.len() - depth).map(|i| Term::Bound { index: i as u32 }))
+                .collect::<Vec<_>>()
+        } else {
+            (0..self.parameters.len())
+                .map(|index| Term::Bound {
+                    index: index as u32,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut visible_arguments = candidates.clone();
+        for value in self.runtime_values.values() {
+            if let sequence::RuntimeValue::Available(value, depth) = value {
+                let value = traits::shifted(value, (self.parameters.len() - depth) as u32, 0);
+                if !visible_arguments.contains(&value) {
+                    visible_arguments.push(value);
+                }
+            }
+        }
         candidates.extend(self.local_values.iter().map(|(_, value, depth)| {
             traits::shifted(value, (self.parameters.len() - depth) as u32, 0)
         }));
@@ -835,13 +870,8 @@ impl<'a> Context<'a> {
             for (index, _) in members.iter().enumerate().filter(|(_, m)| m.level == 0) {
                 let law = traits::projection(&members, index, witness.clone());
                 candidates.push(law.clone());
-                for argument in 0..self.parameters.len() {
-                    candidates.push(app(
-                        law.clone(),
-                        Term::Bound {
-                            index: argument as u32,
-                        },
-                    ));
+                for argument in &visible_arguments {
+                    candidates.push(app(law.clone(), argument.clone()));
                 }
             }
         }
@@ -890,8 +920,15 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
     // Explicit equation/proof values need the typed certificate path even
     // when the function exports no guarantee. Bare arithmetic `prove` retains
     // its existing core-search path unless another construct selects this one.
+    fn any_descendant(n: Node<'_>, test: &mut impl FnMut(Node<'_>) -> bool) -> bool {
+        n.kind() != K::FnItem
+            && (test(n)
+                || n.children()
+                    .filter(|n| !n.is_token())
+                    .any(|n| any_descendant(n, test)))
+    }
     if decl.child(K::Block).is_some_and(|block| {
-        children(block).into_iter().any(|n| {
+        any_descendant(block, &mut |n| {
             n.kind() == K::RewriteStmt
                 || logical_call_statement(
                     resolved,
@@ -900,7 +937,8 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
                     f.file,
                     n,
                 )
-                || (n.kind() == K::LetStmt && n.child(K::ProofType).is_some())
+                || (n.kind() == K::LetStmt
+                    && (n.child(K::ProofType).is_some() || entry_proof_statement(n)))
                 || children(n).iter().any(|c| {
                     let mut c = *c;
                     while c.kind() == K::ParenExpr && children(c).len() == 1 {
@@ -973,6 +1011,7 @@ pub(crate) fn elaborate(
     checked: &Checked,
     names: &Names,
     proof_sites: &crate::HashMap<FnId, crate::lower::ProofSites>,
+    typed_contracts: &[Option<bool>],
     program: &mut proverb_core::Program,
     diags: &mut Vec<(FileId, Diagnostic)>,
 ) -> BTreeSet<u32> {
@@ -990,9 +1029,11 @@ pub(crate) fn elaborate(
         if f.logic || !names.fns.contains_key(&id) {
             continue;
         }
-        if typed_postcondition(resolved, checked, id)
-            || runtime::declared_member(checked, id)
-                .is_some_and(|declared| typed_postcondition(resolved, checked, declared))
+        if typed_contracts[i].unwrap_or_else(|| typed_postcondition(resolved, checked, id))
+            || runtime::declared_member(checked, id).is_some_and(|declared| {
+                typed_contracts[declared.0 as usize]
+                    .unwrap_or_else(|| typed_postcondition(resolved, checked, declared))
+            })
         {
             // Most runtime functions do not carry typed proof code. Avoid a
             // program-wide declaration search for each such ordinary function.
@@ -1550,7 +1591,7 @@ fn postcondition(
                     .child(K::Ident)
                     .ok_or_else(|| unsupported(*result, "this result binder"))?,
             ),
-            _ if decl.child(K::Gives).is_none() => None,
+            [] => None,
             _ => {
                 return Err(unsupported(
                     decl,
@@ -1623,15 +1664,13 @@ fn postcondition(
     let (_, goal) =
         proverb_core::typed_postcondition::obligation_in(program, core, &post, generic, bounds)
             .map_err(|_| unsupported(decl, "this runtime body in a typed postcondition"))?;
-    let proof = if let Some(sites) =
-        proof_sites.filter(|sites| sites.statements.iter().any(|(at, _)| *at != 0))
-    {
+    let proof = if let Some(sites) = proof_sites.filter(|sites| !sites.events.is_empty()) {
         let points = sites
-            .statements
+            .events
             .iter()
-            .map(|(at, _)| *at)
+            .map(|(at, _)| at.clone())
             .collect::<Vec<_>>();
-        let plan = proverb_core::typed_postcondition::plan::straight_line(
+        let plan = proverb_core::typed_postcondition::control::derive(
             program, core, &post, generic, bounds, &points,
         )
         .map_err(|_| unsupported(decl, "this runtime control flow around proof statements"))?;
@@ -1641,7 +1680,7 @@ fn postcondition(
                 "source proof plan disagrees with the independently derived obligation",
             )));
         }
-        sequence::prove(
+        control_sequence::prove(
             cx,
             &plan,
             sites,
@@ -1649,9 +1688,6 @@ fn postcondition(
             decl.child(K::Block).unwrap_or(decl),
         )?
     } else {
-        // Use the map, not take_while: a nested declaration can emit zero core
-        // statements before a valid entry proof. Every selected site is checked.
-        let checks = sequence::prefix(cx, proof_sites)?;
         let mut body_goal = &goal;
         for _ in &cx.parameters {
             let Term::Pi { body, .. } = body_goal else {
@@ -1659,17 +1695,13 @@ fn postcondition(
             };
             body_goal = body;
         }
-        let mut proof = cx.proof(body_goal).ok_or_else(|| {
+        cx.proof(body_goal).ok_or_else(|| {
             Box::new(codes::postcondition_proof(
                 gives.span(),
                 gives.text(cx.text),
                 decl.child(K::Block).unwrap_or(decl).span(),
             ))
-        })?;
-        for (ty, value) in checks.into_iter().rev() {
-            proof = sequence::checked_let(ty, value, proof);
-        }
-        proof
+        })?
     };
     let name = if f.owner.is_some() || f.trait_owner.is_some() {
         format!("$source postcondition member {}", cx.current.0)

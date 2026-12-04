@@ -124,6 +124,21 @@ private def callee (p : Program) : RVal → Except String (FnDecl × List Arg)
     return (Generics.substFn ((member.parameters.map (·.name)).zip types) [] {member.definition with body := none},args)
   | _ => .error "typed postcondition: this call is not represented"
 
+/-- Shared model definition of the checked finite primitive comparison fact.
+Control-flow VC extensions use this same relation on their actual operands;
+the independently implemented Rust checker still derives its own terms. -/
+def primitiveComparisonFacts (op : String) (ty : Ty) (left right result : LTerm) : Except String LTerm :=
+  comparisonFacts op ty left right result
+
+/-- Resolve the already declared runtime call identity for an independent
+control-flow VC extension. This supplies a signature, never a body proof. -/
+def runtimeCallee (program : Program) (call : RVal) : Except String (FnDecl × List Arg) :=
+  callee program call
+
+def predicateInScope (program : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence)
+    (post : Proverb.TypedPostcondition) (term : LTerm) : Except String LTerm :=
+  applyEvidence program context models evidence post term
+
 /-- Symbolically follow both sides of a boolean branch, carrying the remaining
 statements into each side. The only new premise is the branch's actual test. -/
 private partial def body (p : Program) (context : Generics.Scope) (models : Models) (evidence : Evidence) (types : Types) (locals : Locals) (inputs : List LTerm) (post : LTerm) :
@@ -207,6 +222,10 @@ private def contractScope (p : Program) (f : FnDecl) (parameters : List TypePara
   let resultType ← modelType (shiftModels f.params.length scope.models) f.ret
   return (scope,domains,resultType)
 
+def representedContractScope (program : Program) (f : FnDecl) (parameters : List TypeParameter)
+    (bounds : List TraitApplication) : Except String (Scope × List LTerm × LTerm) :=
+  contractScope program f parameters bounds
+
 /-- Check a required trait predicate as a signature, without assuming a proof
 of an absent body. Implementations and defaults must prove it independently. -/
 def checkDeclaration (env : Lean.Environment) (p : Program) (f : FnDecl)
@@ -258,7 +277,7 @@ def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
 /-- Compiler-only addresses within the original sequence tree. They are not
 part of serialized core and do not grant a source name any scope or access. -/
 inductive PathStep where
-  | seqLeft | seqRight
+  | seqLeft | seqRight | arm (variant : String) | loopBody
   deriving BEq, Repr, Inhabited
 abbrev StatementPath := List PathStep
 inductive PointPhase where
@@ -277,6 +296,10 @@ inductive BinderOrigin where
   | callGuarantee (site : StatementPath)
   | comparisonResult (site : StatementPath) (name : String)
   | comparisonFacts (site : StatementPath)
+  | branchGuard (site : StatementPath) (value : Bool)
+  | sourceJoinFact (site : Nat) (index : Nat)
+  | sourceJoinChoice (site : Nat) (name : String) (arm : Bool)
+  | sourceJoinValue (site : Nat) (name : String)
   deriving BEq, Repr, Inhabited
 structure PlanBinder where
   origin : BinderOrigin
@@ -353,14 +376,20 @@ private def consumeOperand (s : PointState) : Operand → Except String PointSta
 /-- Optional proof-site traversal. The separate symbolic obligation still
 decides what must be proved. P1 deliberately does not expose path facts past
 source joins: branches, loops and their lexical source scopes await P2. -/
-private partial def planBody (p : Program) (context : Generics.Scope) (s : PointState) (post : LTerm) :
-    List (StatementPath × Stmt) → Except String Plan
+private partial def planBody (control : Bool) (p : Program) (context : Generics.Scope) (s : PointState) (post : LTerm) :
+    List (StatementPath × Option Stmt) → Except String Plan
   | [] => throw "proof-site plan: the body does not return a value"
-  | (path,.seq a b) :: rest => planBody p context s post ((path ++ [.seqLeft],a)::(path ++ [.seqRight],b)::rest)
-  | (path,code) :: rest => do
+  | (path,none) :: rest => do
+    return .point {path,phase := .after} s (← planBody control p context s post rest)
+  | (path,some (.seq a b)) :: rest => do
+    let tail := if control then (path,none) :: rest else rest
+    let next ← planBody control p context s post
+      ((path ++ [.seqLeft],some a)::(path ++ [.seqRight],some b)::tail)
+    return if control then .point {path,phase := .before} s next else next
+  | (path,some code) :: rest => do
     let before := Plan.point {path,phase := .before} s
     let after (state : PointState) (condition : LTerm) : Except String Plan := do
-      return .point {path,phase := .after} state (← planBody p context state condition rest)
+      return .point {path,phase := .after} state (← planBody control p context state condition rest)
     let next ← match code with
       | .skip => after s post
       | .var x ty => do
@@ -423,8 +452,27 @@ private partial def planBody (p : Program) (context : Generics.Scope) (s : Point
       | .ret o [] => do
         discard <| consumeOperand s o
         pure (.goal ((s.entryInputs.map Prod.snd ++ [← value s.symbols o]).foldl ProofKernel.Term.app post))
-      | .caseE .. | .loop .. | .brk .. | .cont .. =>
-        throw "proof-site plan: source branch, join and loop scopes are not represented"
+      | .caseE operand arms => do
+        unless control do throw "proof-site plan: source branch, join and loop scopes are not represented"
+        unless (← operandType s.types operand) == .bool do
+          throw "proof-control plan: only Boolean branches are represented"
+        let (yes,no) ← match arms with
+          | .cons "true" [] a (.cons "false" [] b .nil) => pure (a,b)
+          | .cons "false" [] b (.cons "true" [] a .nil) => pure (a,b)
+          | _ => throw "proof-control plan: Boolean branches must be complete"
+        let test ← value s.symbols operand
+        let consumed ← consumeOperand s operand
+        let branch (tag : Bool) (code : Stmt) := do
+          let binder : PlanBinder := {
+            origin := .branchGuard path tag
+            domain := eqBool test (c (if tag then "Bool.true" else "Bool.false"))}
+          let name := if tag then "true" else "false"
+          let branchPlan ← planBody control p context (consumed.enter binder) (shift 1 post)
+            ((path ++ [.arm name],some code) :: rest)
+          return Plan.intro binder branchPlan
+        pure (.split (← branch true yes) (← branch false no))
+      | .loop .. | .brk .. | .cont .. =>
+        throw "proof-control plan: loop certificates are not represented"
       | _ => throw "proof-site plan: this runtime statement is not represented"
     return before next
 
@@ -434,7 +482,8 @@ ordinary independently derived obligation exactly. Source lexical scopes,
 visibility and captured logical bindings are separate frontend metadata. -/
 def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostcondition)
     (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
-    (program : Program := {}) (bounds : List TraitApplication := []) : Except String ObligationPlan := do
+    (program : Program := {}) (bounds : List TraitApplication := [])
+    (control : Bool := false) : Except String ObligationPlan := do
   let p := {program with fns := functions,genericFns}
   let (scope,domains,_) ← contractScope p f parameters bounds
   let names := parameters.map (fun p => BinderOrigin.model p.name) ++
@@ -454,7 +503,7 @@ def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedP
     readable := f.params.map (·.name)}
   let condition ← applyEvidence p {parameters,bounds} s.models s.evidence post post.condition
   let some code := f.body | throw "proof-site plan: a checked body is required"
-  let result ← planBody p {parameters,bounds} s condition [([],code)]
+  let result ← planBody control p {parameters,bounds} s condition [([],some code)]
   let result := telescope.foldr Plan.intro result
   let (conditionType,goal) ← obligation functions f post parameters genericFns program bounds
   unless result.erase == goal do throw "proof-site plan: metadata changed the ordinary obligation"
