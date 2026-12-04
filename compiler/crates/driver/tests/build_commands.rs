@@ -1295,6 +1295,17 @@ fn glob_imports_deduplicate_and_only_diagnose_used_ambiguity() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"globs\"\n");
+    w.write(
+        "src/lib.prvb",
+        "
+        mod a { pub fn only() -> u32 { 1u32 } pub use crate::b::*; }
+        mod b { pub use crate::a::*; }
+        use crate::{a::*, b::*};
+        fn one() -> u32 { only() }
+    ",
+    );
+    success(w.run(&["check"]));
+
     let declarations = "
         mod a { pub fn value() -> u32 { 1u32 } pub(crate) fn local() {} fn hidden() {} }
         mod b { pub use crate::a::*; }
@@ -1489,7 +1500,10 @@ fn public_signatures_expose_the_public_fields_and_methods_of_inferred_types() {
         "[package]\nname = \"app\"\n[dependencies]\nwire = {path = \"../wire\"}\n",
     );
     w.write("wire/Proverb.toml", "[package]\nname = \"wire\"\n");
-    w.write("wire/src/lib.prvb", "pub struct Packet {}");
+    w.write(
+        "wire/src/lib.prvb",
+        "pub struct Packet {} pub trait Inspect { fn n(&self) -> u32; }",
+    );
     let hidden = "mod detail {
         pub struct Data { pub packet: wire::Packet }
         pub fn new() -> Data { Data {packet: wire::Packet {}} }
@@ -1532,5 +1546,20 @@ fn public_signatures_expose_the_public_fields_and_methods_of_inferred_types() {
         !method.status.success() && text(&method).contains("`Data` exposes `Packet`"),
         "{}",
         text(&method)
+    );
+
+    w.write(
+        "app/src/lib.prvb",
+        "pub struct Data {}
+         mod methods {
+             impl wire::Inspect for crate::Data { fn n(&self) -> u32 { 1u32 } }
+         }",
+    );
+    let trait_impl = w.run(&["check", "app"]);
+    assert!(
+        !trait_impl.status.success()
+            && text(&trait_impl).contains("public implementation for `Data`"),
+        "{}",
+        text(&trait_impl)
     );
 }
