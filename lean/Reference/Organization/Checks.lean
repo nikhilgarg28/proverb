@@ -378,4 +378,13 @@ def devCodec : Request := {codec with kind := .development, features := ["mock"]
 #guard checkUnifiedReleases [⟨"io", ⟨1, 0, 0⟩, "a", true⟩, ⟨"io", ⟨1, 0, 0⟩, "b", false⟩]
   matches .ok ()
 
+#guard releaseTag [] "1.2.3" == "v1.2.3"
+#guard releaseTag ["components", "codec"] "1.2.3" == "components/codec/v1.2.3"
+#guard selectReleaseTag ["codec"] "1.2.3"
+  [("v1.2.3", "root-commit"), ("codec/v1.2.3", "codec-commit")] == some "codec-commit"
+#guard selectReleaseTag ["codec"] "1.2.3" [("v1.2.3", "root-commit")] == none
+#guard resolveTag "codec/v1.2.3" [("codec/v1.2.3", "annotated-tag")]
+  [("codec/v1.2.3", "commit")] == some "commit"
+#guard resolveTag "codec/v1.2.3" [("codec/v1.2.3", "commit")] [] == some "commit"
+
 end Reference.Organization.Checks

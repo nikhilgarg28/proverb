@@ -156,4 +156,18 @@ def checkUnifiedReleases (selections : List ResolvedRelease) : Except ManifestEr
     .error .releaseConflict
   else .ok ()
 
+/-- Root and nested packages own disjoint release-tag namespaces. -/
+def releaseTag (subdirectory : List String) (version : String) : String :=
+  String.intercalate "/" (subdirectory ++ ["v" ++ version])
+
+def selectReleaseTag (subdirectory : List String) (version : String)
+    (tags : List (String × String)) : Option String :=
+  (tags.find? (fun entry => entry.1 == releaseTag subdirectory version)).map (·.2)
+
+/-- A remote reference selects its peeled commit, when there is one.
+A previously selected full commit is independent of the current ref inventory. -/
+def resolveTag (name : String) (tags peeled : List (String × String)) : Option String :=
+  ((peeled.find? (fun entry => entry.1 == name)).orElse fun _ =>
+    tags.find? (fun entry => entry.1 == name)).map (·.2)
+
 end Reference.Organization
