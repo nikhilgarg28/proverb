@@ -549,6 +549,30 @@ impl P<'_> {
         loop {
             if self.at(Where) {
                 self.where_clause();
+            } else if self.explicit_modules
+                && self.at_attribute()
+                && (self.at_word(2, "cfg") || self.at_word(2, "cfg_attr"))
+            {
+                let saved = self.save();
+                let start = self.tok(0).start;
+                self.attributes();
+                if !self.at_word(0, "needs") && !self.at_word(0, "gives") {
+                    self.restore(saved);
+                    break;
+                }
+                let span = Span::new(start, self.prev_end());
+                self.report(|_| {
+                    Diagnostic::new(
+                        codes::BAD_CONFIGURATION,
+                        "cfg is not allowed on a contract clause",
+                        span,
+                        "this configuration attribute gates a contract clause",
+                    )
+                    .help(
+                        "Put the attribute on the function and check its whole signature together.",
+                    )
+                });
+                self.contract();
             } else if self.nth(1) == LParen
                 && (self.at_word(0, "needs") || self.at_word(0, "gives"))
             {
