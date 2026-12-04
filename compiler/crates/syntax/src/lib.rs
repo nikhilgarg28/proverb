@@ -5,6 +5,7 @@
 //! grammar accepted is written out in `GRAMMAR.md`.
 
 pub mod codes;
+pub mod configuration;
 pub mod diag;
 mod exprs;
 mod items;

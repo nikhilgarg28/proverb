@@ -257,6 +257,39 @@ impl P<'_> {
         }
     }
 
+    pub(crate) fn at_attribute(&self) -> bool {
+        self.at(Hash) && self.nth(1) == LBracket
+    }
+
+    pub(crate) fn attributes(&mut self) {
+        while self.at_attribute() {
+            self.attr();
+        }
+    }
+
+    pub(crate) fn attribute_precedes_item(&self) -> bool {
+        let mut offset = 0;
+        while self.nth(offset) == Hash && self.nth(offset + 1) == LBracket {
+            offset += 2;
+            let mut depth = 1;
+            while depth > 0 {
+                match self.nth(offset) {
+                    LBracket => depth += 1,
+                    RBracket => depth -= 1,
+                    Eof => return true,
+                    _ => {}
+                }
+                offset += 1;
+            }
+        }
+        offset != 0
+            && (ITEM_START.contains(&self.nth(offset))
+                || matches!(
+                    self.nth(offset),
+                    Type | Const | Extern | OldInterface | OldImport
+                ))
+    }
+
     /// `#[...]`: its contents are kept as tokens.
     fn attr(&mut self) {
         let m = self.open();
@@ -512,9 +545,10 @@ impl P<'_> {
             close,
             Params,
             "the parameters",
-            |p| p.at_any(&[Ident, SelfLower, Amp, Mut]),
+            |p| p.at_any(&[Ident, SelfLower, Amp, Mut]) || p.at_attribute(),
             |p| {
                 let m = p.open();
+                p.attributes();
                 if p.at(Amp) {
                     p.bump();
                     p.eat(Mut);
@@ -684,10 +718,11 @@ impl P<'_> {
                 RBrace,
                 VariantList,
                 "the variants",
-                |p| p.at(Ident),
+                |p| p.at(Ident) || p.at_attribute(),
                 |p| {
                     let m = p.open();
-                    p.bump();
+                    p.attributes();
+                    p.expect(Ident, "the variant name");
                     if p.at(LParen) {
                         p.list(
                             RParen,

@@ -77,9 +77,10 @@ impl P<'_> {
                             self.list_here(
                                 RBrace,
                                 "the fields of the pattern",
-                                |p| p.at_any(&[Ident, DotDot]),
+                                |p| p.at_any(&[Ident, DotDot]) || p.at_attribute(),
                                 |p| {
                                     let m = p.open();
+                                    p.attributes();
                                     if p.eat(DotDot) {
                                         p.close(m, RestPat);
                                         return;
