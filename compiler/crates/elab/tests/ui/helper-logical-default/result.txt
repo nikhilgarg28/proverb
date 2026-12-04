@@ -1,0 +1,13 @@
+error[P0312]: logical defaults call themselves through helpers
+ --> app/main.prvb:2:42
+  |
+2 |     logic fn law(n: Nat) -> @(n === n) { helper<Self>(n) }
+  |              --- this default must be checked at its declaration
+  |                                          ^^^^^^^^^^^^ this call leads back to a default on the same Self type
+  |
+  = defaults in the cycle: law
+  = helpers carrying the same source type: helper
+  = mutual logical recursion is not allowed, even when these defaults are unused or overridden
+help: break the cycle with a required member proved by implementations, or use an independent logical helper
+
+the core checker accepts the program

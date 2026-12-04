@@ -1022,3 +1022,16 @@ cycles. Only definite mutual-call cycles establish a language rejection.
 Reference-only cycles remain unsupported (P0300) until higher-order provenance
 is checked; storing an unused function is not itself proved to recurse. The
 native classifier and source controls cover this distinction.
+
+### 2026-12-04 — logical helper type-identity flow
+
+`LogicalHelperCyclesTests.lean` models declaration calls as substitutions of
+source type identities. Finite saturation follows the distinguished abstract
+Self through helper parameters, including permutations; a concrete or constructed
+type is distinct even if runtime layouts or mathematical models coincide.
+Definite calls are separate from stored function references. Fixed controls and
+16 generated compositions pass (8 return to the original default). Weakening
+parameter propagation fails the native regression, then passes after restoration.
+Rust uses parameter-slot graph components rather than this interpreter. Matching
+source cases, imports and rendered diagnostics supplement the reference; no
+source parsing comparison or source-to-core preservation theorem is claimed.

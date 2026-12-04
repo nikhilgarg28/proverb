@@ -147,12 +147,16 @@ both a pure logical carrier and trait evidence remains outside this fragment.
 The default demand scan conservatively requires a full witness when an ordinary
 helper takes abstract Self as an argument; ModelOf<Self> consumes no witness.
 Selecting a cyclic implementation witness rejects independently of source
-checking. Direct unchanged self-calls without a measure and direct mutual
-logical-default calls now reject at their declarations, including unused
-or overridden defaults. A required member can break the declaration cycle but
+checking. Direct unchanged self-calls without a measure, direct mutual calls,
+and represented cycles through generic helpers reject at default declarations,
+including unused or overridden defaults. Helper arguments retain source type
+identity through permutations and imported names; another nominal type with
+the same model, or a type containing Self, does not become Self. A required member can break the declaration cycle but
 must still be proved by each implementation. Declared measures, changed-input
 recursion and higher-order self references remain explicit P0300 gaps. Cycles involving stored logical-default function values remain P0300 until
-higher-order call provenance is checked. Generic helper expansion and complete
+higher-order call provenance is checked. The helper graph scans reachable bodies
+once and composes formal-parameter identity edges without specialization.
+Associated/indexed argument forms, higher-order provenance, and complete
 source totality remain unfinished; the owner
 boundary is recorded in `issues/unused-logical-default-recursion.md`. Native
 graph/reference checks do not establish preservation of source graph extraction.

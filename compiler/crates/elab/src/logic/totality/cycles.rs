@@ -1,6 +1,6 @@
-//! Direct declaration cycles are independent of which defaults implementations
-//! select. Required members have no body edge. Self recursion is checked by the
-//! separate structural/measure boundary; this graph rejects mutual recursion.
+//! Declaration cycles, including helper type-identity flow, are independent of
+//! which defaults implementations select. Required members have no body edge.
+//! Direct self recursion retains its separate structural/measure boundary.
 use super::*;
 use proverb_syntax::Span;
 
@@ -50,6 +50,106 @@ fn components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     groups
 }
 
+#[derive(Default)]
+struct Ports {
+    self_type: Option<usize>,
+    parameters: BTreeMap<u32, usize>,
+}
+impl Ports {
+    fn origin(&self, receiver: &Receiver) -> Option<usize> {
+        match receiver {
+            Receiver::SelfType => self.self_type,
+            Receiver::Local(decl) => self.parameters.get(decl).copied(),
+            // Nominal identity survives erasure. Wrap<Self> is not Self, and a
+            // concrete type with the same model does not become abstract Self.
+            _ => None,
+        }
+    }
+}
+#[derive(Default)]
+struct Sites {
+    references: BTreeMap<usize, Span>,
+    calls: BTreeMap<usize, Span>,
+}
+fn unparen(mut node: Node<'_>) -> Node<'_> {
+    while node.kind() == K::ParenExpr {
+        let Ok(inner) = one(node) else { break };
+        node = inner;
+    }
+    node
+}
+/// A graph vertex is one source type parameter (or a default's Self), never a
+/// runtime model. Helper applications carry unchanged identities to their
+/// formal slots. This composes permutations without expanding function bodies
+/// at every call or enumerating specialized type instantiations.
+fn targets(cx: &Context<'_>, node: Node<'_>, ports: &BTreeMap<u32, Ports>) -> Vec<(usize, usize)> {
+    let node = unparen(node);
+    if !matches!(node.kind(), K::PathExpr | K::QualifiedExpr) {
+        return vec![];
+    }
+    let source = &ports[&cx.current.0];
+    if let Ok(Some(target)) = cx.traits.method_target(cx, node) {
+        let Some(from) = source.origin(&target.receiver) else {
+            return vec![];
+        };
+        let Some(to) = ports.get(&target.function.0).and_then(|p| p.self_type) else {
+            return vec![];
+        };
+        // Direct self recursion needs the separate structural/measure check.
+        return if from == to { vec![] } else { vec![(from, to)] };
+    }
+    let Some(segment) = node.children().filter(|n| n.kind() == K::PathSeg).last() else {
+        return vec![];
+    };
+    let Some(token) = segment.child(K::Ident) else {
+        return vec![];
+    };
+    let Some(Def::Item(item)) = resolved_at(cx.resolved, cx.file, token.index()) else {
+        return vec![];
+    };
+    let Some(fid) = cx.checked.sigs.fn_of_item.get(&item) else {
+        return vec![];
+    };
+    let Some(destination) = ports.get(&fid.0) else {
+        return vec![];
+    };
+    let f = &cx.checked.sigs.fns[fid.0 as usize];
+    let arguments = segment
+        .child(K::GenericArgs)
+        .map(children)
+        .unwrap_or_default();
+    if arguments.len() != f.generics.len() {
+        return vec![]; // Ordinary elaboration diagnoses unsupported arguments.
+    }
+    f.generics
+        .iter()
+        .zip(arguments)
+        .filter_map(|(formal, actual)| {
+            let receiver = cx.traits.receiver(cx, actual).ok()?;
+            Some((
+                source.origin(&receiver)?,
+                *destination.parameters.get(&formal.decl)?,
+            ))
+        })
+        .collect()
+}
+fn walk(cx: &Context<'_>, node: Node<'_>, ports: &BTreeMap<u32, Ports>, sites: &mut [Sites]) {
+    if node.kind() == K::CallExpr
+        && let Some(target) = children(node).into_iter().find(|n| n.kind() != K::Args)
+    {
+        for (from, to) in targets(cx, target, ports) {
+            sites[from].calls.entry(to).or_insert(target.span());
+        }
+    }
+    if matches!(node.kind(), K::PathExpr | K::QualifiedExpr) {
+        for (from, to) in targets(cx, node, ports) {
+            sites[from].references.entry(to).or_insert(node.span());
+        }
+    }
+    for child in children(node) {
+        walk(cx, child, ports, sites);
+    }
+}
 pub(in super::super) fn check(
     resolved: &Resolved,
     checked: &Checked,
@@ -57,7 +157,7 @@ pub(in super::super) fn check(
     traits: &Traits,
     diags: &mut Vec<(FileId, Diagnostic)>,
 ) -> BTreeSet<u32> {
-    let defaults: Vec<_> = traits
+    let functions: Vec<_> = traits
         .tasks
         .iter()
         .filter_map(|(id, task)| {
@@ -66,7 +166,6 @@ pub(in super::super) fn check(
             (fid.0 == *id
                 && f.logic
                 && f.owner.is_none()
-                && f.trait_owner.is_some()
                 && resolved
                     .world
                     .file(f.file)
@@ -78,119 +177,149 @@ pub(in super::super) fn check(
             .then_some(fid)
         })
         .collect();
-    let indices: BTreeMap<_, _> = defaults.iter().enumerate().map(|(i, f)| (f.0, i)).collect();
-    #[derive(Default)]
-    struct Sites {
-        references: BTreeMap<usize, Span>,
-        calls: BTreeMap<usize, Span>,
-    }
-    fn member(
-        cx: &Context<'_>,
-        mut node: Node<'_>,
-        indices: &BTreeMap<u32, usize>,
-    ) -> Option<usize> {
-        while node.kind() == K::ParenExpr {
-            node = one(node).ok()?;
-        }
-        if !matches!(node.kind(), K::PathExpr | K::QualifiedExpr) {
-            return None;
-        }
-        let target = cx.traits.method_target(cx, node).ok()??;
-        (target.receiver == Receiver::SelfType && target.function != cx.current)
-            .then(|| indices.get(&target.function.0).copied())
-            .flatten()
-    }
-    fn walk(cx: &Context<'_>, node: Node<'_>, indices: &BTreeMap<u32, usize>, sites: &mut Sites) {
-        if node.kind() == K::CallExpr
-            && let Some(target) = children(node).into_iter().find(|n| n.kind() != K::Args)
-            && let Some(index) = member(cx, target, indices)
-        {
-            sites.calls.entry(index).or_insert(target.span());
-        }
-        if matches!(node.kind(), K::PathExpr | K::QualifiedExpr)
-            && let Some(index) = member(cx, node, indices)
-        {
-            sites.references.entry(index).or_insert(node.span());
-        }
-        for child in children(node) {
-            walk(cx, child, indices, sites);
-        }
-    }
-    let sites: Vec<_> = defaults
+    let defaults: Vec<_> = functions
         .iter()
-        .map(|&fid| {
-            let f = &checked.sigs.fns[fid.0 as usize];
-            let body = resolved
-                .world
-                .file(f.file)
-                .parsed
-                .tree
-                .node(f.node)
-                .child(K::Block)
-                .unwrap();
-            let cx = Context::new(
-                resolved,
-                checked,
-                names,
-                traits,
-                fid,
-                None,
-                CheckedLogicEnv::new(vec![]).unwrap(),
-            );
-            let mut sites = Sites::default();
-            walk(&cx, body, &indices, &mut sites);
-            sites
-        })
+        .copied()
+        .filter(|fid| checked.sigs.fns[fid.0 as usize].trait_owner.is_some())
         .collect();
-    let edges: Vec<_> = sites
-        .iter()
-        .map(|site| site.calls.keys().copied().collect())
-        .collect();
-    let mut invalid = BTreeSet::new();
-    for group in components(&edges) {
-        let root = group[0];
-        let f = &checked.sigs.fns[defaults[root].0 as usize];
-        let (_, at) = sites[root]
-            .calls
-            .iter()
-            .find(|(next, _)| group.binary_search(next).is_ok())
+    if defaults.is_empty() {
+        return BTreeSet::new();
+    }
+    let mut ports: BTreeMap<u32, Ports> = BTreeMap::new();
+    let mut owners = defaults.clone();
+    for (i, &fid) in defaults.iter().enumerate() {
+        ports.entry(fid.0).or_default().self_type = Some(i);
+    }
+    for fid in functions {
+        let f = &checked.sigs.fns[fid.0 as usize];
+        if !f.generics.is_empty() {
+            let entry = ports.entry(fid.0).or_default();
+            for generic in &f.generics {
+                entry.parameters.insert(generic.decl, owners.len());
+                owners.push(fid);
+            }
+        }
+    }
+    let mut sites: Vec<_> = (0..owners.len()).map(|_| Sites::default()).collect();
+    // Only reachable helper bodies need scanning. Unrelated generic helpers
+    // contribute no call edge from a default, even in a large package.
+    let mut pending = defaults.clone();
+    let mut visited = BTreeSet::new();
+    while let Some(fid) = pending.pop() {
+        if !visited.insert(fid.0) {
+            continue;
+        }
+        let f = &checked.sigs.fns[fid.0 as usize];
+        let body = resolved
+            .world
+            .file(f.file)
+            .parsed
+            .tree
+            .node(f.node)
+            .child(K::Block)
             .unwrap();
-        let members = group
-            .iter()
-            .map(|&i| checked.sigs.fns[defaults[i].0 as usize].name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        diags.push((f.file, Diagnostic::new(codes::PROOF_NOT_FOUND,
-            "logical defaults depend on one another", *at, "this member reference participates in a recursive cycle")
-            .also(f.name_span, "this default must be checked at its declaration")
-            .note(format!("defaults in the cycle: {members}"))
-            .note("mutual logical recursion is not allowed, even when these defaults are unused or overridden")
-            .help("break the cycle with a required member proved by implementations, or use an independent logical helper")));
-        invalid.extend(group.into_iter().map(|i| defaults[i].0));
-    }
-    // A stored function is not necessarily called. Keep potential cycles
-    // unsupported until higher-order call provenance is checked, rather than
-    // declaring every reference cycle to violate the language's totality rule.
-    let references: Vec<_> = sites
-        .iter()
-        .map(|site| site.references.keys().copied().collect())
-        .collect();
-    for group in components(&references) {
-        if !group.iter().any(|&i| invalid.contains(&defaults[i].0)) {
-            let root = group[0];
-            let f = &checked.sigs.fns[defaults[root].0 as usize];
-            let (_, at) = sites[root]
-                .references
-                .iter()
-                .find(|(next, _)| group.binary_search(next).is_ok())
-                .unwrap();
-            diags.push((f.file,Diagnostic::new(codes::NOT_YET,
-                "the compiler cannot yet check termination through these function values",
-                *at, "defaults in this group refer to each other's function values")
-                .note("storing a function does not necessarily call it; the compiler must track calls through these values")
-                .help("break the reference cycle with required members proved independently by implementations")));
+        let cx = Context::new(
+            resolved,
+            checked,
+            names,
+            traits,
+            fid,
+            None,
+            CheckedLogicEnv::new(vec![]).unwrap(),
+        );
+        walk(&cx, body, &ports, &mut sites);
+        let own = &ports[&fid.0];
+        for source in own.self_type.iter().chain(own.parameters.values()) {
+            pending.extend(sites[*source].references.keys().map(|&to| owners[to]));
         }
-        invalid.extend(group.into_iter().map(|i| defaults[i].0));
+    }
+    let mut invalid = BTreeSet::new();
+    for definite in [true, false] {
+        let edges: Vec<_> = sites
+            .iter()
+            .map(|site| {
+                if definite {
+                    &site.calls
+                } else {
+                    &site.references
+                }
+                .keys()
+                .copied()
+                .collect()
+            })
+            .collect();
+        for group in components(&edges) {
+            let roots: Vec<_> = group
+                .iter()
+                .copied()
+                .filter(|i| *i < defaults.len())
+                .collect();
+            let Some(&root) = roots.first() else { continue };
+            if !roots.iter().any(|&i| invalid.contains(&defaults[i].0)) {
+                let f = &checked.sigs.fns[defaults[root].0 as usize];
+                let site = if definite {
+                    &sites[root].calls
+                } else {
+                    &sites[root].references
+                };
+                let (_, at) = site
+                    .iter()
+                    .find(|(next, _)| group.binary_search(next).is_ok())
+                    .unwrap();
+                let members = roots
+                    .iter()
+                    .map(|&i| checked.sigs.fns[defaults[i].0 as usize].name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let helpers: BTreeSet<_> = group
+                    .iter()
+                    .filter(|i| **i >= defaults.len())
+                    .map(|&i| owners[i].0)
+                    .collect();
+                let diagnostic = if definite {
+                    let through_helper = !helpers.is_empty();
+                    let mut diagnostic = Diagnostic::new(
+                        codes::PROOF_NOT_FOUND,
+                        if through_helper {
+                            "logical defaults call themselves through helpers"
+                        } else {
+                            "logical defaults depend on one another"
+                        },
+                        *at,
+                        if through_helper {
+                            "this call leads back to a default on the same Self type"
+                        } else {
+                            "this member reference participates in a recursive cycle"
+                        },
+                    )
+                    .also(
+                        f.name_span,
+                        "this default must be checked at its declaration",
+                    )
+                    .note(format!("defaults in the cycle: {members}"));
+                    if through_helper {
+                        let helpers = helpers
+                            .iter()
+                            .map(|fid| checked.sigs.fns[*fid as usize].name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        diagnostic = diagnostic
+                            .note(format!("helpers carrying the same source type: {helpers}"));
+                    }
+                    diagnostic.note("mutual logical recursion is not allowed, even when these defaults are unused or overridden")
+                        .help("break the cycle with a required member proved by implementations, or use an independent logical helper")
+                } else {
+                    Diagnostic::new(codes::NOT_YET,
+                        "the compiler cannot yet check termination through these function values", *at,
+                        if helpers.is_empty() { "defaults in this group refer to each other's function values" }
+                        else { "these function references can lead back to the same default" })
+                        .note("storing a function does not necessarily call it; the compiler must track calls through these values")
+                        .help("break the reference cycle with required members proved independently by implementations")
+                };
+                diags.push((f.file, diagnostic));
+            }
+            invalid.extend(roots.into_iter().map(|i| defaults[i].0));
+        }
     }
     invalid
 }
