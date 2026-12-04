@@ -486,7 +486,7 @@ function named `model` follows ordinary call rules.
 
 ### Declared proposition proofs
 
-A finite nonrecursive `prop` translates its logical parameters and witness
+A `prop` translates its logical parameters and witness
 telescopes before checking every arm's condition. The kernel admits an opaque
 bundle whose fields provide the predicate, introductions for source-selected
 arms, and a proof-only cases operation. Different declarations have distinct
@@ -499,7 +499,19 @@ arm and check against one expected proof type. A single-arm `let` scopes the
 witnesses and proof of the condition to the rest of the proof-producing block.
 Proofs can be used in represented runtime certificates and erase completely.
 
-Generic propositions currently support `Logical + Copy` carriers. Recursive
-admission, generic trait bounds, `Seq` and other unmodeled logical types,
-inferred proof-match result types, and witness destructuring directly in a
-runtime body remain open. Proposition-arm unfolding is a separate design.
+Generic propositions currently support `Logical + Copy` carriers. A
+self-recursive declaration may use its applied predicate directly in an arm
+condition, through conjunction or disjunction, in an implication's consequent
+or in a universal quantifier's body. The kernel checks the generated map
+between families, the introduction from an arm, and proof-only observation.
+A recursive premise retains its own arguments when a proof is matched.
+Occurrences in implication hypotheses are rejected. Recursive witness domains,
+recursive index arguments, mutual declarations and other condition forms are
+outside the implemented subset.
+
+Names of arms follow the visibility of their proposition. A client that can
+name the proposition can match its proof, including through an import alias.
+An arbitrary `Prop` parameter does not supply an arm declaration to match.
+Generic trait bounds, `Seq` and other unmodeled logical types, inferred
+proof-match result types, and witness destructuring directly in a runtime body
+remain open. Automatic proposition-arm unfolding is a separate design.

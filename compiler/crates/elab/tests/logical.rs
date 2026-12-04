@@ -43,6 +43,65 @@ fn diverging_initializers_preserve_control_independently_of_binding_types() {
 }
 
 #[test]
+fn recursive_propositions_check_positive_layers_without_assuming_inhabitants() {
+    let source = include_str!("generic-recursive-proposition.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for (source, code) in [
+        (
+            "prop Empty(n:Nat) { Again => { Empty(n) } } logic fn invent(n:Nat)->@Empty(n) { Empty::Again @ _ }",
+            "P0312",
+        ),
+        (
+            "prop Bad(n:Nat) { Contra => { Bad(n) ==> (n === n) } }",
+            "P0200",
+        ),
+        (
+            "prop Bad(n:Nat) { Contra => { forall |m:Nat| Bad(m) ==> (n === n) } }",
+            "P0200",
+        ),
+        (
+            "prop Bad(n:Nat) { Contra(h:@Bad(n)) => { n === n } }",
+            "P0300",
+        ),
+        (
+            "prop A(n:Nat) { Step => { B(n) } } prop B(n:Nat) { Step => { A(n) } }",
+            "P0300",
+        ),
+        ("prop Bad(p: Prop) { Step => { Bad(Bad(p)) } }", "P0300"),
+    ] {
+        let (core, diagnostics) = elaborate(source);
+        assert!(diagnostics.contains(code), "{source}\n{diagnostics}");
+        assert!(core.program.logical_definitions.is_empty());
+    }
+}
+
+#[test]
+fn a_visible_proposition_exposes_its_arms_to_a_proof_holder() {
+    let source = "// file: lib/proofs/base.prvb
+pub prop Public(n: Nat) { Zero => { n === 0 } }
+prop Private(n: Nat) { Zero => { n === 0 } }
+// file: lib/client.prvb
+use lib::proofs::Public as Alias;
+logic fn construct() -> @Alias(0) { Alias::Zero @ _ }
+logic fn extract(n: Nat, h: @Alias(n)) -> @(n === 0) { match h { Alias::Zero @ fact => fact } }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let private = source.replace(
+        "use lib::proofs::Public as Alias",
+        "use lib::proofs::Private as Alias",
+    );
+    let resolved = resolve(PackageSource::from_example(&private));
+    let diagnostics = resolved.render();
+    assert!(
+        resolved.errors() > 0 && diagnostics.contains("Private"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn declared_propositions_construct_and_match_checked_proofs() {
     let source = include_str!("generic-proposition-proofs.prvb");
     let (core, diagnostics) = elaborate(source);
@@ -77,7 +136,7 @@ fn declared_propositions_check_arm_evidence_identity_and_elimination() {
         ("prop A { C => { 0===0 } D => { 0===0 } } logic fn f(h:@A)->@(0===0) { let A::C @ c = h; c }".into(), "P0214"),
         ("prop A { At(i:Nat) => { i===i } } logic fn f(h:@A)->Nat { let A::At(i) @ _ = h; i }".into(), "P0200"),
         ("prop A { At(i:Nat) => { i===i } } logic fn f(h:@A)->Nat { match h { A::At(i) @ _ => i } }".into(), "P0200"),
-        ("prop Recursive(n:Nat) { More => { Recursive(n) } }".into(), "P0300"),
+        ("prop Recursive(n:Nat) { More => { Recursive(n) ==> (n === n) } }".into(), "P0200"),
     ] {
         let (elaborated, diagnostics) = elaborate(&bad);
         assert!(diagnostics.contains(code), "{bad}\n{diagnostics}");

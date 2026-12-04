@@ -128,3 +128,19 @@ from one layer or observed as one layer. The recursive positions in the
 observed condition keep the same family. The indexed example checks both
 the step and the retained recursive premise. Compiler admission still needs a
 strict positivity check and a translation that constructs the required map.
+
+### 2026-12-04, visible arms and recursive proof matching
+
+The owner suggested treating proposition arms like enum variants. That matches
+the existing resolver rule: the arms follow the declaration's visibility. A
+test now constructs and matches a public proposition's proof from another
+module through an import alias, and checks rejection of a private proposition
+lookup. Knowing a proof has type `@P(args)` supplies the declaration and its
+arms. An arbitrary proposition value `p: Prop` or proof of opaque `p` has no
+such named interface. A match still produces a proof and scopes its witnesses
+within the selected arm.
+
+The compiler uses the checked one-layer construction for the represented
+self-recursive arm shapes. Source matching does not expose unrelated logical
+bodies or add an implicit unfolding rule. The automatic arm-view proposal
+and `Seq`-based examples remain deferred.

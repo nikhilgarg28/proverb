@@ -1,0 +1,1375 @@
+{
+  "machine": "b038eec645a2",
+  "base_revision": "7d8d7366fcf91ff60b745d9462370cd0af5fcf48",
+  "scope": "Paired elaboration costs for recursive proposition proofs. Existing accepted sources and unchanged mixed package are compared. New source is rejected by baseline, so its previous rejection is not equivalent accepted work. Exact binary hashes, inputs, verdicts and all samples are retained. No runtime speed claim; long-loop stress not repeated.",
+  "binaries": {
+    "before": {
+      "xtask": "a66edc9f4f8e31f5ea39b884498e3238a0b26f94df39737dd5a515dd6e323cf8",
+      "proverb": "ec54ff6bb21f0109e713883568db0aa87e51155655b3b543b3ae1778ab1efa48"
+    },
+    "recursive": {
+      "xtask": "ab2a5b605ead33b5b1bc999354c75928e81e9ac56e2b88e1eafaa8fa2f151e17",
+      "proverb": "d6da5904d1fa1f2e5acc59f3b1f5787ca652fb2d5d6ded6571dcb60452e8def4"
+    }
+  },
+  "cases": [
+    {
+      "name": "sparse_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let y8 = identity(x); let y9 = identity(x); let y10 = identity(x); let y11 = identity(x); let y12 = identity(x); let y13 = identity(x); let y14 = identity(x); let y15 = identity(x); let y16 = identity(x); let y17 = identity(x); let y18 = identity(x); let y19 = identity(x); let y20 = identity(x); let y21 = identity(x); let y22 = identity(x); let y23 = identity(x); let y24 = identity(x); let y25 = identity(x); let y26 = identity(x); let y27 = identity(x); let y28 = identity(x); let y29 = identity(x); let y30 = identity(x); let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 4.01473,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13240
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.927872,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13288
+            },
+            {
+              "accepted": true,
+              "check_ms": 4.452549,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13256
+            }
+          ],
+          "instructions": 25383940
+        },
+        "recursive": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 4.867895,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13812
+            },
+            {
+              "accepted": true,
+              "check_ms": 4.862887,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13740
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.468591,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13596
+            }
+          ],
+          "instructions": 25382024
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-recursive-props-perf/sparse_32.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.10297300000000001,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.905381,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.213568,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.645055,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 4.741998,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.4263240000000001,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.044066,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.016093999999999997,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 17.304806999999997
+          }
+        },
+        "recursive": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-recursive-props-perf/sparse_32.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.059608,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.237571,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.960573,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.510033999999999,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 4.61498,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.146379,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.035413,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.012448,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 15.749273
+          }
+        }
+      }
+    },
+    {
+      "name": "generic_join",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn choose<T: Copy>(x: T, y: T, branch: bool) -> T {\n    let result = if branch { x } else { y };\n    let old = result;\n    let h: @(same<ModelOf<T>>(old,old)) = {\n        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));\n        _\n    };\n    let result = identity<T>(result);\n    prove(same<ModelOf<T>>(old,result));\n    { prove(same<ModelOf<T>>(old,old)) by h; };\n    prove(same<ModelOf<T>>(old,old)) by h;\n    result\n}\nfn main() -> u32 {\n    let flag = choose<bool>(false,true,true);\n    if flag { 0 } else { choose<u32>(7,42,false) }\n}\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 11.026361999999999,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13680
+            },
+            {
+              "accepted": true,
+              "check_ms": 10.440474,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13952
+            },
+            {
+              "accepted": true,
+              "check_ms": 10.702492,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13852
+            }
+          ],
+          "instructions": 56084487
+        },
+        "recursive": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 9.007169000000001,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14288
+            },
+            {
+              "accepted": true,
+              "check_ms": 10.83596,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14208
+            },
+            {
+              "accepted": true,
+              "check_ms": 10.486032,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14296
+            }
+          ],
+          "instructions": 56085498
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-recursive-props-perf/generic_join.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.077585,
+                "stage": "read-input"
+              },
+              {
+                "ms": 5.034692000000001,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.273538,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.990837,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 11.884995,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 3.649198,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 2.98232,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 1.666259,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.036393999999999996,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 31.892999999999997
+          }
+        },
+        "recursive": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-recursive-props-perf/generic_join.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.059348000000000005,
+                "stage": "read-input"
+              },
+              {
+                "ms": 3.457485,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.832133,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.594388,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 9.323059,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 3.376394,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 2.534667,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 1.497049,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.024536,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 24.891944
+          }
+        }
+      }
+    },
+    {
+      "name": "logical_forall",
+      "source": "use std::logical::ModelOf;\nlogic fn self_eq<A:Logical+Copy>()->@(forall |x:A| x === x) { |x| _ }\nlogic fn trans<A:Logical+Copy>()->@(forall |a:A,b:A,c:A| a === b ==> b === c ==> a === c) {\n    |a,b,c,ab,bc| { rewrite a => b using ab; rewrite b => c using bc; _ }\n}\nlogic fn apply<A:Logical+Copy>(x:A,h:@(forall |y:A| y === y))->@(x === x) { h(x) }\nlogic fn apply_implication(n:Nat,h:@(forall |x:Nat| x === 0 ==> x <= 0))->@(n === 0 ==> n <= 0) {\n    |zero| h(n,zero)\n}\nlogic fn models<T:?Discard>()->@(forall |x:ModelOf<T>| x === x) { |x| _ }\nlogic fn pred(n:Nat)->Prop { n === n }\nlogic fn export_predicates()->@(forall |x:Nat| pred(x)) {\n    |x| { rewrite pred(x) => (x === x) using unfold!(pred(x)); _ }\n}\nlogic fn use_pred(n:Nat,h:@(forall |x:Nat| pred(x)))->@(pred(n)) { h(n) }\n#[derive(Copy)] struct Pair { a:u32,b:u32 }\nfn same<T:Copy>(x:T)->(r:T) gives(@(x === r)) {\n    let all=models<T>();\n    prove(x === x) by all(x);\n    x\n}\nfn main()->u32 { let p=same<Pair>(Pair { a:42,b:17 }); p.a }\n\ntrait Facts {\n    logic fn p(n:Nat)->Prop;\n    logic fn all()->@(forall |n:Nat| Self::p(n));\n}\nimpl Facts for u32 {\n    logic fn p(n:Nat)->Prop { n === n }\n    logic fn all()->@(forall |i:Nat| Self::p(i)) {\n        |n| { rewrite Self::p(n) => (n === n) using unfold!(Self::p(n)); _ }\n    }\n}\nlogic fn use_all<T:Facts>(n:Nat)->@(T::p(n)) { T::all()(n) }\nlogic fn quantified_prop()->@(forall |p:Prop| p ==> p) { |p,h| h }\nlogic fn pair_field()->@(forall |p:ModelOf<Pair>| p.a === p.a) { |p:ModelOf<Pair>| _ }\n\nlogic fn parenthesized()->@(forall |n:Nat| n === n) { (|n| _) }\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 7.581106,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15720
+            },
+            {
+              "accepted": true,
+              "check_ms": 7.378857,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15428
+            },
+            {
+              "accepted": true,
+              "check_ms": 6.8261270000000005,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15692
+            }
+          ],
+          "instructions": 47044021
+        },
+        "recursive": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 9.409566,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15796
+            },
+            {
+              "accepted": true,
+              "check_ms": 9.892533,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15964
+            },
+            {
+              "accepted": true,
+              "check_ms": 26.967471,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 16168
+            }
+          ],
+          "instructions": 47047354
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-recursive-props-perf/logical_forall.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.07471,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.575792000000001,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.0818539999999999,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.786474,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 10.303170999999999,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 56.813176999999996,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 28.042524,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.026839,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 105.99884800000001
+          }
+        },
+        "recursive": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-recursive-props-perf/logical_forall.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.100709,
+                "stage": "read-input"
+              },
+              {
+                "ms": 5.335648,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.2953000000000001,
+                "stage": "resolve"
+              },
+              {
+                "ms": 5.853957,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 13.019836999999999,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 31.363125999999998,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 19.378442,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.02047,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 76.543701
+          }
+        }
+      }
+    },
+    {
+      "name": "explicit_model",
+      "source": "use std::logical::model as capture;\nstruct Box<T: ?Discard> { value: T }\nstruct Payload { n: u32 }\n\nfn retained<T: ?Discard>(x: T) -> (r: T) gives(@(capture(r) === model(x))) {\n    let same: @(capture((x)) === x) = _;\n    prove(model(x) === model(x)) by same;\n    x\n}\n\nfn field<T: Copy>(b: &Box<T>) -> (r: T) gives(@(model(r) === capture(b.value))) {\n    b.value\n}\n\nfn history(mut n: u32) -> (r: u32) gives(@(model(r) === 42)) {\n    let before = n;\n    let old: @(model(n) === before) = _;\n    n = 42;\n    prove(model(n) === 42);\n    prove(capture(before) === before) by old;\n    n\n}\n\nfn ordinary(n: u32) -> (r: u32) needs(@(model(n) < 43)) gives(@(capture(r) === model(n))) { n }\nfn main() -> u32 {\n    let p = retained<Payload>(Payload { n: 42 });\n    let b = Box { value: p.n };\n    let value = field<u32>(&b);\n    if value == 42 && ordinary(8) == 8 { history(5) } else { 0 }\n}\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 3.514819,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 11864
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.337944,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 11856
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.561094,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12012
+            }
+          ],
+          "instructions": 4821131
+        },
+        "recursive": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 1.1784670000000002,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12464
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.168271,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12392
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.255281,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12320
+            }
+          ],
+          "instructions": 4820473
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-recursive-props-perf/explicit_model.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.19101400000000002,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.4300060000000006,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.131377,
+                "stage": "resolve"
+              },
+              {
+                "ms": 5.718986,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 1.845965,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.853527,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 1.210434,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.7643030000000001,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.025157,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 17.423324
+          }
+        },
+        "recursive": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-recursive-props-perf/explicit_model.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.14549499999999999,
+                "stage": "read-input"
+              },
+              {
+                "ms": 3.4942800000000003,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.804202,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.032748,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 1.598489,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.5265579999999999,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 1.181842,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.576364,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.023685,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 13.942484
+          }
+        }
+      }
+    },
+    {
+      "name": "declared_props",
+      "source": "use std::logical::trans;\n\nprop MarkedZero(n: Nat) {\n    Indirect(i: Nat, link: @(n === i)) => { i === 0 }\n    Direct => { n === 0 }\n}\n\nlogic fn mark() -> @MarkedZero(0) {\n    MarkedZero::Indirect(0, prove(0 === 0)) @ _\n}\n\nlogic fn recover(n: Nat, proof: @MarkedZero(n)) -> @(n === 0) {\n    match proof {\n        MarkedZero::Direct @ exact => exact,\n        MarkedZero::Indirect(i, link) @ rest => trans(link, rest),\n    }\n}\n\nprop Choice(n: Nat) {\n    Zero => { n === 0 }\n    At(i: Nat, j: Nat) => { n === i + j }\n}\n\nlogic fn two() -> @Choice(2) { Choice::At(1, 1) @ _ }\n\nlogic fn repack(n: Nat, h: @Choice(n)) -> @Choice(n) {\n    match h {\n        Choice::At(i, j) @ exact => Choice::At(i, j) @ exact,\n        Choice::Zero @ exact => Choice::Zero @ exact,\n    }\n}\n\nfn keep<T: ?Discard>(value: T) -> (r: T) gives(@(r === value)) {\n    let m: @MarkedZero(0) = mark();\n    let zero: @(0 === 0) = recover(0, m);\n    let h: @Choice(2) = two();\n    let again: @Choice(2) = repack(2, h);\n    prove(0 === 0) by zero;\n    let ordered: @(1 === 1) = compare_with_reusable_prop();\n    value\n}\n\nfn main() -> u32 { keep<u32>(42) }\n\nprop Single(n: Nat) { At(i: Nat, link: @(n === i)) => { i === 0 } }\nlogic fn from_single(n: Nat, s: @Single(n)) -> @(n === 0) {\n    let Single::At(i, link) @ at_zero = s;\n    let exact: @(n === 0) = trans(link, at_zero);\n    exact\n}\n\nprop Related<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop) {\n    Ordered => { le(x, y) }\n}\nlogic fn pack_order<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop, h: @(le(x, y)))\n    -> @Related<A>(x, y, le) { Related::Ordered @ h }\nlogic fn use_order<A: Logical + Copy>(x: A, y: A, le: A -> A -> Prop, h: @Related<A>(x, y, le))\n    -> @(le(x, y)) {\n    let Related::Ordered @ ordered = h;\n    ordered\n}\n\nlogic fn compare_with_reusable_prop() -> @(1 === 1) {\n    let less: Nat -> Nat -> Prop = |a: Nat, b: Nat| a === b;\n    let proof: @(1 === 1) = _;\n    let ordered: @Related<Nat>(1, 1, less) = pack_order<Nat>(1, 1, less, proof);\n    use_order<Nat>(1, 1, less, ordered)\n}\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 15.149838,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 16500
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.369156,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 16532
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.732565,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 16532
+            }
+          ],
+          "instructions": 53874011
+        },
+        "recursive": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 8.194745999999999,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 17068
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.166293999999999,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 17256
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.191842,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 17108
+            }
+          ],
+          "instructions": 53890341
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-recursive-props-perf/declared_props.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.076193,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.076352,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.546041,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.577525,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 12.281343,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 39.169215,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 20.317264,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.018016,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 82.299762
+          }
+        },
+        "recursive": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-recursive-props-perf/declared_props.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.07401,
+                "stage": "read-input"
+              },
+              {
+                "ms": 5.232375,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.163615,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.58811,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 13.402184,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 44.06148700000001,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 33.696734,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.021101,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 102.608323
+          }
+        }
+      }
+    },
+    {
+      "name": "recursive_props",
+      "source": "prop Reachable<A: Logical + Copy>(a: A, b: A) {\n    Same => { a === b }\n    Via(middle: A) => { a === middle && Reachable<A>(middle, b) }\n}\n\nlogic fn reflexive<A: Logical + Copy>(a: A) -> @Reachable<A>(a, a) {\n    Reachable::Same @ _\n}\nlogic fn via<A: Logical + Copy>(a: A, middle: A, b: A,\n    equal: @(a === middle), rest: @Reachable<A>(middle, b)) -> @Reachable<A>(a, b) {\n    Reachable::Via(middle) @ (equal, rest)\n}\nlogic fn reconstruct<A: Logical + Copy>(a: A, b: A, h: @Reachable<A>(a, b)) -> @Reachable<A>(a, b) {\n    match h {\n        Reachable::Via(middle) @ original_condition => Reachable::Via(middle) @ original_condition,\n        Reachable::Same @ equal => Reachable::Same @ equal,\n    }\n}\n\nprop Choice(n: Nat) { Again => { (n === 0) || Choice(n) } }\nlogic fn recheck_choice(n: Nat, h: @Choice(n)) -> @Choice(n) {\n    let Choice::Again @ condition = h;\n    Choice::Again @ condition\n}\n\nprop Family(n: Nat) {\n    Base => { n === 0 }\n    FromAll => { forall |m: Nat| (m === n) ==> Family(m) }\n}\nlogic fn recheck_family(n: Nat, h: @Family(n)) -> @Family(n) {\n    match h {\n        Family::Base @ at_zero => Family::Base @ at_zero,\n        Family::FromAll @ all => Family::FromAll @ all,\n    }\n}\n\nfn retained<T: ?Discard>(value: T) -> (r: T) gives(@(r === value)) {\n    let first: @Reachable<Nat>(42, 42) = reflexive<Nat>(42);\n    let equal: @(42 === 42) = _;\n    let longer: @Reachable<Nat>(42, 42) = via<Nat>(42, 42, 42, equal, first);\n    let proved: @Reachable<Nat>(42, 42) = reconstruct<Nat>(42, 42, longer);\n    value\n}\nfn main() -> u32 { retained<u32>(42) }\n",
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 0.774388,
+              "errors": 1,
+              "parse_ms": 0.0,
+              "rss_kb": 11628
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.8159000000000001,
+              "errors": 1,
+              "parse_ms": 0.0,
+              "rss_kb": 11552
+            },
+            {
+              "accepted": true,
+              "check_ms": 0.801969,
+              "errors": 1,
+              "parse_ms": 0.0,
+              "rss_kb": 11800
+            }
+          ],
+          "instructions": 1105859
+        },
+        "recursive": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 10.385423,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 18724
+            },
+            {
+              "accepted": true,
+              "check_ms": 31.910085999999996,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 18716
+            },
+            {
+              "accepted": true,
+              "check_ms": 17.277789000000002,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 18572
+            }
+          ],
+          "instructions": 66640674
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "error[P0300]: the compiler cannot translate this recursive logical definition to the core yet\n --> /tmp/proverb-recursive-props-perf/recursive_props.prvb:6:10\n  |\n6 | logic fn reflexive<A: Logical + Copy>(a: A) -> @Reachable<A>(a, a) {\n  |          ^^^^^^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.066138,
+                "stage": "read-input"
+              },
+              {
+                "ms": 3.375203,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.796711,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.4885699999999997,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 0.532559,
+                "stage": "elaborate"
+              }
+            ],
+            "success": false,
+            "threads": 1,
+            "total_ms": 8.412559
+          }
+        },
+        "recursive": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-recursive-props-perf/recursive_props.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 2.574576,
+                "stage": "read-input"
+              },
+              {
+                "ms": 10.071708000000001,
+                "stage": "parse"
+              },
+              {
+                "ms": 3.254163,
+                "stage": "resolve"
+              },
+              {
+                "ms": 26.194605,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 29.644849,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 89.838497,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 37.047,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.043674000000000004,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 200.342754
+          }
+        }
+      }
+    }
+  ],
+  "standard_package": {
+    "files": 7240,
+    "source_tree_sha256": "57c02485e0b9c50282d7a41e13b8017fec38366a9bbdc268306a98e5f8e77a57",
+    "elab": {
+      "before": {
+        "samples": [
+          {
+            "accepted": true,
+            "check_ms": 151.27516699999998,
+            "errors": 7441,
+            "parse_ms": 0.0,
+            "rss_kb": 110856
+          },
+          {
+            "accepted": true,
+            "check_ms": 148.44750100000002,
+            "errors": 7441,
+            "parse_ms": 0.0,
+            "rss_kb": 110572
+          },
+          {
+            "accepted": true,
+            "check_ms": 165.733766,
+            "errors": 7441,
+            "parse_ms": 0.0,
+            "rss_kb": 110684
+          }
+        ],
+        "instructions": 455488472
+      },
+      "recursive": {
+        "samples": [
+          {
+            "accepted": true,
+            "check_ms": 156.414093,
+            "errors": 7441,
+            "parse_ms": 0.0,
+            "rss_kb": 111184
+          },
+          {
+            "accepted": true,
+            "check_ms": 208.448146,
+            "errors": 7441,
+            "parse_ms": 0.0,
+            "rss_kb": 111304
+          },
+          {
+            "accepted": true,
+            "check_ms": 297.33754600000003,
+            "errors": 7441,
+            "parse_ms": 0.0,
+            "rss_kb": 111304
+          }
+        ],
+        "instructions": 455847014
+      }
+    }
+  },
+  "small_core_benchmarks": [
+    {
+      "commit": "7d8d736+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Recursive-props 7d8d736 before",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 2.222,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13914977,
+          "output_bytes": null,
+          "parse_ms": 4.248,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9516,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 3388566.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.068,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 3.187,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9788,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 7054193.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.368,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.911,
+          "prepare_ms": 2.07871,
+          "program": "small",
+          "rss_kb": 12040,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 5503234.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.066,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.127,
+          "prepare_ms": 1.58556,
+          "program": "small",
+          "rss_kb": 12892,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 7064861.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.161,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.11,
+          "prepare_ms": 1.876872,
+          "program": "small",
+          "rss_kb": 11760,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 46823512.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.404,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.404,
+          "prepare_ms": 1.792888,
+          "program": "small",
+          "rss_kb": 12252,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 18619934.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.938,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 4.058,
+          "prepare_ms": 3.0554279999999996,
+          "program": "small",
+          "rss_kb": 12456,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 3886099.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.205,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 4.079,
+          "prepare_ms": 2.084689,
+          "program": "small",
+          "rss_kb": 12764,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 6249035.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    },
+    {
+      "commit": "7d8d736+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Recursive-props one-layer admission",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.714,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13912546,
+          "output_bytes": null,
+          "parse_ms": 3.284,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9992,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 4394380.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.095,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 3.043,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10408,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 6875597.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.269,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.186,
+          "prepare_ms": 6.199116999999999,
+          "program": "small",
+          "rss_kb": 12552,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 5936372.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.068,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.553,
+          "prepare_ms": 2.018972,
+          "program": "small",
+          "rss_kb": 13544,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 7053261.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.253,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 2.989,
+          "prepare_ms": 1.696044,
+          "program": "small",
+          "rss_kb": 12540,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 29734361.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.39,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.428,
+          "prepare_ms": 1.740059,
+          "program": "small",
+          "rss_kb": 12560,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 19309860.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.226,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.672,
+          "prepare_ms": 1.640091,
+          "program": "small",
+          "rss_kb": 13088,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 6142405.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.85,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 2.993,
+          "prepare_ms": 1.5323209999999998,
+          "program": "small",
+          "rss_kb": 13316,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 8855197.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    }
+  ]
+}

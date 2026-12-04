@@ -1679,6 +1679,7 @@ impl Traits {
                         return None;
                     }
                     match u.def {
+                        Def::Item(i) if i == prop => None,
                         Def::Item(i) => self.proposition_tasks.get(&i).copied().or_else(|| {
                             let id = checked.sigs.fn_of_item.get(&i)?.0;
                             self.tasks.contains_key(&id).then_some(id)
