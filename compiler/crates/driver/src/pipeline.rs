@@ -435,7 +435,12 @@ pub fn render_failure(f: &Failure, options: &Options) {
     if f.reported {
         return;
     }
-    let path = f.file.as_ref().unwrap_or(&options.paths[0]);
+    let path = f
+        .file
+        .as_deref()
+        .or(options.manifest.as_deref())
+        .or_else(|| options.paths.first().map(PathBuf::as_path))
+        .unwrap_or_else(|| Path::new("Proverb.toml"));
     if options.json {
         println!(
             "{}",

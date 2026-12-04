@@ -1703,7 +1703,9 @@ chmod +x "$2"
     assert!(!output.status.success());
     let diagnostic = text(&output);
     assert!(
-        diagnostic.contains("P0903") && diagnostic.contains("cannot start test executable"),
+        diagnostic.contains("P0903")
+            && diagnostic.contains("cannot start test executable")
+            && diagnostic.contains("Proverb.toml"),
         "{diagnostic}"
     );
     assert!(output.stdout.is_empty());
