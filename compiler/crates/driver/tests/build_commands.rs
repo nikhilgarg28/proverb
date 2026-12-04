@@ -793,6 +793,58 @@ fn explicit_modules_and_cfg_are_checked_from_manifest_roots() {
 }
 
 #[test]
+fn impl_ownership_uses_crates_and_normalized_ordinary_heads() {
+    let w = Workspace::new();
+    for dir in ["app/src", "wire/src"] {
+        fs::create_dir_all(w.0.join(dir)).unwrap();
+    }
+    w.write(
+        "app/Proverb.toml",
+        "[package]\nname = \"app\"\n[dependencies]\nwire = {path = \"../wire\", public = true}\n",
+    );
+    w.write("wire/Proverb.toml", "[package]\nname = \"wire\"\n");
+    w.write(
+        "wire/src/lib.prvb",
+        "pub struct Packet {} pub struct Holder<T> { value: T }
+         pub trait Pair<A, B> { fn code(&self) -> u32; }",
+    );
+    w.write(
+        "app/src/lib.prvb",
+        "pub struct Local {}
+         pub trait T { fn n(&self) -> u32; }
+         mod implementations {
+             impl crate::T for crate::Local { fn n(&self) -> u32 { 2u32 } }
+             impl<U> wire::Pair<wire::Holder<U>, crate::Local> for wire::Packet {
+                 fn code(&self) -> u32 { 1u32 }
+             }
+         }",
+    );
+    success(w.run(&["check", "app"]));
+
+    w.write(
+        "app/src/lib.prvb",
+        "pub struct Local {}
+         impl<U> wire::Pair<U, Local> for wire::Packet { fn code(&self) -> u32 { 1u32 } }",
+    );
+    let uncovered = w.run(&["check", "app"]);
+    assert!(
+        !uncovered.status.success()
+            && text(&uncovered).contains("uncovered type parameter U precedes local type Local")
+    );
+
+    w.write(
+        "app/src/lib.prvb",
+        "pub type Local = wire::Packet;
+         impl wire::Pair<u32, Local> for wire::Packet { fn code(&self) -> u32 { 1u32 } }",
+    );
+    let alias = w.run(&["check", "app"]);
+    assert!(
+        !alias.status.success()
+            && text(&alias).contains("implementation has no local trait or local type anchor")
+    );
+}
+
+#[test]
 fn restricted_visibility_names_an_ancestor_and_admits_its_descendants() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

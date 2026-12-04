@@ -132,7 +132,8 @@ checking. Use `--lib` or `--bin NAME` when a package has several targets.
 Active local path dependencies use direct aliases. Matching platform entries
 compose for one selected local instance. Disagreeing exact cfg selections fail.
 Library signatures naming a declaration from a private dependency are checked
-for a public path. Full semantic exposure through associated items, re-exports
+for a public path. Trait implementation ownership uses crate identities
+and normalized ordinary type heads. Full semantic exposure through associated items, re-exports
 and C layouts requires subsequent work.
 
 `proverb test` checks production targets independently, then compiles unit and
@@ -148,7 +149,7 @@ proverb test --no-fail-fast -- --test-threads 2 --timeout 10s
 ```
 
 The current runner supports unit-returning tests without contracts. Termination
-and structured Result reports, remaining bang forms, full imports/coherence,
+and structured Result reports, remaining bang forms, full import resolution,
 workspace inheritance, additive feature resolution, Git and lock protocols,
 host tasks, and cross-invocation caches remain implementation work. Unsupported
 manifest behavior is diagnosed. Build progress is reviewed in PR #72.
