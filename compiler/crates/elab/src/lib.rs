@@ -228,15 +228,34 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         mutable_scope: None,
     };
     let modules: Vec<String> = resolved.world.modules.iter().map(|m| m.shown()).collect();
-    // the standard library is declared, and translated only where it is
-    // written (`mod.std.pending`)
-    let in_std = |file: FileId| resolved.world.in_std(resolved.world.file(file).module);
-    let emit_function = |i: usize| !in_std(sigs.fns[i].file) || source_std.functions[i];
+    // Keep the checked reporting module only in programs that name it.
+    // Its Result methods use the enum declaration; other std bodies remain
+    // outside this elaboration slice.
+    let test_module = resolved.world.std_module("test").filter(|module| {
+        resolved.files.iter().enumerate().any(|(i, file)| {
+            !resolved.world.in_std(resolved.world.files[i].module)
+                && file.uses.iter().any(|name| match name.def {
+                    proverb_resolve::Def::Item(id) | proverb_resolve::Def::Variant(id, _) => {
+                        resolved.world.item(id).module == *module
+                    }
+                    proverb_resolve::Def::Module(target) => target == *module,
+                    _ => false,
+                })
+        })
+    });
+    let unlowered_std = |file: FileId| {
+        let module = resolved.world.file(file).module;
+        resolved.world.in_std(module) && Some(module) != test_module
+    };
+    let emit_function = |i: usize| !unlowered_std(sigs.fns[i].file) || source_std.functions[i];
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
     let mut logical_definitions = Vec::new();
     for (id, adt) in &adts {
-        if in_std(adt.file) && !source_std.types.contains(id) {
+        if unlowered_std(adt.file)
+            && !source_std.types.contains(id)
+            && !(test_module.is_some() && resolved.world.is_std_item(**id, "result", "Result"))
+        {
             continue;
         }
         if let Some(definition) = logic::opaque_type(resolved, &checked.sigs, adt) {
@@ -249,7 +268,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             .insert(**id, item_name(resolved, &modules, **id));
     }
     for (&id, tr) in &sigs.traits {
-        if !in_std(tr.file) || source_std.logical_traits.contains(&id) {
+        if !unlowered_std(tr.file) || source_std.logical_traits.contains(&id) {
             names.items.insert(id, item_name(resolved, &modules, id));
         }
     }
@@ -580,7 +599,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         .items
         .iter()
         .enumerate()
-        .filter(|(_, it)| !in_std(it.file))
+        .filter(|(_, it)| !unlowered_std(it.file))
     {
         if let Some(ty) = sigs.foreign_aliases.get(&ItemId(i as u32)) {
             let lw = lower::Types {
@@ -626,6 +645,14 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             proverb_resolve::ItemKind::Interface => continue,
             proverb_resolve::ItemKind::Prop => continue,
             proverb_resolve::ItemKind::Perm => "a permission",
+            proverb_resolve::ItemKind::Type
+                if resolved
+                    .world
+                    .is_std_item(ItemId(i as u32), "test", "TestResult") =>
+            {
+                // Signatures already contain the expanded alias.
+                continue;
+            }
             proverb_resolve::ItemKind::Type => "a type alias",
             _ => continue,
         };
@@ -743,7 +770,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     let mut traits: Vec<_> = sigs.traits.iter().collect();
     traits.sort_by_key(|(id, _)| id.0);
     'traits: for (&id, tr) in traits {
-        if in_std(tr.file) {
+        if unlowered_std(tr.file) {
             continue;
         }
         let decl = resolved.world.file(tr.file).parsed.tree.node(tr.node);
@@ -871,7 +898,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         });
     }
     'implementations: for (i, d) in sigs.impls.iter().enumerate() {
-        if in_std(d.file) {
+        if unlowered_std(d.file) {
             continue;
         }
         let Some((interface, _)) = &d.interface else {

@@ -204,6 +204,7 @@ pub fn load(
             inputs: vec![path.clone()],
         });
     }
+    let mut report_wrappers = Vec::new();
     let (resolved, inputs) = if let Some(package) = package {
         if options.standard.is_some() {
             return Err(Failure::new(
@@ -233,6 +234,9 @@ pub fn load(
                     )
                 })
                 .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
+            if index == 0 && options.test_build {
+                report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;
+            }
             if index != 0 {
                 // Aliases govern user lookup. The index keeps same-named local
                 // instances distinct for generated names within this build.
@@ -316,6 +320,11 @@ pub fn load(
     };
     for (i, f) in resolved.files.iter().enumerate() {
         for d in &f.diags {
+            if let Some(failure) =
+                crate::testing::wrapper_failure(&report_wrappers, &resolved, i, d)
+            {
+                return Err(failure);
+            }
             report_source(&resolved, i, d, options.json);
         }
     }
@@ -330,6 +339,11 @@ pub fn load(
     }
     for (i, f) in checked.files.iter().enumerate() {
         for d in &f.diags {
+            if let Some(failure) =
+                crate::testing::wrapper_failure(&report_wrappers, &resolved, i, d)
+            {
+                return Err(failure);
+            }
             report_source(&resolved, i, d, options.json);
         }
     }
@@ -338,7 +352,7 @@ pub fn load(
     }
     source_entry(&resolved, &checked, options)?;
     let tests = if options.test_build {
-        crate::testing::discover(&resolved, &checked)?
+        crate::testing::discover(&resolved, &checked, &report_wrappers)?
     } else {
         vec![]
     };

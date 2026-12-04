@@ -7,7 +7,7 @@ use crate::package_graph::PackageGraph;
 use crate::pipeline::{self, Failure, Loaded, PackageInput, Result};
 use crate::timings::Timings;
 use proverb_resolve::{PackageId, Resolved};
-use proverb_syntax::{Kind, Node};
+use proverb_syntax::{Kind, Node, Span, parse_module};
 use proverb_types::Checked;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -22,6 +22,112 @@ pub struct Test {
     ignored: bool,
 }
 
+pub struct ReportWrapper {
+    declaration: u32,
+    test_name: String,
+    name: String,
+    span: Span,
+}
+
+pub type ReportWrappers = Vec<Vec<ReportWrapper>>;
+
+// Check calls to private tests in their own modules through the normal source
+// and core passes. No source identifier can refer to a generated wrapper.
+pub fn add_report_wrappers(
+    input: &mut proverb_resolve::organization::OrganizedCrate,
+) -> Result<ReportWrappers> {
+    let prefix = "__proverb_test_report_";
+    let mut used = std::collections::HashSet::new();
+    for ((_, text), parsed) in input.source.files.iter().zip(&input.parsed) {
+        for token in parsed.tree.all().filter(|node| node.kind() == Kind::Ident) {
+            let name = token.text(text);
+            if name.starts_with(prefix) {
+                used.insert(name.to_owned());
+            }
+        }
+    }
+    let mut index = 0;
+    let mut wrappers = Vec::new();
+    for ((_, text), parsed) in input.source.files.iter_mut().zip(&mut input.parsed) {
+        let mut module_wrappers = Vec::new();
+        let mut suffix = String::new();
+        for item in parsed.tree.root().children() {
+            if item.kind() != Kind::FnItem
+                || !has_attr(item, text, "test")
+                || item.child(Kind::Block).is_none()
+                || item.child(Kind::Extern).is_some()
+                || item.child(Kind::Needs).is_some()
+                || item.child(Kind::Gives).is_some()
+            {
+                continue;
+            }
+            let Some(name) = item.child(Kind::Ident) else {
+                continue;
+            };
+            let test_name = name.text(text);
+            let name = loop {
+                let candidate = format!("{prefix}{index}");
+                index += 1;
+                if !used.contains(&candidate) {
+                    break candidate;
+                }
+            };
+            let start = text.len() + suffix.len();
+            writeln!(
+                suffix,
+                "\nfn {name}() -> ::std::test::Report {{ ::std::test::Termination::report(self::{test_name}()) }}"
+            ).unwrap();
+            let end = text.len() + suffix.len();
+            module_wrappers.push(ReportWrapper {
+                declaration: item.index(),
+                test_name: test_name.into(),
+                name,
+                span: Span::new(start as u32, end as u32),
+            });
+        }
+        if !suffix.is_empty() && parsed.diags.is_empty() {
+            let generated = parse_module(&suffix);
+            if let Some(diagnostic) = generated.diags.first() {
+                return Err(backend_error(format!(
+                    "compiler bug: invalid generated test report wrapper: {}",
+                    diagnostic.message
+                )));
+            }
+            parsed.tree.append_items(&generated.tree, text.len() as u32);
+            text.push_str(&suffix);
+        }
+        wrappers.push(module_wrappers);
+    }
+    Ok(wrappers)
+}
+
+pub fn wrapper_failure(
+    wrappers: &ReportWrappers,
+    resolved: &Resolved,
+    file: usize,
+    diagnostic: &proverb_syntax::Diagnostic,
+) -> Option<Failure> {
+    let start = diagnostic.primary.span.start;
+    let wrapper = wrappers
+        .get(file)?
+        .iter()
+        .find(|wrapper| (wrapper.span.start..wrapper.span.end).contains(&start))?;
+    let file = &resolved.world.files[file];
+    let mut failure = Failure::new(
+        904,
+        format!(
+            "cannot register test `{}` with std::test::Termination",
+            wrapper.test_name
+        ),
+        format!(
+            "Use an ordinary, non-generic test with no arguments and a concrete result implementing std::test::Termination. {}",
+            diagnostic.message
+        ),
+    );
+    failure.file = Some(file.path.clone().into());
+    Some(failure)
+}
+
 fn has_attr(item: Node<'_>, text: &str, name: &str) -> bool {
     item.children().any(|child| {
         child.kind() == Kind::Attr
@@ -31,14 +137,19 @@ fn has_attr(item: Node<'_>, text: &str, name: &str) -> bool {
     })
 }
 
-pub fn discover(resolved: &Resolved, checked: &Checked) -> Result<Vec<Test>> {
+pub fn discover(
+    resolved: &Resolved,
+    checked: &Checked,
+    wrappers: &ReportWrappers,
+) -> Result<Vec<Test>> {
     let world = &resolved.world;
     let root = world.packages[0].root;
     let mut tests = Vec::new();
-    for file in world
+    for (file_id, file) in world
         .files
         .iter()
-        .filter(|f| world.module(f.module).package == PackageId(0))
+        .enumerate()
+        .filter(|(_, f)| world.module(f.module).package == PackageId(0))
     {
         for node in file
             .parsed
@@ -83,13 +194,10 @@ pub fn discover(resolved: &Resolved, checked: &Checked) -> Result<Vec<Test>> {
                     "#[test] requires an ordinary function without arguments, generics or contracts",
                 ));
             }
-            if !matches!(checked.sigs.interner.global_kind(signature.ret), proverb_types::Kind::Tuple(list)
-                if checked.sigs.interner.global_list(list).is_empty())
-            {
-                return Err(fail(
-                    "the current harness supports only unit-returning tests",
-                ));
-            }
+            let report = wrappers[file_id]
+                .iter()
+                .find(|wrapper| wrapper.declaration == node.index())
+                .ok_or_else(|| fail("test does not have a checked report conversion"))?;
             let prefix = world.module(file.module).path[1..].join("::");
             let name = if prefix.is_empty() {
                 signature.name.clone()
@@ -97,9 +205,9 @@ pub fn discover(resolved: &Resolved, checked: &Checked) -> Result<Vec<Test>> {
                 format!("{prefix}::{}", signature.name)
             };
             let core_name = if file.module == root {
-                name.clone()
+                report.name.clone()
             } else {
-                format!("{}::{name}", world.packages[0].name)
+                format!("{}::{prefix}::{}", world.packages[0].name, report.name)
             };
             tests.push(Test {
                 name,
@@ -403,37 +511,41 @@ fn build(
     let bindings = proverb_codegen::Options::model_memory();
     let prepared = proverb_codegen::Prepared::new(&ir, &bindings).map_err(backend_error)?;
     let mut c = proverb_backend_c::emit_prepared(&prepared).map_err(backend_error)?;
+    let calls = tests
+        .iter()
+        .map(|test| {
+            ir.functions
+                .iter()
+                .position(|f| f.name == test.core_name && f.body.is_some() && f.params.is_empty())
+                .ok_or_else(|| {
+                    backend_error(format!("missing checked report for test `{}`", test.name))
+                })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let report = ir.functions[calls[0]].result;
+    let layout = ReportLayout::from_ir(&ir, report)
+        .ok_or_else(|| backend_error("compiler bug: invalid std::test::Report layout".into()))?;
     c.push_str(
         "\n#include <stdio.h>\n#include <stdlib.h>\n\
         int main(int argc, char **argv) {\n\
-          if (argc != 3) return 2;\n\
-          switch (strtoul(argv[1], NULL, 10)) {\n",
+          if (argc != 3) return 2;\n",
     );
-    for (which, test) in tests.iter().enumerate() {
-        let id = ir
-            .functions
-            .iter()
-            .position(|f| {
-                f.name == test.core_name
-                    && f.body.is_some()
-                    && f.params.is_empty()
-                    && ir.types[f.result.0] == proverb_erase::Type::Unit
-            })
-            .ok_or_else(|| backend_error(format!("missing checked unit test `{}`", test.name)))?;
+    writeln!(c, "  {} outcome;", proverb_backend_c::c_type(report)).unwrap();
+    c.push_str("  switch (strtoul(argv[1], NULL, 10)) {\n");
+    for (which, id) in calls.into_iter().enumerate() {
+        if ir.functions[id].result != report {
+            return Err(backend_error(
+                "compiler bug: test wrapper has another report type".into(),
+            ));
+        }
         writeln!(
             c,
-            "  case {which}: {}(); break;",
+            "  case {which}: outcome = {}(); break;",
             proverb_backend_c::c_function(id)
         )
         .unwrap();
     }
-    c.push_str(
-        "  default: return 2;\n  }\n\
-        FILE *out = fopen(argv[2], \"wb\");\n\
-        if (!out) return 2;\n\
-        if (fwrite(\"P\\n\", 1, 2, out) != 2) return 2;\n\
-        return fclose(out) == 0 ? 0 : 2;\n}\n",
-    );
+    layout.emit_frame(&mut c);
     let source = scratch.write("harness.c", c)?;
     let executable = scratch.path.join(if cfg!(windows) {
         "harness.exe"
@@ -444,12 +556,107 @@ fn build(
     tool(
         Command::new(cc)
             .arg("-std=c11")
+            .arg(if options.release { "-O2" } else { "-O0" })
             .arg(&source)
             .arg("-o")
             .arg(&executable),
         "test harness compilation",
     )?;
     Ok(executable)
+}
+
+struct ReportLayout {
+    passed: usize,
+    failed: usize,
+    code: String,
+}
+
+impl ReportLayout {
+    fn from_ir(ir: &proverb_erase::Program, result: proverb_erase::TypeId) -> Option<Self> {
+        let proverb_erase::Type::Enum(id) = ir.types[result.0] else {
+            return None;
+        };
+        let decl = &ir.enums[id];
+        if decl.name != "std::test::Report" || decl.variants.len() != 2 {
+            return None;
+        }
+        let passed = decl
+            .variants
+            .iter()
+            .position(|v| v.name == "Passed" && v.fields.is_empty())?;
+        let failed = decl.variants.iter().position(|v| v.name == "Failed")?;
+        let [error] = decl.variants[failed].fields.as_slice() else {
+            return None;
+        };
+        let proverb_erase::Type::Struct(id) = ir.types[error.0] else {
+            return None;
+        };
+        let error = &ir.structs[id];
+        let [code] = error.fields.as_slice() else {
+            return None;
+        };
+        if error.name != "std::test::TestFailure"
+            || code.name != "code"
+            || !matches!(
+                ir.types[code.ty.0],
+                proverb_erase::Type::U32
+                    | proverb_erase::Type::Integer {
+                        bits: 32,
+                        signed: false
+                    }
+            )
+        {
+            return None;
+        }
+        Some(Self {
+            passed,
+            failed,
+            code: proverb_backend_c::field_name(ir, id, 0),
+        })
+    }
+
+    fn emit_frame(&self, c: &mut String) {
+        let Self {
+            passed,
+            failed,
+            code,
+        } = self;
+        writeln!(
+            c,
+            r#"  default: return 2;
+  }}
+  unsigned char bytes[5];
+  size_t len;
+  if (outcome.tag == {passed}) {{
+    bytes[0] = 'P';
+    bytes[1] = '\n';
+    len = 2;
+  }} else if (outcome.tag == {failed}) {{
+    uint32_t code = outcome.payload.v{failed}.f0.{code};
+    bytes[0] = 'F';
+    for (size_t i = 0; i < 4; ++i) bytes[i + 1] = (unsigned char)(code >> (8 * i));
+    len = 5;
+  }} else return 2;
+  FILE *out = fopen(argv[2], "wb");
+  if (!out) return 2;
+  size_t written = fwrite(bytes, 1, len, out);
+  int closed = fclose(out);
+  return written == len && closed == 0 ? 0 : 2;
+}}"#
+        )
+        .unwrap();
+    }
+}
+
+fn decode_frame(frame: &[u8]) -> std::result::Result<(), String> {
+    match frame {
+        b"P\n" => Ok(()),
+        [b'F', a, b, c, d] => Err(format!(
+            "error code {}",
+            u32::from_le_bytes([*a, *b, *c, *d])
+        )),
+        _ => Err("missing or malformed test outcome".into()),
+    }
 }
 
 fn child(
@@ -498,9 +705,9 @@ fn child(
         return Err(format!("{status} {}", String::from_utf8_lossy(&text)));
     }
     let mut frame = Vec::new();
-    let read = fs::File::open(report).and_then(|f| f.take(3).read_to_end(&mut frame));
-    if read.is_err() || frame != b"P\n" {
+    let read = fs::File::open(report).and_then(|f| f.take(6).read_to_end(&mut frame));
+    if read.is_err() {
         return Err("missing or malformed test outcome".into());
     }
-    Ok(())
+    decode_frame(&frame)
 }

@@ -1,0 +1,41 @@
+use std::result::Result;
+
+pub struct TestFailure {
+    code: u32,
+}
+
+pub enum Report {
+    Passed,
+    Failed(TestFailure),
+}
+
+pub trait Termination {
+    fn report(self) -> Report;
+}
+
+pub trait IntoTestFailure {
+    fn into_test_failure(self) -> TestFailure;
+}
+
+impl Termination for () {
+    fn report(self) -> Report { Report::Passed }
+}
+
+impl IntoTestFailure for TestFailure {
+    fn into_test_failure(self) -> TestFailure { self }
+}
+
+impl IntoTestFailure for u32 {
+    fn into_test_failure(self) -> TestFailure { TestFailure { code: self } }
+}
+
+impl<T: ?Discard + Termination, E: ?Discard + IntoTestFailure> Termination for Result<T, E> {
+    fn report(self) -> Report {
+        match self {
+            Ok(value) => Termination::report(value),
+            Err(error) => Report::Failed(IntoTestFailure::into_test_failure(error)),
+        }
+    }
+}
+
+pub type TestResult = Result<(), TestFailure>;
