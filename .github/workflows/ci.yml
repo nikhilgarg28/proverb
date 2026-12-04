@@ -47,6 +47,17 @@ jobs:
           if [ "$ALLOW_EXPECTATION_CHANGES" = true ]; then args+=(--allow-expectation-changes); fi
           cargo xtask pr-check --base origin/${{ github.base_ref || 'main' }} "${args[@]}"
 
+  reproducible-linux-c:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Proverb
+        working-directory: compiler
+        run: cargo build --locked --package proverb-driver
+      - name: Compare cold Linux C executables
+        run: python3 .github/scripts/reproduce_linux_c.py compiler/target/debug/proverb
+
   model:
     runs-on: ubuntu-latest
     steps:
