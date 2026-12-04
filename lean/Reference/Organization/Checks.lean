@@ -116,6 +116,10 @@ def foreignCrate : ModuleId := ⟨"bin", ["a"]⟩
   matches .error .foreignHead
 #guard orphanCheck "app" "wire" (.nominal "app") [.parameter "T"] matches .ok ()
 
+#guard lookupLexical [[], ["inner", "inner"], ["outer"]] == ["inner"]
+#guard lookupLexical [["first", "second"], ["outer"]] == ["first", "second"]
+#guard lookupLexical [[], ["outer"]] == ["outer"]
+
 #guard flattenImports [] (.group ["crate", "a"]
   [.leaf .selfName (some "alias"), .group ["b"] [.leaf (.name ["Y"]) (some "Z")],
     .leaf (.name ["T"]) (some "_"), .leaf (.glob ["b"])]) ==
