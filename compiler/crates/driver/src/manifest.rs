@@ -1,5 +1,9 @@
 //! Manifest command roots, source targets and declared cfg inputs.
 
+mod workspace;
+
+use workspace::Workspace;
+
 use crate::build_options::Options;
 use crate::pipeline::{Failure, Result};
 use proverb_syntax::configuration::{Atom, Configuration, Predicate, parse_predicate};
@@ -10,6 +14,7 @@ use toml::{Table, Value};
 
 pub struct Selected {
     pub manifest: PathBuf,
+    pub workspace_manifest: Option<PathBuf>,
     pub root: PathBuf,
     pub name: String,
     pub configuration: Configuration,
@@ -229,17 +234,8 @@ fn build_cfg(manifest: &Table, options: &Options, path: &Path) -> Result<Configu
     Ok(configuration)
 }
 
-pub fn select(options: &Options) -> Result<Option<Selected>> {
-    let Some(path) = discover(options)? else {
-        if options.lib || options.bin.is_some() || !options.cfg.is_empty() {
-            return Err(bad(
-                Path::new("Proverb.toml"),
-                "package options need a manifest",
-            ));
-        }
-        return Ok(None);
-    };
-    let path = path.canonicalize().map_err(|e| Failure::io(&path, e))?;
+fn read(path: &Path) -> Result<(PathBuf, Table)> {
+    let path = path.canonicalize().map_err(|e| Failure::io(path, e))?;
     let text = fs::read_to_string(&path).map_err(|e| Failure::io(&path, e))?;
     let manifest = text
         .parse::<Table>()
@@ -250,8 +246,57 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
     {
         return Err(bad(&path, "manifest-version must be 1"));
     }
+    Ok((path, manifest))
+}
+
+fn validate_metadata(package: &Table, path: &Path) -> Result<()> {
+    for (key, value) in package {
+        let valid = match key.as_str() {
+            "metadata" => value.is_table(),
+            "name" | "identity" | "version" | "workspace" | "description" | "license"
+            | "license-file" | "repository" | "homepage" | "documentation" => value.is_str(),
+            "publish" | "autolib" | "autobins" | "autotests" => value.is_bool(),
+            "readme" => value.is_str() || value.is_bool(),
+            "authors" | "keywords" | "categories" => {
+                if !value
+                    .as_array()
+                    .is_some_and(|values| values.iter().all(Value::is_str))
+                {
+                    return Err(bad(path, format!("{key} must be a list of strings")));
+                }
+                true
+            }
+            _ => {
+                eprintln!(
+                    "warning: {}: unused manifest key `package.{key}`",
+                    path.display()
+                );
+                true
+            }
+        };
+        if !valid {
+            return Err(bad(path, format!("invalid type for `package.{key}`")));
+        }
+    }
+    Ok(())
+}
+
+pub fn select(options: &Options) -> Result<Option<Selected>> {
+    let Some(path) = discover(options)? else {
+        if options.lib || options.bin.is_some() || !options.cfg.is_empty() {
+            return Err(bad(
+                Path::new("Proverb.toml"),
+                "package options need a manifest",
+            ));
+        }
+        return Ok(None);
+    };
+    let (path, manifest) = read(&path)?;
     let package = table(&manifest, "package", &path)?
         .ok_or_else(|| bad(&path, "select a package manifest containing [package]"))?;
+    let workspace = Workspace::load(&path, &manifest, package)?;
+    let package = &Workspace::package_fields(workspace.as_ref(), package, &path)?;
+    validate_metadata(package, &path)?;
     let name =
         string(package, "name", &path)?.ok_or_else(|| bad(&path, "package.name is required"))?;
     let version = string(package, "version", &path)?;
@@ -265,8 +310,8 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
     for key in manifest.keys() {
         match key.as_str() {
             "manifest-version" | "package" | "lib" | "bin" | "test" | "cfg" | "dependencies"
-            | "target" | "dev-dependencies" => {}
-            "workspace" | "features" | "patch" | "build" | "overrides" => {
+            | "target" | "dev-dependencies" | "workspace" => {}
+            "features" | "patch" | "build" | "overrides" => {
                 if !manifest[key].as_table().is_some_and(toml::Table::is_empty) {
                     return Err(bad(
                         &path,
@@ -339,9 +384,16 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
     } else {
         lib
     };
-    let dependencies =
-        active_dependencies(&manifest, target, &configuration, &path, options.test_build)?;
+    let dependencies = active_dependencies(
+        &manifest,
+        target,
+        &configuration,
+        &path,
+        options.test_build,
+        workspace.as_ref(),
+    )?;
     Ok(Some(Selected {
+        workspace_manifest: workspace.map(|root| root.manifest),
         manifest: path,
         root,
         name: crate_name,
@@ -432,11 +484,7 @@ fn targets<'a>(
 pub fn test_targets(options: &Options) -> Result<(PathBuf, Vec<Options>, Vec<Options>)> {
     let path = discover(options)?
         .ok_or_else(|| bad(Path::new("Proverb.toml"), "tests need a package manifest"))?;
-    let path = path.canonicalize().map_err(|e| Failure::io(&path, e))?;
-    let text = fs::read_to_string(&path).map_err(|e| Failure::io(&path, e))?;
-    let manifest = text
-        .parse::<Table>()
-        .map_err(|e| bad(&path, e.to_string()))?;
+    let (path, manifest) = read(&path)?;
     let package = table(&manifest, "package", &path)?
         .ok_or_else(|| bad(&path, "test targets need a package"))?;
     let name =
@@ -504,6 +552,7 @@ fn active_dependencies(
     cfg: &Configuration,
     path: &Path,
     testing: bool,
+    workspace: Option<&Workspace>,
 ) -> Result<Vec<LocalDependency>> {
     let mut entries = Vec::new();
     let empty = Table::new();
@@ -590,6 +639,27 @@ fn active_dependencies(
         let entry = value
             .as_table()
             .ok_or_else(|| bad(path, format!("dependency `{key}` needs a source table")))?;
+        let inherited;
+        let (entry, directory) = match entry.get("workspace") {
+            Some(Value::Boolean(true)) => {
+                let root = workspace
+                    .ok_or_else(|| bad(path, "dependency inheritance needs a workspace"))?;
+                inherited = root.dependency(key, entry, path)?;
+                (
+                    &inherited,
+                    root.manifest
+                        .parent()
+                        .expect("workspace manifest has a parent"),
+                )
+            }
+            Some(_) => {
+                return Err(bad(
+                    path,
+                    "`dependency.workspace` must be true when specified",
+                ));
+            }
+            None => (entry, directory),
+        };
         for field in entry.keys() {
             if !matches!(
                 field.as_str(),

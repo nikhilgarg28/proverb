@@ -23,4 +23,5 @@ proverb-backend-c = { path = "../backend_c" }
 serde_json = "1"
 toml = "1.2.3"
 semver = "1"
+glob = "0.3"
 proverb-backend-llvm = { path = "../backend_llvm" }

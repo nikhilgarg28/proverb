@@ -793,6 +793,78 @@ fn explicit_modules_and_cfg_are_checked_from_manifest_roots() {
 }
 
 #[test]
+fn workspace_members_inherit_selected_metadata_and_dependency_sources() {
+    let w = Workspace::new();
+    for dir in ["crates/app/src", "crates/wire/src", "crates/excluded/src"] {
+        fs::create_dir_all(w.0.join(dir)).unwrap();
+    }
+    w.write(
+        "Proverb.toml",
+        r#"
+[workspace]
+members = ["crates/*"]
+exclude = ["crates/excluded"]
+[workspace.package]
+version = "1.2.3"
+authors = ["A"]
+[workspace.dependencies]
+wire = {path = "crates/wire", cfg = ["trace", 'mode = "quiet"']}
+"#,
+    );
+    w.write(
+        "crates/wire/Proverb.toml",
+        r#"
+[package]
+name = "wire"
+[cfg]
+flags = ["trace"]
+values.mode = ["quiet"]
+"#,
+    );
+    w.write(
+        "crates/wire/src/lib.prvb",
+        "#[cfg(all(trace, mode = \"quiet\"))] pub fn value() -> u32 { 3u32 }",
+    );
+    let member = r#"
+[package]
+name = "app"
+version.workspace = true
+authors.workspace = true
+[lib.dependencies]
+"#;
+    w.write(
+        "crates/app/Proverb.toml",
+        format!(r#"{member}wire = {{ workspace = true, cfg = ['mode="quiet"', "trace"], public = true }}"#),
+    );
+    w.write(
+        "crates/app/src/lib.prvb",
+        "pub fn value() -> u32 { wire::value() }",
+    );
+    success(w.run(&["check", "crates/app/src"]));
+    success(w.run(&["check", "--manifest-path", "crates/app/Proverb.toml"]));
+
+    w.write(
+        "crates/app/Proverb.toml",
+        format!(r#"{member}wire = {{ workspace = true, cfg = ["trace"] }}"#),
+    );
+    let conflict = w.run(&["check", "crates/app"]);
+    assert!(!conflict.status.success() && text(&conflict).contains("changes exact cfg"));
+
+    w.write(
+        "crates/excluded/Proverb.toml",
+        "[package]\nname = \"excluded\"\nauthors = \"A\"",
+    );
+    w.write("crates/excluded/src/lib.prvb", "fn value() {}");
+    let malformed = w.run(&["check", "crates/excluded"]);
+    assert!(!malformed.status.success() && text(&malformed).contains("authors must be a list"));
+    w.write(
+        "crates/excluded/Proverb.toml",
+        "[package]\nname = \"excluded\"",
+    );
+    success(w.run(&["check", "crates/excluded"]));
+}
+
+#[test]
 fn dev_dependencies_are_private_and_available_only_in_test_crates() {
     let w = Workspace::new();
     for dir in ["app/src", "app/tests", "helper/src"] {

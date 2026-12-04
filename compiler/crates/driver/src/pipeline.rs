@@ -246,6 +246,7 @@ pub fn load(
                     .iter()
                     .map(|module| module.physical_path.clone()),
             );
+            inputs.extend(selected.workspace_manifest);
             inputs.push(selected.manifest);
             organization.extend(crate_input.modules.into_iter().map(Some));
             parsed.extend(crate_input.parsed);
