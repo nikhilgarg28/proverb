@@ -400,3 +400,11 @@ Erasure excludes core admission. Exact core inputs are retained under
 `generic-overwrite-core/` as gzip files, with uncompressed SHA-256 hashes in the
 artifact. All raw samples, input/core content and binary hashes remain; concurrent validation and shared-host variation limit wall-time
 interpretation. Long-loop stress was not repeated and runtime speed is not measured.
+
+`generic-proof-prop-gap.json` checks the proposition-constructor metadata guard
+against frozen eb22f42. Two existing accepted model inputs change less than
++0.002% elaboration instructions, the unchanged mixed package changes -0.010%,
+and small-core checking changes -0.002%. The new diagnostic source changes from
+a panic to explicit unsupported status; it is not accepted proof construction.
+Sources, frozen hashes, verdicts and samples remain, with no wall-time or runtime
+speed claim.

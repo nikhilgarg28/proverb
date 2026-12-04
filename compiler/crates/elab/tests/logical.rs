@@ -2,6 +2,24 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn declared_proposition_constructors_report_the_gap_without_panicking() {
+    for (arm, construction) in [
+        ("Zero => { n === 0 }", "IsZero::Zero @ _"),
+        ("At(w: Nat) => { n === w }", "IsZero::At(0) @ _"),
+    ] {
+        let source = format!(
+            "prop IsZero(n: Nat) {{ {arm} }}\nlogic fn zero() -> @IsZero(0) {{ {construction} }}"
+        );
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.contains("P0300"), "{diagnostics}");
+        // The declaration/signature may report the gap before the body is
+        // checked. Dependency discovery must not index enum-only metadata.
+        assert!(diagnostics.contains("a proposition"), "{diagnostics}");
+        assert!(core.program.logical_definitions.is_empty());
+    }
+}
+
+#[test]
 fn generic_replacement_uses_discard_evidence_and_keeps_old_proofs() {
     let source = include_str!("generic-overwrite.prvb");
     let (core, diagnostics) = elaborate(source);

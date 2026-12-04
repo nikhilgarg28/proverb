@@ -2028,3 +2028,39 @@ extra attempt to copy an already-frozen executable failed because it was running
 SHA-256 checks confirm both frozen executables exactly match the completed
 release build. Neither operational attempt changes the validation results above.
 The completion and parent reconciliation tasks remain open.
+
+### 2026-12-04, unsupported proposition constructor diagnostic boundary
+
+The resolver represents proposition constructors and enum variants with the
+same resolved variant identity. Logical dependency discovery previously indexed
+an enum-only metadata table with a proposition constructor and panicked, before
+reporting the unsupported proposition signature. The lookup now checks for the
+metadata and preserves an unsupported result. No proposition declaration,
+constructor or eliminator is admitted by this change, and no proof is fabricated.
+
+Fixed regressions cover nullary and witnessed proof constructors and require
+unsupported diagnostics with no logical definitions emitted. A rendered source
+snapshot and P0300 example record the declaration/signature boundary. The initial
+test expected a constructor-specific diagnostic, but signature checking reports
+the earlier gap first; its assertion now follows that actual boundary. Restoring
+the unchecked lookup makes the regression panic, and the restored guard passes.
+This is a diagnostic/crash fix, not completion of the new P4 checklist.
+
+The complete elaboration crate suite passes (203 logical tests plus source/UI
+and other unit/integration checks), as do all 42 actual-profile generic execution
+tests, formatting, workspace clippy and repository validation (547 rules,
+362 examples, 109 issues, zero errors, two existing warnings). No previous UI
+snapshot changed. Core/Lean algorithms and serialized forms are unchanged; the
+preceding increment's complete workspace/model/comparison results were not rerun
+for this guarded lookup and are not presented as new validation.
+
+`perf/generic-proof-prop-gap.json` pairs frozen eb22f42 and the guarded compiler.
+Accepted enum-model elaboration changes 152,067,444 to 152,069,505 instructions
+(+0.0014%); the logical-match fixture changes 1,358,601,862 to 1,358,606,049
+(+0.0003%). The unchanged mixed package changes 445,408,417 to 445,364,617
+(-0.0098%), with identical diagnostics. Small-core checking changes 13,913,353
+to 13,913,142 (-0.0015%). Exact sources, hashes and samples remain recorded.
+Wall medians vary substantially; no wall-time speedup or precise regression is
+claimed. The new source changes from panic status 101 to unsupported status 1,
+not to acceptance. There is no new runtime behavior, trusted term or Lean model
+coverage for user-declared inductives. Those checklist items remain open.
