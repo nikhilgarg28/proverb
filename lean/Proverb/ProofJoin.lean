@@ -336,6 +336,7 @@ private def runtimeModel (state : TypedPostcondition.PointState) : Ty → Except
     | some model => pure model
     | none => throw "proof join: missing abstract model"
   | .int _ | .targetInt _ false => pure (c "Nat")
+  | .sint _ | .targetInt _ true => pure (c "Int")
   | .bool => pure (c "Bool")
   | .unit => pure (.constant "PUnit" [1])
   | _ => throw "proof join: runtime model is not represented"

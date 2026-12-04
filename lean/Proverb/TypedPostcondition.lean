@@ -18,6 +18,7 @@ private def modelType (models : Models) : Ty → Except String LTerm
     | some t => .ok t
     | none => .error "typed postcondition: unbound model parameter"
   | .int _ | .targetInt _ false => .ok (c "Nat")
+  | .sint _ | .targetInt _ true => .ok (c "Int")
   | .bool => .ok (c "Bool")
   | .unit => .ok (.constant "PUnit" [1])
   | _ => .error "typed postcondition: this runtime model type is not represented"
@@ -32,6 +33,10 @@ private def value (locals : Locals) : Operand → Except String LTerm
     if n < 0 then .error "typed postcondition: negative unsigned literal"
     else .ok (.nat (toString n.toNat))
   | .bool b => .ok (c (if b then "Bool.true" else "Bool.false"))
+  | .integer _ true n | .targetInteger _ true n =>
+    match n with
+    | .ofNat k => pure (.app (c "Int.ofNat") (.nat (toString k)))
+    | .negSucc k => pure (.app (c "Int.negSucc") (.nat (toString k)))
   | .unit => .ok (.constant "PUnit.unit" [1])
   | _ => .error "typed postcondition: this operand is not represented"
 

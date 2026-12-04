@@ -1183,6 +1183,8 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
     let members = diff_evidence(root, &exporter, fuzz.min(1000), "member-certificate");
     let comparisons = diff_evidence(root, &exporter, fuzz.min(1000), "comparison-certificate");
 
+    let signed_models = diff_evidence(root, &exporter, fuzz.min(1000), "signed-model");
+
     // the proof search alone, where random programs ask it little
     let out = root.join("compiler/target/fuzz-search.jsonl");
     let status = Command::new(&exporter)
@@ -1229,6 +1231,7 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         && generic_witnesses
         && certificates
         && comparisons
+        && signed_models
         && evidence
         && members
 }

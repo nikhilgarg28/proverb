@@ -671,6 +671,7 @@ fn runtime_model(state: &PointState, ty: &Ty) -> Result<Term> {
             .cloned()
             .ok_or_else(|| "proof join: missing abstract model".into()),
         Ty::Int(_) | Ty::TargetInt(_, false) => Ok(c("Nat")),
+        Ty::SInt(_) | Ty::TargetInt(_, true) => Ok(c("Int")),
         Ty::Bool => Ok(c("Bool")),
         Ty::Unit => Ok(cu("PUnit", 1)),
         _ => Err("proof join: runtime model is not represented".into()),

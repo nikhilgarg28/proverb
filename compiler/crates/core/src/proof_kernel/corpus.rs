@@ -61,6 +61,61 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     let id_ty = pi(s(0), pi(b(0), b(1)));
     let mut out: Vec<(String, Request, bool)> = vec![];
     let mut add = |name: &str, req: Request, accept: bool| out.push((name.into(), req, accept));
+    add("Int is a type", r(c("Int"), s(1)), true);
+    add(
+        "Int has no universe parameters",
+        r(cu("Int", vec![1]), s(1)),
+        false,
+    );
+    add(
+        "Int is not Nat",
+        r(lam(c("Int"), b(0)), pi(c("Int"), c("Nat"))),
+        false,
+    );
+    for constructor in ["Int.ofNat", "Int.negSucc"] {
+        for magnitude in [
+            "0",
+            "1",
+            "127",
+            "9223372036854775808",
+            "170141183460469231731687303715884105728",
+            "9999999999999999999999999999999999999999999999999999999",
+        ] {
+            let value = a(c(constructor), n(magnitude));
+            add("signed model constructor", r(value.clone(), c("Int")), true);
+            add(
+                "signed model reflexivity",
+                r(
+                    refl(c("Int"), value.clone()),
+                    eq(c("Int"), value.clone(), value.clone()),
+                ),
+                true,
+            );
+            let other = a(
+                c(if constructor == "Int.ofNat" {
+                    "Int.negSucc"
+                } else {
+                    "Int.ofNat"
+                }),
+                n(magnitude),
+            );
+            add(
+                "opposite signed constructors differ",
+                r(refl(c("Int"), value.clone()), eq(c("Int"), value, other)),
+                false,
+            );
+        }
+        add(
+            "signed constructor requires Nat",
+            r(a(c(constructor), c("Bool.false")), c("Int")),
+            false,
+        );
+        add(
+            "signed constructor is monomorphic",
+            r(cu(constructor, vec![1]), pi(c("Nat"), c("Int"))),
+            false,
+        );
+    }
     add(
         "polymorphic proof identity",
         r(id.clone(), id_ty.clone()),

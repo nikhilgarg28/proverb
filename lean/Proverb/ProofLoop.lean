@@ -59,6 +59,10 @@ def State.read (state : State) : Operand → Except String Term
   | .nat n => pure (.nat (toString n))
   | .integer _ false n | .targetInteger _ false n =>
     if n < 0 then throw "proof loop: a negative unsigned literal is invalid" else pure (.nat (toString n.toNat))
+  | .integer _ true n | .targetInteger _ true n =>
+    match n with
+    | .ofNat k => pure (.app (c "Int.ofNat") (.nat (toString k)))
+    | .negSucc k => pure (.app (c "Int.negSucc") (.nat (toString k)))
   | .unit => pure (.constant "PUnit.unit" [1])
   | _ => throw "proof loop: this operand is not represented"
 
@@ -67,7 +71,7 @@ def State.operandType (state : State) : Operand → Except String Ty
     | some ty => pure ty | _ => throw "proof loop: unknown operand place"
   | .bool _ => pure .bool
   | .nat _ => pure (.int 32)
-  | .integer bits signed _ => if signed then throw "proof loop: signed operands are not represented" else pure (.int bits)
+  | .integer bits signed _ => pure (if signed then .sint bits else .int bits)
   | .targetInteger bits signed _ => pure (.targetInt bits signed)
   | .unit => pure .unit
   | _ => throw "proof loop: this operand type is not represented"

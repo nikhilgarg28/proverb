@@ -6,6 +6,7 @@ use super::{Result, Term};
 pub(super) fn arity(name: &str) -> Option<usize> {
     Some(match name {
         "Eq.rec" | "PSigma" | "PSigma.mk" | "PSigma.fst" | "PSigma.snd" | "PUnit.rec" => 2,
+        "Int" | "Int.ofNat" | "Int.negSucc" => 0,
         "Nat.le" | "Nat.le.refl" | "Nat.le.step" | "Nat.le.rec" => 0,
         "Nat.rec" | "Bool.rec" | "False.elim" | "Eq" | "Eq.refl" | "PUnit" | "PUnit.unit" => 1,
         "Nat" | "Nat.zero" | "Nat.succ" | "Nat.pred" | "Nat.add" | "Nat.mul" | "Nat.sub"
@@ -87,7 +88,8 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
     let pair = |op| apps(c(op), [v("a"), v("b")]);
     let binary_props = |body| pi("a", prop.clone(), pi("b", prop.clone(), body));
     let t = match name {
-        "Nat" | "Bool" => T::Sort(1),
+        "Nat" | "Int" | "Bool" => T::Sort(1),
+        "Int.ofNat" | "Int.negSucc" => arrow(nat.clone(), c("Int")),
         "PUnit" => T::Sort(u),
         "PUnit.unit" => cu("PUnit", u),
         "PUnit.rec" => {

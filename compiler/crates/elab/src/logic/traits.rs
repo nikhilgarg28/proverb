@@ -238,6 +238,7 @@ pub(super) fn concrete_model(receiver: &Receiver) -> Option<Term> {
     if let Receiver::Builtin(i) = receiver {
         return match proverb_resolve::names::BUILTIN[*i as usize].0 {
             "u8" | "u16" | "u32" | "u64" | "u128" | "usize" => Some(c("Nat")),
+            "i8" | "i16" | "i32" | "i64" | "i128" | "isize" => Some(c("Int")),
             "bool" => Some(c("Bool")),
             _ => None,
         };

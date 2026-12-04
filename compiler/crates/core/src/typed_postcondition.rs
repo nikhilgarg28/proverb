@@ -106,6 +106,7 @@ fn model_type(models: &Models, ty: &Ty) -> Result<Term> {
             .cloned()
             .ok_or("typed postcondition: unbound model parameter".into()),
         Ty::Int(_) | Ty::TargetInt(_, false) => Ok(c("Nat")),
+        Ty::SInt(_) | Ty::TargetInt(_, true) => Ok(c("Int")),
         Ty::Bool => Ok(c("Bool")),
         Ty::Unit => Ok(unit_model()),
         _ => Err("typed postcondition: this runtime model type is not represented".into()),
@@ -130,6 +131,23 @@ fn value(locals: &Locals, operand: &Operand) -> Result<Term> {
             } else {
                 Ok(Term::Nat { value: n.clone() })
             }
+        }
+        Operand::Integer(_, true, n) | Operand::TargetInteger(_, true, n) => {
+            use num_bigint::{BigInt, Sign};
+            let integer = n
+                .parse::<BigInt>()
+                .map_err(|_| "typed postcondition: invalid signed literal")?;
+            let (constructor, magnitude) = if integer.sign() == Sign::Minus {
+                ("Int.negSucc", -integer - 1u8)
+            } else {
+                ("Int.ofNat", integer)
+            };
+            Ok(app(
+                c(constructor),
+                Term::Nat {
+                    value: magnitude.to_string(),
+                },
+            ))
         }
         Operand::Bool(b) => Ok(c(if *b { "Bool.true" } else { "Bool.false" })),
         _ => Err("typed postcondition: this operand is not represented".into()),
