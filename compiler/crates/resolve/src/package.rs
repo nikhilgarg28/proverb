@@ -349,6 +349,7 @@ impl PackageSource {
 #[derive(Default)]
 pub struct World {
     pub crate_edges: Vec<crate::CrateEdges>,
+    pub(crate) imports: crate::imports::ImportIndex,
     /// Organized module declarations carry visibility at their parent binding.
     pub organized_modules: HashMap<ModuleId, Vis>,
     pub packages: Vec<Package>,

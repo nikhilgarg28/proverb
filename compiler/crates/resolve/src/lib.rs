@@ -11,6 +11,7 @@
 //! once, and files are then resolved in parallel against the tables.
 
 pub mod codes;
+mod imports;
 pub mod names;
 pub mod organization;
 pub mod package;
@@ -150,11 +151,23 @@ pub fn resolve_organized(
     resolve_world(world, threads)
 }
 
-fn resolve_world(world: World, threads: usize) -> Resolved {
+fn resolve_world(mut world: World, threads: usize) -> Resolved {
+    let import_files = if world.organized_modules.is_empty() {
+        Vec::new()
+    } else {
+        let (imports, files) = imports::ImportIndex::build(&world);
+        world.imports = imports;
+        files
+    };
     let across = resolve::across_files(&world);
     let mut files: Vec<FileNames> = in_parallel(world.files.len(), threads, |i| {
         resolve::file(&world, FileId(i as u32))
     });
+    for (output, imports) in files.iter_mut().zip(import_files) {
+        output.uses.extend(imports.uses);
+        output.uses.sort_by_key(|use_| use_.at);
+        output.diags.extend(imports.diags);
+    }
     for (file, d) in across {
         files[file.0 as usize].diags.push(d);
     }

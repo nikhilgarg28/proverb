@@ -8,6 +8,7 @@
 //! one before it names.
 
 use crate::codes;
+use crate::imports::Lookup;
 use crate::names::{self, BUILTIN, PLANNED, Standing};
 use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World, name_of};
 use crate::{File, FileNames};
@@ -103,11 +104,25 @@ fn is_name(kind: Kind) -> bool {
 }
 
 /// Whether a declaration binds the type namespace (`mod.names.namespace`).
-fn is_type_like(kind: ItemKind) -> bool {
+pub(crate) fn is_type_like(kind: ItemKind) -> bool {
     !matches!(
         kind,
         ItemKind::Fn | ItemKind::Const | ItemKind::Static | ItemKind::Prop
     )
+}
+
+pub(crate) fn type_namespace(world: &World, def: Def) -> bool {
+    match def {
+        Def::Item(id) => is_type_like(world.item(id).kind),
+        Def::Module(_) | Def::SelfType => true,
+        Def::Local(l) => l.type_namespace,
+        Def::Builtin(i) => !matches!(BUILTIN[i as usize].2, Standing::Function | Standing::Value),
+        Def::Planned(i) => {
+            !matches!(PLANNED[i as usize].2, Standing::Function | Standing::Value)
+                && !["False", "Dead"].contains(&PLANNED[i as usize].0)
+        }
+        _ => false,
+    }
 }
 
 /// How far apart two names are: the number of single-character changes,
@@ -196,6 +211,7 @@ struct R<'w> {
     /// in the signature of a declaration this visible; and what to call
     /// the declaration in a message
     signature: Option<(Vis, String)>,
+    exported_signature: bool,
     /// whether `Self` means something here
     in_container: bool,
     member_visibility: Option<Vis>,
@@ -434,6 +450,7 @@ impl<'w> R<'w> {
             missing: Vec::new(),
             quiet: false,
             signature: None,
+            exported_signature: false,
             in_container: false,
             member_visibility: None,
             field_visibility: Vec::new(),
@@ -604,6 +621,20 @@ impl<'w> R<'w> {
                     .map(|i| i.def)
             })
             .or_else(|| {
+                if !self.w.organized_modules.contains_key(&self.f.module) {
+                    return None;
+                }
+                match self
+                    .w
+                    .imports
+                    .lookup(self.w, self.f.module, name, ty, self.id)
+                {
+                    Lookup::Found(def) => Some(def),
+                    Lookup::Ambiguous => Some(Def::Unresolved),
+                    Lookup::Missing => None,
+                }
+            })
+            .or_else(|| {
                 self.w
                     .module(self.f.module)
                     .names
@@ -626,19 +657,7 @@ impl<'w> R<'w> {
     }
 
     fn namespace(&self, def: Def) -> bool {
-        match def {
-            Def::Item(id) => is_type_like(self.w.item(id).kind),
-            Def::Module(_) | Def::SelfType => true,
-            Def::Local(l) => l.type_namespace,
-            Def::Builtin(i) => {
-                !matches!(BUILTIN[i as usize].2, Standing::Function | Standing::Value)
-            }
-            Def::Planned(i) => {
-                !matches!(PLANNED[i as usize].2, Standing::Function | Standing::Value)
-                    && !["False", "Dead"].contains(&PLANNED[i as usize].0)
-            }
-            _ => false,
-        }
+        type_namespace(self.w, def)
     }
 
     fn text(&self, n: Node<'w>) -> &'w str {
@@ -676,7 +695,7 @@ impl<'w> R<'w> {
 
     /// `import a::b::c;`, `.. as x;`, `..::{A, B};` (`mod.use`).
     fn import(&mut self, n: Node<'w>) {
-        if n.has_error() {
+        if n.has_error() || self.w.organized_modules.contains_key(&self.f.module) {
             return;
         }
         let mut path: Vec<Node<'w>> = Vec::new();
@@ -875,6 +894,12 @@ impl<'w> R<'w> {
 
     /// `name` as a declaration of `module`, used from this file.
     fn member_of_module(&mut self, module: ModuleId, name: Node<'w>) -> Def {
+        if self.w.organized_modules.contains_key(&self.f.module)
+            && let Some(def) = self.indexed_name(module, name)
+        {
+            self.used(name, def);
+            return def;
+        }
         let text = self.text(name);
         let m = self.w.module(module);
         let mut ids = m
@@ -1002,8 +1027,37 @@ impl<'w> R<'w> {
         )
     }
 
+    fn indexed_name(&mut self, module: ModuleId, name: Node<'w>) -> Option<Def> {
+        let text = self.text(name);
+        match self
+            .w
+            .imports
+            .lookup(self.w, module, text, self.type_namespace, self.id)
+        {
+            Lookup::Missing => None,
+            Lookup::Found(def) => Some(def),
+            Lookup::Ambiguous => {
+                self.error(
+                    Diagnostic::new(
+                        codes::UNRESOLVED,
+                        format!("`{text}` is ambiguous"),
+                        name.span(),
+                        "more than one declaration is imported here",
+                    )
+                    .help("Choose one candidate by qualifying it or giving it an explicit alias."),
+                );
+                Some(Def::Unresolved)
+            }
+        }
+    }
+
     /// Outside the locals: imports, the module, built-in and standard names.
     fn lookup_outer(&mut self, name: Node<'w>) -> Option<Def> {
+        if self.w.organized_modules.contains_key(&self.f.module)
+            && let Some(def) = self.indexed_name(self.f.module, name)
+        {
+            return Some(def);
+        }
         let text = self.text(name);
         if let Some(i) = self
             .imports
@@ -1246,7 +1300,7 @@ impl<'w> R<'w> {
         let from = self.w.module(self.f.module).package;
         let to = self.w.module(item.module).package;
         if vis == Vis::Public
-            && self.w.exported_module(self.f.module)
+            && self.exported_signature
             && self
                 .w
                 .crate_edges
@@ -1318,21 +1372,15 @@ impl<'w> R<'w> {
                             Def::Unresolved
                         }),
                 ),
-                text => self
-                    .w
-                    .module(self.f.module)
-                    .children
-                    .get(text)
-                    .copied()
-                    .map(Def::Module)
-                    .or_else(|| {
-                        if self.existing(text, true).is_some() {
-                            return None;
-                        }
+                text => {
+                    if self.existing(text, true).is_some() {
+                        None
+                    } else {
                         self.w
                             .package_named_from(self.f.module, text)
                             .map(|id| Def::Module(self.w.packages[id.0 as usize].root))
-                    }),
+                    }
+                }
             }
         } else {
             None
@@ -1656,6 +1704,19 @@ impl<'w> R<'w> {
         self.gone.clear();
         let quiet = self.quiet;
         self.quiet = quiet || broken;
+        self.exported_signature = self.w.imports.public_modules.contains(&self.f.module)
+            || name_of(n).is_some_and(|name| {
+                self.w
+                    .module(self.f.module)
+                    .names
+                    .get(self.text(name))
+                    .into_iter()
+                    .flatten()
+                    .any(|id| {
+                        self.w.item(*id).node == n.index()
+                            && self.w.imports.public_items.contains(id)
+                    })
+            });
         self.declaration(n, true);
         self.quiet = quiet;
     }
@@ -2192,6 +2253,17 @@ impl<'w> R<'w> {
     fn walk(&mut self, n: Node<'w>) {
         match n.kind() {
             k if k.is_token() => {}
+            Kind::UseItem if self.w.organized_modules.contains_key(&self.f.module) => {
+                self.error(
+                    Diagnostic::new(
+                        codes::BAD_IMPORT,
+                        "block-local imports are not supported yet",
+                        n.span(),
+                        "use inside a block",
+                    )
+                    .help("Move the import to module scope."),
+                );
+            }
             Kind::Error | Kind::Attr | Kind::Vis | Kind::UseItem | Kind::TrustedNote => {}
             Kind::Block => self.block(n),
             k if ItemKind::of(k).is_some() || k == Kind::ImplItem => {

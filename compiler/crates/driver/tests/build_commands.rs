@@ -1199,3 +1199,137 @@ fn test_targets_validate_production_and_stop_between_targets() {
     let output = w.run(&["test", "--lib", "passing"]);
     assert!(!output.status.success() && text(&output).contains("missing"));
 }
+
+#[test]
+fn module_imports_preserve_namespaces_and_follow_forward_aliases() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"imports\"\n");
+    w.write(
+        "src/lib.prvb",
+        "
+        use alias::{Record as Renamed, inner::{value,}};
+        use crate::detail::{self as alias,};
+        mod detail {
+            pub struct Record {}
+            pub fn Record() -> u32 { 10u32 }
+            pub mod inner { pub fn value() -> u32 { 4u32 } }
+        }
+        pub fn check() -> u32 {
+            let record = Renamed {};
+            Renamed() + value()
+        }
+        ",
+    );
+    success(w.run(&["check"]));
+
+    w.write(
+        "src/lib.prvb",
+        "use crate::again as alias;
+         use crate::alias as again;",
+    );
+    let cycle = w.run(&["check"]);
+    assert!(!cycle.status.success() && text(&cycle).contains("cannot resolve"));
+}
+
+#[test]
+fn public_reexports_keep_private_paths_and_dependencies_private() {
+    let w = Workspace::new();
+    for dir in ["consumer/src", "provider/src", "wire/src"] {
+        fs::create_dir_all(w.0.join(dir)).unwrap();
+    }
+    w.write(
+        "consumer/Proverb.toml",
+        "[package]\nname = \"consumer\"\n[dependencies]\nprovider = {path = \"../provider\", public = true}\n",
+    );
+    w.write(
+        "provider/Proverb.toml",
+        "[package]\nname = \"provider\"\n[dependencies]\nwire = {path = \"../wire\"}\n",
+    );
+    w.write("wire/Proverb.toml", "[package]\nname = \"wire\"\n");
+    w.write("wire/src/lib.prvb", "pub struct Data {}");
+    let public = "
+        mod detail {
+            pub struct Number { pub value: u32 }
+            pub fn make() -> Number { Number { value: 7u32 } }
+        }
+        pub use crate::detail::{Number, make};
+    ";
+    w.write("provider/src/lib.prvb", public);
+    w.write(
+        "consumer/src/lib.prvb",
+        "pub fn make() -> provider::Number { provider::make() }",
+    );
+    success(w.run(&["check", "consumer"]));
+
+    w.write(
+        "consumer/src/lib.prvb",
+        "fn hidden() { let x = provider::detail::make(); }",
+    );
+    let hidden = w.run(&["check", "consumer"]);
+    assert!(!hidden.status.success() && text(&hidden).contains("module `detail` is private"));
+
+    w.write(
+        "provider/src/lib.prvb",
+        "mod detail { pub(crate) struct Number {} }
+         pub use crate::detail::Number;",
+    );
+    let widening = w.run(&["check", "provider"]);
+    assert!(!widening.status.success() && text(&widening).contains("would widen the visibility"));
+
+    w.write("provider/src/lib.prvb", "pub use wire::Data;");
+    let direct = w.run(&["check", "provider"]);
+    assert!(!direct.status.success() && text(&direct).contains("exposes a private dependency"));
+
+    w.write(
+        "provider/src/lib.prvb",
+        "mod detail { pub fn get() -> wire::Data { wire::Data {} } }
+         pub use crate::detail::get;",
+    );
+    let signature = w.run(&["check", "provider"]);
+    assert!(!signature.status.success() && text(&signature).contains("from a private dependency"));
+}
+
+#[test]
+fn glob_imports_deduplicate_and_only_diagnose_used_ambiguity() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"globs\"\n");
+    let declarations = "
+        mod a { pub fn value() -> u32 { 1u32 } pub(crate) fn local() {} fn hidden() {} }
+        mod b { pub use crate::a::*; }
+        mod c { pub fn value() -> u32 { 2u32 } }
+        mod empty_a { pub use crate::empty_b::*; }
+        mod empty_b { pub use crate::empty_a::*; }
+        pub use crate::{a::*, b::*, c::*};
+    ";
+    w.write(
+        "src/lib.prvb",
+        format!("{declarations} fn ok() {{ local(); }}"),
+    );
+    success(w.run(&["check"]));
+
+    w.write(
+        "src/lib.prvb",
+        format!("{declarations} fn bad() -> u32 {{ value() }}"),
+    );
+    let ambiguous = w.run(&["check"]);
+    assert!(!ambiguous.status.success() && text(&ambiguous).contains("`value` is ambiguous"));
+
+    w.write(
+        "src/lib.prvb",
+        format!("{declarations} use crate::a::value; fn ok() -> u32 {{ value() }}"),
+    );
+    success(w.run(&["check"]));
+
+    w.write(
+        "src/lib.prvb",
+        format!("{declarations} fn bad() {{ hidden(); }}"),
+    );
+    let hidden = w.run(&["check"]);
+    assert!(!hidden.status.success() && text(&hidden).contains("hidden"));
+
+    w.write("src/lib.prvb", "use crate::*;");
+    let self_glob = w.run(&["check"]);
+    assert!(!self_glob.status.success() && text(&self_glob).contains("cannot import itself"));
+}

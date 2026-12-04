@@ -203,7 +203,7 @@ impl P<'_> {
         }
         let kind = match self.nth(0) {
             Use => {
-                if vis {
+                if vis && (!self.explicit_modules || self.nth(1) == Str) {
                     self.report(|p| {
                         Diagnostic::new(
                             codes::EXPECTED,
@@ -397,6 +397,11 @@ impl P<'_> {
             }
             return ForeignBlock;
         }
+        if self.explicit_modules {
+            self.use_tree(0);
+            self.expect_after(Semi, "after a `use`");
+            return UseItem;
+        }
         self.expect(Ident, "the name of a module");
         while self.at(ColonColon) {
             self.bump();
@@ -424,6 +429,39 @@ impl P<'_> {
         }
         self.expect_after(Semi, "after a `use`");
         UseItem
+    }
+
+    fn use_tree(&mut self, depth: usize) {
+        let m = self.open();
+        if depth >= 128 {
+            self.expected("a use tree nested fewer than 128 levels deep");
+            self.skip_until(|p| p.at_any(&[Comma, Semi, RBrace]));
+            self.close(m, Error);
+            return;
+        }
+        self.eat(ColonColon);
+        while self.at_any(&[Ident, SelfLower]) {
+            self.bump();
+            if !self.eat(ColonColon) {
+                if self.eat(As) && !self.eat(Underscore) {
+                    self.expect(Ident, "an import alias or `_`");
+                }
+                self.close(m, UseTree);
+                return;
+            }
+        }
+        if self.at(LBrace) {
+            self.list(
+                RBrace,
+                ImportList,
+                "the names imported",
+                |p| p.at_any(&[Ident, SelfLower, ColonColon, LBrace, Star]),
+                |p| p.use_tree(depth + 1),
+            );
+        } else if !self.eat(Star) {
+            self.expected("a name, `*` or a list of imports");
+        }
+        self.close(m, UseTree);
     }
 
     /// `{ declarations }`, with the current token the `{`.
