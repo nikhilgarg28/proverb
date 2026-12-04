@@ -852,7 +852,7 @@ mod tests {
             packages: vec![custom.clone()],
         }];
         let resolved = vec![proverb_resolve::resolve(vec![custom])];
-        let serialized = input(&cases, &resolved, Stage::Types);
+        let serialized = input(&cases, &resolved, &[], Stage::Types);
         assert_eq!(
             serialized["cases"][0]["packages"].as_array().unwrap().len(),
             1

@@ -79,3 +79,11 @@ Literal parameters of `bool` and integer types now take the cheap path, as param
 ### 2026-12-04, after merging main
 
 A placement of an argument of type `()` is now a read of its parameter in the definition check's core (elaboration keeps it, in definition checks only), so `inline` has a place to put the argument's code: such uses take the cheap path. Strings from main work through expansion; a `str` parameter placed by value stays on expansion, as `str` is unsized and no core parameter or local holds one. 17 of 34 recorded cases take the cheap path.
+
+### 2026-12-04, the Lean reference and generic macros
+
+`cargo xtask lean-compare` gives the reference what the compiler's resolution reads: each file after its macro uses are expanded, and the case's macro names. The Lean resolver (`lean/Reference/Resolve.lean`) has the macro rules: a definition check is visible in its package, a name made for a failed use is not reported again, a macro named as a value is P0403. The macro crate's cases are in the corpus. Resolution: 657 programs compared, 0 disagree; types: 658, 0 disagree. Expansion reports its own codes for a duplicate macro (P0410) and a name `macros` does not declare (P0411).
+
+The Lean model's cheap check now uses the compiler's rule (an argument that names anything is placed once, unconditionally); 5,000 random macros and uses, nothing accepted that expansion rejects.
+
+Generic macros take the cheap path: elaboration lowers a generic macro's definition check at each use's type arguments (`Types::instance`: a type parameter is seen as its argument), and places the use's code in that instance. This is the part of [elab-instance-lowering](elab-instance-lowering.md) macros need, for type arguments that are global types with no parameter in them; a use at types made while checking its function is reported (P0300). The front end checks the use as a generic call, so a template that discards a `T` is reported at a use whose `T` is not `Discard` (P0225), before any core is made. 18 of 36 recorded cases take the cheap path.

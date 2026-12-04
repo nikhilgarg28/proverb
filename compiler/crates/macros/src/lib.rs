@@ -1380,11 +1380,7 @@ fn definition(m: &Macro) -> (String, Vec<(usize, usize, Span)>, Summary) {
             ParamKind::Code(Category::Expr, _) | ParamKind::Lit(_)
         )
     });
-    let cheap = (m.result == Category::Expr
-        && d.generics.is_empty()
-        && !d.lit_placed
-        && !exposed
-        && code_only)
+    let cheap = (m.result == Category::Expr && !d.lit_placed && !exposed && code_only)
         .then(|| placements(&text, &d.params))
         .flatten();
     (text, marks, cheap)

@@ -40,10 +40,23 @@ pub(crate) struct Types<'a> {
     pub names: &'a Names,
     pub local: Option<&'a proverb_types::ty::Interner>,
     pub parameters: &'a [proverb_types::Generic],
+    /// the type arguments a generic function is lowered at, each a global
+    /// type with no parameter in it: the body of one instance
+    pub instance: Option<&'a [Ty]>,
 }
 
 impl Types<'_> {
     fn kind(&self, t: Ty) -> Kind {
+        let k = self.kind_here(t);
+        if let (Kind::Param(i), Some(args)) = (k, self.instance)
+            && let Some(&a) = args.get(i as usize)
+        {
+            return self.sigs.interner.global_kind(a);
+        }
+        k
+    }
+
+    fn kind_here(&self, t: Ty) -> Kind {
         match self.local {
             Some(local) => View {
                 global: &self.sigs.interner,
@@ -240,7 +253,7 @@ struct Lw<'a> {
     logical_rewrites: FastSet<u32>,
     /// the arguments of each macro use in the function, as lowered, for
     /// `inline` to place (RFC 0006)
-    uses: Vec<Vec<crate::inline::Captured>>,
+    uses: Vec<crate::inline::Use>,
     /// whether this is a macro's definition check, whose placements of
     /// arguments are each a read of a parameter, even of `()`
     definition: bool,
@@ -428,10 +441,11 @@ pub(crate) fn function(
     id: FnId,
     f: &FnSig,
     body: &Body,
+    instance: Option<&[Ty]>,
 ) -> R<(
     FnDecl,
     Vec<proverb_core::StaticDecl>,
-    Vec<Vec<crate::inline::Captured>>,
+    Vec<crate::inline::Use>,
 )> {
     let world = &resolved.world;
     let file = world.file(f.file);
@@ -442,6 +456,7 @@ pub(crate) fn function(
         names,
         local: Some(&body.local),
         parameters: &f.generics,
+        instance,
     };
     if f.generics
         .iter()
@@ -1953,7 +1968,16 @@ impl<'a> Lw<'a> {
                 let stmts = self.blocks.pop().unwrap_or_default();
                 captured.push((stmts, value?));
             }
-            self.uses.push(captured);
+            // a generic macro's definition check, lowered at this use's types
+            let instance = if f.generics.is_empty() {
+                None
+            } else {
+                Some(self.definition_instance(e, fid, f)?)
+            };
+            self.uses.push(crate::inline::Use {
+                args: captured,
+                instance,
+            });
             return Ok(RVal::Call(
                 format!(
                     "{}{}{}",
@@ -2029,6 +2053,7 @@ impl<'a> Lw<'a> {
                     names: self.tys.names,
                     local: None,
                     parameters: &f.generics,
+                    instance: None,
                 };
                 let subst = proverb_core::generics::substitute::Substitution {
                     types: f
@@ -2414,6 +2439,71 @@ impl<'a> Lw<'a> {
     }
 
     /// An expression for what it does, its value dropped.
+    /// The core of a generic macro's definition check at the type arguments
+    /// of the use `e`: its body lowered with every type parameter seen as
+    /// its argument (`Types::instance`).
+    fn definition_instance(&self, e: Node<'a>, fid: FnId, f: &FnSig) -> R<FnDecl> {
+        let call = self.body.calls.get(&e.index()).ok_or_else(|| {
+            ny(
+                e.span(),
+                "used here",
+                "a generic macro use without its type arguments",
+            )
+        })?;
+        let args = &call.arguments;
+        let concrete = |t: Ty| -> bool {
+            fn walk(sigs: &proverb_types::Sigs, t: Ty) -> bool {
+                t.is_global()
+                    && match sigs.interner.global_kind(t) {
+                        Kind::Param(_) | Kind::Associated(..) => false,
+                        Kind::Adt(_, l) | Kind::Tuple(l) => {
+                            sigs.interner.global_list(l).iter().all(|t| walk(sigs, *t))
+                        }
+                        Kind::Array(t, _) | Kind::Slice(t) => walk(sigs, t),
+                        _ => true,
+                    }
+            }
+            walk(&self.checked.sigs, t)
+        };
+        if !args.iter().all(|t| concrete(*t)) {
+            return Err(ny(
+                e.span(),
+                "used here",
+                "a generic macro used at types the compiler made while checking this function",
+            ));
+        }
+        let body = self
+            .checked
+            .bodies
+            .get(fid.0 as usize)
+            .and_then(|b| b.as_ref())
+            .ok_or_else(|| {
+                ny(
+                    e.span(),
+                    "used here",
+                    "a macro whose template is not checked",
+                )
+            })?;
+        let (decl, _, uses) = function(
+            self.resolved,
+            self.checked,
+            self.tys.names,
+            fid,
+            f,
+            body,
+            Some(args),
+        )
+        .map_err(|d| d)?;
+        if !uses.is_empty() {
+            return Err(ny(
+                e.span(),
+                "used here",
+                "a generic macro whose template uses macros",
+            ));
+        }
+        Ok(decl)
+    }
+
     /// In a macro's definition check, a placement of an argument of type
     /// `()` is a read of its parameter all the same, so that `inline` finds
     /// where to put the argument's code. Whether `e` was one.

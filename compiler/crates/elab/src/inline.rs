@@ -18,6 +18,14 @@ use std::collections::{HashMap, HashSet};
 /// An argument of a use, as lowered: its statements and its value.
 pub type Captured = (Vec<Stmt>, Operand);
 
+/// A use of a macro, as lowered: its arguments, and for a generic macro the
+/// core of its definition check at the use's types.
+#[derive(Clone)]
+pub struct Use {
+    pub args: Vec<Captured>,
+    pub instance: Option<FnDecl>,
+}
+
 /// The separator in the name of a call that stands for a use: the
 /// definition check's core name, then the number of the use's arguments in
 /// the function's table.
@@ -346,7 +354,7 @@ fn expand(dest: &Place, def: &FnDecl, args: &[Captured], n: usize) -> Result<Stm
 /// Replace each call that stands for a use in `s` by the use's expansion.
 pub fn uses(
     s: &mut Stmt,
-    captured: &[Vec<Captured>],
+    captured: &[Use],
     defs: &HashMap<String, FnDecl, impl std::hash::BuildHasher>,
     next: &mut usize,
 ) -> Result<(), String> {
@@ -354,12 +362,15 @@ pub fn uses(
         Stmt::Assign(dest, RVal::Call(name, _, _, _)) if name.contains(USE) => {
             let (def, k) = name.split_once(USE).expect("checked");
             let k: usize = k.parse().map_err(|_| "a malformed use")?;
-            let d = defs
-                .get(def)
-                .ok_or_else(|| format!("no core for `{def}`"))?;
-            let args = captured.get(k).ok_or("a use with no arguments recorded")?;
+            let u = captured.get(k).ok_or("a use with no arguments recorded")?;
+            let d = match &u.instance {
+                Some(d) => d,
+                None => defs
+                    .get(def)
+                    .ok_or_else(|| format!("no core for `{def}`"))?,
+            };
             *next += 1;
-            let mut e = expand(dest, d, args, *next)?;
+            let mut e = expand(dest, d, &u.args, *next)?;
             // uses inside the code of a use
             uses(&mut e, captured, defs, next)?;
             *s = e;

@@ -261,6 +261,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             names: &names,
             local: None,
             parameters: &adt.generics,
+            instance: None,
         };
         let at = resolved.world.item(*id).name_span;
         if adt
@@ -448,6 +449,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 names: &names,
                 local: None,
                 parameters: &[],
+                instance: None,
             };
             match lw.core_ty(*ty) {
                 Some(proverb_core::Ty::Float(_)) => {
@@ -520,6 +522,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             FnId(i as u32),
             f,
             body,
+            None,
         ))
     });
     let mut trait_members: HashMap<ItemId, Vec<proverb_core::GenericFnDecl>> = HashMap::default();
@@ -527,11 +530,10 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         HashMap::default();
     // the definition checks of macros, as core, and each function's uses
     // (RFC 0006): placed by `inline` below
-    let mut defs: HashMap<String, (proverb_core::FnDecl, Vec<Vec<inline::Captured>>)> =
-        HashMap::default();
+    let mut defs: HashMap<String, (proverb_core::FnDecl, Vec<inline::Use>)> = HashMap::default();
     let mut def_at: HashMap<String, (FileId, proverb_syntax::Span)> = HashMap::default();
     let mut def_failed: HashMap<String, (FileId, proverb_syntax::Diagnostic)> = HashMap::default();
-    let mut fn_uses: HashMap<String, (FileId, proverb_syntax::Span, Vec<Vec<inline::Captured>>)> =
+    let mut fn_uses: HashMap<String, (FileId, proverb_syntax::Span, Vec<inline::Use>)> =
         HashMap::default();
     for (i, (f, r)) in sigs.fns.iter().zip(lowered).enumerate() {
         if proverb_macros::is_definition(&f.name) {
@@ -560,6 +562,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                     names: &names,
                     local: None,
                     parameters: &f.generics,
+                    instance: None,
                 };
                 let Some(bounds) = f
                     .bounds
@@ -678,6 +681,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             names: &names,
             local: None,
             parameters: &outer,
+            instance: None,
         };
         let bounds = tr
             .bounds
@@ -823,6 +827,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             names: &names,
             local: None,
             parameters: &d.generics,
+            instance: None,
         };
         let application = d.interface_args.as_ref().and_then(|ts| {
             Some(proverb_core::TraitApplication {
@@ -1219,10 +1224,10 @@ pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileI
 /// then in the program's functions.
 fn place_macro_uses(
     program: &mut proverb_core::Program,
-    mut defs: HashMap<String, (proverb_core::FnDecl, Vec<Vec<inline::Captured>>)>,
+    mut defs: HashMap<String, (proverb_core::FnDecl, Vec<inline::Use>)>,
     def_at: HashMap<String, (FileId, proverb_syntax::Span)>,
     mut def_failed: HashMap<String, (FileId, proverb_syntax::Diagnostic)>,
-    mut fn_uses: HashMap<String, (FileId, proverb_syntax::Span, Vec<Vec<inline::Captured>>)>,
+    mut fn_uses: HashMap<String, (FileId, proverb_syntax::Span, Vec<inline::Use>)>,
     diags: &mut Vec<(FileId, proverb_syntax::Diagnostic)>,
 ) {
     if defs.is_empty() && fn_uses.is_empty() {
