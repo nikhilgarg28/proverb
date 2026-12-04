@@ -216,7 +216,7 @@ Copy/Discard evidence.
 Logical matching does not yet handle guarded, overlapping or nested patterns,
 indexed/custom/recursive enum models, constructors with unrepresented trait bounds,
 or branch-dependent inferred result types. Proposition-valued conditions,
-quantifier expressions and changes to outer logical proof bindings also remain
+existential expressions and changes to outer logical proof bindings also remain
 explicitly unsupported. The native elimination model and actual source-certificate
 comparisons validate emitted terms, not source-to-core preservation.
 
@@ -402,3 +402,24 @@ general logical carrier values and mutable/projected resource effects remain
 explicit integration work. Model-returning trait members and arbitrary
 higher-order calls still need source provenance beyond the represented named
 free-function path.
+
+
+Universal logical propositions over represented logical carriers use dependent
+function types. Proof closures can obtain their parameter domains from the
+expected type, including later proof parameters of an implication. Explicit
+applications such as `h(n, premise)` check every dependent argument and retain
+lexical captures. Named type/term binders may be renamed without changing a
+signature; changing a quantified predicate still changes it. Quantified facts
+are not silently instantiated, including a quantified result returned by a
+zero-argument trait member. Ordinary declared member parameters remain distinct
+from binders inside their results.
+
+Universals over propositions (`forall |p: Prop| ...`) are represented. Universals
+over proof values (`forall |h: @P| ...`) remain explicitly unsupported until
+source quantifier provenance follows proof-domain facts through the search
+context; their kernel representation alone cannot distinguish them from an
+implication. Existential library propositions remain work. An unannotated proof
+closure has mathematical parameter types, but reading a structural model field
+inside it still needs an explicit `ModelOf<...>` annotation for source provenance.
+The native tests and actual-kernel corpus check dependent typing and emitted
+proofs, not an independent source proof-search policy.

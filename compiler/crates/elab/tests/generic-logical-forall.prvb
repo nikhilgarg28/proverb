@@ -1,0 +1,38 @@
+use std::logical::ModelOf;
+logic fn self_eq<A:Logical+Copy>()->@(forall |x:A| x === x) { |x| _ }
+logic fn trans<A:Logical+Copy>()->@(forall |a:A,b:A,c:A| a === b ==> b === c ==> a === c) {
+    |a,b,c,ab,bc| { rewrite a => b using ab; rewrite b => c using bc; _ }
+}
+logic fn apply<A:Logical+Copy>(x:A,h:@(forall |y:A| y === y))->@(x === x) { h(x) }
+logic fn apply_implication(n:Nat,h:@(forall |x:Nat| x === 0 ==> x <= 0))->@(n === 0 ==> n <= 0) {
+    |zero| h(n,zero)
+}
+logic fn models<T:?Discard>()->@(forall |x:ModelOf<T>| x === x) { |x| _ }
+logic fn pred(n:Nat)->Prop { n === n }
+logic fn export_predicates()->@(forall |x:Nat| pred(x)) {
+    |x| { rewrite pred(x) => (x === x) using unfold!(pred(x)); _ }
+}
+logic fn use_pred(n:Nat,h:@(forall |x:Nat| pred(x)))->@(pred(n)) { h(n) }
+#[derive(Copy)] struct Pair { a:u32,b:u32 }
+fn same<T:Copy>(x:T)->(r:T) gives(@(x === r)) {
+    let all=models<T>();
+    prove(x === x) by all(x);
+    x
+}
+fn main()->u32 { let p=same<Pair>(Pair { a:42,b:17 }); p.a }
+
+trait Facts {
+    logic fn p(n:Nat)->Prop;
+    logic fn all()->@(forall |n:Nat| Self::p(n));
+}
+impl Facts for u32 {
+    logic fn p(n:Nat)->Prop { n === n }
+    logic fn all()->@(forall |i:Nat| Self::p(i)) {
+        |n| { rewrite Self::p(n) => (n === n) using unfold!(Self::p(n)); _ }
+    }
+}
+logic fn use_all<T:Facts>(n:Nat)->@(T::p(n)) { T::all()(n) }
+logic fn quantified_prop()->@(forall |p:Prop| p ==> p) { |p,h| h }
+logic fn pair_field()->@(forall |p:ModelOf<Pair>| p.a === p.a) { |p:ModelOf<Pair>| _ }
+
+logic fn parenthesized()->@(forall |n:Nat| n === n) { (|n| _) }

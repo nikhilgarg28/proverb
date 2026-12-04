@@ -182,9 +182,15 @@ impl Context<'_> {
         self.infer(value.clone(), call)?;
         Ok(Some(value))
     }
-    pub(super) fn logical_closure(&mut self, expression: Node<'_>) -> Result<Term> {
+    pub(super) fn logical_closure(
+        &mut self,
+        expression: Node<'_>,
+        expected: Option<&Term>,
+    ) -> Result<Term> {
         let old = self.parameters.len();
+        let locals = self.local_values.clone();
         let result = (|| {
+            let mut remaining = expected.cloned();
             let params = expression
                 .child(K::Params)
                 .map(children)
@@ -198,31 +204,53 @@ impl Context<'_> {
                     .children()
                     .skip_while(|n| n.kind() != K::Colon)
                     .skip(1)
-                    .find(|n| !n.is_token())
-                    .ok_or_else(|| {
-                        unsupported(param, "an unannotated logical closure parameter")
-                    })?;
-                let ty = self.ty(annotation)?;
-                self.remember_model(name.index(), Some(annotation), None);
+                    .find(|n| !n.is_token());
+                let domain = match &remaining {
+                    Some(Term::Pi { domain, .. }) => Some((**domain).clone()),
+                    _ => None,
+                };
+                let ty = if let Some(annotation) = annotation {
+                    self.ty(annotation)?
+                } else {
+                    domain.ok_or_else(|| {
+                        unsupported(
+                            param,
+                            "a logical closure parameter without an annotation or expected domain",
+                        )
+                    })?
+                };
+                self.remember_model(name.index(), annotation, None);
                 self.parameters.push((name.index(), ty));
+                remaining = match remaining {
+                    Some(Term::Pi { body, .. }) => Some(*body),
+                    _ => None,
+                };
             }
             let nodes = children(expression);
             let body = *nodes
                 .last()
                 .ok_or_else(|| unsupported(expression, "this logical closure"))?;
-            let value = if let Some(arrow) = expression.child(K::Arrow) {
-                let _ = arrow;
+            let value = if expression.child(K::Arrow).is_some() {
                 let annotation = nodes
                     .get(1)
                     .ok_or_else(|| unsupported(expression, "this closure result"))?;
                 let ty = self.ty(*annotation)?;
                 self.logical_value(body, &ty, *annotation)?
+            } else if let Some(ty) = remaining {
+                self.logical_value(body, &ty, body)?
             } else {
                 self.expr(body)?
             };
+            if self.local_values != locals {
+                return Err(unsupported(
+                    body,
+                    "a logical closure updating an outer proof binding",
+                ));
+            }
             Ok(self.close_from(old, value, true))
         })();
         self.parameters.truncate(old);
+        self.local_values = locals;
         result
     }
     pub(super) fn prove_expression(&mut self, expression: Node<'_>) -> Result<Term> {
