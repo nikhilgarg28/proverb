@@ -89,7 +89,17 @@ cc -std=c11 -c library.c -o library.o &&
 cc -std=c11 caller.c library.o -o app
 ```
 
-Programs using `i128` or `u128` require a C compiler with `__int128` and
-checked arithmetic builtins, such as GCC or Clang on x86-64. The extension
-is used for internal values. Constants are built from 64-bit halves, and
-signed shifts use the same explicit finite-bit semantics as narrower types.
+Generated `i128` and `u128` use `__int128` when the C compiler advertises it
+and supports the checked arithmetic builtins. Other targets use two `uint64_t`
+words and C11 arithmetic.
+Both paths preserve the checked overflow, signed division and finite shift
+rules. To exercise the two-word path on a compiler with `__int128`, compile the
+generated implementation with `-DPROVERB_FORCE_PORTABLE_INT128`:
+
+```sh
+cc -std=c11 -DPROVERB_FORCE_PORTABLE_INT128 -c library.c -o library.o
+```
+
+The preprocessor selection and helper definitions belong to the generated
+implementation file. The public header is independent of the selection. The
+layouts are private, including in the types of trusted external C bindings.
