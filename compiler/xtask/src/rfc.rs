@@ -337,32 +337,17 @@ fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
             }
             if file.ends_with(".prvb") {
                 let text = contents.as_str().unwrap();
-                let parsed = proverb_syntax::parse(text);
-                if syntax_file == Some(file.as_str()) {
-                    match parsed.diags.first() {
-                        None => report.error(
-                            &path,
-                            format!("{file}: parses, and the case expects a syntax error"),
-                        ),
-                        Some(d) if !d.message.contains(expected) => report.error(
-                            &path,
-                            format!(
-                                "{file}: the syntax error is `{}`, not one containing `{expected}`",
-                                d.message
-                            ),
-                        ),
-                        Some(_) => {}
-                    }
+                use proverb_testkit::package_fixture::{SyntaxExpectation, observe_syntax};
+                let expectation = if syntax_file == Some(file.as_str()) {
+                    SyntaxExpectation::Rejects(expected)
                 } else if unparsed.is_some_and(|o| o.contains_key(file)) {
                     unparsed_count += 1;
-                    if parsed.diags.is_empty() {
-                        report.error(
-                            &path,
-                            format!("{file}: now parses; remove its unparsed entry"),
-                        );
-                    }
-                } else if let Some(d) = parsed.diags.first() {
-                    report.error(&path, format!("{file}: does not parse: {}", d.message));
+                    SyntaxExpectation::Pending
+                } else {
+                    SyntaxExpectation::Parses
+                };
+                if let Err(message) = observe_syntax(text, expectation) {
+                    report.error(&path, format!("{file}: {message}"));
                 }
             }
         }
