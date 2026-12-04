@@ -569,9 +569,16 @@ runtime values merged above. The declaration identity and lexical owner must
 agree on every predecessor. The proposition is inverted through the actual
 edge substitutions, never proved afresh from private branch facts. A capture
 that has no shared image is reported rather than silently discarded. -/
-def mergeNamed (env : Lean.Environment) (definitions : List ProofKernel.Definition)
-    (points : List ProofControl.SourcePoint) : Except String JoinedPoint := do
-  let mut joined ← mergeConditional env definitions points
+def mergeNamedInto (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (initial : JoinedPoint) (points : List ProofControl.SourcePoint) : Except String JoinedPoint := do
+  unless points.length == initial.edges.length && !points.isEmpty do
+    throw "proof join: named predecessors differ from the supplied source context"
+  unless (points.zip initial.edges).all (fun (p,e) => p.kernel.telescope.map (·.domain) == e.domains) do
+    throw "proof join: named predecessor telescope differs"
+  unless points.all (fun p => p.id == initial.point.id && p.boundary == initial.point.boundary &&
+      p.source.scopes == initial.point.source.scopes) do
+    throw "proof join: named predecessor source site or scopes differ"
+  let mut joined := initial
   let first :: _ := points | throw "proof join: missing named-proof predecessor"
   for candidate in first.source.facts do
     let .named id := candidate.origin | continue
@@ -595,6 +602,10 @@ def mergeNamed (env : Lean.Environment) (definitions : List ProofKernel.Definiti
     joined := {joined with point := {joined.point with source := {joined.point.source with
       facts := joined.point.source.facts ++ [{candidate with type := shift 1 domain,proof := .bound 0}]}}}
   return joined
+
+def mergeNamed (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (points : List ProofControl.SourcePoint) : Except String JoinedPoint := do
+  mergeNamedInto env definitions (← mergeConditional env definitions points) points
 
 /-- Replace a previously declared proof while retaining its lexical owner.
 The source frontend separately checks the declaration template at current
@@ -734,10 +745,10 @@ shared prefix and therefore survive a second or nested branch.
 The explicit order is the actual control plan's predecessor order. Every arm
 edge must occur exactly once; omitted, duplicated or unrelated paths fail. A
 sole continuing arm keeps its control facts, as required for early returns. -/
-def joinContinuations (env : Lean.Environment) (definitions : List ProofKernel.Definition)
-    (arms : List FlowState) (order : List ProofControl.SourcePoint) : Except String FlowState := do
+def composeContinuations (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (source : JoinedPoint) (arms : List FlowState) (order : List ProofControl.SourcePoint) : Except String FlowState := do
   unless !arms.isEmpty do throw "proof join: there is no continuing source arm"
-  let source ← mergeNamed env definitions (arms.map (·.joined.point))
+  unless source.edges.length == arms.length do throw "proof join: source cutpoint omitted an arm"
   let mut flattened : List (ProofControl.SourcePoint × Edge) := []
   for (arm,transport) in arms.zip source.edges do
     unless transport.domains == arm.joined.point.kernel.telescope.map (·.domain) &&
@@ -761,6 +772,10 @@ def joinContinuations (env : Lean.Environment) (definitions : List ProofKernel.D
     flattened := flattened.filter fun (p,_) => p != predecessor
   unless flattened.isEmpty do throw "proof join: an arm predecessor was omitted"
   return {joined := {source with edges},predecessors := order}
+
+def joinContinuations (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (arms : List FlowState) (order : List ProofControl.SourcePoint) : Except String FlowState := do
+  composeContinuations env definitions (← mergeNamed env definitions (arms.map (·.joined.point))) arms order
 
 structure JoinedPlan where
   conditionType : Term

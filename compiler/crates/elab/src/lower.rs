@@ -42,6 +42,10 @@ pub(crate) enum ProofEvent {
     Fork(u32),
     Arm(u32, bool),
     Join(u32),
+    LoopEntry { node: u32, owner: u32 },
+    LoopHead(u32),
+    LoopExit(u32),
+    LoopJump { node: u32, backedge: bool },
     Locate(u32),
     EndLocation(u32),
 }
@@ -313,6 +317,7 @@ struct Lw<'a> {
     logical_rewrites: FastSet<u32>,
     proof_markers: proof_sites::Markers,
     proof_scopes: Vec<u32>,
+    proof_loops: Vec<u32>,
     proof_root: Option<u32>,
     typed_proofs: bool,
     proof_origins: Vec<(std::ops::Range<usize>, Span)>,
@@ -592,6 +597,7 @@ pub(crate) fn function(
             FastSet::default()
         },
         proof_scopes: vec![0],
+        proof_loops: vec![],
         proof_root: decl.child(K::Block).map(|n| n.index()),
         typed_proofs: typed_contract,
         proof_markers: proof_sites::Markers::default(),
@@ -2764,6 +2770,15 @@ impl<'a> Lw<'a> {
                     self.at_head(state, e.span())?;
                 }
                 self.end_from(depth);
+                if self.typed_proofs {
+                    self.proof_event(
+                        ProofEvent::LoopJump {
+                            node: *self.proof_loops.last().unwrap(),
+                            backedge: e.kind() == K::ContinueExpr,
+                        },
+                        e.span(),
+                    )?;
+                }
                 self.emit(if e.kind() == K::BreakExpr {
                     Stmt::Brk(label)
                 } else {
@@ -3677,11 +3692,14 @@ impl<'a> Lw<'a> {
 
     /// A loop's label. The places closed that can be: the open places at
     /// the loop's head are those of each `continue`.
-    fn label(&mut self) -> String {
+    fn label(&mut self, source: u32) -> String {
         let l = format!("L{}", self.loops.len());
         self.settle();
         self.flows.push((self.opened.clone(), Vec::new()));
         self.loops.push((l.clone(), self.scopes.len()));
+        if self.typed_proofs {
+            self.proof_loops.push(source);
+        }
         l
     }
 
@@ -3700,6 +3718,9 @@ impl<'a> Lw<'a> {
     /// out of it.
     fn end_loop(&mut self, at: Span) -> R<()> {
         self.loops.pop();
+        if self.typed_proofs {
+            self.proof_loops.pop();
+        }
         let (head, outs) = self.flows.pop().unwrap_or_default();
         self.opened = self.agree(last_token_of(at), outs)?.unwrap_or(head);
         Ok(())
@@ -3718,8 +3739,20 @@ impl<'a> Lw<'a> {
         let body = e
             .child(K::Block)
             .ok_or_else(|| ny(e.span(), "here", "this `loop`"))?;
-        let label = self.label();
+        let label = self.label(e.index());
+        if self.typed_proofs {
+            self.proof_event(
+                ProofEvent::LoopEntry {
+                    node: e.index(),
+                    owner: *self.proof_scopes.last().unwrap(),
+                },
+                e.span(),
+            )?;
+        }
         self.open();
+        if self.typed_proofs {
+            self.proof_event(ProofEvent::LoopHead(e.index()), e.span())?;
+        }
         let v = self.block_value(body)?;
         if v.is_some() {
             self.loop_back(block_end(body))?;
@@ -3728,10 +3761,27 @@ impl<'a> Lw<'a> {
         if v.is_some()
             && let Stmt::Block(stmts) = &mut stmt
         {
+            if self.typed_proofs {
+                let marker = self
+                    .proof_markers
+                    .insert(
+                        ProofEvent::LoopJump {
+                            node: e.index(),
+                            backedge: true,
+                        },
+                        &mut self.taken,
+                    )
+                    .map_err(|message| Box::new(crate::codes::core_rejected(e.span(), &message)))?;
+                stmts.push(marker);
+            }
             stmts.push(Stmt::Cont(label.clone()));
         }
+        let exits = self.flows.last().is_some_and(|(_, outs)| !outs.is_empty());
         self.end_loop(e.span())?;
         self.emit(Stmt::Loop(label, Box::new(stmt)));
+        if self.typed_proofs && exits {
+            self.proof_event(ProofEvent::LoopExit(e.index()), e.span())?;
+        }
         Ok(())
     }
 
@@ -3744,8 +3794,20 @@ impl<'a> Lw<'a> {
         let body = e
             .child(K::Block)
             .ok_or_else(|| ny(e.span(), "here", "this `while`"))?;
-        let label = self.label();
+        let label = self.label(e.index());
+        if self.typed_proofs {
+            self.proof_event(
+                ProofEvent::LoopEntry {
+                    node: e.index(),
+                    owner: *self.proof_scopes.last().unwrap(),
+                },
+                e.span(),
+            )?;
+        }
         self.open();
+        if self.typed_proofs {
+            self.proof_event(ProofEvent::LoopHead(e.index()), e.span())?;
+        }
         let c = self.operand(cond)?;
         // the test's own locals end before the loop goes on or leaves
         let test: Vec<Stmt> = self
@@ -3758,6 +3820,19 @@ impl<'a> Lw<'a> {
             .map(Stmt::End)
             .collect();
         let mut leave = test.clone();
+        if self.typed_proofs {
+            leave.push(
+                self.proof_markers
+                    .insert(
+                        ProofEvent::LoopJump {
+                            node: e.index(),
+                            backedge: false,
+                        },
+                        &mut self.taken,
+                    )
+                    .map_err(|message| Box::new(crate::codes::core_rejected(e.span(), &message)))?,
+            );
+        }
         leave.push(Stmt::Brk(label.clone()));
         // the test failing is a way out
         let depth = self.loops.last().map_or(0, |(_, d)| *d);
@@ -3777,11 +3852,23 @@ impl<'a> Lw<'a> {
         let inner = self.close(v.is_none());
         self.emit(inner);
         if v.is_some() {
+            if self.typed_proofs {
+                self.proof_event(
+                    ProofEvent::LoopJump {
+                        node: e.index(),
+                        backedge: true,
+                    },
+                    block_end(body),
+                )?;
+            }
             self.emit(Stmt::Cont(label.clone()));
         }
         let stmt = self.close(true);
         self.end_loop(e.span())?;
         self.emit(Stmt::Loop(label, Box::new(stmt)));
+        if self.typed_proofs {
+            self.proof_event(ProofEvent::LoopExit(e.index()), e.span())?;
+        }
         Ok(())
     }
 }

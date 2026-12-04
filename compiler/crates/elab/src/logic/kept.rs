@@ -4,7 +4,7 @@ use super::*;
 
 /// Locate the immediate declaration containing a simple binding token. This
 /// walks its enclosing syntax, not every statement in the file or function.
-fn template<'a>(resolved: &'a Resolved, file: FileId, token: u32) -> Option<Node<'a>> {
+pub(super) fn template<'a>(resolved: &'a Resolved, file: FileId, token: u32) -> Option<Node<'a>> {
     let tree = &resolved.world.file(file).parsed.tree;
     let name = tree.node(token);
     let declaration = (0..token).rev().map(|i| tree.node(i)).find(|node| {

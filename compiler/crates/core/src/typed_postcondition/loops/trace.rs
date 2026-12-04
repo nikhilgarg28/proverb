@@ -235,246 +235,244 @@ impl Engine<'_> {
         binders: &[Binder],
         work: &[Work<'a>],
     ) -> Result<Report> {
-        let Some((first, rest)) = work.split_first() else {
-            return Err("proof loop trace: a path must return or jump".into());
-        };
-        let (path, code) = match first {
-            Work::After(path) => {
-                let point = self.point(d, &state, &inputs, binders);
-                return Ok(self
-                    .analyze(d, state, inputs, frames, binders, rest)?
-                    .point(
-                        self.requested,
+        let mut pending = work.iter().cloned().collect::<VecDeque<_>>();
+        let mut prefixes = vec![];
+        let result = loop {
+            let first = pending
+                .pop_front()
+                .ok_or("proof loop trace: a path must return or jump")?;
+            let rest = pending.make_contiguous();
+            let (path, code) = match &first {
+                Work::After(path) => {
+                    let point = self.point(d, &state, &inputs, binders);
+                    prefixes.push((
                         Boundary {
                             path: path.clone(),
                             phase: Phase::After,
                         },
                         point,
                     ));
-            }
-            Work::Statement(path, code) => (path, *code),
-        };
-        let before = self.point(d, &state, &inputs, binders);
-        let continuation = |mut extra: Vec<Work<'a>>| {
-            extra.push(Work::After(path.clone()));
-            extra.extend_from_slice(rest);
-            extra
-        };
-        let after = continuation(vec![]);
-        let shifted_inputs = |n| {
-            inputs
-                .iter()
-                .map(|v| shifts(v, n))
-                .collect::<Result<Vec<_>>>()
-        };
-        let result = match code {
-            Stmt::Block(code) => self.analyze(
-                d,
-                state,
-                inputs,
-                frames,
-                binders,
-                &continuation(
-                    code.iter()
-                        .enumerate()
-                        .map(|(i, code)| Work::Statement(child(path, i), code))
-                        .collect(),
-                ),
-            )?,
-            Stmt::Skip => self.analyze(d, state, inputs, frames, binders, &after)?,
-            Stmt::Var(name, ty) => {
-                model_type(&d.models, ty)?;
-                if state
-                    .locals
-                    .insert(
-                        name.clone(),
-                        Local {
-                            ty: ty.clone(),
-                            value: None,
-                        },
+                    continue;
+                }
+                Work::Statement(path, code) => (path, *code),
+            };
+            let before = self.point(d, &state, &inputs, binders);
+            let continuation = |mut extra: Vec<Work<'a>>| {
+                extra.push(Work::After(path.clone()));
+                extra.extend_from_slice(rest);
+                extra
+            };
+            let after = continuation(vec![]);
+            let shifted_inputs = |n| {
+                inputs
+                    .iter()
+                    .map(|v| shifts(v, n))
+                    .collect::<Result<Vec<_>>>()
+            };
+            prefixes.push((
+                Boundary {
+                    path: path.clone(),
+                    phase: Phase::Before,
+                },
+                before.clone(),
+            ));
+            let result = match code {
+                Stmt::Block(code) => {
+                    pending = continuation(
+                        code.iter()
+                            .enumerate()
+                            .map(|(i, code)| Work::Statement(child(path, i), code))
+                            .collect(),
                     )
-                    .is_some()
-                {
-                    return Err("proof loop trace: duplicate local".into());
+                    .into();
+                    continue;
                 }
-                state.order.push(name.clone());
-                self.analyze(d, state, inputs, frames, binders, &after)?
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Use(o)) => {
-                let ty = if *o == Operand::Unit {
-                    Ty::Unit
-                } else {
-                    operand_type(&state.locals, o)?
-                };
-                if state.locals.get(name).is_none_or(|l| l.ty != ty) {
-                    return Err("proof loop trace: assignment type mismatch".into());
+                Stmt::Skip => {
+                    pending = after.into();
+                    continue;
                 }
-                let value = state.consume(o)?;
-                state.locals.get_mut(name).unwrap().value = Some(value);
-                self.analyze(d, state, inputs, frames, binders, &after)?
-            }
-            Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, left, right)) => {
-                if state.locals.get(name).is_none_or(|l| l.ty != Ty::Bool) {
-                    return Err("proof loop trace: comparison destination is not Bool".into());
+                Stmt::Var(name, ty) => {
+                    model_type(&d.models, ty)?;
+                    if state
+                        .locals
+                        .insert(
+                            name.clone(),
+                            Local {
+                                ty: ty.clone(),
+                                value: None,
+                            },
+                        )
+                        .is_some()
+                    {
+                        return Err("proof loop trace: duplicate local".into());
+                    }
+                    state.order.push(name.clone());
+                    {
+                        pending = after.into();
+                        continue;
+                    }
                 }
-                let ty = operand_type(&state.locals, left)?;
-                if ty != operand_type(&state.locals, right)? {
-                    return Err("proof loop trace: comparison operand types differ".into());
-                }
-                let left = state.consume(left)?;
-                let right = state.consume(right)?;
-                let fact = comparison_facts(
-                    op,
-                    &ty,
-                    shift(&left, 0)?,
-                    shift(&right, 0)?,
-                    Term::Bound { index: 0 },
-                )?;
-                let mut next = state.shifted(1)?;
-                next.locals.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
-                let mut bs = binders.to_vec();
-                bs.push(Binder {
-                    path: path.clone(),
-                    origin: Origin::ComparisonResult(name.clone()),
-                    domain: c("Bool"),
-                });
-                bs.push(Binder {
-                    path: path.clone(),
-                    origin: Origin::ComparisonFacts,
-                    domain: fact.clone(),
-                });
-                self.analyze(
-                    &shift_derivation(d, 2)?,
-                    next.shifted(1)?,
-                    shifted_inputs(2)?,
-                    &shift_frames(frames, 2)?,
-                    &bs,
-                    &after,
-                )?
-                .introduce(&bs[binders.len()..])
-            }
-            Stmt::Assign(Place::Loc(name), call) => {
-                let (callee, args) = d.callee(call)?;
-                contract_shape(&callee)?;
-                if args.len() != callee.params.len()
-                    || state.locals.get(name).is_none_or(|l| l.ty != callee.ret)
-                {
-                    return Err("proof loop trace: call signature mismatch".into());
-                }
-                let mut values = vec![];
-                for (arg, parameter) in args.iter().zip(&callee.params) {
-                    let operand = match (arg, parameter.mode) {
-                        (crate::Arg::Val(o), Mode::Val) => o.clone(),
-                        (crate::Arg::Shr(Place::Loc(name)), Mode::Shr) => {
-                            Operand::Copy(Place::Loc(name.clone()))
-                        }
-                        _ => return Err("proof loop trace: call mode is not represented".into()),
-                    };
-                    let ty = if operand == Operand::Unit {
+                Stmt::Assign(Place::Loc(name), crate::RVal::Use(o)) => {
+                    let ty = if *o == Operand::Unit {
                         Ty::Unit
                     } else {
-                        operand_type(&state.locals, &operand)?
+                        operand_type(&state.locals, o)?
                     };
-                    if ty != parameter.ty {
-                        return Err("proof loop trace: call argument type mismatch".into());
+                    if state.locals.get(name).is_none_or(|l| l.ty != ty) {
+                        return Err("proof loop trace: assignment type mismatch".into());
                     }
-                    values.push(state.consume(&operand)?);
+                    let value = state.consume(o)?;
+                    state.locals.get_mut(name).unwrap().value = Some(value);
+                    {
+                        pending = after.into();
+                        continue;
+                    }
                 }
-                let domain = model_type(&d.models, &callee.ret)?;
-                let mut next = state.shifted(1)?;
-                next.locals.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
-                let mut domains = vec![domain.clone()];
-                let mut bs = binders.to_vec();
-                bs.push(Binder {
-                    path: path.clone(),
-                    origin: Origin::CallResult(name.clone()),
-                    domain,
-                });
-                if let Some(post) = &callee.typed_postcondition {
-                    let predicate =
-                        d.declarations
-                            .apply(&d.models, &d.evidence, post, &post.condition)?;
-                    let fact = applied(
-                        shift(&predicate, 0)?,
-                        values
-                            .iter()
-                            .map(|v| shift(v, 0))
-                            .collect::<Result<Vec<_>>>()?
-                            .into_iter()
-                            .chain([Term::Bound { index: 0 }]),
-                    );
-                    domains.push(fact.clone());
+                Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, left, right)) => {
+                    if state.locals.get(name).is_none_or(|l| l.ty != Ty::Bool) {
+                        return Err("proof loop trace: comparison destination is not Bool".into());
+                    }
+                    let ty = operand_type(&state.locals, left)?;
+                    if ty != operand_type(&state.locals, right)? {
+                        return Err("proof loop trace: comparison operand types differ".into());
+                    }
+                    let left = state.consume(left)?;
+                    let right = state.consume(right)?;
+                    let fact = comparison_facts(
+                        op,
+                        &ty,
+                        shift(&left, 0)?,
+                        shift(&right, 0)?,
+                        Term::Bound { index: 0 },
+                    )?;
+                    let mut next = state.shifted(1)?;
+                    next.locals.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
+                    let mut bs = binders.to_vec();
                     bs.push(Binder {
                         path: path.clone(),
-                        origin: Origin::CallGuarantee,
-                        domain: fact,
+                        origin: Origin::ComparisonResult(name.clone()),
+                        domain: c("Bool"),
                     });
-                    next = next.shifted(1)?;
+                    bs.push(Binder {
+                        path: path.clone(),
+                        origin: Origin::ComparisonFacts,
+                        domain: fact.clone(),
+                    });
+                    self.analyze(
+                        &shift_derivation(d, 2)?,
+                        next.shifted(1)?,
+                        shifted_inputs(2)?,
+                        &shift_frames(frames, 2)?,
+                        &bs,
+                        &after,
+                    )?
+                    .introduce(&bs[binders.len()..])
                 }
-                let n = domains.len();
-                self.analyze(
-                    &shift_derivation(d, n)?,
-                    next,
-                    shifted_inputs(n)?,
-                    &shift_frames(frames, n)?,
-                    &bs,
-                    &after,
-                )?
-                .introduce(&bs[binders.len()..])
-            }
-            Stmt::Drop(Place::Loc(name)) => {
-                state
-                    .locals
-                    .get_mut(name)
-                    .ok_or("proof loop trace: unknown disposed place")?
-                    .value = None;
-                self.analyze(d, state, inputs, frames, binders, &after)?
-            }
-            Stmt::End(name) => {
-                state.locals.remove(name);
-                state.order.retain(|n| n != name);
-                self.analyze(d, state, inputs, frames, binders, &after)?
-            }
-            Stmt::Ret(o, permissions) if permissions.is_empty() => {
-                let ty = if *o == Operand::Unit {
-                    Ty::Unit
-                } else {
-                    operand_type(&state.locals, o)?
-                };
-                if &ty != self.result_type {
-                    return Err("proof loop trace: return type mismatch".into());
+                Stmt::Assign(Place::Loc(name), call) => {
+                    let (callee, args) = d.callee(call)?;
+                    contract_shape(&callee)?;
+                    if args.len() != callee.params.len()
+                        || state.locals.get(name).is_none_or(|l| l.ty != callee.ret)
+                    {
+                        return Err("proof loop trace: call signature mismatch".into());
+                    }
+                    let mut values = vec![];
+                    for (arg, parameter) in args.iter().zip(&callee.params) {
+                        let operand = match (arg, parameter.mode) {
+                            (crate::Arg::Val(o), Mode::Val) => o.clone(),
+                            (crate::Arg::Shr(Place::Loc(name)), Mode::Shr) => {
+                                Operand::Copy(Place::Loc(name.clone()))
+                            }
+                            _ => {
+                                return Err("proof loop trace: call mode is not represented".into());
+                            }
+                        };
+                        let ty = if operand == Operand::Unit {
+                            Ty::Unit
+                        } else {
+                            operand_type(&state.locals, &operand)?
+                        };
+                        if ty != parameter.ty {
+                            return Err("proof loop trace: call argument type mismatch".into());
+                        }
+                        values.push(state.consume(&operand)?);
+                    }
+                    let domain = model_type(&d.models, &callee.ret)?;
+                    let mut next = state.shifted(1)?;
+                    next.locals.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
+                    let mut domains = vec![domain.clone()];
+                    let mut bs = binders.to_vec();
+                    bs.push(Binder {
+                        path: path.clone(),
+                        origin: Origin::CallResult(name.clone()),
+                        domain,
+                    });
+                    if let Some(post) = &callee.typed_postcondition {
+                        let predicate =
+                            d.declarations
+                                .apply(&d.models, &d.evidence, post, &post.condition)?;
+                        let fact = applied(
+                            shift(&predicate, 0)?,
+                            values
+                                .iter()
+                                .map(|v| shift(v, 0))
+                                .collect::<Result<Vec<_>>>()?
+                                .into_iter()
+                                .chain([Term::Bound { index: 0 }]),
+                        );
+                        domains.push(fact.clone());
+                        bs.push(Binder {
+                            path: path.clone(),
+                            origin: Origin::CallGuarantee,
+                            domain: fact,
+                        });
+                        next = next.shifted(1)?;
+                    }
+                    let n = domains.len();
+                    self.analyze(
+                        &shift_derivation(d, n)?,
+                        next,
+                        shifted_inputs(n)?,
+                        &shift_frames(frames, n)?,
+                        &bs,
+                        &after,
+                    )?
+                    .introduce(&bs[binders.len()..])
                 }
-                Report::terminal(app(
-                    applied(d.post.clone(), inputs),
-                    value(&state.locals, o)?,
-                ))
-            }
-            Stmt::Ite(test, yes, no) => self.branch(
-                d,
-                state,
-                inputs,
-                frames,
-                binders,
-                path,
-                test,
-                [(0, yes), (1, no)],
-                &after,
-            )?,
-            Stmt::CaseE(test, arms) => {
-                if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
-                    return Err("proof loop trace: only Boolean cases are represented".into());
+                Stmt::Drop(Place::Loc(name)) => {
+                    state
+                        .locals
+                        .get_mut(name)
+                        .ok_or("proof loop trace: unknown disposed place")?
+                        .value = None;
+                    {
+                        pending = after.into();
+                        continue;
+                    }
                 }
-                let (yes, a) = arms
-                    .iter()
-                    .enumerate()
-                    .find(|(_, a)| a.variant == "true")
-                    .ok_or("proof loop trace: missing true arm")?;
-                let (no, b) = arms
-                    .iter()
-                    .enumerate()
-                    .find(|(_, a)| a.variant == "false")
-                    .ok_or("proof loop trace: missing false arm")?;
-                self.branch(
+                Stmt::End(name) => {
+                    state.locals.remove(name);
+                    state.order.retain(|n| n != name);
+                    {
+                        pending = after.into();
+                        continue;
+                    }
+                }
+                Stmt::Ret(o, permissions) if permissions.is_empty() => {
+                    let ty = if *o == Operand::Unit {
+                        Ty::Unit
+                    } else {
+                        operand_type(&state.locals, o)?
+                    };
+                    if &ty != self.result_type {
+                        return Err("proof loop trace: return type mismatch".into());
+                    }
+                    Report::terminal(app(
+                        applied(d.post.clone(), inputs),
+                        value(&state.locals, o)?,
+                    ))
+                }
+                Stmt::Ite(test, yes, no) => self.branch(
                     d,
                     state,
                     inputs,
@@ -482,164 +480,189 @@ impl Engine<'_> {
                     binders,
                     path,
                     test,
-                    [(yes, &a.body), (no, &b.body)],
+                    [(0, yes), (1, no)],
                     &after,
-                )?
-            }
-            Stmt::Cont(label) | Stmt::Brk(label) => {
-                let index = frames
-                    .iter()
-                    .position(|frame| &frame.label == label)
-                    .ok_or("proof loop trace: jump has no enclosing target")?;
-                let frame = &frames[index];
-                let values = state.values(&frame.carried)?;
-                let kind = if matches!(code, Stmt::Cont(_)) {
-                    JumpKind::Continue
-                } else {
-                    JumpKind::Break
-                };
-                let mut report = if kind == JumpKind::Continue {
-                    Report::terminal(applied(frame.invariant.clone(), values.clone()))
-                } else {
-                    state.locals.retain(|name, _| frame.names.contains(name));
-                    state.order = frame.names.clone();
-                    self.analyze(
+                )?,
+                Stmt::CaseE(test, arms) => {
+                    if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
+                        return Err("proof loop trace: only Boolean cases are represented".into());
+                    }
+                    let (yes, a) = arms
+                        .iter()
+                        .enumerate()
+                        .find(|(_, a)| a.variant == "true")
+                        .ok_or("proof loop trace: missing true arm")?;
+                    let (no, b) = arms
+                        .iter()
+                        .enumerate()
+                        .find(|(_, a)| a.variant == "false")
+                        .ok_or("proof loop trace: missing false arm")?;
+                    self.branch(
                         d,
                         state,
                         inputs,
-                        &frames[index + 1..],
+                        frames,
                         binders,
-                        &frame.continuation,
+                        path,
+                        test,
+                        [(yes, &a.body), (no, &b.body)],
+                        &after,
                     )?
-                };
-                let jump = Jump {
-                    path: path.clone(),
-                    target_path: frame.path.clone(),
-                    label: label.clone(),
-                    kind,
-                    values,
-                    state: before.clone(),
-                    goal: report.goal.clone(),
-                };
-                let continuation =
-                    (kind == JumpKind::Break).then(|| std::mem::take(&mut report.steps));
-                report.steps = VecDeque::from([Step::Jump {
-                    jump: Box::new(jump.clone()),
-                    continuation,
-                }]);
-                report.jumps.push_front(jump);
-                report
-            }
-            Stmt::Loop(label, body) => {
-                if frames.iter().any(|f| &f.label == label) {
-                    return Err("proof loop trace: duplicate active loop label".into());
                 }
-                let carried = carried_places(&state.types(), body)?;
-                let entry = state.values(&carried)?;
-                let mut models = d.models.clone();
-                let mut domains = vec![];
-                for (_, ty) in &carried {
-                    domains.push(model_type(&models, ty)?);
-                    models = shift_models(&models)?;
-                }
-                let invariant_type = closed(&domains, Term::Sort { level: 0 }, false);
-                let count = domains.len();
-                let head_values = (0..count)
-                    .map(|i| Term::Bound {
-                        index: (count - 1 - i) as u32,
-                    })
-                    .collect::<Vec<_>>();
-                let mut head = state.shifted(count + 1)?;
-                for ((name, _), value) in carried.iter().zip(&head_values) {
-                    head.locals.get_mut(name).unwrap().value = Some(value.clone());
-                }
-                let invariant = Term::Bound {
-                    index: count as u32,
-                };
-                let premise = applied(invariant.clone(), head_values);
-                let step_domains = domains
-                    .iter()
-                    .enumerate()
-                    .map(|(i, t)| shift(t, i as u32))
-                    .collect::<Result<Vec<_>>>()?;
-                let mut bs = binders.to_vec();
-                bs.push(Binder {
-                    path: path.clone(),
-                    origin: Origin::LoopInvariant(label.clone()),
-                    domain: invariant_type.clone(),
-                });
-                bs.extend(
-                    carried
+                Stmt::Cont(label) | Stmt::Brk(label) => {
+                    let index = frames
                         .iter()
-                        .zip(&step_domains)
-                        .map(|((name, _), domain)| Binder {
-                            path: path.clone(),
-                            origin: Origin::LoopValue(name.clone()),
-                            domain: domain.clone(),
-                        }),
-                );
-                bs.push(Binder {
-                    path: path.clone(),
-                    origin: Origin::LoopPremise(label.clone()),
-                    domain: premise.clone(),
-                });
-                let frame = Frame {
-                    path: path.clone(),
-                    label: label.clone(),
-                    names: state.order,
-                    carried: carried.clone(),
-                    invariant,
-                    continuation: after,
-                };
-                let mut inner = vec![frame];
-                inner.extend(shift_frames(frames, count + 1)?);
-                let mut report = self.analyze(
-                    &shift_derivation(d, count + 2)?,
-                    head.shifted(1)?,
-                    shifted_inputs(count + 2)?,
-                    &shift_frames(&inner, 1)?,
-                    &bs,
-                    &[Work::Statement(child(path, 0), body)],
-                )?;
-                let head_goal = closed(&step_domains, pi(premise, report.goal.clone()), false);
-                let entry_goal = applied(
-                    Term::Bound { index: 0 },
-                    entry
+                        .position(|frame| &frame.label == label)
+                        .ok_or("proof loop trace: jump has no enclosing target")?;
+                    let frame = &frames[index];
+                    let values = state.values(&frame.carried)?;
+                    let kind = if matches!(code, Stmt::Cont(_)) {
+                        JumpKind::Continue
+                    } else {
+                        JumpKind::Break
+                    };
+                    let mut report = if kind == JumpKind::Continue {
+                        Report::terminal(applied(frame.invariant.clone(), values.clone()))
+                    } else {
+                        state.locals.retain(|name, _| frame.names.contains(name));
+                        state.order = frame.names.clone();
+                        self.analyze(
+                            d,
+                            state,
+                            inputs,
+                            &frames[index + 1..],
+                            binders,
+                            &frame.continuation,
+                        )?
+                    };
+                    let jump = Jump {
+                        path: path.clone(),
+                        target_path: frame.path.clone(),
+                        label: label.clone(),
+                        kind,
+                        values,
+                        state: before.clone(),
+                        goal: report.goal.clone(),
+                    };
+                    let continuation =
+                        (kind == JumpKind::Break).then(|| std::mem::take(&mut report.steps));
+                    report.steps = VecDeque::from([Step::Jump {
+                        jump: Box::new(jump.clone()),
+                        continuation,
+                    }]);
+                    report.jumps.push_front(jump);
+                    report
+                }
+                Stmt::Loop(label, body) => {
+                    if frames.iter().any(|f| &f.label == label) {
+                        return Err("proof loop trace: duplicate active loop label".into());
+                    }
+                    let carried = carried_places(&state.types(), body)?;
+                    let entry = state.values(&carried)?;
+                    let mut models = d.models.clone();
+                    let mut domains = vec![];
+                    for (_, ty) in &carried {
+                        domains.push(model_type(&models, ty)?);
+                        models = shift_models(&models)?;
+                    }
+                    let invariant_type = closed(&domains, Term::Sort { level: 0 }, false);
+                    let count = domains.len();
+                    let head_values = (0..count)
+                        .map(|i| Term::Bound {
+                            index: (count - 1 - i) as u32,
+                        })
+                        .collect::<Vec<_>>();
+                    let mut head = state.shifted(count + 1)?;
+                    for ((name, _), value) in carried.iter().zip(&head_values) {
+                        head.locals.get_mut(name).unwrap().value = Some(value.clone());
+                    }
+                    let invariant = Term::Bound {
+                        index: count as u32,
+                    };
+                    let premise = applied(invariant.clone(), head_values);
+                    let step_domains = domains
                         .iter()
-                        .map(|t| shift(t, 0))
-                        .collect::<Result<Vec<_>>>()?,
-                );
-                report.goal = exists_invariant(
-                    invariant_type.clone(),
-                    conjunction(entry_goal.clone(), head_goal.clone()),
-                )?;
-                let cutpoint = Cutpoint {
-                    path: path.clone(),
-                    label: label.clone(),
-                    state: before.clone(),
-                    carried,
-                    invariant_type,
-                    entry_goal,
-                    head_goal,
-                };
-                report.steps = VecDeque::from([Step::Loop {
-                    cutpoint: Box::new(cutpoint.clone()),
-                    head_binders: bs[binders.len() + 1..].to_vec(),
-                    body: report.steps,
-                }]);
-                report.loops.push_front(cutpoint);
-                report
-            }
-            _ => return Err("proof loop trace: runtime statement is not represented".into()),
+                        .enumerate()
+                        .map(|(i, t)| shift(t, i as u32))
+                        .collect::<Result<Vec<_>>>()?;
+                    let mut bs = binders.to_vec();
+                    bs.push(Binder {
+                        path: path.clone(),
+                        origin: Origin::LoopInvariant(label.clone()),
+                        domain: invariant_type.clone(),
+                    });
+                    bs.extend(
+                        carried
+                            .iter()
+                            .zip(&step_domains)
+                            .map(|((name, _), domain)| Binder {
+                                path: path.clone(),
+                                origin: Origin::LoopValue(name.clone()),
+                                domain: domain.clone(),
+                            }),
+                    );
+                    bs.push(Binder {
+                        path: path.clone(),
+                        origin: Origin::LoopPremise(label.clone()),
+                        domain: premise.clone(),
+                    });
+                    let frame = Frame {
+                        path: path.clone(),
+                        label: label.clone(),
+                        names: state.order,
+                        carried: carried.clone(),
+                        invariant,
+                        continuation: after,
+                    };
+                    let mut inner = vec![frame];
+                    inner.extend(shift_frames(frames, count + 1)?);
+                    let mut report = self.analyze(
+                        &shift_derivation(d, count + 2)?,
+                        head.shifted(1)?,
+                        shifted_inputs(count + 2)?,
+                        &shift_frames(&inner, 1)?,
+                        &bs,
+                        &[Work::Statement(child(path, 0), body)],
+                    )?;
+                    let head_goal = closed(&step_domains, pi(premise, report.goal.clone()), false);
+                    let entry_goal = applied(
+                        Term::Bound { index: 0 },
+                        entry
+                            .iter()
+                            .map(|t| shift(t, 0))
+                            .collect::<Result<Vec<_>>>()?,
+                    );
+                    report.goal = exists_invariant(
+                        invariant_type.clone(),
+                        conjunction(entry_goal.clone(), head_goal.clone()),
+                    )?;
+                    let cutpoint = Cutpoint {
+                        path: path.clone(),
+                        label: label.clone(),
+                        state: before.clone(),
+                        carried,
+                        invariant_type,
+                        entry_goal,
+                        head_goal,
+                    };
+                    report.steps = VecDeque::from([Step::Loop {
+                        cutpoint: Box::new(cutpoint.clone()),
+                        head_binders: bs[binders.len() + 1..].to_vec(),
+                        body: report.steps,
+                    }]);
+                    report.loops.push_front(cutpoint);
+                    report
+                }
+                _ => return Err("proof loop trace: runtime statement is not represented".into()),
+            };
+            break result;
         };
-        Ok(result.point(
-            self.requested,
-            Boundary {
-                path: path.clone(),
-                phase: Phase::Before,
-            },
-            before,
-        ))
+        Ok(prefixes
+            .into_iter()
+            .rev()
+            .fold(result, |report, (boundary, point)| {
+                report.point(self.requested, boundary, point)
+            }))
     }
     #[allow(clippy::too_many_arguments)]
     fn branch<'a>(

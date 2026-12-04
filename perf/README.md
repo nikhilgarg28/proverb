@@ -302,3 +302,18 @@ source/exit helper increment. Eight existing source workloads range from -0.15%
 to +0.002% elaboration instructions; small-core counts increase 0.078%. The
 helpers are not yet invoked by source traversal, so these measure existing-path
 regressions, not source-loop compilation or helper throughput.
+
+
+`generic-proof-historical.json` pairs frozen baa0e03 with historical named-proof
+capture recovery. Eight existing accepted workloads change +0.016% to +0.156%
+in elaboration instructions; small-core checking changes +0.103%. The new
+historical fixture rejects at baseline and is not an equivalent-work comparison.
+
+`generic-proof-source-loops.json` pairs frozen 1549b17 with automatic typed
+source-loop traversal. Nine existing inputs range from -0.035% to +0.121% in
+elaboration instructions; small-core counts change -0.095%. The new loop input
+executes 436,380,941 elaboration instructions, covering a real backedge, direct
+breaks, generic early returns and nested/zero-iteration while loops. Its baseline
+rejects, so the rejected path is not equivalent checking work. Binary hashes,
+exact sources and all wall/stage samples are retained. Measurements precede the
+subsequent main array/text/character integration; no runtime-speed claim is made.

@@ -301,6 +301,18 @@ pub(crate) fn postcondition_proof(at: Span, goal: &str, body: Span) -> Diagnosti
         .help("check the returned value and the declared guarantee")
 }
 
+pub(crate) fn loop_kept_proof(
+    at: Span,
+    name: &str,
+    declaration: Span,
+    template: &str,
+) -> Diagnostic {
+    Diagnostic::new(PROOF_NOT_FOUND,format!("`{name}` does not establish its loop template"),at,"this loop needs current evidence on entry and every path back to its head")
+        .also(declaration,format!("`{template}` must describe the current values"))
+        .note(format!("the stored proof `{name}` still describes earlier values; facts learned later do not update it"))
+        .help(format!("establish the template and assign `{name} = _;` before entering or continuing the loop"))
+}
+
 pub(crate) fn returned_postcondition(at: Span, contract: Span, goal: &str) -> Diagnostic {
     Diagnostic::new(
         PROOF_NOT_FOUND,

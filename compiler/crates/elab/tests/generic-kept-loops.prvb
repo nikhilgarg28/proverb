@@ -1,0 +1,54 @@
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }
+fn identity<T: ?Discard>(x: T) -> (r: T)
+    gives(@(same<ModelOf<T>>(x, r))) {
+    rewrite same<ModelOf<T>>(x, x) => x === x using unfold!(same<ModelOf<T>>(x, x));
+    x
+}
+fn known(b: bool, n: u32) -> (r: bool)
+    gives(@(same<ModelOf<bool>>(r, r) && same<Nat>(n, n))) {
+    rewrite same<ModelOf<bool>>(b, b) => b === b using unfold!(same<ModelOf<bool>>(b, b));
+    rewrite same<Nat>(n, n) => n === n using unfold!(same<Nat>(n, n));
+    b
+}
+fn kept<T: ?Discard>(x: T, choice: bool) -> (r: T)
+    gives(@(same<ModelOf<T>>(x, r))) {
+    let mut version = 0u32;
+    let mut flag = known(false, version);
+    let mut evidence: @(same<ModelOf<bool>>(flag, flag) && same<Nat>(version, version)) = _;
+    let mut repeat = true;
+    loop {
+        prove(same<Nat>(version, version));
+        version = 1;
+        flag = known(true, version);
+        evidence = _;
+        if choice { break; } else { if repeat { repeat=false; continue; } else { break; } }
+    }
+    prove(same<Nat>(version, version));
+    identity<T>(x)
+}
+fn early_copy<T: Copy>(x: T, choice: bool) -> (r: T)
+    gives(@(same<ModelOf<T>>(x, r))) {
+    loop { if choice { return identity<T>(x); } else { break; } }
+    identity<T>(x)
+}
+fn early_linear<T: ?Discard>(x: T, choice: bool) -> (r: T)
+    gives(@(same<ModelOf<T>>(x, r))) {
+    loop { if choice { return identity<T>(x); } else { break; } }
+    identity<T>(x)
+}
+fn while_kept<T: ?Discard>(x: T, flag: bool) -> (r: T)
+    gives(@(same<ModelOf<T>>(x, r))) {
+    let mut repeat = flag;
+    while repeat { loop { repeat = false; break; } }
+    loop { break; }
+    identity<T>(x)
+}
+fn main() -> u32 {
+    if kept<bool>(true, true) && early_copy<bool>(true, true) {
+        let value = kept<u32>(42, false);
+        let next = early_linear<u32>(value, true);
+        let result = while_kept<u32>(next, true);
+        while_kept<u32>(result, false)
+    } else { 0 }
+}

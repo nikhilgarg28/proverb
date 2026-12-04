@@ -3,10 +3,13 @@
 use super::*;
 use crate::lower::{ProofEvent, ProofSites};
 use proverb_core::typed_postcondition::control::{
-    Boundary, EventKind, Fact, FactOrigin, Plan, PointState, SourceContext, SourcePoint, Step,
+    Boundary, EventKind, Fact, FactOrigin, Plan, PointState, SourceContext, SourcePoint,
 };
 use proverb_core::typed_postcondition::join;
 use std::collections::BTreeMap;
+mod loops;
+mod steps;
+use steps::{Step, Steps};
 
 /// Lexical owner and the value/rewrite stack lengths saved on entry.
 type SourceScopes = Vec<(u32, usize, usize)>;
@@ -50,6 +53,12 @@ enum Recipe {
     Check(Term, Term, Box<Recipe>),
     SharedCheck(usize, Box<Recipe>),
     Pair(Term, Term, Box<Recipe>, Box<Recipe>),
+    Loop {
+        hole: usize,
+        goal: Term,
+        head_domains: Vec<Term>,
+        body: Box<Recipe>,
+    },
 }
 impl Recipe {
     fn finish(self, holes: &[Option<(Term, Term)>]) -> Term {
@@ -72,6 +81,7 @@ impl Recipe {
             Self::Pair(a, b, l, r) => {
                 apps(c("And.intro"), [a, b, l.finish(holes), r.finish(holes)])
             }
+            Self::Loop { .. } => unreachable!("loop recipes use checked invariant assembly"),
         }
     }
 }
@@ -88,6 +98,14 @@ struct SharedSite<'a> {
     goal: Option<Term>,
     hole: usize,
 }
+struct Branch {
+    id: u32,
+    initial: join::FlowState,
+    saved: Saved,
+    scopes: SourceScopes,
+    arms: Vec<join::FlowState>,
+    started: bool,
+}
 struct Replay<'a, 's> {
     sites: &'a ProofSites,
     events: BTreeMap<Boundary, Vec<(usize, &'a ProofEvent)>>,
@@ -97,6 +115,10 @@ struct Replay<'a, 's> {
     consumed: usize,
     first_fork: Option<usize>,
     shared: Vec<SharedSite<'a>>,
+    loop_mode: bool,
+    loop_owners: BTreeMap<u32, u32>,
+    loop_entries: BTreeMap<usize, proverb_core::typed_postcondition::loops::trace::Cutpoint>,
+    loop_jumps: BTreeMap<usize, proverb_core::typed_postcondition::loops::trace::Jump>,
 }
 fn spine(term: &Term) -> (&Term, Vec<Term>) {
     let mut head = term;
@@ -166,6 +188,31 @@ pub(super) fn proof_by_join_cases(
     cx.check(proof.clone(), goal.clone()).then_some(proof)
 }
 impl Replay<'_, '_> {
+    fn unwind(
+        &self,
+        cx: &mut Context<'_>,
+        view: &mut SourceContext,
+        scopes: &mut SourceScopes,
+        owner: u32,
+        state: &PointState,
+    ) -> Result<()> {
+        if !view.scopes.contains(&owner) {
+            return Err(unsupported(
+                self.block,
+                "a loop transfer without its outer proof scope",
+            ));
+        }
+        while view.scopes.last().copied() != Some(owner) {
+            let (scope, values, rewrites) = scopes.pop().ok_or_else(|| {
+                unsupported(self.block, "a loop transfer with missing lexical cleanup")
+            })?;
+            view.event(&mut cx.environment, state, &EventKind::Leave(scope))
+                .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
+            cx.local_values.truncate(values);
+            cx.rewrites.truncate(rewrites);
+        }
+        Ok(())
+    }
     fn visible(&self, cx: &mut Context<'_>, view: &SourceContext) {
         let depth = cx.parameters.len();
         // Prefer the most recent visible guarantee, as the ordinary telescope
@@ -223,7 +270,7 @@ impl Replay<'_, '_> {
     fn steps(
         &mut self,
         cx: &mut Context<'_>,
-        steps: &[Step],
+        steps: Steps<'_>,
         mut view: SourceContext,
         mut scopes: SourceScopes,
     ) -> Result<Certificate> {
@@ -235,7 +282,7 @@ impl Replay<'_, '_> {
         let mut frames = vec![];
         let mut result = None;
         let mut shared_return = None;
-        for step in steps {
+        for step in steps.iter() {
             match step {
                 Step::Intro(binder) => {
                     cx.parameters.push((u32::MAX, binder.domain.clone()));
@@ -328,6 +375,34 @@ impl Replay<'_, '_> {
                             }
                             ProofEvent::Return => shared_return = shared,
                             ProofEvent::Fork(_) | ProofEvent::Arm(..) | ProofEvent::Join(_) => {}
+                            ProofEvent::LoopEntry { .. }
+                            | ProofEvent::LoopHead(_)
+                            | ProofEvent::LoopExit(_) => {
+                                if !self.loop_mode {
+                                    return Err(unsupported(
+                                        self.block,
+                                        "loop events in a non-loop proof plan",
+                                    ));
+                                }
+                            }
+                            ProofEvent::LoopJump { node, backedge } => {
+                                if !self.loop_mode {
+                                    return Err(unsupported(
+                                        self.block,
+                                        "loop transfer in a non-loop proof plan",
+                                    ));
+                                }
+                                let owner = *self.loop_owners.get(node).ok_or_else(|| {
+                                    unsupported(
+                                        self.block,
+                                        "a loop transfer without its source declaration",
+                                    )
+                                })?;
+                                self.unwind(cx, &mut view, &mut scopes, owner, state)?;
+                                if *backedge {
+                                    shared_return = shared;
+                                }
+                            }
                         }
                     }
                 }
@@ -364,6 +439,111 @@ impl Replay<'_, '_> {
                     result = Some(Certificate {
                         goal: goal.clone(),
                         proof,
+                    });
+                }
+                Step::Loop {
+                    cutpoint,
+                    head_binders,
+                    body,
+                } => {
+                    let hole = self
+                        .shared
+                        .iter()
+                        .rev()
+                        .find(|s| {
+                            matches!(s.event, ProofEvent::LoopEntry { .. })
+                                && s.point.boundary.path == cutpoint.path
+                        })
+                        .map(|s| s.hole)
+                        .ok_or_else(|| {
+                            unsupported(self.block, "a loop without its exact source entry")
+                        })?;
+                    let goal = proverb_core::typed_postcondition::loops::exists_invariant(
+                        cutpoint.invariant_type.clone(),
+                        apps(
+                            c("And"),
+                            [cutpoint.entry_goal.clone(), cutpoint.head_goal.clone()],
+                        ),
+                    )
+                    .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
+                    self.shared[hole].goal = Some(goal.clone());
+                    self.loop_entries.insert(hole, cutpoint.clone());
+                    let saved = Saved::new(cx);
+                    cx.parameters
+                        .push((u32::MAX, cutpoint.invariant_type.clone()));
+                    view.intro(&proverb_core::typed_postcondition::control::Binder {
+                        path: cutpoint.path.clone(),
+                        origin: proverb_core::typed_postcondition::control::Origin::LoopInvariant(
+                            cutpoint.label.clone(),
+                        ),
+                        domain: cutpoint.invariant_type.clone(),
+                    })
+                    .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
+                    for binder in head_binders {
+                        cx.parameters.push((u32::MAX, binder.domain.clone()));
+                        view.intro(binder)
+                            .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
+                    }
+                    let inner = self.steps(cx, body, view.clone(), scopes.clone())?;
+                    saved.restore(cx);
+                    result = Some(Certificate {
+                        goal: goal.clone(),
+                        proof: Recipe::Loop {
+                            hole,
+                            goal,
+                            head_domains: head_binders.iter().map(|b| b.domain.clone()).collect(),
+                            body: Box::new(inner.proof),
+                        },
+                    });
+                }
+                Step::Jump { jump, continuation } => {
+                    use proverb_core::typed_postcondition::loops::trace::JumpKind;
+                    let site = self
+                        .shared
+                        .iter()
+                        .rev()
+                        .find(|s| {
+                            matches!(s.event, ProofEvent::LoopJump { .. })
+                                && s.point.boundary.path == jump.path
+                        })
+                        .ok_or_else(|| {
+                            unsupported(
+                                self.block,
+                                "a loop transfer without its exact source boundary",
+                            )
+                        })?;
+                    let ProofEvent::LoopJump { node, backedge } = site.event else {
+                        unreachable!()
+                    };
+                    if *backedge != (jump.kind == JumpKind::Continue) || !self.loop_entries.iter().any(|(hole,entry)| {
+                        matches!(self.shared[*hole].event,ProofEvent::LoopEntry {node:n,..} if n == node) && entry.path == jump.target_path && entry.label == jump.label
+                    }) {
+                        return Err(unsupported(self.block,"a loop transfer with a different actual target"));
+                    }
+                    self.loop_jumps.insert(site.hole, jump.clone());
+                    result = Some(match (jump.kind, continuation) {
+                        (JumpKind::Break, Some(body)) => {
+                            self.steps(cx, body, view.clone(), scopes.clone())?
+                        }
+                        (JumpKind::Continue, None) => {
+                            let hole = shared_return.take().ok_or_else(|| {
+                                unsupported(
+                                    self.block,
+                                    "a loop backedge without its source boundary",
+                                )
+                            })?;
+                            self.shared[hole].goal = Some(jump.goal.clone());
+                            Certificate {
+                                goal: jump.goal.clone(),
+                                proof: Recipe::Hole(hole),
+                            }
+                        }
+                        _ => {
+                            return Err(unsupported(
+                                self.block,
+                                "a loop transfer with the wrong continuation",
+                            ));
+                        }
                     });
                 }
             }
@@ -569,28 +749,43 @@ impl Replay<'_, '_> {
 
         Ok((equations, conditions))
     }
-    fn shared_proofs(&self, cx: &mut Context<'_>) -> Result<Vec<Option<(Term, Term)>>> {
+    fn shared_proofs(
+        &self,
+        cx: &mut Context<'_>,
+        controller: &mut loops::Controller,
+    ) -> Result<Vec<Option<(Term, Term)>>> {
         let mut holes = vec![None; self.shared.len()];
         let mut groups = BTreeMap::<usize, Vec<&SharedSite<'_>>>::new();
         for site in &self.shared {
             groups.entry(site.event_index).or_default().push(site);
         }
-        struct Branch {
-            id: u32,
-            initial: join::FlowState,
-            saved: Saved,
-            scopes: SourceScopes,
-            arms: Vec<join::FlowState>,
-            started: bool,
-        }
         let mut flow: Option<join::FlowState> = None;
         let mut scopes = vec![];
         let mut branches = Vec::<Branch>::new();
         let mut started = false;
-        for sites in groups.values() {
+        for raw_sites in groups.values() {
+            let normalized;
+            let normalized_sites;
+            let sites = if self.loop_mode {
+                normalized = raw_sites
+                    .iter()
+                    .map(|s| controller.normalize(&mut cx.environment, s))
+                    .collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?;
+                normalized_sites = normalized.iter().collect::<Vec<_>>();
+                &normalized_sites
+            } else {
+                raw_sites
+            };
             let points = sites.iter().map(|s| s.point.clone()).collect::<Vec<_>>();
             let event = sites[0].event;
             let mut current = match *event {
+                ProofEvent::LoopHead(node) => controller
+                    .head(&mut cx.environment, node, points)
+                    .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?,
+                ProofEvent::LoopExit(node) => controller
+                    .exit(cx, node, points, &mut scopes, &mut branches)
+                    .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?,
                 ProofEvent::Arm(id, tag) => {
                     if points.iter().any(|p| {
                         !p.state.binders.last().is_some_and(|b| {
@@ -712,7 +907,13 @@ impl Replay<'_, '_> {
             // Branch restoration recovers lexical binding order. The joined
             // context supplies their current, checked proof values; the saved
             // pre-fork values are only the old versions of mutable bindings.
-            if matches!(event, ProofEvent::Arm(..) | ProofEvent::Join(_)) {
+            if matches!(
+                event,
+                ProofEvent::Arm(..)
+                    | ProofEvent::Join(_)
+                    | ProofEvent::LoopHead(_)
+                    | ProofEvent::LoopExit(_)
+            ) {
                 for (token, value, at_depth) in &mut cx.local_values {
                     if let Some(fact) = current
                         .joined
@@ -730,6 +931,15 @@ impl Replay<'_, '_> {
             self.runtime(cx, &current.joined.point.state);
             self.visible(cx, &current.joined.point.source);
             match sites[0].event {
+                ProofEvent::LoopEntry { .. } => {
+                    controller.enter(self, cx, sites, &current, &scopes, branches.len())?
+                }
+                ProofEvent::LoopHead(_) | ProofEvent::LoopExit(_) => {}
+                ProofEvent::LoopJump { .. } => {
+                    controller.jump(self, cx, &mut scopes, current, sites, &mut holes)?;
+                    flow = None;
+                    continue;
+                }
                 ProofEvent::Fork(id) => branches.push(Branch {
                     id: *id,
                     initial: current.clone(),
@@ -894,26 +1104,67 @@ pub(super) fn prove(
     gives: Node<'_>,
     block: Node<'_>,
 ) -> Result<Term> {
+    prove_steps(
+        cx,
+        Steps::Plain(&plan.steps),
+        &plan.entry_domains,
+        sites,
+        gives,
+        block,
+        false,
+    )
+}
+pub(super) fn prove_loops(
+    cx: &mut Context<'_>,
+    plan: &proverb_core::typed_postcondition::loops::trace::Plan,
+    sites: &ProofSites,
+    gives: Node<'_>,
+    block: Node<'_>,
+) -> Result<Term> {
+    prove_steps(
+        cx,
+        Steps::Loops(&plan.report.steps),
+        &plan.entry_domains,
+        sites,
+        gives,
+        block,
+        true,
+    )
+}
+fn prove_steps(
+    cx: &mut Context<'_>,
+    steps: Steps<'_>,
+    entry_domains: &[Term],
+    sites: &ProofSites,
+    gives: Node<'_>,
+    block: Node<'_>,
+    loop_mode: bool,
+) -> Result<Term> {
     // A source site reached twice cannot be proved independently using private
     // facts from each predecessor. A checked source join supplies that later.
-    fn count(steps: &[Step], counts: &mut BTreeMap<Boundary, usize>) {
-        for step in steps {
+    fn count(steps: Steps<'_>, counts: &mut BTreeMap<Boundary, usize>) {
+        for step in steps.iter() {
             match step {
                 Step::Point(at, _) => *counts.entry(at.clone()).or_default() += 1,
                 Step::Split(a, b) => {
                     count(a, counts);
                     count(b, counts);
                 }
+                Step::Loop { body, .. } => count(body, counts),
+                Step::Jump {
+                    continuation: Some(body),
+                    ..
+                } => count(body, counts),
                 _ => {}
             }
         }
     }
     let mut counts = BTreeMap::new();
-    count(&plan.steps, &mut counts);
+    count(steps, &mut counts);
     if sites.events.iter().any(|(at, _)| !counts.contains_key(at)) {
         return Err(unsupported(block, "a missing source proof boundary"));
     }
-    if plan.entry_domains
+    if entry_domains
         != cx
             .parameters
             .iter()
@@ -937,17 +1188,50 @@ pub(super) fn prove(
         block,
         initial: cx.parameters.len(),
         consumed: 0,
-        first_fork: sites
+        first_fork: if loop_mode {
+            Some(0)
+        } else {
+            sites
+                .events
+                .iter()
+                .position(|(_, event)| matches!(event, ProofEvent::Fork(_)))
+        },
+        shared: vec![],
+        loop_mode,
+        loop_owners: sites
             .events
             .iter()
-            .position(|(_, event)| matches!(event, ProofEvent::Fork(_))),
-        shared: vec![],
+            .filter_map(|(_, e)| match e {
+                ProofEvent::LoopEntry { node, owner } => Some((*node, *owner)),
+                _ => None,
+            })
+            .collect(),
+        loop_entries: BTreeMap::new(),
+        loop_jumps: BTreeMap::new(),
     };
     let answer = replay
-        .steps(cx, &plan.steps, SourceContext::default(), vec![])
+        .steps(cx, steps, SourceContext::default(), vec![])
         .and_then(|certificate| {
-            let holes = replay.shared_proofs(cx)?;
-            Ok(certificate.proof.finish(&holes))
+            let mut controller = loops::Controller::default();
+            let holes = replay.shared_proofs(cx, &mut controller)?;
+            if loop_mode {
+                let images = (0..entry_domains.len())
+                    .map(|i| Term::Bound {
+                        index: (entry_domains.len() - 1 - i) as u32,
+                    })
+                    .collect::<Vec<_>>();
+                loops::finish(
+                    certificate.proof,
+                    &holes,
+                    &controller.solutions,
+                    &mut cx.environment,
+                    entry_domains,
+                    &images,
+                )
+                .map_err(|e| Box::new(codes::core_rejected(block.span(), &e)))
+            } else {
+                Ok(certificate.proof.finish(&holes))
+            }
         });
     saved.restore(cx);
     if answer.is_ok()

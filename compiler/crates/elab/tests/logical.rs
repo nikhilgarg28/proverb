@@ -2524,3 +2524,90 @@ fn historical_kept_proofs_survive_overwrites_on_every_predecessor() {
         );
     }
 }
+
+#[test]
+fn generic_kept_loops_reach_checked_core() {
+    let source = include_str!("generic-kept-loops.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(core.diags.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn generic_kept_loops_compose_with_branches_and_other_loops() {
+    let source = include_str!("generic-kept-loops.prvb");
+    let start = source.find("    loop {").unwrap();
+    let end = source.find("    identity<T>(x)").unwrap();
+    let body = &source[start..end];
+    let cases=[
+        source.replacen("    loop {","    while repeat {",1).replace("        if choice { break; } else { if repeat { repeat=false; continue; } else { break; } }","        repeat=false;"),
+        source.replace("        if choice { break; } else { if repeat { repeat=false; continue; } else { break; } }","        if choice { flag=false; break; } else { continue; }"),
+        source.replace("T: ?Discard","T: Copy").replace("        if choice { break; } else { if repeat { repeat=false; continue; } else { break; } }","        if choice { return identity<T>(x); } else { break; }"),
+        source.replace("        if choice { break; } else { if repeat { repeat=false; continue; } else { break; } }","        if choice { return identity<T>(x); } else { break; }"),
+        source.replace(body,&format!("if choice {{ flag=known(true,version); evidence=_; }} else {{ flag=known(false,version); evidence=_; }}\n{body}")),
+        source.replace(body,&format!("{body}\n{body}")),
+        source.replace("        prove(same<Nat>(version, version));", "loop { flag=known(false,version); evidence=_; break; } prove(same<Nat>(version,version));"),
+        source.replace("        if choice { break; } else { if repeat { repeat=false; continue; } else { break; } }", "if choice { { flag=known(false,version); evidence=_; break; } } else { flag=known(true,version); evidence=_; continue; }"),
+    ];
+    for (i, text) in cases.iter().enumerate() {
+        let (core, diagnostics) = elaborate(text);
+        assert!(core.diags.is_empty(), "case {i}: {diagnostics}");
+        proverb_core::check_program(&core.program).unwrap_or_else(|e| panic!("case {i}: {e}"));
+    }
+}
+
+#[test]
+fn generic_kept_loops_reject_stale_and_missing_exports() {
+    let source = include_str!("generic-kept-loops.prvb");
+    for (index, text) in [
+        source.replace("        evidence = _;", ""),
+        source.replace("        evidence = _;", "        evidence=evidence;"),
+        source.replace("        evidence = _;", "        flag=false; evidence=_;"),
+        source.replace(
+            "    prove(same<Nat>(version, version));\n    identity<T>(x)",
+            "    prove(version === 1); identity<T>(x)",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (core, diagnostics) = elaborate(&text);
+        assert!(!core.diags.is_empty(), "unexpected acceptance: {text}");
+        assert!(
+            core.diags.iter().all(|(_, d)| d.code
+                == if index == 1 {
+                    proverb_types::codes::MISMATCH
+                } else {
+                    proverb_elab::codes::PROOF_NOT_FOUND
+                }),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn loop_backedges_require_the_stored_template_even_without_a_head_use() {
+    let source = include_str!("generic-kept-loops.prvb")
+        .replace("        prove(same<Nat>(version, version));", "")
+        .replace(
+            "        evidence = _;",
+            "        if choice { evidence = _; } else {}",
+        )
+        .replace("    prove(same<Nat>(version, version));", "");
+    let (core, diagnostics) = elaborate(&source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(
+        core.diags[0].1.code,
+        proverb_elab::codes::PROOF_NOT_FOUND,
+        "{diagnostics}"
+    );
+    assert!(
+        diagnostics.contains("`evidence` does not establish its loop template"),
+        "{diagnostics}"
+    );
+    assert!(
+        diagnostics.contains("still describes earlier values"),
+        "{diagnostics}"
+    );
+    assert!(diagnostics.contains("evidence = _;"), "{diagnostics}");
+}
