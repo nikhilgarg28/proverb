@@ -1073,3 +1073,21 @@ place from the new owner of the value. A fresh read after a write observes the
 new value, and the saved read agrees with the immutable entry model. The source
 fixture enters the actual proof kernel and source fact scope comparisons. The
 Lean source reference does not parse or elaborate the explicit capture form.
+
+### 2026-12-04 — declared proposition arms in the independent reference
+
+`Proverb.PropCases` gives nonrecursive arms their meaning using existentially
+bound witnesses and one alternative per declaration position. A dependent
+witness sees the earlier witnesses. Construction requires the selected arm's
+condition with those witnesses, and elimination requires every handler to
+prove the same proposition. The model concerns arm semantics. Declaration
+identity, surface typing, and general recursive admission remain separate.
+
+`PropCasesTests.lean` checks overlapping alternatives, witnesses with dependent
+types, incorrect conditions, missing handlers, and the rejection of extracting
+a witness as a value. Its native indexed recursive example splits a positive
+conjunction into constructor arguments for Lean kernel admission and reconstructs
+that conjunction for the source-style handler. A direct recursive field is
+admitted and moving the occurrence into an implication hypothesis is rejected.
+The polarity control fails when supplied a positive field in place of the
+negative one. None of this makes the Rust compiler accept user propositions yet.
