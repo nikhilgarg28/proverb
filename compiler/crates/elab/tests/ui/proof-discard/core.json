@@ -1,0 +1,89 @@
+{
+  "generics": {
+    "functions": [
+      {
+        "parameters": [
+          {
+            "name": "T",
+            "copy": false,
+            "discard": true
+          }
+        ],
+        "bounds": [],
+        "equalities": [],
+        "definition": {
+          "name": "discard",
+          "params": [
+            {
+              "name": "x",
+              "mode": "Val",
+              "ty": {
+                "Param": "T"
+              }
+            }
+          ],
+          "lparams": [],
+          "needs": [],
+          "needs_p": [],
+          "ret": "Unit",
+          "gives": [],
+          "gives_p": [],
+          "body": {
+            "Block": [
+              {
+                "Var": [
+                  "_t0",
+                  {
+                    "Param": "T"
+                  }
+                ]
+              },
+              {
+                "Assign": [
+                  {
+                    "Loc": "_t0"
+                  },
+                  {
+                    "Use": {
+                      "Move": {
+                        "Loc": "x"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "Drop": {
+                  "Loc": "_t0"
+                }
+              },
+              {
+                "Ret": [
+                  "Unit",
+                  []
+                ]
+              }
+            ]
+          },
+          "lresults": [],
+          "ret_mode": "Val"
+        },
+        "logical": false
+      }
+    ],
+    "structs": [],
+    "enums": [],
+    "traits": [],
+    "impls": []
+  },
+  "target": {
+    "pointer_width": "W64",
+    "endian": "Little"
+  },
+  "structs": [],
+  "enums": [],
+  "perms": [],
+  "fns": [],
+  "scopes": [],
+  "statics": []
+}

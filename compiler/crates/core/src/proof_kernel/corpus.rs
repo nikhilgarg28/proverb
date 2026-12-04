@@ -72,6 +72,61 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         false,
     );
     add("unbound variable", r(b(0), c("Nat")), false);
+    for u in [0, 1, 2] {
+        let unit = cu("PUnit", vec![u]);
+        let value = cu("PUnit.unit", vec![u]);
+        add("singleton unit type", r(unit.clone(), s(u)), true);
+        add("singleton unit value", r(value.clone(), unit.clone()), true);
+        add("unit is not a natural", r(value.clone(), c("Nat")), false);
+        add(
+            "unit retains its universe",
+            r(value.clone(), cu("PUnit", vec![u + 1])),
+            false,
+        );
+        let rec = apps(
+            cu("PUnit.rec", vec![1, u]),
+            [lam(unit.clone(), c("Nat")), n(42), value.clone()],
+        );
+        add(
+            "unit recursor computes",
+            r(refl(c("Nat"), rec.clone()), eq(c("Nat"), rec, n(42))),
+            true,
+        );
+        let bad = apps(
+            cu("PUnit.rec", vec![1, u]),
+            [lam(unit.clone(), c("Nat")), c("True.intro"), value],
+        );
+        add("unit recursor checks its branch", r(bad, c("Nat")), false);
+        add(
+            "unit singleton eta",
+            r(
+                lam(
+                    unit.clone(),
+                    apps(cu("Eq.refl", vec![u]), [unit.clone(), b(0)]),
+                ),
+                pi(
+                    unit.clone(),
+                    apps(
+                        cu("Eq", vec![u]),
+                        [unit.clone(), b(0), cu("PUnit.unit", vec![u])],
+                    ),
+                ),
+            ),
+            true,
+        );
+        let neutral = apps(
+            cu("PUnit.rec", vec![1, u]),
+            [lam(unit.clone(), c("Nat")), n(42), b(0)],
+        );
+        add(
+            "neutral unit recursor preserves the Prop boundary",
+            r(
+                lam(unit.clone(), refl(c("Nat"), neutral.clone())),
+                pi(unit.clone(), eq(c("Nat"), neutral, n(42))),
+            ),
+            u > 0,
+        );
+    }
     add(
         "application checks its argument",
         r(a(lam(c("Nat"), b(0)), c("True.intro")), c("Nat")),
@@ -922,6 +977,9 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         "Bool.false",
         "Bool.true",
         "Bool.rec",
+        "PUnit",
+        "PUnit.unit",
+        "PUnit.rec",
         "True",
         "True.intro",
         "False",

@@ -1,0 +1,313 @@
+import Proverb.TypedPostcondition
+import Lean.Data.Json
+
+/-! Independent comparison adapter for the optional P1 proof-site model.
+Input uses SCHEMA.md's core encoding; output is tooling metadata only. This
+adapter does not admit a program or validate a source-to-core location map. -/
+namespace Reference.ProofPlan
+open Lean Proverb Proverb.TypedPostcondition
+
+private def fields (j : Json) (allowed : List String) : Except String Unit := do
+  for (name,_) in (← j.getObj?).toList do
+    unless allowed.contains name do throw s!"unsupported: unknown metadata field {name}"
+private def field (j : Json) (name : String) (fallback : Json := .null) : Json :=
+  (j.getObjVal? name).toOption.getD fallback
+private def list (parse : Json → Except String α) (j : Json) : Except String (List α) := do
+  (← j.getArr?).toList.mapM parse
+private def items (parse : Json → Except String α) (j : Json) (name : String) : Except String (List α) :=
+  list parse (field j name (.arr #[]))
+private def optional (parse : Json → Except String α) (j : Json) : Except String (Option α) :=
+  if j.isNull then .ok none else some <$> parse j
+private def pair (left : Json → Except String α) (right : Json → Except String β)
+    (j : Json) : Except String (α × β) := do
+  let a ← j.getArr?
+  unless a.size == 2 do throw "invalid: expected a pair"
+  return (← left a[0]!,← right a[1]!)
+private def tag (j : Json) : Except String (String × Json) := do
+  if let Json.str name := j then return (name,.null)
+  let [(name,payload)] := (← j.getObj?).toList | throw "invalid: expected one constructor"
+  return (name,payload)
+private def args (j : Json) (n : Nat) : Except String (Array Json) := do
+  let a ← j.getArr?
+  unless a.size == n do throw "invalid: wrong constructor arity"
+  return a
+
+private partial def legacy (j : Json) : Except String Proverb.Term := do
+  match ← tag j with
+  | ("Var",v) => return .var (← v.getStr?)
+  | ("Const",v) => return .const (← v.getStr?)
+  | ("Nat",v) => return .nat (← v.getNat?)
+  | ("BigNat",v) =>
+    let some n := (← v.getStr?).toNat? | throw "invalid: natural decimal expected"
+    return .nat n
+  | ("Bool",v) => return .bool (← v.getBool?)
+  | ("App",v) => let a ← args v 2; return .app (← legacy a[0]!) (← legacy a[1]!)
+  | (name,_) => throw s!"unsupported: logical-index constructor {name}"
+
+private partial def ty (j : Json) : Except String Ty := do
+  match ← tag j with
+  | ("Bool",_) => return .bool
+  | ("Unit",_) => return .unit
+  | ("Int",v) => return .int (← v.getNat?)
+  | ("SInt",v) => return .sint (← v.getNat?)
+  | ("TargetInt",v) => let a ← args v 2; return .targetInt (← a[0]!.getNat?) (← a[1]!.getBool?)
+  | ("Param",v) => return .param (← v.getStr?)
+  | ("Named",v) => return .named (← v.getStr?)
+  | ("Ptr",v) => return .ptr (← ty v)
+  | ("Slice",v) => return .slice (← ty v)
+  | ("Array",v) => let a ← args v 2; return .array (← ty a[0]!) (← a[1]!.getNat?)
+  | ("Indexed",v) => let a ← args v 2; return .indexed (← a[0]!.getStr?) (← list legacy a[1]!)
+  | ("Perm",v) => let a ← args v 2; return .perm (← a[0]!.getStr?) (← legacy a[1]!)
+  | ("Apply",v) =>
+    let a ← args v 3
+    return .apply (← a[0]!.getStr?) (← list ty a[1]!) (← list legacy a[2]!)
+  | ("Assoc",v) =>
+    let a ← args v 6
+    return .assoc (← a[0]!.getStr?) (← ty a[1]!) (← list ty a[2]!) (← list legacy a[3]!)
+      (← a[4]!.getStr?) (← list legacy a[5]!)
+  | (name,_) => throw s!"unsupported: runtime type constructor {name}"
+
+private def mode (j : Json) : Except String Mode := do
+  match ← j.getStr? with
+  | "Val" => return .val
+  | "Shr" => return .shr
+  | "Mut" => return .mut
+  | _ => throw "invalid: unknown argument mode"
+private def linkage (j : Json) : Except String Linkage := do
+  match ← tag j with
+  | ("Internal",_) => return .internal
+  | ("C",_) => return .c
+  | ("Export",v) => return .exported (← v.getStr?)
+  | _ => throw "invalid: unknown linkage"
+private def parameter (j : Json) : Except String Param := do
+  fields j ["name","mode","ty"]
+  return {name := ← (← j.getObjVal? "name").getStr?,mode := ← mode (field j "mode" (Json.str "Val")),ty := ← ty (← j.getObjVal? "ty")}
+private def typeParameter (j : Json) : Except String TypeParameter := do
+  fields j ["name","copy","discard"]
+  return {name := ← (← j.getObjVal? "name").getStr?,copy := ← (field j "copy" (.bool false)).getBool?,discard := ← (field j "discard" (.bool true)).getBool?}
+private def application (j : Json) : Except String TraitApplication := do
+  fields j ["name","receiver","types","indices"]
+  return {name := ← (← j.getObjVal? "name").getStr?,receiver := ← ty (← j.getObjVal? "receiver"),types := ← items ty j "types",indices := ← items legacy j "indices"}
+private def target (j : Json) : Except String CallTarget := do
+  match ← tag j with
+  | ("Function",v) => let a ← args v 3; return .function (← a[0]!.getStr?) (← list ty a[1]!) (← list legacy a[2]!)
+  | ("Member",v) => let a ← args v 4; return .member (← application a[0]!) (← a[1]!.getStr?) (← list ty a[2]!) (← list legacy a[3]!)
+  | _ => throw "invalid: unknown call target"
+private def place (j : Json) : Except String Place := do
+  match ← tag j with
+  | ("Loc",v) => return .loc (← v.getStr?)
+  | ("Field",v) => let a ← args v 2; return .field (← a[0]!.getStr?) (← a[1]!.getStr?)
+  | ("Stat",v) => return .stat (← v.getStr?)
+  | (name,_) => throw s!"unsupported: place constructor {name}"
+private def operand (j : Json) : Except String Operand := do
+  match ← tag j with
+  | ("Copy",v) => return .copy (← place v)
+  | ("Move",v) => return .move (← place v)
+  | ("Nat",v) => return .nat (← v.getNat?)
+  | ("Bool",v) => return .bool (← v.getBool?)
+  | ("Unit",_) => return .unit
+  | ("Integer",v) | ("TargetInteger",v) =>
+    let a ← args v 3
+    let some n := (← a[2]!.getStr?).toInt? | throw "invalid: integer decimal expected"
+    if (← tag j).1 == "Integer" then return .integer (← a[0]!.getNat?) (← a[1]!.getBool?) n
+    else return .targetInteger (← a[0]!.getNat?) (← a[1]!.getBool?) n
+  | ("FnAddr",v) => return .fnAddr (← v.getStr?)
+  | ("FnInstance",v) => return .fnInstance (← target v)
+  | (name,_) => throw s!"unsupported: operand constructor {name}"
+private def arg (j : Json) : Except String Arg := do
+  match ← tag j with
+  | ("Val",v) => return .val (← operand v)
+  | ("Shr",v) => return .shr (← place v)
+  | ("Mut",v) => return .mut (← place v)
+  | _ => throw "invalid: unknown call argument"
+private def larg (j : Json) : Except String LArg := do
+  match ← tag j with
+  | ("Own",v) => return .own (← v.getStr?)
+  | ("Shr",v) => return .shr (← v.getStr?)
+  | ("Mut",v) => return .mut (← v.getStr?)
+  | _ => throw "invalid: unknown logical argument"
+private def rval (j : Json) : Except String RVal := do
+  match ← tag j with
+  | ("Use",v) => return .use (← operand v)
+  | ("Prim",v) => let a ← args v 3; return .prim (← a[0]!.getStr?) (← operand a[1]!) (← operand a[2]!)
+  | ("Call",v) => let a ← args v 4; return .call (← a[0]!.getStr?) (← list arg a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!)
+  | ("Instance",v) => let a ← args v 4; return .instance (← target a[0]!) (← list arg a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!)
+  | (name,_) => throw s!"unsupported: runtime operation {name}"
+
+private partial def statement (j : Json) : Except String Stmt := do
+  match ← tag j with
+  | ("Skip",_) => return .skip
+  | ("Block",v) => return blk (← list statement v)
+  | ("Var",v) => let a ← args v 2; return .var (← a[0]!.getStr?) (← ty a[1]!)
+  | ("Assign",v) => let a ← args v 2; return .assign (← place a[0]!) (← rval a[1]!)
+  | ("Drop",v) => return .drop (← place v)
+  | ("End",v) => return .end_ (← v.getStr?)
+  | ("Ret",v) => let a ← args v 2; return .ret (← operand a[0]!) (← list Json.getStr? a[1]!)
+  | (name,_) => throw s!"unsupported: statement constructor {name}"
+
+private def proofArguments (j : Json) : Except String ProofArguments := do
+  fields j ["models","evidence"]
+  return {models := ← items ty j "models",evidence := ← items application j "evidence"}
+private def postcondition (j : Json) : Except String Proverb.TypedPostcondition := do
+  fields j ["models","evidence","condition","proof","proof_arguments"]
+  return {
+    models := ← items ty j "models"
+    evidence := ← items application j "evidence"
+    condition := ← fromJson? (← j.getObjVal? "condition")
+    proof := ← fromJson? (← j.getObjVal? "proof")
+    proofArguments := ← optional proofArguments (field j "proof_arguments")}
+private def function (j : Json) : Except String FnDecl := do
+  fields j ["name","linkage","params","lparams","needs","needs_p","ret","gives","gives_p","typed_postcondition","body","lresults","ret_mode"]
+  return {
+    name := ← (← j.getObjVal? "name").getStr?
+    linkage := ← linkage (field j "linkage" (Json.str "Internal"))
+    params := ← items parameter j "params"
+    lparams := ← items Json.getStr? j "lparams"
+    needs := ← items parameter j "needs"
+    needsP := ← items legacy j "needs_p"
+    ret := ← ty (← j.getObjVal? "ret")
+    gives := ← items (pair Json.getStr? ty) j "gives"
+    givesP := ← items legacy j "gives_p"
+    typedPostcondition := ← optional postcondition (field j "typed_postcondition")
+    body := ← optional statement (field j "body")
+    lresults := ← items Json.getStr? j "lresults"
+    retMode := ← mode (field j "ret_mode" (Json.str "Val"))}
+private def genericFunction (j : Json) : Except String GenericFnDecl := do
+  fields j ["parameters","bounds","equalities","definition","logical"]
+  return {
+    parameters := ← items typeParameter j "parameters"
+    bounds := ← items application j "bounds"
+    equalities := ← items (pair ty ty) j "equalities"
+    definition := ← function (← j.getObjVal? "definition")
+    logical := ← (field j "logical" (.bool false)).getBool?}
+private def associatedDecl (j : Json) : Except String AssociatedDecl := do
+  fields j ["name","indices","copy","discard","bounds"]
+  return {
+    name := ← (← j.getObjVal? "name").getStr?
+    indices := ← items Json.getStr? j "indices"
+    copy := ← (field j "copy" (.bool false)).getBool?
+    discard := ← (field j "discard" (.bool true)).getBool?
+    bounds := ← items application j "bounds"}
+private def traitDecl (j : Json) : Except String TraitDecl := do
+  fields j ["name","logical_interface","logical_models","parameters","indices","bounds","associated","members"]
+  return {
+    name := ← (← j.getObjVal? "name").getStr?
+    logicalInterface := ← optional (fromJson? (α := ProofKernel.Term)) (field j "logical_interface")
+    logicalModels := ← items Json.getStr? j "logical_models"
+    parameters := ← items typeParameter j "parameters"
+    indices := ← items Json.getStr? j "indices"
+    bounds := ← items application j "bounds"
+    associated := ← items associatedDecl j "associated"
+    members := ← items genericFunction j "members"}
+private def associatedDefinition (j : Json) : Except String AssociatedDefinition := do
+  fields j ["name","indices","value"]
+  return {name := ← (← j.getObjVal? "name").getStr?,indices := ← items Json.getStr? j "indices",value := ← ty (← j.getObjVal? "value")}
+private def implementation (j : Json) : Except String ImplDecl := do
+  fields j ["name","logical_witness","parameters","indices","application","bounds","equalities","associated","members"]
+  return {
+    name := ← (← j.getObjVal? "name").getStr?
+    logicalWitness := ← optional (fromJson? (α := ProofKernel.Term)) (field j "logical_witness")
+    parameters := ← items typeParameter j "parameters"
+    indices := ← items Json.getStr? j "indices"
+    application := ← application (← j.getObjVal? "application")
+    bounds := ← items application j "bounds"
+    equalities := ← items (pair ty ty) j "equalities"
+    associated := ← items associatedDefinition j "associated"
+    members := ← items genericFunction j "members"}
+
+private def requireEmpty (j : Json) (names : List String) : Except String Unit := do
+  for name in names do
+    unless (← (field j name (.arr #[])).getArr?).isEmpty do
+      throw s!"unsupported: nonempty {name} metadata"
+private def program (j : Json) : Except String Program := do
+  fields j ["logical_definitions","generics","target","type_exports","structs","enums","perms","fns","scopes","statics"]
+  requireEmpty j ["type_exports","structs","enums","perms","scopes","statics"]
+  let generic := field j "generics" (Json.mkObj [])
+  fields generic ["functions","structs","enums","traits","impls"]
+  requireEmpty generic ["structs","enums"]
+  -- Target-independent logical models use the already concrete Ty widths.
+  -- Validate the observational target metadata instead of dropping unknowns.
+  if !(field j "target").isNull then
+    let target := field j "target"
+    fields target ["pointer_width","endian"]
+    unless ["W32","W64"].contains (← (← target.getObjVal? "pointer_width").getStr?) &&
+        ["Little","Big"].contains (← (← target.getObjVal? "endian").getStr?) do
+      throw "invalid: unknown resolved target metadata"
+  return {
+    logicalDefinitions := ← items (fromJson? (α := ProofKernel.Definition)) j "logical_definitions"
+    fns := ← items function j "fns"
+    genericFns := ← items genericFunction generic "functions"
+    traits := ← items traitDecl generic "traits"
+    impls := ← items implementation generic "impls"}
+
+private def con (name : String) (payload : Json) : Json := Json.mkObj [(name,payload)]
+private partial def writeLegacy : Proverb.Term → Json
+  | .var n => con "Var" (Json.str n)
+  | .const n => con "Const" (Json.str n)
+  | .nat n => if n < 2^64 then con "Nat" (toJson n) else con "BigNat" (Json.str (toString n))
+  | .bool b => con "Bool" (.bool b)
+  | .app f a => con "App" (toJson [writeLegacy f,writeLegacy a])
+private partial def writeTy : Ty → Json
+  | .bool => Json.str "Bool"
+  | .unit => Json.str "Unit"
+  | .int w => con "Int" (toJson w)
+  | .sint w => con "SInt" (toJson w)
+  | .targetInt w s => con "TargetInt" (toJson [toJson w,toJson s])
+  | .param n => con "Param" (Json.str n)
+  | .named n => con "Named" (Json.str n)
+  | .ptr t => con "Ptr" (writeTy t)
+  | .slice t => con "Slice" (writeTy t)
+  | .array t n => con "Array" (toJson [writeTy t,toJson n])
+  | .indexed n is => con "Indexed" (toJson [Json.str n,toJson (is.map writeLegacy)])
+  | .perm n i => con "Perm" (toJson [Json.str n,writeLegacy i])
+  | .apply n ts is => con "Apply" (toJson [Json.str n,toJson (ts.map writeTy),toJson (is.map writeLegacy)])
+  | .assoc n r ts is m js => con "Assoc" (toJson [Json.str n,writeTy r,toJson (ts.map writeTy),
+      toJson (is.map writeLegacy),Json.str m,toJson (js.map writeLegacy)])
+  | .fnPtr ps r => con "FnPtr" (toJson [toJson (ps.map fun (m,t) => toJson [
+      Json.str (match m with | .val => "Val" | .shr => "Shr" | .mut => "Mut"),writeTy t]),writeTy r])
+  | .externFn ps r => con "ExternFn" (toJson [toJson (ps.map writeTy),writeTy r])
+private def writeApplication (a : TraitApplication) : Json := Json.mkObj [
+  ("name",Json.str a.name),("receiver",writeTy a.receiver),("types",toJson (a.types.map writeTy)),("indices",toJson (a.indices.map writeLegacy))]
+private def writePoint (index : Nat) (s : PointState) : Json := Json.mkObj [
+  ("boundary",toJson index),("domains",toJson (s.telescope.map (·.domain))),
+  ("locals",toJson ((s.locals.mergeSort (fun a b => a.name ≤ b.name)).map fun l => Json.mkObj [
+    ("name",Json.str l.name),("type",writeTy l.ty),("value",toJson l.value),("readable",.bool (s.readable.contains l.name))])),
+  ("models",toJson (s.models.map fun (n,t) => toJson [Json.str n,toJson t])),
+  ("evidence",toJson (s.evidence.map fun (a,t) => toJson [writeApplication a,toJson t])),
+  ("entry_inputs",toJson (s.entryInputs.map fun (n,t) => toJson [Json.str n,toJson t]))]
+
+def compare (request : Json) : Except String Json := do
+  fields request ["program","function","parameters","bounds","boundaries"]
+  let targetJson ← request.getObjVal? "function"
+  let bodyJson ← targetJson.getObjVal? "body"
+  let roots ← match ← tag bodyJson with
+    | ("Block",v) => v.getArr?
+    | _ => pure #[bodyJson]
+  for root in roots do
+    let constructor := (← tag root).1
+    if ["Block","CaseE","Ite","Loop","Brk","Cont"].contains constructor then
+      throw "unsupported: P1 requires a root straight-line block without nested scopes"
+  let p ← program (← request.getObjVal? "program")
+  let f ← function targetJson
+  let some post := f.typedPostcondition | throw "invalid: target has no typed postcondition"
+  let parameters ← items typeParameter request "parameters"
+  let bounds ← items application request "bounds"
+  let boundaries ← items Json.getNat? request "boundaries"
+  let plan ← obligationPlan p.fns f post parameters p.genericFns p bounds
+  let mut output : List Json := []
+  for index in boundaries do
+    unless index < roots.size do throw "invalid: boundary is outside the root statement list"
+    let path := List.replicate index PathStep.seqRight ++ if index+1 < roots.size then [.seqLeft] else []
+    let found := plan.plan.points.filter fun (b,_) => b.path == path && b.phase == .before
+    let [(_,state)] := found | throw "invalid: boundary is unreachable or not unique"
+    output := output ++ [writePoint index state]
+  let entryDomains := (plan.plan.points.head?.map (fun (_,s) => s.telescope.map (·.domain))).getD []
+  return Json.mkObj [("ok",.bool true),("condition_type",toJson plan.conditionType),("goal",toJson plan.plan.erase),
+    ("entry_domains",toJson entryDomains),("points",toJson output)]
+
+def response (request : Json) : Json := match compare request with
+  | .ok result => result
+  | .error why => Json.mkObj [("ok",.bool false),
+      ("kind",Json.str (if why.startsWith "unsupported:" || (why.splitOn "not represented").length > 1 then "unsupported" else "invalid")),
+      ("error",Json.str why)]
+end Reference.ProofPlan

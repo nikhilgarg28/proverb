@@ -8,6 +8,7 @@ private def model (ty : Ty) : Except String ProofKernel.Term :=
   match ty with
   | .int _ | .targetInt _ false => .ok (.constant "Nat" [])
   | .bool => .ok (.constant "Bool" [])
+  | .unit => .ok (.constant "PUnit" [1])
   | _ => .error "this logical witness model is not represented yet"
 
 def instantiatedUsing (model : Ty → Except String ProofKernel.Term) (t : TraitDecl) (a : TraitApplication) (interface : ProofKernel.Term) : Except String ProofKernel.Term := do

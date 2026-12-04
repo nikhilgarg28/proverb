@@ -4,6 +4,14 @@
 use super::*;
 use traits::shifted;
 
+pub(super) fn helper_name(def: Option<Def>) -> Option<&'static str> {
+    let Some(Def::Planned(id)) = def else {
+        return None;
+    };
+    let (name, module, _) = proverb_resolve::names::PLANNED[id as usize];
+    (module == "logical" && matches!(name, "sym" | "trans" | "congr" | "subst")).then_some(name)
+}
+
 fn eq(level: u32, ty: Term, left: Term, right: Term) -> Term {
     apps(cu("Eq", vec![level]), [ty, left, right])
 }
@@ -86,13 +94,9 @@ impl Context<'_> {
         let Some(token) = segments.last().and_then(|s| s.child(K::Ident)) else {
             return Ok(None);
         };
-        let Some(Def::Planned(id)) = resolved_at(self.resolved, self.file, token.index()) else {
+        let Some(name) = helper_name(resolved_at(self.resolved, self.file, token.index())) else {
             return Ok(None);
         };
-        let (name, module, _) = proverb_resolve::names::PLANNED[id as usize];
-        if module != "logical" || !matches!(name, "sym" | "trans" | "congr" | "subst") {
-            return Ok(None);
-        }
         if target.child(K::ValueArgs).is_some()
             || segments
                 .iter()
@@ -248,13 +252,18 @@ impl Context<'_> {
             let Some((tail, prefix)) = nodes.split_last() else {
                 return Err(unsupported(block, "an empty logical expression"));
             };
+            let mut checks = Vec::new();
             for statement in prefix {
-                self.logical_statement(*statement)?;
+                checks.push(self.logical_statement(*statement)?);
             }
             if tail.kind() != K::ExprStmt || tail.child(K::Semi).is_some() {
                 return Err(unsupported(*tail, "a logical block without a final value"));
             }
-            self.expr(one(*tail)?)
+            let mut value = self.expr(one(*tail)?)?;
+            for (ty, checked) in checks.into_iter().rev() {
+                value = sequence::checked_let(ty, checked, value);
+            }
+            Ok(value)
         })();
         self.rewrites.truncate(rewrites);
         self.local_values.truncate(locals);

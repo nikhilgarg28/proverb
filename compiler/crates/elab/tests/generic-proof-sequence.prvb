@@ -1,0 +1,16 @@
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }
+fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));
+    x
+}
+fn forward<T: Copy>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    let first = identity<T>(x);
+    let equation = unfold!(same<ModelOf<T>>(first,first));
+    rewrite same<ModelOf<T>>(first,first) => (first === first) using equation;
+    prove(same<ModelOf<T>>(first,first));
+    let second = identity<T>(first);
+    prove(same<ModelOf<T>>(first,first));
+    first
+}
+fn main() -> u32 { forward<u32>(42) }

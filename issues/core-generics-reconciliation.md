@@ -1304,3 +1304,16 @@ errors and the same 53 authorized parsing-metadata changes (the command returns
 nonzero for expectation changes). No new decided expectation is changed here.
 The new exact rendered-error snapshot retains the diagnostic renderer's final
 blank line; whitespace checking excludes only `blank-at-eof` for that reason.
+
+
+### 2026-12-04, post-merge completion PR begins
+
+PR #66 tracks the remaining accepted generic/proof implementation as ordered
+P1–P9 tasks in [generic-proof-completion](generic-proof-completion.md), excluding
+const generics and derive generation. P1 implements checked straight-line proof
+sites after runtime locals/calls, exact runtime captures, retained unused proof
+terms, arbitrary uncontracted results and Unit models. Independent Lean context
+comparisons and actual-kernel checks accompany source rejection/execution tests.
+The completion record lists validation, performance and reference omissions.
+Branches/joins, aggregate/indexed models, broader interfaces/frontend/resources,
+logical recursion and integration remain work; this reconciliation stays open.

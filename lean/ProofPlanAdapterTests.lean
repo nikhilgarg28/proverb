@@ -1,0 +1,74 @@
+import Reference.ProofPlan
+import Export
+
+/-! Protocol tests use the public core writer, independently specified expected
+point contexts, and malformed/unsupported request controls. No Rust algorithms
+or Rust-produced expected terms are used. -/
+namespace ProofPlanAdapterTests
+open Lean Proverb
+
+private def require (name : String) (ok : Bool) : IO Unit :=
+  unless ok do throw (IO.userError name)
+private def checked {α : Type} (x : Except String α) : IO α :=
+  match x with | .ok x => pure x | .error e => throw (IO.userError e)
+private def c (name : String) : ProofKernel.Term := .constant name []
+
+def run : IO Unit := do
+  let identity := TypedPostconditionLitmus.identity
+  let caller := {identity with name := "caller",body := some (blk [
+    .var "answer" (.int 32),.assign (.loc "answer") (.call "identity" [.val (.move (.loc "n"))] [] []),
+    .var "later" (.int 32),.assign (.loc "later") (.use (.nat 7)),.ret (.move (.loc "answer")) []])}
+  let declarations : Program := {fns := [identity,caller]}
+  let fnJson ← checked (Json.parse (Export.fnDecl caller))
+  let pJson ← checked (Json.parse (Export.program declarations))
+  let request := Json.mkObj [("program",pJson),("function",fnJson),("parameters",toJson ([] : List Json)),
+    ("bounds",toJson ([] : List Json)),("boundaries",toJson ([2,0,4] : List Nat))]
+  let result ← checked (Reference.ProofPlan.compare request)
+  require "successful comparison is a metadata response" ((result.getObjValAs? Bool "ok").toOption == some true)
+  let entry ← checked (result.getObjValAs? (List ProofKernel.Term) "entry_domains")
+  require "entry domains exclude future result and guarantee" (entry == [c "Nat"])
+  let points ← checked (result.getObjValAs? (Array Json) "points")
+  require "requested order is retained" ((points.toList.map (fun j => (j.getObjValAs? Nat "boundary").toOption)) == [some 2,some 0,some 4])
+  let domains ← checked (points[0]!.getObjValAs? (List ProofKernel.Term) "domains")
+  require "post-call telescope has the exact additional pair" (domains.length == 3 && domains[1]! == c "Nat")
+  let locals ← checked (points[0]!.getObjValAs? (List Json) "locals")
+  require "local output is deterministic by name" ((locals.map (fun j => (j.getObjValAs? String "name").toOption)) == [some "answer",some "n"])
+  require "move consumes readability without losing the immutable captured symbol"
+    ((locals[1]!.getObjValAs? Bool "readable").toOption == some false &&
+      (locals[1]!.getObjValAs? ProofKernel.Term "value").toOption == some (.bound 2))
+  require "call result is below its guarantee"
+    ((locals[0]!.getObjValAs? ProofKernel.Term "value").toOption == some (.bound 1))
+  let invalid := Reference.ProofPlan.response (request.setObjVal! "boundaries" (toJson ([5] : List Nat)))
+  require "out-of-range boundary is not approximated" ((invalid.getObjValAs? String "kind").toOption == some "invalid")
+  let nestedBody := Json.mkObj [("Block",toJson [Json.mkObj [("Block",toJson [Json.str "Skip"])],
+    Json.mkObj [("Ret",toJson [Json.mkObj [("Nat",toJson (0 : Nat))],toJson ([] : List Json)])]])]
+  let nested := Reference.ProofPlan.response (request.setObjVal! "function" (fnJson.setObjVal! "body" nestedBody))
+  require "nested source scopes remain an explicit coverage boundary"
+    ((nested.getObjValAs? String "kind").toOption == some "unsupported")
+  let needs := Reference.ProofPlan.response (request.setObjVal! "function"
+    (fnJson.setObjVal! "needs_p" (toJson [Json.mkObj [("Bool",Json.bool false)]])))
+  require "nonempty requirements cannot disappear in parsing"
+    ((needs.getObjValAs? String "kind").toOption == some "unsupported")
+  let future := Reference.ProofPlan.response (request.setObjVal! "function"
+    (fnJson.setObjVal! "future_contract" (Json.bool true)))
+  require "unknown semantic metadata is reported" ((future.getObjValAs? String "kind").toOption == some "unsupported")
+  let aggregate := Reference.ProofPlan.response (request.setObjVal! "program"
+    (pJson.setObjVal! "structs" (toJson [Json.mkObj [("name",Json.str "NotYetRepresented")]])))
+  require "unrepresented declaration collections are never silently omitted"
+    ((aggregate.getObjValAs? String "kind").toOption == some "unsupported")
+  let badTarget := Reference.ProofPlan.response (request.setObjVal! "program"
+    (pJson.setObjVal! "target" (Json.mkObj [("pointer_width",Json.str "W128"),("endian",Json.str "Little")])) )
+  require "unknown target metadata is invalid" ((badTarget.getObjValAs? String "kind").toOption == some "invalid")
+  let unitType : ProofKernel.Term := .constant "PUnit" [1]
+  let unit : FnDecl := {name := "unit",ret := .unit,body := some (.ret .unit []),typedPostcondition := some {
+    condition := .lam unitType (c "True"),proof := c "True.intro"}}
+  let unitJson ← checked (Json.parse (Export.fnDecl unit))
+  let unitRequest := request.setObjVal! "function" unitJson |>.setObjVal! "boundaries" (toJson ([0] : List Nat))
+  let unitResult ← checked (Reference.ProofPlan.compare unitRequest)
+  let goal ← checked (unitResult.getObjValAs? ProofKernel.Term "goal")
+  require "non-block unit return uses boundary zero and real unit"
+    (goal == .app (.lam unitType (c "True")) (.constant "PUnit.unit" [1]))
+  IO.println "Proof-plan JSON boundaries, exact captures and unsupported-metadata controls passed"
+
+#eval run
+end ProofPlanAdapterTests

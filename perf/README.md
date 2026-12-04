@@ -191,3 +191,25 @@ instruction profiles, C-relative comparisons and HTML history reports.
 `--record` adds a reviewed local observation; CI stores automated history and
 raw samples in the repository's separate `runtime-results` branch. Runtime
 measurements are separate from the compiler execution measurements above.
+
+## Proof statements after runtime code
+
+`generic-proof-sequences.json` measures the P1 straight-line bridge against main
+7c4df1b, with frozen optimized binaries, exact source and all paired samples.
+The base rejects the late-proof inputs; its short rejection times are not
+comparable checking work. At the measured head, sparse sequences of 8/32/64
+calls and dense sequences with one proof per call expose the cost of repeated
+context/proof construction. Dense scaling remains a P9 optimization task.
+
+`generic-proof-sequence-package.json` retains an identical 20-copy standard
+package before P1, before its final optimization, and after it. Profiling found
+an unnecessary whole-program target lookup for each ordinary runtime function.
+Moving that lookup after typed-proof selection reduces measured elaboration
+instructions from 449,375,290 at base and 475,677,370 before optimization to
+313,219,832 (-30.30% from base). Error counts stay 7,860 on this mixed accepted/
+rejected corpus. These measurements cover elaboration, not whole compilation.
+The standard 200-copy and small-core records in `log.jsonl` retain the earlier
+P1 checkpoint (xtask SHA 954fe8d6), before that lookup optimization; the paired
+20-copy artifact records the final binary separately. Core instructions at that
+checkpoint change from 13,492,122 to 13,492,552 (+0.0032%). Shared-host wall times
+are noisy and retained without being presented as a speed guarantee.

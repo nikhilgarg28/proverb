@@ -2,6 +2,256 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn runtime_proof_statements_follow_their_actual_local_and_call_contexts() {
+    let (core, diagnostics) = elaborate(include_str!("generic-proof-sequence.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn a_late_unused_proof_is_still_checked() {
+    let source = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn f(x: u32) -> (r: u32) gives(@(same(x,r))) { let y = x; let h: @(0 === 1) = _; rewrite same(x,y) => (x === y) using unfold!(same(x,y)); y }";
+    let (core, diagnostics) = elaborate(source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+    assert!(diagnostics.contains("0 === 1"), "{diagnostics}");
+}
+
+#[test]
+fn proofs_after_calls_do_not_assume_unpromised_results() {
+    let source = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn arbitrary(x: u32) -> u32 { x } fn f(x: u32) -> (r: u32) gives(@(same(x,r))) { let y = arbitrary(x); rewrite same(x,y) => (x === y) using unfold!(same(x,y)); y }";
+    let (core, diagnostics) = elaborate(source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+}
+
+#[test]
+fn captured_equations_survive_moves_but_fresh_reads_do_not() {
+    let prelude = "use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b } ";
+    let accepted = "fn f<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) { let h = unfold!(same<ModelOf<T>>(x,x)); let y = x; rewrite same<ModelOf<T>>(y,y) => (y === y) using h; y }";
+    let (core, diagnostics) = elaborate(&format!("{prelude}{accepted}"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let rejected = "fn f<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) { let y = x; let h = unfold!(same<ModelOf<T>>(x,x)); y }";
+    let (core, diagnostics) = elaborate(&format!("{prelude}{rejected}"));
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::USED_MOVED);
+    assert!(
+        diagnostics.contains("`x` is used after its value is moved out"),
+        "{diagnostics}"
+    );
+    assert!(diagnostics.contains("moved out here"), "{diagnostics}");
+}
+
+#[test]
+fn late_captures_follow_assignment_and_shadowing_without_rebinding_old_equations() {
+    let prelude = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } ";
+    let accepted = "fn f(x: u32) -> (r: u32) gives(@(same(r,1))) { let mut y = x; let old = unfold!(same(y,x)); y = 1; rewrite same(x,x) => (x === x) using old; prove(same(x,x)); let y = y; rewrite same(y,1) => (y === 1) using unfold!(same(y,1)); y }";
+    let (core, diagnostics) = elaborate(&format!("{prelude}{accepted}"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let rejected = accepted.replace(
+        "rewrite same(x,x) => (x === x) using old",
+        "rewrite same(y,x) => (y === x) using old",
+    );
+    let (core, diagnostics) = elaborate(&format!("{prelude}{rejected}"));
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_types::codes::MISMATCH);
+}
+
+#[test]
+fn unit_and_empty_contracts_check_every_erased_expression() {
+    let prelude =
+        "logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn arbitrary(x: u32) -> u32 { x } ";
+    for body in [
+        "fn f(x: u32) { let y = arbitrary(x); let h = unfold!(same(y,y)); rewrite same(y,y) => (y === y) using h; prove(same(y,y)); }",
+        "fn f(x: u32) -> u32 { let y = arbitrary(x); let h = unfold!(same(y,y)); prove(y === y); y }",
+        "fn f() { let h: @(0 === 0) = _; }",
+    ] {
+        let (core, diagnostics) = elaborate(&format!("{prelude}{body}"));
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+    for statement in [
+        "let h: @(0 === 1) = _;",
+        "prove(0 === 1);",
+        "rewrite 0 => (1);",
+        "unfold!(same(0,0)); prove(0 === 1);",
+    ] {
+        let source = format!(
+            "{prelude}fn f(x: u32) {{ let y = arbitrary(x); let ok = unfold!(same(y,y)); {statement} }}"
+        );
+        let (core, diagnostics) = elaborate(&source);
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(
+            core.diags[0].1.code,
+            proverb_elab::codes::PROOF_NOT_FOUND,
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn explicit_prove_selects_typed_checking_without_an_unrelated_marker() {
+    for statement in [
+        "prove(y === y) by refl(y);",
+        "let h = prove(y === y) by refl(y);",
+        "let h = prove(y === y);",
+        "let h = refl(y);",
+        "(refl(y));",
+        "let h = (prove(y === y) by refl(y));",
+        "let h = (unfold!(same(y,y)));",
+    ] {
+        let source = format!(
+            "logic fn same(a: Nat,b: Nat) -> Prop {{ a === b }} logic fn refl(n: Nat) -> @(n === n) {{ _ }} fn f(x: u32) {{ let y = x; {statement} }}"
+        );
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+    let prelude = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x } ";
+    let (core, diagnostics) = elaborate(&format!(
+        "{prelude}fn f(x: u32) {{ let y = identity(x); prove(same(x,y)); }}"
+    ));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (core, diagnostics) = elaborate(&format!(
+        "{prelude}fn f(x: u32) {{ prove(same(x,x)); let y = identity(x); }}"
+    ));
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+}
+
+#[test]
+fn proofs_after_zero_code_declarations_and_returns_are_not_omitted() {
+    let source = "fn f(x: u32) -> u32 { fn helper(y: u32) -> u32 { y } let h: @(0 === 1) = _; x }";
+    let (core, diagnostics) = elaborate(source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
+    let source = "fn f(x: u32) -> u32 { return x; let h: @(0 === 1) = _; }";
+    let (core, diagnostics) = elaborate(source);
+    assert_eq!(core.diags.len(), 1, "{diagnostics}");
+    assert!(
+        diagnostics.contains("a proof statement in unreachable source"),
+        "{diagnostics}"
+    );
+    for trailing in [
+        "{ let bad: @(0 === 1) = _; };",
+        "if true { let bad: @(0 === 1) = _; } else {};",
+        "prove(0 === 1);",
+        "(prove(0 === 1));",
+        "{ refl(x); };",
+        "{ let h = (refl(x)); };",
+    ] {
+        let source = format!(
+            "logic fn refl(n: Nat) -> @(n === n) {{ _ }} fn f(x: u32) -> u32 {{ let ok: @(0 === 0) = _; return x; {trailing} }}"
+        );
+        let (core, diagnostics) = elaborate(&source);
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert!(
+            diagnostics.contains("a proof statement in unreachable source"),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn unreachable_logical_member_calls_are_never_silently_erased() {
+    let prelude = "use std::logical::False; trait L { logic fn impossible(p: @False) -> @False; } impl L for u32 { logic fn impossible(p: @False) -> @False { p } } ";
+    for call in ["T::impossible(_)", "<u32 as L>::impossible(_)"] {
+        let (core, diagnostics) = elaborate(&format!(
+            "{prelude}fn f<T: L>(x:u32)->u32 {{ return x; {{ {call}; }}; }}"
+        ));
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert!(
+            diagnostics.contains("a proof statement in unreachable source"),
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn helper_identity_and_parentheses_preserve_statement_proofs() {
+    let source = "logic fn opaque(n:Nat)->Nat { n } logic fn law(n:Nat)->@(opaque(n)===n) { rewrite opaque(n)=>(n) using unfold!(opaque(n)); _ } fn f(x:u32)->(r:u32) gives(@(opaque(x)===x)) { let y=x; (prove(opaque(y)===y) by law(y)); y }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let source =
+        "use std::logical::sym as flip; fn f(x:u32) { let y=x; let h:@(y===y)=_; flip(h); }";
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for source in [
+        "use std::logical::sym as flip; fn f(x:u32)->u32 { return x; { flip(_); }; }",
+        "use std::logical::congr; fn f(x:u32)->u32 { return x; congr(_,_); }",
+    ] {
+        let (core, diagnostics) = elaborate(source);
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert!(
+            diagnostics.contains("a proof statement in unreachable source"),
+            "{diagnostics}"
+        );
+    }
+    let (core, diagnostics) = elaborate("fn sym(x:u32)->u32 { x } fn f(x:u32)->u32 { sym(x) }");
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn an_ignored_expression_consumes_its_move_before_a_fresh_proof_capture() {
+    let prelude = "use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b } ";
+    for (bound, expected) in [
+        ("?Discard", Some(proverb_elab::codes::DISCARD_REQUIRED)),
+        ("Discard", Some(proverb_elab::codes::USED_MOVED)),
+        ("Copy", None),
+    ] {
+        let source = format!(
+            "{prelude}fn f<T: {bound}>(x: T) {{ x; let h = unfold!(same<ModelOf<T>>(x,x)); }}"
+        );
+        let (core, diagnostics) = elaborate(&source);
+        if let Some(code) = expected {
+            assert_eq!(core.diags.len(), 1, "{diagnostics}");
+            assert_eq!(core.diags[0].1.code, code, "{diagnostics}");
+        } else {
+            assert!(diagnostics.is_empty(), "{diagnostics}");
+            proverb_core::check_program(&core.program).unwrap();
+        }
+    }
+}
+
+#[test]
+fn unused_source_proofs_remain_checked_inside_the_final_core_certificate() {
+    use proverb_core::proof_kernel::Term;
+    let (mut core, diagnostics) = elaborate("fn f(x: u32) { let y = x; let h: @(y === y) = _; }");
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    fn corrupt(term: &mut Term) -> bool {
+        match term {
+            Term::Lam { body, .. } => corrupt(body),
+            Term::LetE { value, .. } => {
+                **value = Term::Constant {
+                    name: "True.intro".into(),
+                    levels: vec![],
+                };
+                true
+            }
+            _ => false,
+        }
+    }
+    let definition = core
+        .program
+        .logical_definitions
+        .iter_mut()
+        .find(|d| d.name == "$source postcondition f")
+        .unwrap();
+    assert!(
+        corrupt(&mut definition.value),
+        "the unused checked proof must be retained"
+    );
+    assert!(proverb_core::check_program(&core.program).is_err());
+}
+
+#[test]
 fn explicit_opening_proves_only_the_selected_application() {
     let source = "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { rewrite identity(n) => (n) using unfold!(identity(n)); _ }";
     let (core, diagnostics) = elaborate(source);

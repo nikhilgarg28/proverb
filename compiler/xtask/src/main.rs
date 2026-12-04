@@ -3,6 +3,7 @@
 mod backend_bench;
 mod bench;
 mod proof_kernel;
+mod proof_plan;
 mod questions;
 mod reference;
 pub(crate) mod repo;
@@ -48,6 +49,12 @@ fn main() -> ExitCode {
             None => usage(),
         },
         Some("diff-unfolding") => unfolding::compare(&root),
+        Some("diff-proof-plan") => proof_plan::compare(
+            &root,
+            flag(&args, "--fuzz")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(2000),
+        ),
         Some("diff-proof") => proof_kernel::compare(
             &root,
             flag(&args, "--fuzz")
@@ -117,6 +124,7 @@ fn usage() -> bool {
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
+         \x20 diff-proof-plan [--fuzz <n>] runtime proof contexts against Lean\n\
          \x20 diff-unfolding         logical body access against Lean\n\
          \x20 diff-run [--fuzz <n>] [--backend all|c|cranelift|llvm]  execution against Lean\n\
          \x20 check-core <file>         the core checker on one serialized program\n\

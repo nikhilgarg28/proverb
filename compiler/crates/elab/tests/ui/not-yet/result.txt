@@ -34,11 +34,11 @@ error[P0300]: the compiler cannot translate this operation in a proposition to t
    = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
-error[P0300]: the compiler cannot translate a proof written out to the core yet
-  --> app/main.prvb:38:23
+error[P0300]: the compiler cannot translate this logical expression to the core yet
+  --> app/main.prvb:38:27
    |
 38 |     prove(a === a) by sym(_);
-   |                       ^^^^^^ here
+   |                           ^ written here
    |
    = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked

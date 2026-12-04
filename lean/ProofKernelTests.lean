@@ -30,6 +30,17 @@ def main : IO Unit := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{module := `Init}] {}
   let cases : List (String × Request × Bool) := [
+    ("unit has its genuine singleton type", {term := cu "PUnit.unit" [1],type := cu "PUnit" [1]},true),
+    ("unit is not a natural number", {term := cu "PUnit.unit" [1],type := c "Nat"},false),
+    ("a natural number is not unit", {term := n 0,type := cu "PUnit" [1]},false),
+    ("unit is not the True proof", {term := c "True.intro",type := cu "PUnit" [1]},false),
+    ("unit retains its universe", {term := cu "PUnit.unit" [2],type := cu "PUnit" [1]},false),
+    ("unit recursor computes its unique branch", {
+      term := a (cu "PUnit.rec" [1,1]) [.lam (cu "PUnit" [1]) (c "Nat"),n 42,cu "PUnit.unit" [1]],
+      type := c "Nat"},true),
+    ("unit recursor checks its branch type", {
+      term := a (cu "PUnit.rec" [1,1]) [.lam (cu "PUnit" [1]) (c "Nat"),c "Bool.true",cu "PUnit.unit" [1]],
+      type := c "Nat"},false),
     ("strict natural comparison weakens by checked induction", {
       term := naturalWeaken,type := .pi (c "Nat") (.pi (c "Nat") (.pi (le (succ (.bound 1)) (.bound 0)) (le (.bound 2) (.bound 1))))}, true),
     ("natural weakening cannot strengthen its premise", {
@@ -62,6 +73,23 @@ def main : IO Unit := do
     let result := check env request
     unless result.isOk == expected do
       throw (IO.userError s!"{name}: expected {expected}, got {repr result}")
+  let unitCases := [0,1,2].flatMap fun u =>
+    let unit := cu "PUnit" [u]
+    let one := cu "PUnit.unit" [u]
+    let unitEquality := a (cu "Eq" [u]) [unit,.bound 0,one]
+    let singletonRefl := .lam unit (a (cu "Eq.refl" [u]) [unit,.bound 0])
+    let reduce (major : Term) := a (cu "PUnit.rec" [1,u]) [.lam unit (c "Nat"),n 42,major]
+    [(s!"unit singleton equality at universe {u}",
+      {term := singletonRefl,type := .pi unit unitEquality : Request},true),
+     (s!"unit constructor recursor at universe {u}",
+      {term := refl (n 42),type := eq (reduce one) (n 42) : Request},true),
+     (s!"unit neutral recursor at universe {u}",
+      {term := .lam unit (refl (n 42)),type := .pi unit (eq (reduce (.bound 0)) (n 42)) : Request},u != 0)]
+  for (name,request,expected) in unitCases do
+    let result := check env request
+    unless result.isOk == expected do
+      throw (IO.userError s!"{name}: expected {expected}, got {repr result}")
+  IO.println s!"{unitCases.length} actual-kernel unit universe/eta/recursor boundaries passed"
   let beta := Term.lam (c "Nat") (eq (.bound 0) (.bound 0))
   let pairTy := a (cu "PSigma" [1,0]) [c "Nat",beta]
   let pair := a (cu "PSigma.mk" [1,0]) [c "Nat",beta,n 42,refl (n 42)]

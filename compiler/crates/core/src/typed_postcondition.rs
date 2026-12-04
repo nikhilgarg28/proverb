@@ -6,6 +6,7 @@ use crate::logical_witness::Scope;
 use crate::proof_kernel::{CheckedLogicEnv, Term};
 use crate::syntax::{FnDecl, Mode, Operand, Place, Stmt, Ty, TypeParameter, TypedPostcondition};
 use std::collections::HashMap;
+pub mod plan;
 
 type Result<T> = std::result::Result<T, String>;
 type Models = HashMap<String, Term>;
@@ -103,11 +104,16 @@ fn model_type(models: &Models, ty: &Ty) -> Result<Term> {
             .ok_or("typed postcondition: unbound model parameter".into()),
         Ty::Int(_) | Ty::TargetInt(_, false) => Ok(c("Nat")),
         Ty::Bool => Ok(c("Bool")),
+        Ty::Unit => Ok(unit_model()),
         _ => Err("typed postcondition: this runtime model type is not represented".into()),
     }
 }
 fn value(locals: &Locals, operand: &Operand) -> Result<Term> {
     match operand {
+        Operand::Unit => Ok(Term::Constant {
+            name: "PUnit.unit".into(),
+            levels: vec![1],
+        }),
         Operand::Copy(Place::Loc(x)) | Operand::Move(Place::Loc(x)) => locals
             .get(x)
             .and_then(|local| local.value.clone())
@@ -124,6 +130,12 @@ fn value(locals: &Locals, operand: &Operand) -> Result<Term> {
         }
         Operand::Bool(b) => Ok(c(if *b { "Bool.true" } else { "Bool.false" })),
         _ => Err("typed postcondition: this operand is not represented".into()),
+    }
+}
+fn unit_model() -> Term {
+    Term::Constant {
+        name: "PUnit".into(),
+        levels: vec![1],
     }
 }
 fn app(f: Term, arg: Term) -> Term {
@@ -263,16 +275,34 @@ impl Derivation<'_> {
             declarations: self.declarations,
         })
     }
-    fn body(&self, locals: &mut Locals, inputs: &[Term], code: &[&Stmt]) -> Result<Term> {
+    fn body<const TRACE: bool>(
+        &self,
+        locals: &mut Locals,
+        inputs: &[Term],
+        code: &[&Stmt],
+        mut trace: Option<&mut plan::Trace>,
+    ) -> Result<Term> {
         let Some((statement, rest)) = code.split_first() else {
             return Err("typed postcondition: the body does not return a value".into());
         };
+        if TRACE {
+            trace.as_mut().expect("trace enabled").point(
+                locals,
+                statement,
+                &self.models,
+                &self.evidence,
+                inputs,
+            )?;
+        }
         match statement {
             Stmt::Skip => {}
             Stmt::Block(statements) => {
+                if TRACE {
+                    return Err("typed proof plan: nested blocks require a source scope map".into());
+                }
                 let mut code = statements.iter().collect::<Vec<_>>();
                 code.extend_from_slice(rest);
-                return self.body(locals, inputs, &code);
+                return self.body::<TRACE>(locals, inputs, &code, trace);
             }
             Stmt::Var(name, ty) => {
                 model_type(&self.models, ty)?;
@@ -315,10 +345,17 @@ impl Derivation<'_> {
                     .iter()
                     .map(|t| shift(&shift(t, 0)?, 0))
                     .collect::<Result<Vec<_>>>()?;
-                let goal = self
-                    .shifted()?
-                    .shifted()?
-                    .body(&mut shifted(&next)?, &inputs, rest)?;
+                if TRACE {
+                    let trace = trace.as_mut().expect("trace enabled");
+                    trace.intro(c("Bool"));
+                    trace.intro(facts.clone());
+                }
+                let goal = self.shifted()?.shifted()?.body::<TRACE>(
+                    &mut shifted(&next)?,
+                    &inputs,
+                    rest,
+                    trace,
+                )?;
                 return Ok(pi(c("Bool"), pi(facts, goal)));
             }
             Stmt::Assign(Place::Loc(name), call) => {
@@ -417,10 +454,8 @@ impl Derivation<'_> {
                 if !locals.contains_key(name) {
                     return Err(format!("typed postcondition: undeclared local {name}"));
                 }
-                let contract = callee
-                    .typed_postcondition
-                    .as_ref()
-                    .ok_or("typed postcondition: the callee has no typed guarantee")?;
+                contract_shape(&callee)?;
+                let contract = callee.typed_postcondition.as_ref();
                 if callee.params.len() != arguments.len() {
                     return Err("typed postcondition: wrong call arity".into());
                 }
@@ -435,6 +470,28 @@ impl Derivation<'_> {
                     })
                     .collect::<Result<Vec<_>>>()?;
                 let result_type = model_type(&self.models, &callee.ret)?;
+                if contract.is_none() {
+                    // The signature guarantees a result of this type, but no
+                    // proposition about it. In particular, do not inspect the
+                    // implementation body or invent an equality with an input.
+                    let mut next = shifted(locals)?;
+                    next.get_mut(name).unwrap().value = Some(Term::Bound { index: 0 });
+                    let inputs = inputs
+                        .iter()
+                        .map(|t| shift(t, 0))
+                        .collect::<Result<Vec<_>>>()?;
+                    if TRACE {
+                        trace
+                            .as_mut()
+                            .expect("trace enabled")
+                            .intro(result_type.clone());
+                    }
+                    let goal = self
+                        .shifted()?
+                        .body::<TRACE>(&mut next, &inputs, rest, trace)?;
+                    return Ok(pi(result_type, goal));
+                }
+                let contract = contract.unwrap();
                 let arguments = arguments
                     .iter()
                     .map(|t| shift(t, 0))
@@ -462,10 +519,17 @@ impl Derivation<'_> {
                     .iter()
                     .map(|t| shift(&shift(t, 0)?, 0))
                     .collect::<Result<Vec<_>>>()?;
-                let goal = self
-                    .shifted()?
-                    .shifted()?
-                    .body(&mut shifted(&next)?, &inputs, rest)?;
+                if TRACE {
+                    let trace = trace.as_mut().expect("trace enabled");
+                    trace.intro(result_type.clone());
+                    trace.intro(guarantee.clone());
+                }
+                let goal = self.shifted()?.shifted()?.body::<TRACE>(
+                    &mut shifted(&next)?,
+                    &inputs,
+                    rest,
+                    trace,
+                )?;
                 return Ok(pi(result_type, pi(guarantee, goal)));
             }
             Stmt::Drop(Place::Loc(name)) => {
@@ -478,13 +542,29 @@ impl Derivation<'_> {
                 locals.remove(name);
             }
             Stmt::Ret(operand, permissions) if permissions.is_empty() => {
-                return Ok(app(
+                let goal = app(
                     inputs.iter().cloned().fold(self.post.clone(), app),
                     value(locals, operand)?,
-                ));
+                );
+                if TRACE {
+                    trace
+                        .as_mut()
+                        .expect("trace enabled")
+                        .steps
+                        .push(plan::Step::Goal(goal.clone()));
+                }
+                return Ok(goal);
             }
-            Stmt::Ite(test, yes, no) => return self.branches(locals, inputs, test, yes, no, rest),
+            Stmt::Ite(test, yes, no) => {
+                if TRACE {
+                    return Err("typed proof plan: branches require a source join context".into());
+                }
+                return self.branches(locals, inputs, test, yes, no, rest);
+            }
             Stmt::CaseE(test, arms) => {
+                if TRACE {
+                    return Err("typed proof plan: branches require a source join context".into());
+                }
                 let yes = arms.iter().find(|a| a.variant == "true");
                 let no = arms.iter().find(|a| a.variant == "false");
                 if arms.len() != 2 || arms.iter().any(|a| !a.binds.is_empty()) {
@@ -507,7 +587,7 @@ impl Derivation<'_> {
                 );
             }
         }
-        self.body(locals, inputs, rest)
+        self.body::<TRACE>(locals, inputs, rest, trace)
     }
     fn branches(
         &self,
@@ -539,9 +619,9 @@ impl Derivation<'_> {
                 .collect::<Result<Vec<_>>>()?;
             let mut code = vec![statement];
             code.extend_from_slice(rest);
-            let goal = self
-                .shifted()?
-                .body(&mut shifted(locals)?, &inputs, &code)?;
+            let goal =
+                self.shifted()?
+                    .body::<false>(&mut shifted(locals)?, &inputs, &code, None)?;
             Ok(pi(premise, goal))
         };
         Ok(app(app(c("And"), branch(true, yes)?), branch(false, no)?))
@@ -649,10 +729,12 @@ pub fn obligation_with_parameters(
         functions,
         function,
         post,
-        parameters,
         generic_functions,
-        Declarations::default(),
-        &[],
+        Declarations {
+            parameters,
+            ..Declarations::default()
+        },
+        None,
     )
 }
 pub fn obligation_in(
@@ -666,10 +748,13 @@ pub fn obligation_in(
         &program.fns,
         function,
         post,
-        parameters,
         &program.generics.functions,
-        program.into(),
-        bounds,
+        Declarations {
+            parameters,
+            bounds,
+            ..program.into()
+        },
+        None,
     )
 }
 fn contract_scope(
@@ -678,17 +763,7 @@ fn contract_scope(
     parameters: &[TypeParameter],
     bounds: &[crate::TraitApplication],
 ) -> Result<(Scope, Vec<Term>, Term, Models)> {
-    if !function.lparams.is_empty()
-        || !function.lresults.is_empty()
-        || !function.needs.is_empty()
-        || !function.needs_p.is_empty()
-        || !function.gives.is_empty()
-        || !function.gives_p.is_empty()
-        || function.ret_mode != Mode::Val
-        || function.params.iter().any(|p| p.mode == Mode::Mut)
-    {
-        return Err("typed postcondition: resources, mutable parameters or mixed contracts are not represented".into());
-    }
+    contract_shape(function)?;
     let scope = Scope::new(declarations.traits, parameters, bounds)?;
     let mut models = scope.models.clone();
     let mut domains = Vec::new();
@@ -702,6 +777,21 @@ fn contract_scope(
         return Err("typed postcondition: duplicate parameter".into());
     }
     Ok((scope, domains, result_type, models))
+}
+
+fn contract_shape(function: &FnDecl) -> Result<()> {
+    if !function.lparams.is_empty()
+        || !function.lresults.is_empty()
+        || !function.needs.is_empty()
+        || !function.needs_p.is_empty()
+        || !function.gives.is_empty()
+        || !function.gives_p.is_empty()
+        || function.ret_mode != Mode::Val
+        || function.params.iter().any(|p| p.mode == Mode::Mut)
+    {
+        return Err("typed postcondition: resources, mutable parameters or mixed contracts are not represented".into());
+    }
+    Ok(())
 }
 
 /// Required trait declarations provide a checked predicate type, not a proof
@@ -756,16 +846,12 @@ fn obligation_scoped(
     functions: &[FnDecl],
     function: &FnDecl,
     post: &TypedPostcondition,
-    parameters: &[TypeParameter],
     generic_functions: &[crate::GenericFnDecl],
     declarations: Declarations<'_>,
-    bounds: &[crate::TraitApplication],
+    mut trace: Option<&mut plan::Trace>,
 ) -> Result<(Term, Term)> {
-    let declarations = Declarations {
-        parameters,
-        bounds,
-        ..declarations
-    };
+    let parameters = declarations.parameters;
+    let bounds = declarations.bounds;
     let (scope, domains, result_type, models) =
         contract_scope(declarations, function, parameters, bounds)?;
     let mut evidence = scope.evidence.clone();
@@ -796,15 +882,24 @@ fn obligation_scoped(
         }
         inputs.push(term);
     }
-    let goal = Derivation {
+    let derivation = Derivation {
         functions,
         generic_functions,
         post: declarations.apply(&models, &evidence, post, &post.condition)?,
         models,
         evidence,
         declarations,
-    }
-    .body(&mut locals, &inputs, &[code])?;
+    };
+    let goal = if let Some(trace) = trace.as_mut() {
+        trace.entry_domains = scope.domains.iter().chain(&domains).cloned().collect();
+        let code = match code {
+            Stmt::Block(statements) => statements.iter().collect::<Vec<_>>(),
+            _ => vec![code],
+        };
+        derivation.body::<true>(&mut locals, &inputs, &code, Some(trace))?
+    } else {
+        derivation.body::<false>(&mut locals, &inputs, &[code], None)?
+    };
     let close = |term| {
         scope.close(
             domains

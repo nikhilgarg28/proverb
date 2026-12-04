@@ -568,6 +568,7 @@ fn model_dependent_trait_evidence_erases_in_both_profiles_and_backends() {
         include_str!("../../elab/tests/generic-mutual-contracts.prvb"),
         include_str!("../../elab/tests/generic-max-method.prvb"),
         include_str!("../../elab/tests/generic-unfold-equations.prvb"),
+        include_str!("../../elab/tests/generic-proof-sequence.prvb"),
     ] {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
