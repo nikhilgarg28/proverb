@@ -376,6 +376,7 @@ pub(super) fn proof_assignment_value<'a>(
 struct Context<'a> {
     traits: &'a Traits,
     current: Option<FnId>,
+    recursive_proposition: Option<(proverb_resolve::ItemId, usize)>,
     self_impl: Option<usize>,
     witness_parameters: Vec<(Receiver, proverb_resolve::ItemId, usize)>,
     member_parameters: Vec<(proverb_resolve::ItemId, usize, usize)>,
@@ -433,6 +434,7 @@ impl<'a> Context<'a> {
             names,
             traits,
             current: None,
+            recursive_proposition: None,
             self_impl: None,
             file,
             text: &resolved.world.file(file).text,

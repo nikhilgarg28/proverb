@@ -21,7 +21,7 @@ This task does not reopen them or make pending proposals accepted.
 | P1: proofs after runtime statements | Checked proof bindings, `prove`, `unfold!` and rewrites after ordinary locals and calls, with exact captures and callee evidence; no entry-prefix restriction for straight-line represented code | Complete |
 | P2: proof scope and control flow | Lexical proof/rewrite scopes through branches and early returns, joins, mutation and represented loops; earlier equations keep old snapshots, missing facts cannot cross paths, and unproved statements cannot be silently erased | In progress |
 | P3: logical models and identity | Explicit `snap!(x)` and `model!(x)`; aggregate, associated and indexed model arguments and equality transport; logical indices retain source identity and relationships while erasing at runtime | In progress |
-| P4: generic logical interfaces and propositions | User-defined `prop` declarations, proof construction and proof matching; Self-dependent interfaces, ordinary trait/member parameters, associated logical families, checked operations/laws/defaults and generic evidence composition | Open |
+| P4: generic logical interfaces and propositions | User-defined `prop` declarations, proof construction and proof matching; Self-dependent interfaces, ordinary trait/member parameters, associated logical families, checked operations/laws/defaults and generic evidence composition | In progress |
 | P5: frontend completeness | Ordinary transparent type-alias elaboration, parameterized/indexed/cross-module associated lookup, trait-import scope, complete represented requirements and exact source signature diagnostics | Open |
 | P6: ownership and resources | Generic mutable/resource contracts, lawful permission transfer, associated Copy/Discard rules, accessors/holds, memory operations, intrinsic binding identity and eligible function addresses across actual layouts | Open |
 | P7: termination and totality | Declared logical recursion/measure rules, default dependency checking, complete generic/bound-cycle diagnostics, and validation of the accepted size-change/finite-instantiation criteria without a depth-limit acceptance rule | In progress; direct self, mutual and helper-mediated default calls checked |
@@ -2301,3 +2301,49 @@ witness and show why placing recursion in an implication hypothesis does not
 supply the required map. This guides recursive source lowering. The compiler
 still needs positivity and proof-map generation, and the syntax and access
 decision for automatic arm views remains open.
+
+### 2026-12-04, P4 positive self-recursive proposition proofs
+
+Source now checks a single recursively defined proposition through its exact
+parameter telescope. Direct recursive premises, conjunctions, disjunctions,
+implication conclusions and universal bodies use a checked proof transformation.
+In the generic reachability fixture a match recovers the recursive premise at
+the middle and final indices. The curried layer construction derives both
+introduction and proof-only observation in the existing kernel. The compiler
+adds no axiom or runtime representation. Anonymous proof search cannot inhabit
+a self-repeating proposition with no base proof.
+
+The independent Lean model verifies the curried layer, equivalence with the
+indexed reachability layer, and observation with disjunction and dependent
+universal premises. The Rust mutation that omits transport of a recursive
+premise fails kernel checking on the accepted source fixture. Negative source
+tests also reject nonpositive premises, recursive witness types, recursive
+index arguments and mutual cycles. The first is a source type error. The latter
+three remain implementation limits. Other logical types and bounds, inferred
+proof-match results, witness destructuring in runtime bodies and automatic arm
+views also remain open. The resolver's visibility rule is unchanged, with a
+public proposition's imported alias and private lookup covered by source tests.
+No decided litmus outcome changes.
+
+Actual-kernel comparison checks 6,790 terms, rechecks 2,386 accepted terms
+and checks 355 direct lambda/Pi contexts with zero disagreements. Source-fact
+scope compares 4,054 requests, including 2,029 accepts, with zero disagreements.
+Lean tests independently check the proof construction. The Lean source
+frontend does not elaborate the recursive declarations. The core comparison
+covers 890 fixed programs, 2,000 generated programs, eleven 1,000-case
+certificate families and 2,000 proof-search questions with zero disagreements.
+The native Lean suite includes 20,000 random programs and eleven certificate
+families. The recursive fixture executes in both compilation profiles through
+sanitized C, Cranelift and LLVM at O0/O3. All 208 logical tests and 46 generic
+execution tests pass, as do the focused visibility check, formatting and
+workspace Clippy.
+
+`perf/generic-proof-recursive-propositions.json` pairs frozen optimized
+binaries from 7d8d736 and the recursive implementation. Five unchanged
+accepted workloads change between -0.014% and +0.031% in elaboration
+instructions. The unchanged mixed package changes +0.079% with the same
+diagnostics, and small-core checking changes -0.0175%. The new fixture
+costs 66.64 million elaboration instructions and rejects at the baseline.
+Exact sources, binary hashes, verdicts and all samples are recorded.
+These measurements cover compiler work. Long-loop stress and generated
+runtime speed were outside this measurement.

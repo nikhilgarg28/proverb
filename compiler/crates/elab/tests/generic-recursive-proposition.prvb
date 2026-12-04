@@ -1,0 +1,44 @@
+prop Reachable<A: Logical + Copy>(a: A, b: A) {
+    Same => { a === b }
+    Via(middle: A) => { a === middle && Reachable<A>(middle, b) }
+}
+
+logic fn reflexive<A: Logical + Copy>(a: A) -> @Reachable<A>(a, a) {
+    Reachable::Same @ _
+}
+logic fn via<A: Logical + Copy>(a: A, middle: A, b: A,
+    equal: @(a === middle), rest: @Reachable<A>(middle, b)) -> @Reachable<A>(a, b) {
+    Reachable::Via(middle) @ (equal, rest)
+}
+logic fn reconstruct<A: Logical + Copy>(a: A, b: A, h: @Reachable<A>(a, b)) -> @Reachable<A>(a, b) {
+    match h {
+        Reachable::Via(middle) @ original_condition => Reachable::Via(middle) @ original_condition,
+        Reachable::Same @ equal => Reachable::Same @ equal,
+    }
+}
+
+prop Choice(n: Nat) { Again => { (n === 0) || Choice(n) } }
+logic fn recheck_choice(n: Nat, h: @Choice(n)) -> @Choice(n) {
+    let Choice::Again @ condition = h;
+    Choice::Again @ condition
+}
+
+prop Family(n: Nat) {
+    Base => { n === 0 }
+    FromAll => { forall |m: Nat| (m === n) ==> Family(m) }
+}
+logic fn recheck_family(n: Nat, h: @Family(n)) -> @Family(n) {
+    match h {
+        Family::Base @ at_zero => Family::Base @ at_zero,
+        Family::FromAll @ all => Family::FromAll @ all,
+    }
+}
+
+fn retained<T: ?Discard>(value: T) -> (r: T) gives(@(r === value)) {
+    let first: @Reachable<Nat>(42, 42) = reflexive<Nat>(42);
+    let equal: @(42 === 42) = _;
+    let longer: @Reachable<Nat>(42, 42) = via<Nat>(42, 42, 42, equal, first);
+    let proved: @Reachable<Nat>(42, 42) = reconstruct<Nat>(42, 42, longer);
+    value
+}
+fn main() -> u32 { retained<u32>(42) }

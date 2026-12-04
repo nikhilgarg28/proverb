@@ -5,6 +5,7 @@ use super::*;
 use proverb_resolve::ItemId;
 use proverb_types::codes::{MISMATCH, NOT_EXHAUSTIVE, WRONG_COUNT};
 use traits::shifted;
+mod recursive;
 
 pub(super) fn family_name(id: ItemId) -> String {
     format!("$source proposition {}", id.0)
@@ -148,6 +149,19 @@ pub(super) fn declaration(
     }
     let mut params = bind_carriers(cx, decl)?;
     params.extend(bind_parameters(cx, decl.child(K::Params))?);
+    let family_type = quantify(&params, Term::Sort { level: 0 }, false);
+    let file = cx.resolved.world.file(cx.file);
+    let recursive = cx.resolved.files[cx.file.0 as usize].uses.iter().any(|u| {
+        if u.def != Def::Item(id) {
+            return false;
+        }
+        let span = file.parsed.tree.node(u.at).span();
+        span.start >= decl.span().start && span.end <= decl.span().end
+    });
+    if recursive {
+        cx.recursive_proposition = Some((id, params.len()));
+        cx.parameters.push((u32::MAX, family_type.clone()));
+    }
     let mut arms = vec![];
     for arm in decl.children().filter(|n| n.kind() == K::PropCtor) {
         let domains = bind_parameters(cx, arm.child(K::Params))?;
@@ -155,10 +169,17 @@ pub(super) fn declaration(
             .child(K::Block)
             .ok_or_else(|| unsupported(arm, "a proposition arm without a condition"))?;
         let condition = cx.logical_value(body, &Term::Sort { level: 0 }, body)?;
+        if recursive {
+            recursive::check_arm(cx, id, arm, body, &domains, &condition, params.len())?;
+        }
         arms.push(Arm { domains, condition });
-        cx.parameters.truncate(params.len());
+        cx.parameters
+            .truncate(params.len() + usize::from(recursive));
     }
 
+    if recursive {
+        return recursive::definitions(cx, id, &params, &family_type, &arms, decl);
+    }
     let prop = Term::Sort { level: 0 };
     let handlers: Vec<_> = arms
         .iter()
@@ -167,7 +188,6 @@ pub(super) fn declaration(
         .collect();
     let cases = quantify(&handlers, bound(arms.len()), false);
     let representation = pi(prop.clone(), cases.clone());
-    let family_type = quantify(&params, prop.clone(), false);
     let family_level = match cx.environment.infer(family_type.clone()) {
         Ok(check) => match check.type_() {
             Term::Sort { level } => *level,
@@ -275,7 +295,10 @@ impl Context<'_> {
                 format!("{} type arguments supplied", args.len()),
             )));
         }
-        let mut term = c(&family_name(id));
+        let mut term = match self.recursive_proposition {
+            Some((owner, position)) if owner == id => bound(self.parameters.len() - 1 - position),
+            _ => c(&family_name(id)),
+        };
         for arg in args {
             if arg.kind() == K::PathType
                 && let Some(token) = arg
@@ -397,8 +420,22 @@ impl Context<'_> {
             return Err(self.mismatch(head));
         };
         let proof = if let Some(arguments) = expression.child(K::Args) {
-            let proof = one(arguments)?;
-            self.logical_value(proof, &domain, expression)?
+            match children(arguments).as_slice() {
+                [proof] => self.logical_value(*proof, &domain, expression)?,
+                [left, right] => {
+                    let (head, parts) = spine(&domain);
+                    let [a, b] = parts.as_slice() else {
+                        return Err(self.mismatch(arguments));
+                    };
+                    if head != &c("And") {
+                        return Err(self.mismatch(arguments));
+                    }
+                    let first = self.logical_value(*left, a, expression)?;
+                    let second = self.logical_value(*right, b, expression)?;
+                    apps(c("And.intro"), [a.clone(), b.clone(), first, second])
+                }
+                _ => return Err(unsupported(arguments, "this constructor evidence list")),
+            }
         } else if let Some(name) = expression.child(K::Ident) {
             let Some(Def::Local(local)) = resolved_at(self.resolved, self.file, name.index())
             else {

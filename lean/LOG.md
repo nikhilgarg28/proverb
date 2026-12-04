@@ -1125,3 +1125,13 @@ gives a negative layer with no such map. Changing that negative control to a
 positive occurrence makes its rejection proof fail. This establishes the
 logical reference for one-layer equivalence. Source admission still needs a
 strict positivity check and generation of the map.
+
+### 2026-12-04 — curried recursive arm evidence
+
+The independent fixed-point tests prove agreement of the curried reachability
+layer with the witness-and-alternative layer. They also check a layer with
+disjunction and a recursive conclusion under a dependent universal binder.
+The proof maps only positive premises and keeps the arguments of each recursive
+claim. Rust source elaboration now emits kernel terms for these shapes. The
+actual-kernel comparison separately checks those terms against Lean. The Lean
+frontend does not independently elaborate the source declarations.

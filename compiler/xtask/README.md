@@ -221,3 +221,10 @@ parameters. The actual kernel checks each definition. The source-scope
 comparison admits the complete fixture and checks a forged certificate.
 The Lean source resolver compares named evidence after `@`. The type
 comparison does not model proposition admission or proof elaboration.
+
+`generic-recursive-proposition.prvb` adds certificates for a least closed
+predicate family, indexed recursive premises, disjunction, and universal
+premises. `diff-proof` rechecks those emitted terms, while
+`diff-source-fact-scope` compares the fixture's represented runtime boundaries.
+The native Lean fixed-point tests independently check the underlying logical
+construction.

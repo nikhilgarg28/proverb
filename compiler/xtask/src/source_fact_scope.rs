@@ -362,6 +362,7 @@ fn source_core_cases(root: &Path) -> Result<Vec<ComparisonCase>, String> {
         "generic-diverging-initializers.prvb",
         "generic-explicit-model.prvb",
         "generic-proposition-proofs.prvb",
+        "generic-recursive-proposition.prvb",
         "logical-struct-models.prvb",
     ] {
         let source = std::fs::read_to_string(root.join("compiler/crates/elab/tests").join(fixture))

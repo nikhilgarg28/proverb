@@ -434,3 +434,11 @@ elaboration instructions. Existing accepted sources change less than +0.262%.
 The mixed package uses +1.79% with 40 fewer elaboration diagnostics, and
 small-core checking changes +0.0139%. Sources, hashes, verdicts and all samples
 are retained. These are compiler costs.
+
+`generic-proof-recursive-propositions.json` pairs frozen 7d8d736 with
+positive self-recursive proposition admission. Five unchanged accepted inputs
+change from -0.014% to +0.031% in elaboration instructions. The unchanged
+mixed package changes +0.079% with the same diagnostics and small-core
+checking changes -0.0175%. The new recursive input uses 66.64 million
+elaboration instructions at head and rejects at the baseline. The artifact
+retains sources, hashes, verdicts and all samples. These are compiler costs.

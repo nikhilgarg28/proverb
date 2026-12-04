@@ -21,3 +21,7 @@ logic fn escaped(h: @IsZero(0)) -> Nat {
 logic fn named_condition(n: Nat, condition: @(n === 0)) -> @IsZero(n) {
     IsZero::Direct @ condition
 }
+
+prop Negative(n: Nat) {
+    Bad => { Negative(n) ==> (n === n) }
+}

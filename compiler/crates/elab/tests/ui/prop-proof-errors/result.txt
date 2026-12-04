@@ -21,4 +21,11 @@ error[P0200]: a match on a proof must produce a proof
 15 |     match h {
    |     ^^^^^^^^^ this result is a value
 
+error[P0200]: a recursive proposition cannot appear in an implication premise
+  --> example/main.prvb:26:14
+   |
+26 |     Bad => { Negative(n) ==> (n === n) }
+   |              ^^^^^^^^^^^ this occurrence is not strictly positive
+help: put the recursive proof in a positive arm condition
+
 the core checker accepts the program
