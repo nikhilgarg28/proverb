@@ -1,8 +1,8 @@
 # Code organization, packaging, configuration and testing
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** source organization migration, cfg implementation and native test harness
+- **Status:** closed
+- **Closed by:** owner acceptance of the revised RFC 0006
 - **Rules:** `mod.module`, `mod.vis`, `mod.coherence`, `cfg.selection`, `test.declaration`, `test.termination`, `test.report`, `test.isolation`, `builtin.syntax`, `builtin.assert`, `text.debug`, `pkg.manifest`, `pkg.fetch`, `pkg.crate.dependencies`, `mod.dependency.exposure`
 
 ## Question
@@ -38,8 +38,7 @@ This issue makes the remaining precise boundaries reviewable, not silently accep
 
 The subsequent [Rust audit decision queue](code-organization-audit.md) records
 the completed policy audit: routine Rust/Cargo alignment, three approved material
-bundles and preserved agreements. The final consolidated RFC remains proposed;
-this issue tracks acceptance of the whole RFC rather than reopening audit decisions.
+bundles and preserved agreements. The owner accepted the consolidated RFC. Its implementation is tracked in PR #72.
 
 RFC 0002 supplies local try boundaries; it remains proposed. Root capabilities
 are governed by the executable-entry rules and their own open decisions.
@@ -281,3 +280,8 @@ cfg restatements. Structural cfg, cfg! and cfg_attr use declared inputs. Invalid
 test registration remains an error. Test filters use module paths, with unique
 internal identities and optional strict matching. The CLI and target failure
 scheduling follow Cargo.
+
+### 2026-12-03, owner acceptance
+
+The owner accepted the complete revised RFC and directed implementation on PR #72.
+PR #57 remains open for the owner to merge later. Protocol follow-ups remain open.

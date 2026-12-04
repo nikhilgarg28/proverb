@@ -1,6 +1,6 @@
 # RFC 0006: Code organization, packages, configuration and tests
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/code-organization.md
 - **Supersedes:** none
 
@@ -14,8 +14,8 @@ and cached inside it. File layout does not make a crate a body-compilation unit.
 
 The Rust/Cargo policy audit is complete; its individual decisions and preserved
 agreements are recorded in [the audit issue](../../issues/code-organization-audit.md).
-This revision consolidates them for review. Whole-RFC acceptance is a separate
-owner decision; the remaining protocol and platform prerequisites are explicit.
+The owner accepted the revised RFC for implementation. The remaining protocol
+and platform prerequisites are tracked separately.
 
 The owner requested this direction. This RFC makes the exact rules reviewable;
 it is not an implementation or a claim that the examples compile. It revises
@@ -39,7 +39,7 @@ supersession of an accepted numbered RFC. Its six rule identifiers are retained,
 with crate-based edges, module opacity and re-exports replacing its old assumptions.
 The earlier package record's authority-based identity and lock policies are
 retained; its one-crate package and directory-module organization are replaced
-by the owner's newer direction. The consolidated RFC remains a proposal until the owner records its acceptance.
+by the owner's newer direction.
 
 ## Motivation
 
@@ -1835,8 +1835,7 @@ The [audit queue](../../issues/code-organization-audit.md) is closed after the
 owner approved the final P19/P24 bundle, primarily for reliable fine-grained cache
 reuse and independent outputs. All 33 recorded rows are decided, aligned, preserved
 or explicitly assigned to implementation prerequisites; no policy approval round
-remains. The complete RFC decision in [code-organization](../../issues/code-organization.md)
-is still open. Protocol/platform follow-ups in package-formats block implementation
+remains. The owner recorded acceptance in [code-organization](../../issues/code-organization.md). Protocol/platform follow-ups in package-formats block implementation
 of those facilities; accepting this RFC will not invent their encodings.
 
 An owner-authorized standalone Cargo reuse probe is recorded in the

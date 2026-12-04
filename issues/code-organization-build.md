@@ -8,9 +8,8 @@
 [PR #57](https://github.com/nikhilgarg28/proverb/pull/57) defines the work. Keep one
 build PR with reviewable commits and update the task notes as slices land. Run
 the package examples at the first stage that can decide them. Record unsupported
-syntax or semantics separately from passing verdicts. Start with reusable
-fixture tooling against current behavior while the language proposal awaits
-formal acceptance. Follow the model-first order for semantic work.
+syntax or semantics separately from passing verdicts. The owner accepted the RFC for implementation on PR #72. The first two commits
+provide reusable fixture tooling. Follow the model-first order for semantic work.
 
 | Task | Work and intended commit boundaries | Evidence for completion |
 |---|---|---|
@@ -35,3 +34,9 @@ infer protocols or test outcomes from paper scenario text.
 
 The owner requested a task plan and one implementation PR with a series of commits.
 The first slice provides fixture tooling while the updated proposal is reviewed.
+
+### 2026-12-03, accepted for build
+
+The owner asked for executable Lean coverage of cfg, modules, test markers and
+the typed manifest and graph rules where practical. Keep the design and build
+PRs open for later merge.

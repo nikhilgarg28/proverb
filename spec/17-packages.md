@@ -1,9 +1,8 @@
-# 17. Packages, manifests and dependencies (proposed)
+# 17. Packages, manifests and dependencies
 
-Proposed by [RFC 0006](../design/rfcs/0006-code-organization.md), consolidating
-the earlier package design and RFC 0001. These rules describe source
-distribution and checked crate edges; no package manager is implemented here.
-The RFC specifies the manifest tables and identifies remaining wire formats.
+[RFC 0006](../design/rfcs/0006-code-organization.md) defines the manifest schema
+and source distribution rules. [Package formats](../issues/package-formats.md)
+tracks remaining protocol decisions.
 
 ## Manifests and crate selection
 

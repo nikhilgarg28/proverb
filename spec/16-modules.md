@@ -1,8 +1,7 @@
-# 16. Modules, crates and packages (proposed revision)
+# 16. Modules, crates and packages
 
-The revisions in this chapter are proposed by [RFC 0006](../design/rfcs/0006-code-organization.md).
-The accepted directory/file-private design remains the baseline until owner
-acceptance. Existing fixtures are preserved; migration is not implementation.
+[RFC 0006](../design/rfcs/0006-code-organization.md) defines these rules. The
+compiler migration is tracked in [the implementation task](../issues/code-organization-build.md).
 
 ## Units
 

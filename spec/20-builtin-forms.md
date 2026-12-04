@@ -1,7 +1,7 @@
-# 20. Built-in forms (proposed)
+# 20. Built-in forms
 
-Proposed by [RFC 0006](../design/rfcs/0006-code-organization.md).
-These are syntax and lowering rules, not a macro implementation.
+[RFC 0006](../design/rfcs/0006-code-organization.md) defines these forms as
+compiler-known syntax with checked lowering.
 
 r[builtin.syntax]
 The bare forms snap!(...), model!(...), final!(...), held!(...), prove!(...),
