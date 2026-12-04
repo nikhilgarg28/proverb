@@ -44,7 +44,10 @@ impl Context<'_> {
     fn runtime_receiver(&self, expression: Node<'_>) -> Option<Receiver> {
         let body = self.checked.bodies[self.current.0 as usize].as_ref()?;
         let ty = body.exprs.get(&expression.index()).copied().or_else(|| {
-            let token = expression.child(K::PathSeg)?.child(K::Ident)?;
+            let token = expression
+                .child(K::PathSeg)?
+                .children()
+                .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))?;
             let Def::Local(local) = resolved_at(self.resolved, self.file, token.index())? else {
                 return None;
             };
@@ -89,7 +92,8 @@ impl Context<'_> {
                     .children()
                     .filter(|n| n.kind() == K::PathSeg)
                     .last()?
-                    .child(K::Ident)?;
+                    .children()
+                    .find(|n| matches!(n.kind(), K::Ident | K::SelfLower))?;
                 if let Some(Def::Local(local)) =
                     resolved_at(self.resolved, self.file, token.index())
                     && let Some(receiver) = self.model_values.get(&local.decl)

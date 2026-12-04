@@ -175,8 +175,14 @@ certificates under a loop cutpoint; every generated arm returns, so generated
 cases alone do not cover backedges. The source fixture supplies that integration
 coverage. Fixed native/Rust enum-arm transport tests reject wrong models and
 arm scopes. Shared-value enum joins in loop-bearing source contribute actual kernel and
-loop-trace requests, including generic and non-Copy payloads. Logical match
-expressions and bare aggregate-contract routing remain separate gaps.
+loop-trace requests, including generic and non-Copy payloads. Bare contracts on
+whole generic/aggregate captures contribute actual kernel and source-scope
+requests without an explicit proof statement. Wrong return values and constructor
+tags reject at the source guarantee. The receiver fixture also promises its
+returned field value, so replacing its body invalidates a real guarantee rather
+than merely changing the body of a tautology. Source routing has no separate
+Lean parser comparison. Logical match expressions and automatic routing for
+contracts mentioning only calculated/projected aggregate values remain gaps.
 `RuntimeModelTests.lean` and `RuntimeModelCoreTests.lean` cover nested/phantom
 arguments, physical renaming, unused malformed metadata and checked source-point
 type inference. Export/decode round-trip tests retain origin metadata.

@@ -1444,3 +1444,56 @@ round-trip test; no floating logical model or arithmetic semantics is inferred.
 The adapter test explicitly retains rejection of an unsupported float model.
 The upstream floating-bit fixture passes across its backend matrix. The main
 integration's broader validation accompanies the following frontend increment.
+
+
+### 2026-12-04, P3/P4 bare generic and aggregate equality contracts
+
+Whole generic/aggregate parameters, receivers and named results in a bare
+`===` guarantee now select the typed certificate path without an extra proof
+statement or logical helper. Selection follows resolved declaration identity,
+including parentheses and `self`. Shared receiver field observations retain
+that same source identity. This uses the existing checked model definitions;
+it adds no runtime proof storage, compiler assumption or new trust. Generic
+identity and struct/enum reconstruction, including a potentially linear payload
+inside a loop, check and execute. Wrong fields, variant tags, unrelated generic
+return values and wrong receiver results report P0312.
+
+The original generic-contract regression now asserts that the typed certificate
+is retained instead of requiring the legacy arithmetic representation. A receiver
+fixture initially exposed missing `self` provenance; the fixed regression also
+states a result-dependent guarantee. Replacing the body must falsify a real
+contract, not merely change the return of the tautology `self === self`.
+Disabling automatic model routing makes its acceptance regression fail; the
+routing is restored. No decided litmus program or verdict changes.
+
+Validation for the frozen routing increment: full Rust workspace including docs,
+formatting and clippy pass (180 logical tests and 38 generic execution tests).
+The source fixture executes through sanitized C, Cranelift and both LLVM
+optimization levels in both profiles. Full native Lean and core comparison pass:
+890 fixed programs after the upstream float additions, 20,000 random programs,
+eleven 1,000-case certificate families and 20,000 search questions. Kernel
+comparison checks 6,710 terms/2,336 accepted and 307 direct contexts. Source
+scope compares 4,038 requests/2,021 accepted; plan 2,010/1,822; control
+5,013/2,963; loop 1,228/972. All report zero disagreements. Native adapter tests
+also pass, including retained float metadata and explicit rejection of an
+unsupported logical float model. Repository checks report 547 rules, 362
+examples, 109 issues, zero errors and two existing warnings.
+
+Fresh paired measurements use frozen 72cbe23 and routing binaries, both including
+main eb523bf. The exact binaries, sources, verdicts and raw samples are retained
+in `perf/generic-proof-bare-model-contracts.json`; small-core benchmark lines are
+also in `perf/log.jsonl`. Four existing accepted workloads change +0.003% to
++0.027% elaboration instructions. The same 20-copy package changes 440,574,791
+to 443,380,017 instructions (+0.637%), retaining 7,481 expected errors. Small-core
+checking changes 13,912,819 to 13,912,874 instructions (under +0.001%). The new
+bare-contract source costs 1,112,056,518 instructions and 138.5 ms median; the
+baseline rejects it, so its cheaper failure is not equivalent work. Package
+wall medians are 255.6/148.9 ms with wide variability; no speedup is claimed.
+Long-loop stress was not repeated. These are compiler costs, not runtime results.
+
+Automatic routing for contracts mentioning only calculated/projected aggregate
+values, logical match expressions, associated/indexed/recursive/custom models,
+mutable/resource contracts, requirements and the broader P4-P9 tasks remain
+open. There is no separate Lean source-parser comparison for this classifier
+or model-field provenance. Actual emitted certificates are independently checked;
+that is not a source-to-core preservation theorem.

@@ -296,6 +296,15 @@ back to legacy search. The remaining runtime contracts and proof statements
 still use the legacy path. Parameterized/associated logical interfaces,
 full runtime models and logical totality remain integration work.
 
+Bare `===` guarantees over a whole generic or aggregate formal parameter,
+receiver or named result also select this typed path. Selection follows resolved
+declaration identity, including parenthesized captures; no explicit `prove` or
+logical helper is required. Generic identity, struct reconstruction and enum
+reconstruction therefore use their actual model types at the guarantee. A wrong
+field value, tag or generic return value reports P0312. Automatic selection for
+contracts mentioning only calculated/projected aggregate values remains pending;
+the represented model, mutable/resource and requirement limits still apply.
+
 Logical implication lowers to a checked function type. Proof search can eliminate
 conjunction facts, apply an implication to an established premise, and derive a
 contradiction from incompatible Boolean equalities using Eq.rec and Bool.rec.
