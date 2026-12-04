@@ -27,6 +27,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// What resolution found in one file.
 #[derive(Default)]
 pub struct FileNames {
+    /// Module bindings introduced by this file's `use` declarations.
+    pub imported_modules: Vec<ModuleId>,
     /// Function declaration nodes inside blocks, in source order. Resolution
     /// already visits them; signature collection need not walk bodies again.
     pub local_functions: Vec<u32>,

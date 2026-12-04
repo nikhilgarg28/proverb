@@ -443,6 +443,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
 
     // what has no core form yet is reported, so that a program is never
     // taken to be checked in the core with a part of it left out unsaid
+    let mut alias_targets = Vec::new();
     for (i, item) in resolved
         .world
         .items
@@ -450,7 +451,20 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
         .enumerate()
         .filter(|(_, it)| !in_std(it.file))
     {
-        if let Some(ty) = sigs.foreign_aliases.get(&ItemId(i as u32)) {
+        let id = ItemId(i as u32);
+        if let Some(ty) = sigs.transparent_aliases.get(&id) {
+            let lw = lower::Types {
+                sigs,
+                names: &names,
+                local: None,
+                parameters: &[],
+            };
+            if let Some(target) = lw.core_ty(*ty) {
+                alias_targets.push((id, target));
+                continue;
+            }
+        }
+        if let Some(ty) = sigs.foreign_aliases.get(&id) {
             let lw = lower::Types {
                 sigs,
                 names: &names,
@@ -1008,6 +1022,32 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             Err(message) => {
                 let f = &checked.sigs.fns[id.0 as usize];
                 diags.push((f.file, codes::core_rejected(f.name_span, &message)));
+            }
+        }
+    }
+    // The ordinary core check reports a non-terminating declaration graph.
+    // Avoid an evidence query on such a graph while checking unused aliases.
+    if diags.is_empty()
+        && !alias_targets.is_empty()
+        && proverb_core::generics::termination::check(&program).is_ok()
+    {
+        use proverb_core::generics::environment::{Environment, Scope};
+        let mut environment = Environment::new(&program);
+        for (id, target) in alias_targets {
+            if environment.well_formed(&Scope::default(), &target).is_err() {
+                let item = resolved.world.item(id);
+                diags.push((
+                    item.file,
+                    Diagnostic::new(
+                        proverb_types::codes::MISMATCH,
+                        format!(
+                            "the target of type alias `{}` is not well formed",
+                            item.name
+                        ),
+                        item.name_span,
+                        "the aliased type's arguments or requirements cannot be established",
+                    ),
+                ));
             }
         }
     }

@@ -1,0 +1,3 @@
+use app::data::Number;
+pub trait Measure { fn measure(self) -> u32; }
+impl Measure for Number { fn measure(self) -> u32 { self.value } }

@@ -1345,6 +1345,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // an alias is expanded here, and its errors are in its own file
             diags: &mut self.diags,
             aliases: &self.cx.sigs.aliases,
+            alias_cache: None,
             expanding: Vec::new(),
             short_queries: vec![],
         };
@@ -2761,6 +2762,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.report(d);
     }
 
+    /// Qualified calls and calls selected by a declared bound resolve from
+    /// their written evidence. Short calls on a concrete type use file scope.
+    fn method_in_scope(
+        &self,
+        implementation: &crate::ImplSig,
+        receiver_module: Option<proverb_resolve::ModuleId>,
+    ) -> bool {
+        let resolved = self.cx.reader.resolved;
+        let world = &resolved.world;
+        let Some((Def::Item(trait_id), _)) = implementation.interface else {
+            return true;
+        };
+        let declaration = world.item(trait_id);
+        Some(world.file(implementation.file).module) == receiver_module
+            || declaration.module == world.file(self.file).module
+            || resolved.files[self.file.0 as usize]
+                .imported_modules
+                .contains(&declaration.module)
+            || world.prelude.get(declaration.name.as_str()) == Some(&Def::Item(trait_id))
+    }
+
     /// The method named `name` of an ADT of the program, or an error.
     /// `associated`: called as `Type::name`, so a function without `self`
     /// is wanted too.
@@ -2774,7 +2796,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Method {
         let receiver = receiver.map(|t| self.zonk(t));
         let sigs = self.cx.sigs;
+        let world = &self.cx.reader.resolved.world;
+        let receiver_module = Some(world.item(adt).module);
         let mut found = vec![];
+        let mut missing_import = None;
         for &iid in sigs.impls_of.get(&adt).into_iter().flatten() {
             let implementation = &sigs.impls[iid.0 as usize];
             if receiver.is_some_and(|r| {
@@ -2786,15 +2811,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 && implementation.interface_args.is_some()
                 && let Some(tr) = sigs.traits.get(trait_id)
             {
+                let members = tr
+                    .methods
+                    .iter()
+                    .copied()
+                    .filter(|f| sigs.fns[f.0 as usize].name == name);
+                if !self.method_in_scope(implementation, receiver_module) {
+                    let item = world.item(*trait_id);
+                    if missing_import.is_none()
+                        && world.visible(item, self.file)
+                        && members.count() != 0
+                    {
+                        missing_import = Some(item.module);
+                    }
+                    continue;
+                }
                 // The public declaration supplies the signature on concrete
                 // calls too. This includes inherited default bodies.
-                found.extend(
-                    tr.methods
-                        .iter()
-                        .filter(|f| sigs.fns[f.0 as usize].name == name)
-                        .map(|f| (*f, Some(iid))),
-                );
-            } else {
+                found.extend(members.map(|f| (f, Some(iid))));
+            } else if self.method_in_scope(implementation, receiver_module) {
                 found.extend(
                     implementation
                         .methods
@@ -2805,6 +2840,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         let a = &sigs.adts[&adt];
+        if found.is_empty()
+            && let Some(module) = missing_import
+        {
+            let module = world.module(module).shown();
+            self.report(
+                Diagnostic::new(
+                    codes::NO_MEMBER,
+                    format!(
+                        "the trait method `{name}` of `{}` needs a module import",
+                        a.name
+                    ),
+                    at.span(),
+                    "the trait's module is outside this file's imports",
+                )
+                .help(format!(
+                    "add `use {module};` or write a qualified call naming the trait application"
+                )),
+            );
+            return Method::Missing;
+        }
         match found.as_slice() {
             [] => {
                 // a default body of a trait it implements, or a method
@@ -2816,14 +2871,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .into_iter()
                     .flatten()
                     .filter(|i| {
-                        receiver.is_none_or(|r| {
-                            crate::coherence::receiver_may_match(
-                                sigs,
-                                &self.tys,
-                                sigs.impls[i.0 as usize].self_ty,
-                                r,
-                            )
-                        })
+                        self.method_in_scope(&sigs.impls[i.0 as usize], receiver_module)
+                            && receiver.is_none_or(|r| {
+                                crate::coherence::receiver_may_match(
+                                    sigs,
+                                    &self.tys,
+                                    sigs.impls[i.0 as usize].self_ty,
+                                    r,
+                                )
+                            })
                     })
                     .filter_map(|i| sigs.impls[i.0 as usize].interface.as_ref())
                     .any(|(def, _)| match def {
@@ -2842,14 +2898,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .into_iter()
                     .flatten()
                     .filter(|i| {
-                        receiver.is_none_or(|r| {
-                            crate::coherence::receiver_may_match(
-                                sigs,
-                                &self.tys,
-                                sigs.impls[i.0 as usize].self_ty,
-                                r,
-                            )
-                        })
+                        self.method_in_scope(&sigs.impls[i.0 as usize], receiver_module)
+                            && receiver.is_none_or(|r| {
+                                crate::coherence::receiver_may_match(
+                                    sigs,
+                                    &self.tys,
+                                    sigs.impls[i.0 as usize].self_ty,
+                                    r,
+                                )
+                            })
                     })
                     .flat_map(|i| sigs.impls[i.0 as usize].methods.iter())
                     .map(|f| format!("`{}`", sigs.fns[f.0 as usize].name))
@@ -2948,13 +3005,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
         name: &str,
         at: Node<'r>,
     ) -> Method {
-        let methods = self
-            .cx
-            .sigs
+        let sigs = self.cx.sigs;
+        let receiver_module = self.cx.reader.resolved.world.std_module("prim");
+        let mut methods = sigs
             .primitive_methods
             .get(&kind)
-            .and_then(|m| m.get(name));
-        let Some(methods) = methods else {
+            .and_then(|m| m.get(name))
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|(_, owner)| {
+                owner.is_none_or(|id| {
+                    self.method_in_scope(&sigs.impls[id.0 as usize], receiver_module)
+                })
+            });
+        let Some((fid, owner)) = methods.next() else {
             // RFC 0003 conversions and universal place/static accessors are
             // outside this stage's concrete declaration coverage.
             if matches!(
@@ -2971,16 +3036,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
             return Method::Missing;
         };
-        if methods.len() != 1 {
+        if methods.next().is_some() {
             self.report(Diagnostic::new(
                 codes::METHOD_CLASH,
-                format!("`{}` has {} methods named `{name}`", shown, methods.len()),
+                format!(
+                    "`{}` has {} methods named `{name}`",
+                    shown,
+                    methods.count() + 2
+                ),
                 at.span(),
                 "which method is meant is not known",
             ));
             return Method::Missing;
         }
-        let (fid, owner) = methods[0];
         let f = &self.cx.sigs.fns[fid.0 as usize];
         if !self.visible(f.vis, f.visibility_file) {
             self.report(Diagnostic::new(

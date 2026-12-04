@@ -515,3 +515,12 @@ An arbitrary `Prop` parameter does not supply an arm declaration to match.
 Generic trait bounds, `Seq` and other unmodeled logical types, inferred
 proof-match result types, and witness destructuring directly in a runtime body
 remain open. Automatic proposition-arm unfolding is a separate design.
+
+### Transparent type aliases
+
+An ordinary parameter-free alias uses its checked target throughout
+elaboration. The compiler checks the target's type arguments and associated
+requirements even when no expression uses the alias. Only the original type
+declaration reaches the core, so an alias neither creates a nominal identity
+nor publishes a C type. Parameterized alias declarations and unrepresented
+logical targets remain outside this lowering path.

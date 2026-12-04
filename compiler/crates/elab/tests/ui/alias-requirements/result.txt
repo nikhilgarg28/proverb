@@ -1,0 +1,7 @@
+error[P0200]: the target of type alias `Unused` is not well formed
+ --> app/main.prvb:3:6
+  |
+3 | type Unused = <Number as Convert>::Output;
+  |      ^^^^^^ the aliased type's arguments or requirements cannot be established
+
+the core checker accepts the program

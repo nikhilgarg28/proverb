@@ -156,6 +156,18 @@ unrepresented; they require later elaboration diagnostics. Associated arguments
 of declared bounds can normalize without changing the provenance of that evidence
 or exposing the output of an abstract declared trait application.
 
+Concrete short associated paths with parameter-free heads resolve across
+modules and packages through visible declarations, including transparent alias
+receivers. Qualified paths can name a represented trait application with
+ordinary type arguments. Indexed and other parameterized short applications
+remain outside this slice.
+
+Short concrete trait calls include methods implemented in the receiver's own
+module, in-scope trait modules, and prelude traits. In-scope modules include
+explicit module imports, including renamed bindings. A selected declaration
+import does not bring its module into scope. Explicit trait qualification and
+declared bounds supply their own application evidence.
+
 The Lean frontend independently reads CST metadata into its query model. Its
 comparisons remain differential tests, not a source-to-core preservation proof.
 
@@ -164,9 +176,6 @@ comparisons remain differential tests, not a source-to-core preservation proof.
 - Complete generic applicability, logical-index agreement and source
   implementation-signature diagnostics. Deferred generic conversions
   (`truncate`, `try_from`, `narrow`) still have no checked call machinery.
-- Whether a trait's methods are callable where the call is
-  (`mod.method.outside`): a method of a trait implemented in another
-  module is called as if it were imported.
 - Bodies of closures, `logic fn`s, and bodies elided as
   `{ .. }`; contracts, proofs and every other piece of logical code.
 - Whether a generic parameter's bounds give the operators and methods

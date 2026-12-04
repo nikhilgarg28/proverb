@@ -26,6 +26,33 @@ impl<'a> ExecutionProfiles<'a> {
 }
 
 #[test]
+fn separate_generic_library_and_client_use_aliases_and_imported_traits() {
+    use proverb_resolve::{PackageSource, resolve};
+    use std::path::Path;
+
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../types/tests/ui/generic-frontend");
+    let sources =
+        ["client", "catalog"].map(|package| PackageSource::read(&fixture.join(package)).unwrap());
+    let resolved = resolve(sources.into());
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    assert!(proverb_elab::check_core(&resolved, &elaborated).is_none());
+    assert!(!elaborated.program.generics.functions.is_empty());
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+}
+
+#[test]
 fn recursive_propositions_erase_in_both_profiles_and_all_backends() {
     let source = include_str!("../../elab/tests/generic-recursive-proposition.prvb");
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));

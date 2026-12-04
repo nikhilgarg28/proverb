@@ -1,0 +1,3 @@
+pub struct Number { pub value: u32 }
+pub type Record = Number;
+pub fn number() -> Record { Number { value: 42 } }

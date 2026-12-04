@@ -1,0 +1,875 @@
+{
+  "base_revision": "4309e0681cbe0d61fa70fff1c63e611a3b94e66d",
+  "scope": "Frozen same-host compiler stage instruction counts. Branch baseline for repository-only CI changes has the same compiler source as the frozen base.",
+  "binaries": {
+    "before": {
+      "xtask": "ab2a5b605ead33b5b1bc999354c75928e81e9ac56e2b88e1eafaa8fa2f151e17",
+      "proverb": "d6da5904d1fa1f2e5acc59f3b1f5787ca652fb2d5d6ded6571dcb60452e8def4"
+    },
+    "frontend": {
+      "xtask": "db4e3bba18912a72d1713b6877662f6b59863cfe7d4796949a8d29fb16f1edd1",
+      "proverb": "b8dbf884c029c96bf64faaca082ff8a8a530ab4e3dc7c4ec90111085b9bfbb66"
+    }
+  },
+  "cases": [
+    {
+      "name": "ordinary",
+      "sources": {
+        "proverb.toml": "[package]\nname = \"catalog\"\n",
+        "main.prvb": "use catalog::numbers;\nfn id0(x: u32) -> u32 { x }\nfn id1(x: u32) -> u32 { x }\nfn id2(x: u32) -> u32 { x }\nfn id3(x: u32) -> u32 { x }\nfn id4(x: u32) -> u32 { x }\nfn id5(x: u32) -> u32 { x }\nfn id6(x: u32) -> u32 { x }\nfn id7(x: u32) -> u32 { x }\nfn id8(x: u32) -> u32 { x }\nfn id9(x: u32) -> u32 { x }\nfn id10(x: u32) -> u32 { x }\nfn id11(x: u32) -> u32 { x }\nfn id12(x: u32) -> u32 { x }\nfn id13(x: u32) -> u32 { x }\nfn id14(x: u32) -> u32 { x }\nfn id15(x: u32) -> u32 { x }\nfn id16(x: u32) -> u32 { x }\nfn id17(x: u32) -> u32 { x }\nfn id18(x: u32) -> u32 { x }\nfn id19(x: u32) -> u32 { x }\nfn id20(x: u32) -> u32 { x }\nfn id21(x: u32) -> u32 { x }\nfn id22(x: u32) -> u32 { x }\nfn id23(x: u32) -> u32 { x }\nfn id24(x: u32) -> u32 { x }\nfn id25(x: u32) -> u32 { x }\nfn id26(x: u32) -> u32 { x }\nfn id27(x: u32) -> u32 { x }\nfn id28(x: u32) -> u32 { x }\nfn id29(x: u32) -> u32 { x }\nfn id30(x: u32) -> u32 { x }\nfn id31(x: u32) -> u32 { x }\nfn id32(x: u32) -> u32 { x }\nfn id33(x: u32) -> u32 { x }\nfn id34(x: u32) -> u32 { x }\nfn id35(x: u32) -> u32 { x }\nfn id36(x: u32) -> u32 { x }\nfn id37(x: u32) -> u32 { x }\nfn id38(x: u32) -> u32 { x }\nfn id39(x: u32) -> u32 { x }\nfn id40(x: u32) -> u32 { x }\nfn id41(x: u32) -> u32 { x }\nfn id42(x: u32) -> u32 { x }\nfn id43(x: u32) -> u32 { x }\nfn id44(x: u32) -> u32 { x }\nfn id45(x: u32) -> u32 { x }\nfn id46(x: u32) -> u32 { x }\nfn id47(x: u32) -> u32 { x }\nfn id48(x: u32) -> u32 { x }\nfn id49(x: u32) -> u32 { x }\nfn id50(x: u32) -> u32 { x }\nfn id51(x: u32) -> u32 { x }\nfn id52(x: u32) -> u32 { x }\nfn id53(x: u32) -> u32 { x }\nfn id54(x: u32) -> u32 { x }\nfn id55(x: u32) -> u32 { x }\nfn id56(x: u32) -> u32 { x }\nfn id57(x: u32) -> u32 { x }\nfn id58(x: u32) -> u32 { x }\nfn id59(x: u32) -> u32 { x }\nfn id60(x: u32) -> u32 { x }\nfn id61(x: u32) -> u32 { x }\nfn id62(x: u32) -> u32 { x }\nfn id63(x: u32) -> u32 { x }\nfn id64(x: u32) -> u32 { x }\nfn id65(x: u32) -> u32 { x }\nfn id66(x: u32) -> u32 { x }\nfn id67(x: u32) -> u32 { x }\nfn id68(x: u32) -> u32 { x }\nfn id69(x: u32) -> u32 { x }\nfn id70(x: u32) -> u32 { x }\nfn id71(x: u32) -> u32 { x }\nfn id72(x: u32) -> u32 { x }\nfn id73(x: u32) -> u32 { x }\nfn id74(x: u32) -> u32 { x }\nfn id75(x: u32) -> u32 { x }\nfn id76(x: u32) -> u32 { x }\nfn id77(x: u32) -> u32 { x }\nfn id78(x: u32) -> u32 { x }\nfn id79(x: u32) -> u32 { x }\nfn id80(x: u32) -> u32 { x }\nfn id81(x: u32) -> u32 { x }\nfn id82(x: u32) -> u32 { x }\nfn id83(x: u32) -> u32 { x }\nfn id84(x: u32) -> u32 { x }\nfn id85(x: u32) -> u32 { x }\nfn id86(x: u32) -> u32 { x }\nfn id87(x: u32) -> u32 { x }\nfn id88(x: u32) -> u32 { x }\nfn id89(x: u32) -> u32 { x }\nfn id90(x: u32) -> u32 { x }\nfn id91(x: u32) -> u32 { x }\nfn id92(x: u32) -> u32 { x }\nfn id93(x: u32) -> u32 { x }\nfn id94(x: u32) -> u32 { x }\nfn id95(x: u32) -> u32 { x }\nfn id96(x: u32) -> u32 { x }\nfn id97(x: u32) -> u32 { x }\nfn id98(x: u32) -> u32 { x }\nfn id99(x: u32) -> u32 { x }\nfn id100(x: u32) -> u32 { x }\nfn id101(x: u32) -> u32 { x }\nfn id102(x: u32) -> u32 { x }\nfn id103(x: u32) -> u32 { x }\nfn id104(x: u32) -> u32 { x }\nfn id105(x: u32) -> u32 { x }\nfn id106(x: u32) -> u32 { x }\nfn id107(x: u32) -> u32 { x }\nfn id108(x: u32) -> u32 { x }\nfn id109(x: u32) -> u32 { x }\nfn id110(x: u32) -> u32 { x }\nfn id111(x: u32) -> u32 { x }\nfn id112(x: u32) -> u32 { x }\nfn id113(x: u32) -> u32 { x }\nfn id114(x: u32) -> u32 { x }\nfn id115(x: u32) -> u32 { x }\nfn id116(x: u32) -> u32 { x }\nfn id117(x: u32) -> u32 { x }\nfn id118(x: u32) -> u32 { x }\nfn id119(x: u32) -> u32 { x }\nfn id120(x: u32) -> u32 { x }\nfn id121(x: u32) -> u32 { x }\nfn id122(x: u32) -> u32 { x }\nfn id123(x: u32) -> u32 { x }\nfn id124(x: u32) -> u32 { x }\nfn id125(x: u32) -> u32 { x }\nfn id126(x: u32) -> u32 { x }\nfn id127(x: u32) -> u32 { x }\nfn id128(x: u32) -> u32 { x }\nfn id129(x: u32) -> u32 { x }\nfn id130(x: u32) -> u32 { x }\nfn id131(x: u32) -> u32 { x }\nfn id132(x: u32) -> u32 { x }\nfn id133(x: u32) -> u32 { x }\nfn id134(x: u32) -> u32 { x }\nfn id135(x: u32) -> u32 { x }\nfn id136(x: u32) -> u32 { x }\nfn id137(x: u32) -> u32 { x }\nfn id138(x: u32) -> u32 { x }\nfn id139(x: u32) -> u32 { x }\nfn id140(x: u32) -> u32 { x }\nfn id141(x: u32) -> u32 { x }\nfn id142(x: u32) -> u32 { x }\nfn id143(x: u32) -> u32 { x }\nfn id144(x: u32) -> u32 { x }\nfn id145(x: u32) -> u32 { x }\nfn id146(x: u32) -> u32 { x }\nfn id147(x: u32) -> u32 { x }\nfn id148(x: u32) -> u32 { x }\nfn id149(x: u32) -> u32 { x }\nfn id150(x: u32) -> u32 { x }\nfn id151(x: u32) -> u32 { x }\nfn id152(x: u32) -> u32 { x }\nfn id153(x: u32) -> u32 { x }\nfn id154(x: u32) -> u32 { x }\nfn id155(x: u32) -> u32 { x }\nfn id156(x: u32) -> u32 { x }\nfn id157(x: u32) -> u32 { x }\nfn id158(x: u32) -> u32 { x }\nfn id159(x: u32) -> u32 { x }\nfn id160(x: u32) -> u32 { x }\nfn id161(x: u32) -> u32 { x }\nfn id162(x: u32) -> u32 { x }\nfn id163(x: u32) -> u32 { x }\nfn id164(x: u32) -> u32 { x }\nfn id165(x: u32) -> u32 { x }\nfn id166(x: u32) -> u32 { x }\nfn id167(x: u32) -> u32 { x }\nfn id168(x: u32) -> u32 { x }\nfn id169(x: u32) -> u32 { x }\nfn id170(x: u32) -> u32 { x }\nfn id171(x: u32) -> u32 { x }\nfn id172(x: u32) -> u32 { x }\nfn id173(x: u32) -> u32 { x }\nfn id174(x: u32) -> u32 { x }\nfn id175(x: u32) -> u32 { x }\nfn id176(x: u32) -> u32 { x }\nfn id177(x: u32) -> u32 { x }\nfn id178(x: u32) -> u32 { x }\nfn id179(x: u32) -> u32 { x }\nfn id180(x: u32) -> u32 { x }\nfn id181(x: u32) -> u32 { x }\nfn id182(x: u32) -> u32 { x }\nfn id183(x: u32) -> u32 { x }\nfn id184(x: u32) -> u32 { x }\nfn id185(x: u32) -> u32 { x }\nfn id186(x: u32) -> u32 { x }\nfn id187(x: u32) -> u32 { x }\nfn id188(x: u32) -> u32 { x }\nfn id189(x: u32) -> u32 { x }\nfn id190(x: u32) -> u32 { x }\nfn id191(x: u32) -> u32 { x }\nfn main() -> u32 { id191(numbers::count()) }\n",
+        "numbers/main.prvb": "pub fn count() -> u32 { 42 }\n"
+      },
+      "stages": {
+        "resolve": {
+          "before": {
+            "instructions": 9904765,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 1.567813,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6252
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.483478,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6300
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.448797,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6268
+              }
+            ]
+          },
+          "frontend": {
+            "instructions": 9906668,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 1.7471489999999998,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6712
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.567853,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6708
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.014223,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6620
+              }
+            ]
+          }
+        },
+        "types": {
+          "before": {
+            "instructions": 31929833,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 5.859634,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9452
+              },
+              {
+                "accepted": true,
+                "check_ms": 4.410736999999999,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9580
+              },
+              {
+                "accepted": true,
+                "check_ms": 4.693346,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9572
+              }
+            ]
+          },
+          "frontend": {
+            "instructions": 31943120,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 3.620505,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9932
+              },
+              {
+                "accepted": true,
+                "check_ms": 8.466116,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 10112
+              },
+              {
+                "accepted": true,
+                "check_ms": 8.657720000000001,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 10260
+              }
+            ]
+          }
+        },
+        "elab": {
+          "before": {
+            "instructions": 4558822,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 19.065974,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12060
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.436098,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12000
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.017438,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12156
+              }
+            ]
+          },
+          "frontend": {
+            "instructions": 4560262,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 5.2465649999999995,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12776
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.2471889999999999,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12696
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.929157,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12712
+              }
+            ]
+          }
+        }
+      },
+      "verdicts": {
+        "before": {
+          "exit_code": 0,
+          "stderr": "Checked /tmp/proverb-generic-frontend-perf/ordinary/catalog\n"
+        },
+        "frontend": {
+          "exit_code": 0,
+          "stderr": "Checked /tmp/proverb-generic-frontend-perf/ordinary/catalog\n"
+        }
+      }
+    },
+    {
+      "name": "library",
+      "sources": {
+        "proverb.toml": "[package]\nname = \"catalog\"\n",
+        "record/number.prvb": "pub struct Number { pub value: u32 }\npub type Record = Number;\npub fn number() -> Record { Number { value: 42 } }\n",
+        "readers/reader.prvb": "use catalog::record::Number;\n\npub trait Reader {\n    type Output;\n    fn read(self) -> Self::Output;\n}\nimpl Reader for Number {\n    type Output = u32;\n    fn read(self) -> u32 { self.value }\n}\n\npub fn read_generic<T: Reader>(x: T) -> T::Output { x.read() }\n\npub trait Convert<A> {\n    type Converted;\n    fn convert(self) -> Self::Converted;\n}\nimpl Convert<u32> for Number {\n    type Converted = u32;\n    fn convert(self) -> u32 { self.value }\n}\n",
+        "client/qualified.prvb": "use catalog::readers::Convert;\nuse catalog::record::{Record, number};\n\npub(mod) fn qualified() -> <Record as Convert<u32>>::Converted {\n    <Record as Convert<u32>>::convert(number())\n}\n",
+        "client/main.prvb": "use catalog;\nuse catalog::{readers as methods};\nuse catalog::record::{Record as RecordType, number};\n\ntype ResultType = catalog::record::Record::Output;\n\nfn selected() -> ResultType {\n    let item: RecordType = number();\n    item.read()\n}\n\nfn generic() -> RecordType::Output { methods::read_generic(number()) }\n\nfn main() -> u32 {\n    let a = selected();\n    let b = generic();\n    let c = qualified();\n    if a == b && b == c { a } else { 0 }\n}\n"
+      },
+      "stages": {
+        "resolve": {
+          "before": {
+            "instructions": 8713869,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 1.232847,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6128
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.05266,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6144
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.8698790000000001,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6152
+              }
+            ]
+          },
+          "frontend": {
+            "instructions": 8716234,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 0.91121,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6640
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.9651599999999999,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6500
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.322981,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6648
+              }
+            ]
+          }
+        },
+        "types": {
+          "before": {
+            "instructions": 32796978,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 31.416503,
+                "errors": 1,
+                "parse_ms": 0.0,
+                "rss_kb": 9488
+              },
+              {
+                "accepted": true,
+                "check_ms": 5.55369,
+                "errors": 1,
+                "parse_ms": 0.0,
+                "rss_kb": 9440
+              },
+              {
+                "accepted": true,
+                "check_ms": 5.64126,
+                "errors": 1,
+                "parse_ms": 0.0,
+                "rss_kb": 9468
+              }
+            ]
+          },
+          "frontend": {
+            "instructions": 32996027,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 6.835459999999999,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9880
+              },
+              {
+                "accepted": true,
+                "check_ms": 7.2435149999999995,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9880
+              },
+              {
+                "accepted": true,
+                "check_ms": 10.302829,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9792
+              }
+            ]
+          }
+        },
+        "elab": {
+          "before": {
+            "instructions": 762583,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 6.495076,
+                "errors": 5,
+                "parse_ms": 0.0,
+                "rss_kb": 11364
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.730272,
+                "errors": 5,
+                "parse_ms": 0.0,
+                "rss_kb": 11220
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.464108,
+                "errors": 5,
+                "parse_ms": 0.0,
+                "rss_kb": 11408
+              }
+            ]
+          },
+          "frontend": {
+            "instructions": 1112323,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 0.442706,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 11696
+              },
+              {
+                "accepted": true,
+                "check_ms": 4.451697,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 11528
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.391302,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 11664
+              }
+            ]
+          }
+        }
+      },
+      "verdicts": {
+        "before": {
+          "exit_code": 1,
+          "stderr": "error[P0203]: no declared trait application supplies the associated type `Output`\n --> /tmp/proverb-generic-frontend-perf/library/catalog/client/main.prvb:5:44\n  |\n5 | type ResultType = catalog::record::Record::Output;\n  |                                            ^^^^^^ associated type is unavailable\nhelp: declare the trait bound that supplies this associated type\n\n"
+        },
+        "frontend": {
+          "exit_code": 0,
+          "stderr": "Checked /tmp/proverb-generic-frontend-perf/library/catalog\n"
+        }
+      }
+    },
+    {
+      "name": "alias_chain_64",
+      "sources": {
+        "proverb.toml": "[package]\nname = \"catalog\"\n",
+        "main.prvb": "type Count0 = u32;\ntype Count1 = Count0;\ntype Count2 = Count1;\ntype Count3 = Count2;\ntype Count4 = Count3;\ntype Count5 = Count4;\ntype Count6 = Count5;\ntype Count7 = Count6;\ntype Count8 = Count7;\ntype Count9 = Count8;\ntype Count10 = Count9;\ntype Count11 = Count10;\ntype Count12 = Count11;\ntype Count13 = Count12;\ntype Count14 = Count13;\ntype Count15 = Count14;\ntype Count16 = Count15;\ntype Count17 = Count16;\ntype Count18 = Count17;\ntype Count19 = Count18;\ntype Count20 = Count19;\ntype Count21 = Count20;\ntype Count22 = Count21;\ntype Count23 = Count22;\ntype Count24 = Count23;\ntype Count25 = Count24;\ntype Count26 = Count25;\ntype Count27 = Count26;\ntype Count28 = Count27;\ntype Count29 = Count28;\ntype Count30 = Count29;\ntype Count31 = Count30;\ntype Count32 = Count31;\ntype Count33 = Count32;\ntype Count34 = Count33;\ntype Count35 = Count34;\ntype Count36 = Count35;\ntype Count37 = Count36;\ntype Count38 = Count37;\ntype Count39 = Count38;\ntype Count40 = Count39;\ntype Count41 = Count40;\ntype Count42 = Count41;\ntype Count43 = Count42;\ntype Count44 = Count43;\ntype Count45 = Count44;\ntype Count46 = Count45;\ntype Count47 = Count46;\ntype Count48 = Count47;\ntype Count49 = Count48;\ntype Count50 = Count49;\ntype Count51 = Count50;\ntype Count52 = Count51;\ntype Count53 = Count52;\ntype Count54 = Count53;\ntype Count55 = Count54;\ntype Count56 = Count55;\ntype Count57 = Count56;\ntype Count58 = Count57;\ntype Count59 = Count58;\ntype Count60 = Count59;\ntype Count61 = Count60;\ntype Count62 = Count61;\ntype Count63 = Count62;\nfn main() -> Count63 { 42 }\n"
+      },
+      "stages": {
+        "resolve": {
+          "before": {
+            "instructions": 8843313,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 2.603428,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6176
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.534354,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6168
+              },
+              {
+                "accepted": true,
+                "check_ms": 7.182874,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6164
+              }
+            ]
+          },
+          "frontend": {
+            "instructions": 8841034,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 20.290468999999998,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6612
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.895717,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6612
+              },
+              {
+                "accepted": true,
+                "check_ms": 1.375619,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 6484
+              }
+            ]
+          }
+        },
+        "types": {
+          "before": {
+            "instructions": 30487438,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 7.876803,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9504
+              },
+              {
+                "accepted": true,
+                "check_ms": 10.474254,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9532
+              },
+              {
+                "accepted": true,
+                "check_ms": 12.112973,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9556
+              }
+            ]
+          },
+          "frontend": {
+            "instructions": 30548360,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 3.487769,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 9900
+              },
+              {
+                "accepted": true,
+                "check_ms": 3.917075,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 10144
+              },
+              {
+                "accepted": true,
+                "check_ms": 8.959859,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 10180
+              }
+            ]
+          }
+        },
+        "elab": {
+          "before": {
+            "instructions": 528891,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 0.6541589999999999,
+                "errors": 64,
+                "parse_ms": 0.0,
+                "rss_kb": 11164
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.48540900000000003,
+                "errors": 64,
+                "parse_ms": 0.0,
+                "rss_kb": 11312
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.413583,
+                "errors": 64,
+                "parse_ms": 0.0,
+                "rss_kb": 11468
+              }
+            ]
+          },
+          "frontend": {
+            "instructions": 464669,
+            "samples": [
+              {
+                "accepted": true,
+                "check_ms": 0.352412,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 11752
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.286084,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 11632
+              },
+              {
+                "accepted": true,
+                "check_ms": 0.29612900000000003,
+                "errors": 0,
+                "parse_ms": 0.0,
+                "rss_kb": 12072
+              }
+            ]
+          }
+        }
+      },
+      "verdicts": {
+        "before": {
+          "exit_code": 1,
+          "stderr": "error[P0300]: the compiler cannot translate a type alias to the core yet\n --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:1:6\n  |\n1 | type Count0 = u32;\n  |      ^^^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:2:6\n  |\n2 | type Count1 = Count0;\n  |      ^^^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:3:6\n  |\n3 | type Count2 = Count1;\n  |      ^^^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:4:6\n  |\n4 | type Count3 = Count2;\n  |      ^^^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:5:6\n  |\n5 | type Count4 = Count3;\n  |      ^^^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:6:6\n  |\n6 | type Count5 = Count4;\n  |      ^^^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:7:6\n  |\n7 | type Count6 = Count5;\n  |      ^^^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:8:6\n  |\n8 | type Count7 = Count6;\n  |      ^^^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:9:6\n  |\n9 | type Count8 = Count7;\n  |      ^^^^^^ declared here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:10:6\n   |\n10 | type Count9 = Count8;\n   |      ^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:11:6\n   |\n11 | type Count10 = Count9;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:12:6\n   |\n12 | type Count11 = Count10;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:13:6\n   |\n13 | type Count12 = Count11;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:14:6\n   |\n14 | type Count13 = Count12;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:15:6\n   |\n15 | type Count14 = Count13;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:16:6\n   |\n16 | type Count15 = Count14;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:17:6\n   |\n17 | type Count16 = Count15;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:18:6\n   |\n18 | type Count17 = Count16;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:19:6\n   |\n19 | type Count18 = Count17;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:20:6\n   |\n20 | type Count19 = Count18;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:21:6\n   |\n21 | type Count20 = Count19;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:22:6\n   |\n22 | type Count21 = Count20;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:23:6\n   |\n23 | type Count22 = Count21;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:24:6\n   |\n24 | type Count23 = Count22;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:25:6\n   |\n25 | type Count24 = Count23;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:26:6\n   |\n26 | type Count25 = Count24;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:27:6\n   |\n27 | type Count26 = Count25;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:28:6\n   |\n28 | type Count27 = Count26;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:29:6\n   |\n29 | type Count28 = Count27;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:30:6\n   |\n30 | type Count29 = Count28;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:31:6\n   |\n31 | type Count30 = Count29;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:32:6\n   |\n32 | type Count31 = Count30;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:33:6\n   |\n33 | type Count32 = Count31;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:34:6\n   |\n34 | type Count33 = Count32;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:35:6\n   |\n35 | type Count34 = Count33;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:36:6\n   |\n36 | type Count35 = Count34;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:37:6\n   |\n37 | type Count36 = Count35;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:38:6\n   |\n38 | type Count37 = Count36;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:39:6\n   |\n39 | type Count38 = Count37;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:40:6\n   |\n40 | type Count39 = Count38;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:41:6\n   |\n41 | type Count40 = Count39;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:42:6\n   |\n42 | type Count41 = Count40;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:43:6\n   |\n43 | type Count42 = Count41;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:44:6\n   |\n44 | type Count43 = Count42;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:45:6\n   |\n45 | type Count44 = Count43;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:46:6\n   |\n46 | type Count45 = Count44;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:47:6\n   |\n47 | type Count46 = Count45;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:48:6\n   |\n48 | type Count47 = Count46;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:49:6\n   |\n49 | type Count48 = Count47;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:50:6\n   |\n50 | type Count49 = Count48;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:51:6\n   |\n51 | type Count50 = Count49;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:52:6\n   |\n52 | type Count51 = Count50;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:53:6\n   |\n53 | type Count52 = Count51;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:54:6\n   |\n54 | type Count53 = Count52;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:55:6\n   |\n55 | type Count54 = Count53;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:56:6\n   |\n56 | type Count55 = Count54;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:57:6\n   |\n57 | type Count56 = Count55;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:58:6\n   |\n58 | type Count57 = Count56;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:59:6\n   |\n59 | type Count58 = Count57;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:60:6\n   |\n60 | type Count59 = Count58;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:61:6\n   |\n61 | type Count60 = Count59;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:62:6\n   |\n62 | type Count61 = Count60;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:63:6\n   |\n63 | type Count62 = Count61;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate a type alias to the core yet\n  --> /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog/main.prvb:64:6\n   |\n64 | type Count63 = Count62;\n   |      ^^^^^^^ declared here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n"
+        },
+        "frontend": {
+          "exit_code": 0,
+          "stderr": "Checked /tmp/proverb-generic-frontend-perf/alias_chain_64/catalog\n"
+        }
+      }
+    }
+  ],
+  "core_benchmarks": [
+    {
+      "commit": "4309e06+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Generic frontend baseline main 4309e06",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.987,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13912546,
+          "output_bytes": null,
+          "parse_ms": 13.108,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9352,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 3789211.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.122,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 12.531,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9588,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 6710973.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.346,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.129,
+          "prepare_ms": 1.7337889999999998,
+          "program": "small",
+          "rss_kb": 12140,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 5594623.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.662,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 9.244,
+          "prepare_ms": 1.79504,
+          "program": "small",
+          "rss_kb": 12176,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 11369572.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.165,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.658,
+          "prepare_ms": 1.905442,
+          "program": "small",
+          "rss_kb": 11716,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 45757789.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.306,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.782,
+          "prepare_ms": 1.559511,
+          "program": "small",
+          "rss_kb": 11812,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 24643083.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.181,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 2.861,
+          "prepare_ms": 1.793427,
+          "program": "small",
+          "rss_kb": 12480,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 6379019.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.908,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.214,
+          "prepare_ms": 1.751565,
+          "program": "small",
+          "rss_kb": 12520,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 8290163.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    },
+    {
+      "commit": "4309e06+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Generic frontend target",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.56,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13914761,
+          "output_bytes": null,
+          "parse_ms": 3.645,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9948,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 4827685.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.313,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 5.454,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10256,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 5734990.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.346,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 8.212,
+          "prepare_ms": 2.69888,
+          "program": "small",
+          "rss_kb": 12420,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 5596078.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.935,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 31.714,
+          "prepare_ms": 8.433237,
+          "program": "small",
+          "rss_kb": 14028,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 3892418.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.166,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.391,
+          "prepare_ms": 15.139365,
+          "program": "small",
+          "rss_kb": 12220,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 45448236.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.265,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.573,
+          "prepare_ms": 29.245251,
+          "program": "small",
+          "rss_kb": 12288,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 28382132.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.312,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.61,
+          "prepare_ms": 5.300094,
+          "program": "small",
+          "rss_kb": 12820,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 5739282.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.737,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 10.075,
+          "prepare_ms": 1.621463,
+          "program": "small",
+          "rss_kb": 13012,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 4334803.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    }
+  ]
+}

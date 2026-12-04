@@ -1,4 +1,5 @@
-use app::geo::{Point, Circle, Area};
+use app::geo;
+use app::geo::{Point, Circle};
 
 pub(pkg) struct Rect { w: u32 }
 impl Rect { fn len(&self) -> u32 { self.w } }

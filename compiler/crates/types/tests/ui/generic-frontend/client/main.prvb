@@ -1,0 +1,19 @@
+use catalog;
+use catalog::{readers as methods};
+use catalog::record::{Record as RecordType, number};
+
+type ResultType = catalog::record::Record::Output;
+
+fn selected() -> ResultType {
+    let item: RecordType = number();
+    item.read()
+}
+
+fn generic() -> RecordType::Output { methods::read_generic(number()) }
+
+fn main() -> u32 {
+    let a = selected();
+    let b = generic();
+    let c = qualified();
+    if a == b && b == c { a } else { 0 }
+}

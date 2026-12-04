@@ -56,7 +56,6 @@ fn plain_path(n: Node<'_>) -> bool {
 }
 #[derive(Clone)]
 struct Head {
-    file: FileId,
     interface: ItemId,
     represented: bool,
 }
@@ -97,7 +96,6 @@ impl HeadIndex {
                     .and_then(|n| reader.def(file, n.index()))
                     .and_then(|d| root(reader, d));
                 let head = Head {
-                    file,
                     interface: tr,
                     represented: declaration.child(K::Generics).is_none()
                         && declaration.child(K::WhereClause).is_none()
@@ -135,7 +133,6 @@ impl HeadIndex {
         name: &str,
     ) -> Option<Vec<ItemId>> {
         let world = &reader.resolved.world;
-        let here = world.file(file).module;
         let mut out = Vec::new();
         for head in self
             .roots
@@ -162,8 +159,6 @@ impl HeadIndex {
                 continue;
             };
             if !head.represented
-                || world.file(head.file).module != here
-                || world.file(item.file).module != here
                 || member.child(K::Generics).is_some()
                 || member.child(K::Params).is_some()
             {
