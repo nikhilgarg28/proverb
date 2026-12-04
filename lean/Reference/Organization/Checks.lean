@@ -48,6 +48,9 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard childOutcome .success (decodeTestFrame [70, 2, 1, 0]) == .failed "missing or malformed test outcome"
 #guard childOutcome .success (decodeTestFrame [80, 10, 0]) == .failed "missing or malformed test outcome"
 #guard childOutcome .signaled (decodeTestFrame [70, 2, 1, 0, 0]) == .failed "abnormal child exit"
+#guard capturePrefix 2 [65, 66] == ([65, 66], false)
+#guard capturePrefix 2 [65, 66, 67] == ([65, 66], true)
+#guard capturePrefix 2 [68] == ([68], false)
 
 #guard resolveBuiltin ["assert_eq"] == some .assertEq
 #guard resolveBuiltin ["abort"] == some .abort

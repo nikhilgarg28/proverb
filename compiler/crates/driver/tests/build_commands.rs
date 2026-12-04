@@ -1643,6 +1643,72 @@ fn unit_tests_use_cfg_and_require_a_normal_exit_and_report() {
     assert_eq!(String::from_utf8_lossy(&listed.stdout), "ignored: test\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn test_failures_show_separate_spooled_streams() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"harness\"\n");
+    w.write(
+        "src/lib.prvb",
+        "#[test] fn exits() {} #[test] fn passes() {} #[test] fn reports() {} #[test] fn stalls() {}",
+    );
+    w.write(
+        "fake-cc",
+        r#"#!/bin/sh
+while [ "$1" != -o ]; do shift; done
+if [ "${NO_TEST_EXECUTABLE:-}" ]; then exit 0; fi
+cat >"$2" <<'CHILD'
+#!/bin/sh
+case "$1" in
+  0) echo 'exited on stderr' >&2; exit 13 ;;
+  1) echo 'hidden passing output'; printf 'P\n' >"$2" ;;
+  2) echo 'reported on stdout'; printf '%8200s' '' ; echo 'hidden tail'
+     echo 'reported on stderr' >&2; printf 'F\007\000\000\000' >"$2" ;;
+  3) echo 'started before timeout'; while :; do :; done ;;
+esac
+CHILD
+chmod +x "$2"
+"#,
+    );
+    let cc = w.0.join("fake-cc");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = w
+        .command(&["test", "--", "--test-threads", "2", "--timeout", "2s"])
+        .env("CC", &cc)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    let log = String::from_utf8_lossy(&output.stdout);
+    for expected in [
+        "exits ... FAILED (exit status: 13)\n  stderr:\nexited on stderr",
+        "passes ... ok",
+        "reports ... FAILED (error code 7)\n  stdout:\nreported on stdout",
+        "[stdout truncated]\n  stderr:\nreported on stderr",
+        "stalls ... FAILED (timeout)\n  stdout:\nstarted before timeout",
+    ] {
+        assert!(log.contains(expected), "missing {expected:?}\n{log}");
+    }
+    assert!(!log.contains("hidden"));
+    assert!(!log.contains("[stderr truncated]"));
+
+    let output = w
+        .command(&["test", "passes"])
+        .env("CC", &cc)
+        .env("NO_TEST_EXECUTABLE", "1")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let diagnostic = text(&output);
+    assert!(
+        diagnostic.contains("P0903") && diagnostic.contains("cannot start test executable"),
+        "{diagnostic}"
+    );
+    assert!(output.stdout.is_empty());
+}
+
 #[test]
 fn tests_call_the_nominal_consuming_report_protocol() {
     let w = Workspace::new();
