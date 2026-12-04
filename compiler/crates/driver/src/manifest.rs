@@ -9,6 +9,7 @@ use workspace::Workspace;
 use crate::build_options::Options;
 use crate::pipeline::{Failure, Result};
 use proverb_syntax::configuration::{Atom, Configuration, Predicate, parse_predicate};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ pub struct Selected {
     pub root: PathBuf,
     pub name: String,
     pub configuration: Configuration,
+    pub exact: BTreeSet<Atom>,
     pub library: bool,
     pub test_build: bool,
     pub own_library: bool,
@@ -27,13 +29,16 @@ pub struct Selected {
     pub features: Features,
 }
 
+#[derive(Clone)]
 pub struct LocalDependency {
     pub key: String,
+    pub alias: String,
     pub path: PathBuf,
     pub cfg: Vec<String>,
     pub public: bool,
     pub features: Vec<String>,
     pub default_features: bool,
+    pub optional: bool,
 }
 
 fn bad(path: &Path, message: impl Into<String>) -> Failure {
@@ -127,7 +132,27 @@ fn append_words(value: &Value, name: &str, path: &Path) -> Result<Vec<String>> {
         .ok_or_else(|| bad(path, format!("`{name}` must be an array of strings")))
 }
 
-fn build_cfg(manifest: &Table, options: &Options, path: &Path) -> Result<Configuration> {
+pub fn exact_requests(cfg: &[String], path: &Path) -> Result<BTreeSet<Atom>> {
+    cfg.iter()
+        .map(|option| exact_request(option, path))
+        .collect()
+}
+
+fn exact_request(option: &str, path: &Path) -> Result<Atom> {
+    match parse_predicate(option).map_err(|e| bad(path, e))? {
+        Predicate::Atom(atom) => Ok(atom),
+        _ => Err(bad(
+            path,
+            "exact cfg needs one declared flag or key/value setting",
+        )),
+    }
+}
+
+fn build_cfg(
+    manifest: &Table,
+    options: &Options,
+    path: &Path,
+) -> Result<(Configuration, BTreeSet<Atom>)> {
     let mut configuration = Configuration::default();
     let reserved_flags = ["test", "debug_assertions", "proc_macro", "unix", "windows"];
     let reserved_keys = [
@@ -192,7 +217,7 @@ fn build_cfg(manifest: &Table, options: &Options, path: &Path) -> Result<Configu
             .extend(allowed.iter().map(|v| Atom::Value(key.into(), (*v).into())));
     }
 
-    let mut user = std::collections::BTreeSet::new();
+    let mut user = BTreeSet::new();
     if let Some(cfg) = table(manifest, "cfg", path)? {
         for key in cfg.keys() {
             if !matches!(key.as_str(), "flags" | "values") {
@@ -219,24 +244,20 @@ fn build_cfg(manifest: &Table, options: &Options, path: &Path) -> Result<Configu
             }
         }
     }
+    let mut exact = BTreeSet::new();
     for option in &options.cfg {
-        let parsed = parse_predicate(option).map_err(|e| bad(path, e))?;
-        let Predicate::Atom(a) = parsed else {
-            return Err(bad(
-                path,
-                "--cfg takes one declared flag or key/value setting",
-            ));
-        };
+        let a = exact_request(option, path)?;
         if !user.contains(&a) {
             return Err(bad(
                 path,
                 format!("configuration request `{option}` is not a declared user option"),
             ));
         }
-        configuration.enabled.insert(a);
+        exact.insert(a);
     }
+    configuration.enabled.extend(exact.iter().cloned());
     configuration.declared.extend(user);
-    Ok(configuration)
+    Ok((configuration, exact))
 }
 
 fn read(path: &Path) -> Result<(PathBuf, Table)> {
@@ -384,7 +405,7 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
     if root.is_absolute() {
         return Err(bad(&path, "target path must be relative to its package"));
     }
-    let configuration = build_cfg(&manifest, options, &path)?;
+    let (configuration, exact) = build_cfg(&manifest, options, &path)?;
     let library = chosen_bin.is_none() && chosen_test.is_none();
     let own_library = lib_exists && !library;
     let target = if let Some(test) = chosen_test {
@@ -402,19 +423,73 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
         options.test_build,
         workspace.as_ref(),
     )?;
-    let features = Features::read(&manifest, &path)?;
+    let feature_keys = feature_dependency_keys(
+        &manifest,
+        lib.into_iter()
+            .chain(explicit.values().copied())
+            .chain(explicit_tests.values().copied()),
+        &path,
+    )?;
+    let features = Features::read(&manifest, &feature_keys, &path)?;
     Ok(Some(Selected {
         workspace_manifest: workspace.map(|root| root.manifest),
         manifest: path,
         root,
         name: crate_name,
         configuration,
+        exact,
         library,
         test_build: options.test_build,
         own_library,
         dependencies,
         features,
     }))
+}
+
+/// Read the package-wide feature keys independently of crate and platform selection.
+fn feature_dependency_keys<'a>(
+    manifest: &'a Table,
+    targets: impl Iterator<Item = &'a Table>,
+    path: &Path,
+) -> Result<BTreeMap<String, bool>> {
+    let mut keys = BTreeMap::new();
+    let mut collect = |owner: &Table, kind: &str| -> Result<()> {
+        for (key, entry) in table(owner, kind, path)?.into_iter().flatten() {
+            let entry = entry
+                .as_table()
+                .ok_or_else(|| bad(path, format!("dependency `{key}` needs a source table")))?;
+            let optional = match entry.get("optional") {
+                Some(Value::Boolean(value)) => *value,
+                None => false,
+                _ => {
+                    return Err(bad(
+                        path,
+                        format!("dependency `{key}` needs Boolean `optional`"),
+                    ));
+                }
+            };
+            if optional && kind == "dev-dependencies" {
+                return Err(bad(
+                    path,
+                    format!("development dependency `{key}` must be private and non-optional"),
+                ));
+            }
+            *keys.entry(key.clone()).or_default() |= optional;
+        }
+        Ok(())
+    };
+    for owner in std::iter::once(manifest).chain(targets) {
+        collect(owner, "dependencies")?;
+        collect(owner, "dev-dependencies")?;
+        for (_, platform) in table(owner, "target", path)?.into_iter().flatten() {
+            let platform = platform
+                .as_table()
+                .ok_or_else(|| bad(path, "target selector needs a table"))?;
+            collect(platform, "dependencies")?;
+            collect(platform, "dev-dependencies")?;
+        }
+    }
+    Ok(keys)
 }
 
 type TargetPaths = std::collections::BTreeMap<String, PathBuf>;
@@ -633,8 +708,8 @@ fn active_dependencies(
         }
     }
 
-    let mut aliases = std::collections::BTreeMap::new();
-    let mut families = std::collections::BTreeMap::new();
+    let mut aliases = BTreeMap::new();
+    let mut families = BTreeMap::new();
     let directory = path.parent().expect("absolute manifest has a parent");
     let mut output = Vec::new();
     for (key, value, active, development) in entries {
@@ -694,12 +769,6 @@ fn active_dependencies(
                 format!("development dependency `{key}` must be private and non-optional"),
             ));
         }
-        if optional {
-            return Err(bad(
-                path,
-                "optional dependency activation is not supported yet",
-            ));
-        }
         let default_features = bool_field("default-features", true)?;
         let features = entry
             .get("features")
@@ -738,12 +807,14 @@ fn active_dependencies(
             .unwrap_or_default();
         if active {
             output.push(LocalDependency {
-                key: alias,
+                key: key.clone(),
+                alias,
                 path: source,
                 cfg: exact,
                 public,
                 features,
                 default_features,
+                optional,
             });
         }
     }

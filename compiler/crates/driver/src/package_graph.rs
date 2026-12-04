@@ -2,147 +2,232 @@
 
 use crate::{
     build_options::{Mode, Options},
-    manifest::{self, FeatureDemand, LocalDependency, Selected},
+    manifest::{self, FeatureDemand, Selected},
     pipeline::{Failure, Result},
 };
 use proverb_resolve::{CrateEdges, PackageId};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 pub struct PackageGraph {
     pub units: Vec<Selected>,
     pub edges: Vec<CrateEdges>,
 }
 
-enum Visit {
-    Active,
-    Done(usize),
+#[derive(Default)]
+struct Package {
+    units: Vec<usize>,
+    library: Option<usize>,
+    demand: FeatureDemand,
+    enabled: BTreeSet<String>,
+}
+
+struct Selection<'a> {
+    options: &'a Options,
+    graph: PackageGraph,
+    packages: BTreeMap<PathBuf, Package>,
+    pending: BTreeSet<PathBuf>,
 }
 
 impl PackageGraph {
     pub fn load(root: Selected, options: &Options) -> Result<Self> {
-        let mut graph = Self {
-            units: vec![],
-            edges: vec![],
+        let manifest = root.manifest.clone();
+        let own_library = root.own_library;
+        let mut selection = Selection {
+            options,
+            graph: Self {
+                units: vec![],
+                edges: vec![],
+            },
+            packages: BTreeMap::new(),
+            pending: BTreeSet::new(),
         };
-        let mut demand = FeatureDemand::default();
-        demand.include(&options.features, options.default_features);
-        let mut demands = BTreeMap::from([(root.manifest.clone(), demand)]);
-        graph.insert(root, options, &mut BTreeMap::new(), &mut demands)?;
-        // Features use a package-wide union. Keep it separate from exact cfg
-        // while checking graph edges, then apply it to each crate before parsing.
-        for unit in &mut graph.units {
-            unit.features.configure(
-                &demands[&unit.manifest],
-                &mut unit.configuration,
-                &unit.manifest,
-            )?;
+        selection.add_unit(root);
+        selection
+            .packages
+            .get_mut(&manifest)
+            .expect("root package was registered")
+            .demand
+            .include(
+                options.features.iter().map(String::as_str),
+                options.default_features,
+            );
+        if own_library {
+            let library = selection.library(&manifest, &options.cfg)?;
+            let alias = selection.graph.units[library].name.clone();
+            if let Some(entry) = selection.graph.units[0]
+                .dependencies
+                .iter()
+                .find(|entry| entry.alias == alias)
+            {
+                let mut error = Failure::new(
+                    903,
+                    format!(
+                        "dependency `{}` conflicts with the automatic library alias `{alias}`",
+                        entry.key,
+                    ),
+                    "Rename the external dependency alias or the library target.",
+                );
+                error.file = Some(manifest);
+                return Err(error);
+            }
+            selection.graph.edges[0]
+                .aliases
+                .insert(alias, (PackageId(library as u32), true));
         }
-        Ok(graph)
+
+        // Both demands and active edges grow monotonically. A package is
+        // visited when first reached and again if an incoming request grows.
+        while let Some(path) = selection.pending.pop_first() {
+            selection.advance(&path)?;
+        }
+        selection.graph.check_cycles()?;
+        for unit in &mut selection.graph.units {
+            unit.features.configure(
+                &mut unit.configuration,
+                &selection.packages[&unit.manifest].enabled,
+            );
+        }
+        Ok(selection.graph)
     }
 
-    fn insert(
-        &mut self,
-        mut unit: Selected,
-        options: &Options,
-        visited: &mut BTreeMap<(PathBuf, bool), Visit>,
-        demands: &mut BTreeMap<PathBuf, FeatureDemand>,
-    ) -> Result<usize> {
-        let key = (unit.manifest.clone(), unit.library);
-        match visited.get(&key) {
-            Some(Visit::Active) => {
-                return Err(Failure::io(&key.0, "cycle in selected crate dependencies"));
+    fn check_cycles(&self) -> Result<()> {
+        let mut incoming = vec![0usize; self.units.len()];
+        for edges in &self.edges {
+            for (target, _) in edges.aliases.values() {
+                incoming[target.0 as usize] += 1;
             }
-            Some(Visit::Done(id)) => {
-                if self.units[*id].configuration.enabled != unit.configuration.enabled {
-                    return Err(Failure::io(
-                        &key.0,
-                        "conflicting exact cfg selections for one package instance",
-                    ));
-                }
-                return Ok(*id);
-            }
-            None => {}
         }
-        let id = self.units.len();
-        visited.insert(key.clone(), Visit::Active);
-        let dependencies = std::mem::take(&mut unit.dependencies);
-        let own_library = unit.own_library.then(|| LocalDependency {
-            key: String::new(),
-            path: key.0.clone(),
-            cfg: options.cfg.clone(),
-            public: true,
-            features: vec![],
-            default_features: false,
-        });
-        let reqs = own_library
-            .into_iter()
-            .map(|entry| (entry, true))
-            .chain(dependencies.into_iter().map(|entry| (entry, false)));
+        let mut ready: Vec<_> = (0..self.units.len())
+            .filter(|i| incoming[*i] == 0)
+            .collect();
+        while let Some(source) = ready.pop() {
+            for (target, _) in self.edges[source].aliases.values() {
+                let count = &mut incoming[target.0 as usize];
+                *count -= 1;
+                if *count == 0 {
+                    ready.push(target.0 as usize);
+                }
+            }
+        }
+        if let Some(id) = incoming.iter().position(|count| *count != 0) {
+            return Err(Failure::io(
+                &self.units[id].manifest,
+                "cycle in selected crate dependencies",
+            ));
+        }
+        Ok(())
+    }
+}
 
-        let mut edges = CrateEdges {
+impl Selection<'_> {
+    fn add_unit(&mut self, unit: Selected) -> usize {
+        let id = self.graph.units.len();
+        let package = self.packages.entry(unit.manifest.clone()).or_default();
+        package.units.push(id);
+        if unit.library {
+            package.library = Some(id);
+        }
+        self.pending.insert(unit.manifest.clone());
+        self.graph.edges.push(CrateEdges {
             library: unit.library && !unit.test_build,
             aliases: BTreeMap::new(),
-        };
-        self.units.push(unit);
-        self.edges.push(CrateEdges::default());
-        let mut own_alias = None;
-        for (entry, same_package) in reqs {
-            let LocalDependency {
-                key,
-                path,
-                cfg,
-                public,
-                features,
-                default_features,
-            } = entry;
-            let mut dependency = options.clone();
-            dependency.mode = Mode::Check;
-            dependency.test_build = false;
-            dependency.executable_check = false;
-            dependency.manifest = Some(path.clone());
-            dependency.paths.clear();
-            dependency.lib = true;
-            dependency.bin = None;
-            dependency.integration = None;
-            dependency.cfg = cfg;
-            let target = manifest::select(&dependency)?
-                .ok_or_else(|| Failure::io(&path, "dependency did not select a library"))?;
-            let alias = if same_package {
-                own_alias = Some(target.name.clone());
-                target.name.clone()
-            } else {
-                if own_alias.as_ref() == Some(&key) {
-                    return Err(Failure::io(
-                        &path,
-                        format!("dependency `{key}` collides with the own-library alias"),
-                    ));
+        });
+        self.graph.units.push(unit);
+        id
+    }
+
+    fn library(&mut self, path: &Path, cfg: &[String]) -> Result<usize> {
+        if let Some(package) = self.packages.get(path) {
+            let exact = manifest::exact_requests(cfg, path)?;
+            if exact != self.graph.units[package.units[0]].exact {
+                return Err(Failure::io(
+                    path,
+                    "conflicting exact cfg selections for one package instance",
+                ));
+            }
+            if let Some(id) = package.library {
+                return Ok(id);
+            }
+        }
+        let mut options = self.options.clone();
+        options.mode = Mode::Check;
+        options.test_build = false;
+        options.executable_check = false;
+        options.manifest = Some(path.into());
+        options.paths.clear();
+        options.lib = true;
+        options.bin = None;
+        options.integration = None;
+        options.cfg = cfg.into();
+        let unit = manifest::select(&options)?
+            .ok_or_else(|| Failure::io(path, "dependency did not select a library"))?;
+        Ok(self.add_unit(unit))
+    }
+
+    fn advance(&mut self, path: &Path) -> Result<()> {
+        let package = &self.packages[path];
+        let units = package.units.clone();
+        let catalogue = &self.graph.units[units[0]].features;
+        let eligible_optional = units
+            .iter()
+            .flat_map(|id| &self.graph.units[*id].dependencies)
+            .filter(|entry| entry.optional)
+            .map(|entry| entry.key.as_str())
+            .collect();
+        let projection = catalogue.project(&package.demand, &eligible_optional, path)?;
+
+        let mut active = Vec::new();
+        for id in units {
+            for entry in &self.graph.units[id].dependencies {
+                if !entry.optional || projection.activated.contains(entry.key.as_str()) {
+                    let forwarded = projection
+                        .forwarded
+                        .get(entry.key.as_str())
+                        .into_iter()
+                        .flatten()
+                        .map(|name| (*name).to_owned())
+                        .collect::<Vec<_>>();
+                    active.push((id, entry.clone(), forwarded));
                 }
-                key
-            };
-            demands
-                .entry(target.manifest.clone())
-                .or_default()
-                .include(&features, default_features);
-            let child = PackageId(self.insert(target, &dependency, visited, demands)? as u32);
-            match edges.aliases.entry(alias) {
+            }
+        }
+        self.packages
+            .get_mut(path)
+            .expect("processing a selected package")
+            .enabled = projection
+            .enabled
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        for (source, entry, forwarded) in active {
+            let child = self.library(&entry.path, &entry.cfg)?;
+            let target = PackageId(child as u32);
+            let requests = entry.features.iter().chain(&forwarded).map(String::as_str);
+            let package = self
+                .packages
+                .get_mut(&entry.path)
+                .expect("dependency library was registered");
+            if package.demand.include(requests, entry.default_features) {
+                self.pending.insert(entry.path);
+            }
+
+            match self.graph.edges[source].aliases.entry(entry.alias) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
-                    slot.insert((child, public));
+                    slot.insert((target, entry.public));
                 }
                 std::collections::btree_map::Entry::Occupied(mut slot) => {
-                    let (prior, prior_public) = slot.get_mut();
-                    if *prior != child {
+                    let (prior, public) = slot.get_mut();
+                    if *prior != target {
                         return Err(Failure::io(
-                            &path,
+                            path,
                             "one dependency alias selects different instances",
                         ));
                     }
-                    *prior_public |= public;
+                    *public |= entry.public;
                 }
             }
         }
-        self.edges[id] = edges;
-        visited.insert(key, Visit::Done(id));
-        Ok(id)
+        Ok(())
     }
 }
