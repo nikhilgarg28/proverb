@@ -173,8 +173,11 @@ and do not introduce another default request. Opting out removes only that edge'
 another edge's request or an explicitly requested default. A selected root
 package similarly requests its own default unless --no-default-features is
 given. --features accepts explicit root feature names separated by commas or
-spaces and may be repeated; these requests remain additive and undergo normal
-name validation and group expansion. Root flags neither forward feature names
+spaces and may be repeated. A bare feature name applies to every selected
+package that declares it and is an error if none does. `package/feature` selects
+the feature of one selected package by its manifest name. An unselected
+package, an ambiguous package name or an undeclared feature is an error.
+These requests remain additive and undergo group expansion. Root flags neither forward feature names
 nor disable defaults throughout dependencies. A caller can therefore observe
 defaults enabled by another active caller in the same build context. Effective
 feature inspection/diagnostics identify enabling roots, edges and group paths;

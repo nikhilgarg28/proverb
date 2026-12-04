@@ -1,0 +1,21 @@
+{
+  "question": "Can a qualified request fall back to a different package?",
+  "spec": [
+    "cfg.feature-defaults",
+    "pkg.workspace.selection"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[workspace]\nmembers = [\"a\", \"b\"]\n",
+    "app/a/Proverb.toml": "[package]\nname = \"a\"\n[features]\ntrace = []\nfast = []\n",
+    "app/a/src/lib.prvb": "pub fn base() {}\n#[cfg(feature = \"trace\")]\npub fn traced() {}\n",
+    "app/b/Proverb.toml": "[package]\nname = \"b\"\n[features]\ntrace = []\n",
+    "app/b/src/lib.prvb": "pub fn base() {}\n#[cfg(feature = \"trace\")]\npub fn traced() {}\n",
+    "app/scenario.txt": "Check the virtual workspace with --workspace --features b/fast. The request cannot fall back to a, where fast is declared."
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "requested feature `fast` is not declared by package `b`"
+  }
+}
