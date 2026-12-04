@@ -1369,9 +1369,14 @@ pub(crate) fn elaborate(
             dependencies.insert(Body(id), full().into_iter().map(dependency).collect());
         }
     }
-    let mut handled = BTreeSet::new();
-    let mut completed = BTreeSet::new();
-    let mut failures = BTreeSet::new();
+    let invalid_defaults =
+        totality::check_mutual_defaults(resolved, checked, names, &traits, diags);
+    let mut handled = invalid_defaults.clone();
+    let mut failures: BTreeSet<_> = invalid_defaults.into_iter().map(Body).collect();
+    let mut completed = failures.clone();
+    for invalid in &failures {
+        dependencies.remove(invalid);
+    }
     let mut source_predicates = BTreeMap::new();
     let mut environment = CheckedLogicEnv::new(program.logical_definitions.clone());
     while !dependencies.is_empty() {

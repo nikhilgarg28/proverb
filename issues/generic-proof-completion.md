@@ -24,7 +24,7 @@ This task does not reopen them or make pending proposals accepted.
 | P4: generic logical interfaces | Self-dependent interfaces, ordinary trait/member parameters, associated logical families, checked operations/laws/defaults and generic evidence composition | Open |
 | P5: frontend completeness | Ordinary transparent type-alias elaboration, parameterized/indexed/cross-module associated lookup, trait-import scope, complete represented requirements and exact source signature diagnostics | Open |
 | P6: ownership and resources | Generic mutable/resource contracts, lawful permission transfer, associated Copy/Discard rules, accessors/holds, memory operations, intrinsic binding identity and eligible function addresses across actual layouts | Open |
-| P7: termination and totality | Declared logical recursion/measure rules, default dependency checking, complete generic/bound-cycle diagnostics, and validation of the accepted size-change/finite-instantiation criteria without a depth-limit acceptance rule | In progress; direct unused-default self calls checked |
+| P7: termination and totality | Declared logical recursion/measure rules, default dependency checking, complete generic/bound-cycle diagnostics, and validation of the accepted size-change/finite-instantiation criteria without a depth-limit acceptance rule | In progress; direct self and mutual default calls checked |
 | P8: independent references and adversarial coverage | Independent Lean coverage for added frontend/elaboration behavior, exact contract/proposition comparisons, accepted/rejected source boundaries and mutations that detect weakened checks | Open; accompanies each task |
 | P9: integration and release checks | Cross-package/re-export integration under accepted organization rules, body-dependency invalidation across two builds, full source-to-execution matrix, compile-time/runtime measurements and clean CI | Open; accompanies each task |
 
@@ -1736,3 +1736,69 @@ are unchanged from their previously recorded validation and were not re-compared
 in this increment. Native direct-default classification and emitted-term
 rechecking do not establish source-to-core preservation or cover omitted
 mutual/helper-mediated declaration checks.
+
+### 2026-12-04, P7 direct mutual logical-default dependencies
+
+Direct references between logical defaults now form a declaration graph before
+proof tasks are admitted. Strongly connected groups of two or more defaults
+reject even when unused or overridden; each group produces one diagnostic at a
+member reference and names its declarations. Required members have no body edge
+and can break the cycle when implementations prove them independently. Local
+logical function values retain the member reference. Ordinary resolution selects
+the target; desired results, method spelling and model equality do not.
+
+The independent Lean transitive-closure model classifies all 64 three-member
+graphs, of which 25 are acyclic. Rust's iterative component algorithm matches
+its complete verdict fingerprint. Additional Rust tests cover a 10,000-member
+acyclic chain and exact disjoint components. Native and source mutations each
+fail when the cycle check is disabled, then pass when restored. Source tests
+cover unused/overridden pairs, local function values, three-member cycles,
+disjoint components and required-member repair. The new rendered error snapshot
+passes without changing previous snapshots.
+
+This graph handles direct resolved member references. Expanding generic helper
+bodies under their actual source receiver identity, structural/measure recursion
+and the broader P7 task remain unfinished. Native graph agreement does not prove
+source graph extraction or source-to-core preservation. No runtime representation
+or trusted evidence changes.
+
+Review refined the cycle classification before publication. A stored function
+value is not necessarily called: definite direct-call cycles report P0312,
+whereas cycles only through function-value references report P0300 pending
+higher-order call provenance. This includes an alias that is actually called
+until that provenance is followed; it does not declare unused references
+invalid by the language. The native classifier and source tests distinguish
+these cases, including an unused-reference cycle and a valid acyclic local
+function value. The full pre-refinement workspace run passed, but does not
+stand in for validation of this refinement.
+
+After refining call versus reference classification, the full Rust workspace
+and docs pass: 197 logical tests, 41 generic execution tests and 42 core unit
+tests, plus the independent graph unit cases. Final diagnostic wording and both
+new rendered snapshots pass the UI suite; focused default tests and the acyclic
+function-value core check also pass. Workspace clippy passes. Existing source
+executes with sanitized C, Cranelift and LLVM O0/O3 in both profiles. Final
+kernel comparison checks 6,736 terms/2,352 accepted and 318 direct contexts;
+source scope checks 4,044 requests/2,024 accepted. Both have zero disagreements.
+Repository checks retain 547 rules, 362 examples, 109 issues, zero errors and
+two existing warnings. Unchanged core/plan/control/loop algorithms were not
+re-compared; their prior recorded validation is not described as a new run.
+
+`perf/generic-proof-default-cycles.json` keeps fresh frozen binaries, exact
+sources, source verdicts and all samples against 9bb501d. Four existing accepted
+sources change +0.006% to +0.051% elaboration instructions. Sixteen independent
+defaults change 41,000,382 to 41,360,651 (+0.879%); a 32-member acyclic chain
+changes 109,518,554 to 110,415,682 (+0.819%). The unchanged mixed package changes
+444,906,295 to 445,325,977 (+0.094%), with the same 7,481 expected errors.
+Small-core instructions change 13,912,688 to 13,912,623 (under -0.001%). The
+invalid unused mutual default changes from accepted to rejected, so its cheaper
+rejection is not equivalent work. No runtime speed claim is made, and long-loop
+stress was not repeated.
+
+The first wall medians were 15.1/24.6 ms for the chain and 175.3/242.2 ms for
+the package (base/head). Because those gaps exceeded the instruction changes,
+an alternating-order recheck used the same frozen binaries and exact inputs:
+20.8/21.6 ms for the chain and 267.6/307.7 ms for the package. Every sample is
+retained in the artifact. The same binaries show substantial timing variability;
+no precise wall-time regression estimate or speedup is claimed. Broader controlled
+compile-time measurement remains part of P9.

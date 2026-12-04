@@ -1,0 +1,10 @@
+error[P0300]: the compiler cannot yet check termination through these function values
+ --> app/main.prvb:2:50
+  |
+2 |     logic fn first(n: Nat) -> Nat { let unused = Self::second; n }
+  |                                                  ^^^^^^^^^^^^ defaults in this group refer to each other's function values
+  |
+  = storing a function does not necessarily call it; the compiler must track calls through these values
+help: break the reference cycle with required members proved independently by implementations
+
+the core checker accepts the program

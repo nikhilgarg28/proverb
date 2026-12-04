@@ -1,0 +1,28 @@
+{
+  "generics": {
+    "functions": [],
+    "structs": [],
+    "enums": [],
+    "traits": [
+      {
+        "name": "Values",
+        "parameters": [],
+        "indices": [],
+        "bounds": [],
+        "associated": [],
+        "members": []
+      }
+    ],
+    "impls": []
+  },
+  "target": {
+    "pointer_width": "W64",
+    "endian": "Little"
+  },
+  "structs": [],
+  "enums": [],
+  "perms": [],
+  "fns": [],
+  "scopes": [],
+  "statics": []
+}

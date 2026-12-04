@@ -141,14 +141,21 @@ Exact source-emitted definitions and witnesses are also rechecked by Lean's actu
 kernel. These comparisons are not a source-to-core preservation proof.
 
 Trait/member ordinary or logical parameters in source logical interfaces,
-associated/aggregate models, general source
+associated/indexed/recursive models, general source
 type aliases and resource inputs remain integration work. A source type parameter with
 both a pure logical carrier and trait evidence remains outside this fragment.
 The default demand scan conservatively requires a full witness when an ordinary
 helper takes abstract Self as an argument; ModelOf<Self> consumes no witness.
-Selecting a cyclic implementation witness rejects. The declaration-level boundary
-for an unused self-calling logical default is recorded separately in
-`issues/unused-logical-default-recursion.md`; no full source-totality claim is made.
+Selecting a cyclic implementation witness rejects independently of source
+checking. Direct unchanged self-calls without a measure and direct mutual
+logical-default calls now reject at their declarations, including unused
+or overridden defaults. A required member can break the declaration cycle but
+must still be proved by each implementation. Declared measures, changed-input
+recursion and higher-order self references remain explicit P0300 gaps. Cycles involving stored logical-default function values remain P0300 until
+higher-order call provenance is checked. Generic helper expansion and complete
+source totality remain unfinished; the owner
+boundary is recorded in `issues/unused-logical-default-recursion.md`. Native
+graph/reference checks do not establish preservation of source graph extraction.
 
 Generic runtime certificates quantify one abstract Sort 1 model for every ordinary
 type parameter. Explicit `models` arguments apply the closed predicate and

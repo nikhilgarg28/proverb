@@ -1,6 +1,8 @@
 //! Declaration-level checks precede abstraction over trait member evidence.
 //! Unknown descent is an implementation gap, never an assumed terminating call.
 use super::*;
+mod cycles;
+pub(super) use cycles::check as check_mutual_defaults;
 
 pub(super) fn check_default(cx: &Context<'_>, decl: Node<'_>) -> Result<()> {
     let f = &cx.checked.sigs.fns[cx.current.0 as usize];

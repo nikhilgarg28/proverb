@@ -1,0 +1,4 @@
+trait Bad {
+    logic fn first(n: Nat) -> @(n === n) { Self::second(n) }
+    logic fn second(n: Nat) -> @(n === n) { Self::first(n) }
+}

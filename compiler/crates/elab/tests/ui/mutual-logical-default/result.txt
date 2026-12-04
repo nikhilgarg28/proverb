@@ -1,0 +1,12 @@
+error[P0312]: logical defaults depend on one another
+ --> app/main.prvb:2:44
+  |
+2 |     logic fn first(n: Nat) -> @(n === n) { Self::second(n) }
+  |              ----- this default must be checked at its declaration
+  |                                            ^^^^^^^^^^^^ this member reference participates in a recursive cycle
+  |
+  = defaults in the cycle: first, second
+  = mutual logical recursion is not allowed, even when these defaults are unused or overridden
+help: break the cycle with a required member proved by implementations, or use an independent logical helper
+
+the core checker accepts the program

@@ -1,0 +1,4 @@
+trait Values {
+    logic fn first(n: Nat) -> Nat { let unused = Self::second; n }
+    logic fn second(n: Nat) -> Nat { let unused = Self::first; n }
+}
