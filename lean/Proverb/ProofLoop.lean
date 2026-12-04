@@ -1,0 +1,487 @@
+import Proverb.TypedPostcondition
+
+/-! Independent loop-certificate derivation for represented whole-place
+scalar/generic code. The invariant is an ordinary proof witness, encoded using Pi
+and application; source metadata never asserts it. Entry, every backedge,
+every break and every return are obligations derived from the actual body.
+
+Ordinary program admission selects this derivation for actual loops while
+retaining runtime ownership/type and all callee checks. Explicit kept
+proofs have a separate source-control layer; permission and other logical-value
+loop parameters, and carried places unavailable on entry, remain unsupported. -/
+namespace Proverb.ProofLoop
+abbrev Term := ProofKernel.Term
+
+private def c (name : String) : Term := .constant name []
+private def apply (f : Term) (xs : List Term) : Term := xs.foldl ProofKernel.Term.app f
+private def equalBool (x y : Term) : Term := apply (.constant "Eq" [1]) [c "Bool",x,y]
+private def conjunction (p q : Term) : Term := apply (c "And") [p,q]
+
+def shift (n : Nat) (term : Term) (cutoff : Nat := 0) : Term :=
+  let rec go (depth : Nat) : Term → Term
+    | .bound i => .bound (if i < depth then i else i+n)
+    | .app f x => .app (go depth f) (go depth x)
+    | .lam d b => .lam (go depth d) (go (depth+1) b)
+    | .pi d b => .pi (go depth d) (go (depth+1) b)
+    | .letE d v b => .letE (go depth d) (go depth v) (go (depth+1) b)
+    | t => t
+  go cutoff term
+
+def model (models : LogicalWitness.Models) (ty : Ty) : Except String Term :=
+  LogicalWitness.modelUsing models ty
+
+def shiftModels (n : Nat) (models : LogicalWitness.Models) : LogicalWitness.Models :=
+  models.map fun (name,term) => (name,shift n term)
+def shiftEvidence (n : Nat) (evidence : LogicalWitness.Evidence) : LogicalWitness.Evidence :=
+  evidence.map fun (application,term) => (application,shift n term)
+
+structure State where
+  types : List (String × Ty)
+  locals : List (String × Option Term)
+  resultType : Ty
+  models : LogicalWitness.Models := []
+  evidence : LogicalWitness.Evidence := []
+  /-- Frozen function input captures, distinct from mutable current places. -/
+  entryInputs : List (String × Term) := []
+  deriving BEq, Inhabited
+
+def State.shift (state : State) (n : Nat) : State :=
+  {state with
+    locals := state.locals.map fun (name,value) => (name,value.map (ProofLoop.shift n))
+    models := shiftModels n state.models,evidence := shiftEvidence n state.evidence
+    entryInputs := state.entryInputs.map fun (name,value) => (name,ProofLoop.shift n value)}
+
+def State.read (state : State) : Operand → Except String Term
+  | .copy (.loc name) | .move (.loc name) => match state.locals.lookup name with
+    | some (some value) => pure value
+    | _ => throw "proof loop: a required place has no current whole value"
+  | .bool b => pure (c (if b then "Bool.true" else "Bool.false"))
+  | .nat n => pure (.nat (toString n))
+  | .integer _ false n | .targetInteger _ false n =>
+    if n < 0 then throw "proof loop: a negative unsigned literal is invalid" else pure (.nat (toString n.toNat))
+  | .unit => pure (.constant "PUnit.unit" [1])
+  | _ => throw "proof loop: this operand is not represented"
+
+def State.operandType (state : State) : Operand → Except String Ty
+  | .copy (.loc name) | .move (.loc name) => match state.types.lookup name with
+    | some ty => pure ty | _ => throw "proof loop: unknown operand place"
+  | .bool _ => pure .bool
+  | .nat _ => pure (.int 32)
+  | .integer bits signed _ => if signed then throw "proof loop: signed operands are not represented" else pure (.int bits)
+  | .targetInteger bits signed _ => pure (.targetInt bits signed)
+  | .unit => pure .unit
+  | _ => throw "proof loop: this operand type is not represented"
+
+def State.assign (state : State) (name : String) (value : Option Term) : State :=
+  {state with locals := state.locals.map fun (other,old) => (other,if other == name then value else old)}
+
+def State.consume (state : State) (operand : Operand) : Except String State := do
+  discard <| state.read operand
+  return match operand with | .move (.loc name) => state.assign name none | _ => state
+
+structure Frame where
+  label : String
+  types : List (String × Ty)
+  carried : List (String × Ty)
+  invariant : Term
+  continuation : List Stmt
+  deriving Inhabited
+
+private inductive EffectExit where
+  | normal | returned | break_ (label : String) | continue_ (label : String)
+  deriving BEq
+
+private structure Effects where
+  changed : List String := []
+  exits : List EffectExit := [.normal]
+
+private def consumed : Operand → Except String (List String)
+  | .move (.loc name) => pure [name]
+  | .move _ => throw "proof loop: projected move effects are not represented"
+  | _ => pure []
+
+private def argumentEffects : Arg → Except String (List String)
+  | .val operand => consumed operand
+  | .shr _ => pure []
+  | .mut _ => throw "proof loop: mutable call effects are not represented"
+
+private def valueEffects : RVal → Except String (List String)
+  | .use operand => consumed operand
+  | .prim _ a b => return (← consumed a) ++ (← consumed b)
+  | .call _ args _ _ | .instance _ args _ _ => return (← args.mapM argumentEffects).flatten
+  | _ => throw "proof loop: runtime value effects are not represented"
+
+mutual
+private def effects : Stmt → Except String Effects
+  | .skip | .var _ _ => pure {}
+  | .assign (.loc name) value => return {changed := name :: (← valueEffects value)}
+  | .drop (.loc name) | .end_ name => pure {changed := [name]}
+  | .ret _ _ => pure {exits := [.returned]}
+  | .brk label => pure {exits := [.break_ label]}
+  | .cont label => pure {exits := [.continue_ label]}
+  | .seq first second => do
+    let first ← effects first
+    unless first.exits.contains .normal do return first
+    let second ← effects second
+    return {
+      changed := (first.changed ++ second.changed).eraseDups
+      exits := (first.exits.filter (· != .normal) ++ second.exits).eraseDups}
+  | .caseE operand arms => do
+    let branches ← armEffects arms
+    return {branches with changed := ((← consumed operand) ++ branches.changed).eraseDups}
+  | .loop label body => do
+    let inner ← effects body
+    let exits := inner.exits.filterMap fun exit => match exit with
+      | .break_ target => some (if target == label then .normal else exit)
+      | .continue_ target => if target == label then none else some exit
+      | .normal => none
+      | .returned => some exit
+    return {inner with exits := exits.eraseDups}
+  | _ => throw "proof loop: statement effects are not represented"
+private def armEffects : Arms → Except String Effects
+  | .nil => pure {exits := []}
+  | .cons _ [] body rest => do
+    let first ← effects body
+    let other ← armEffects rest
+    return {changed := (first.changed ++ other.changed).eraseDups,exits := (first.exits ++ other.exits).eraseDups}
+  | _ => throw "proof loop: pattern-bound effects are not represented"
+end
+
+/-- Carry exactly the entry places whose contents or availability can change
+in the represented body. Nested targets and terminal edges prevent unreachable
+suffixes from creating fictitious writes. A terminal return consumes no place
+in a later loop state. Untouched unavailable places remain unavailable; this
+analysis never invents a model value or a default inhabitant. -/
+def carriedPlaces (state : State) (body : Stmt) : Except String (List (String × Ty)) := do
+  let changed := (← effects body).changed
+  pure (state.types.filter fun (name,_) => changed.contains name)
+
+def State.freshen (state : State) (carried : List (String × Ty)) (contents : List Term) : State :=
+  let replacements := carried.map Prod.fst |>.zip contents
+  {state with locals := state.locals.map fun (name,old) =>
+    (name,match replacements.lookup name with | some value => some value | none => old)}
+
+private def shiftFrames (n : Nat) (frames : List Frame) : List Frame :=
+  frames.map fun frame => {frame with invariant := shift n frame.invariant}
+
+private def target : List Frame → String → Except String (Frame × List Frame)
+  | [],_ => throw "proof loop: jump has no enclosing loop"
+  | frame::outer,label => if frame.label == label then pure (frame,outer) else target outer label
+
+private def values (state : State) (types : List (String × Ty)) : Except String (List Term) :=
+  types.mapM fun (name,ty) => do
+    unless (state.locals.lookup name).any (·.isSome) do
+      throw "proof loop: unavailable carried places are not represented"
+    unless state.types.lookup name == some ty do throw "proof loop: a carried place changed its declared type"
+    state.read (.copy (.loc name))
+
+/-- Church existential over invariant functions. `property` is in the context
+extended by that function; the fresh result proposition is inserted below it.
+All uses of the witness still require its full independently derived property. -/
+def existsInvariant (type property : Term) : Term :=
+  .pi (.sort 0) (.pi (.pi (shift 1 type) (.pi (shift 1 property 1) (.bound 2))) (.bound 1))
+
+private def removeBinder (index : Nat) (term : Term) : Except String Term :=
+  let rec go (depth : Nat) : Term → Except String Term
+    | .bound i =>
+      if i == depth + index then throw "proof loop: existential result proposition escapes its scope"
+      else pure (.bound (if i > depth + index then i-1 else i))
+    | .app f a => return .app (← go depth f) (← go depth a)
+    | .lam d b => return .lam (← go depth d) (← go (depth+1) b)
+    | .pi d b => return .pi (← go depth d) (← go (depth+1) b)
+    | .letE d v b => return .letE (← go depth d) (← go depth v) (← go (depth+1) b)
+    | t => pure t
+  go 0 term
+
+private def instantiate (replacement term : Term) : Term :=
+  let rec go (depth : Nat) : Term → Term
+    | .bound i => if i == depth then shift depth replacement else .bound (if i > depth then i-1 else i)
+    | .app f a => .app (go depth f) (go depth a)
+    | .lam d b => .lam (go depth d) (go (depth+1) b)
+    | .pi d b => .pi (go depth d) (go (depth+1) b)
+    | .letE d v b => .letE (go depth d) (go depth v) (go (depth+1) b)
+    | t => t
+  go 0 term
+
+private def checkAt (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (domains : List Term) (term type : Term) : Except String Unit :=
+  ProofKernel.check env {
+    definitions,term := domains.foldr ProofKernel.Term.lam term
+    type := domains.foldr ProofKernel.Term.pi type}
+
+structure InvariantGoals where
+  type : Term
+  entry : Term
+  body : Term
+  deriving Inhabited
+
+structure KeptTemplate where
+  id : Nat
+  /-- A proposition-valued function of every carried whole-place model, in
+  the exact order of the actual derived loop head telescope. -/
+  family : Term
+  deriving Inhabited
+
+structure KeptInvariant where
+  type : Term
+  predicate : Term
+  templates : List KeptTemplate
+  arity : Nat
+  deriving Inhabited
+
+def KeptInvariant.shift (kept : KeptInvariant) (amount : Nat) : KeptInvariant :=
+  {kept with
+    type := ProofLoop.shift amount kept.type
+    predicate := ProofLoop.shift amount kept.predicate
+    templates := kept.templates.map fun t => {t with family := ProofLoop.shift amount t.family}}
+
+private def stateDomains : Term → Except String (List Term)
+  | .pi domain body => return domain :: (← stateDomains body)
+  | .sort 0 => pure []
+  | _ => throw "proof loop: a kept proof template must end in Prop"
+
+def KeptInvariant.headDomains (kept : KeptInvariant) : Except String (List Term) :=
+  stateDomains kept.type
+
+private def conjunctions : List Term → Term
+  | [] => c "True"
+  | first::rest => conjunction first (conjunctions rest)
+
+/-- Encode the owner's explicit kept PROOF templates as one checked invariant.
+This does not infer templates, export a source fact, or model linear logical
+values. Names, visibility and source assignment sites belong to the source
+control plan; these ordinary logical values still require entry/backedge proofs. -/
+def keptInvariant (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (domains : List Term) (type : Term) (templates : List KeptTemplate) : Except String KeptInvariant := do
+  unless (templates.map (·.id)).eraseDups.length == templates.length do
+    throw "proof loop: duplicate kept proof binding"
+  let headDomains ← stateDomains type
+  for template in templates do checkAt env definitions domains template.family type
+  let arity := headDomains.length
+  let headValues := (List.range arity).map fun index => ProofKernel.Term.bound (arity - 1 - index)
+  let propositions := templates.map fun template => apply (shift arity template.family) headValues
+  let predicate := headDomains.foldr ProofKernel.Term.lam (conjunctions propositions)
+  checkAt env definitions domains predicate type
+  return {type,predicate,templates,arity}
+
+/-- Every kept proof on entry or a backedge is checked at the actual current
+contents. Reusing a proof about an older version fails this ordinary type check. -/
+def KeptInvariant.establish (kept : KeptInvariant) (env : Lean.Environment)
+    (definitions : List ProofKernel.Definition) (domains : List Term)
+    (values proofs : List Term) : Except String Term := do
+  unless values.length == kept.arity && proofs.length == kept.templates.length do
+    throw "proof loop: kept proof arguments have the wrong arity"
+  let propositions := kept.templates.map fun template => apply template.family values
+  for (proposition,proof) in propositions.zip proofs do checkAt env definitions domains proof proposition
+  let rec assemble : List Term → List Term → Except String Term
+    | [],[] => pure (c "True.intro")
+    | proposition::rest,proof::tail => do
+      return apply (c "And.intro") [proposition,conjunctions rest,proof,← assemble rest tail]
+    | _,_ => throw "proof loop: kept conjunction has inconsistent arity"
+  let proof ← assemble propositions proofs
+  checkAt env definitions domains proof (apply kept.predicate values)
+  return proof
+
+/-- Recover typed ordinary proof values from the genuine invariant premise at
+a loop head. No source name becomes visible merely by requesting a projection. -/
+def KeptInvariant.project (kept : KeptInvariant) (env : Lean.Environment)
+    (definitions : List ProofKernel.Definition) (domains : List Term)
+    (values : List Term) (proof : Term) : Except String (List (Nat × Term × Term)) := do
+  unless values.length == kept.arity do throw "proof loop: head model arguments have the wrong arity"
+  checkAt env definitions domains proof (apply kept.predicate values)
+  let propositions := kept.templates.map fun template => apply template.family values
+  let mut remaining := propositions
+  let mut restProof := proof
+  let mut result := []
+  for template in kept.templates do
+    let first :: rest := remaining | throw "proof loop: missing kept head proposition"
+    let tail := conjunctions rest
+    let selected := apply (c "And.left") [first,tail,restProof]
+    checkAt env definitions domains selected first
+    result := result ++ [(template.id,first,selected)]
+    restProof := apply (c "And.right") [first,tail,restProof]
+    remaining := rest
+  return result
+
+/-- Specialize a loop's ACTUAL derived goal with an ordinary checked invariant
+predicate. This exposes entry and head/body obligations, never an assumed proof
+of either. The result proposition of the Church encoding cannot escape into
+the invariant or its premises. -/
+def specializeInvariant (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (domains : List Term) (goal predicate : Term) : Except String InvariantGoals := do
+  let .pi (.sort 0) (.pi (.pi invariantType (.pi property (.bound 2))) (.bound 1)) := goal
+    | throw "proof loop: this goal is not a derived invariant cutpoint"
+  let type ← removeBinder 0 invariantType
+  let property ← removeBinder 1 property
+  checkAt env definitions domains goal (.sort 0)
+  checkAt env definitions domains predicate type
+  let .app (.app (.constant "And" []) entry) body := instantiate predicate property
+    | throw "proof loop: invariant premises are not entry and body obligations"
+  checkAt env definitions domains entry (.sort 0)
+  checkAt env definitions domains body (.sort 0)
+  return {type,entry,body}
+
+/-- Reconstruct an ordinary proof of the original loop goal only after both
+specialized premises check. Source kept templates may construct the predicate;
+no extra invariant declaration or source-only assertion enters the kernel. -/
+def dischargeInvariant (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (domains : List Term) (goal predicate entryProof bodyProof : Term) : Except String Term := do
+  let obligations ← specializeInvariant env definitions domains goal predicate
+  checkAt env definitions domains entryProof obligations.entry
+  checkAt env definitions domains bodyProof obligations.body
+  let .pi proposition (.pi handler _) := goal | throw "proof loop: missing invariant handler"
+  let package := apply (c "And.intro") [shift 2 obligations.entry,shift 2 obligations.body,
+    shift 2 entryProof,shift 2 bodyProof]
+  let proof := .lam proposition (.lam handler (apply (.bound 0) [shift 2 predicate,package]))
+  checkAt env definitions domains proof goal
+  return proof
+
+private partial def body (program : Program) (context : Generics.Scope) (state : State) (inputs : List Term) (post : Term)
+    (frames : List Frame) : List Stmt → Except String Term
+  | [] => throw "proof loop: a path does not return or jump"
+  | .seq a b :: rest => body program context state inputs post frames (a::b::rest)
+  | .skip :: rest => body program context state inputs post frames rest
+  | .var name ty :: rest => do
+    discard <| model state.models ty
+    if state.types.lookup name |>.isSome then throw "proof loop: duplicate local"
+    body program context {state with types := state.types ++ [(name,ty)],locals := state.locals ++ [(name,none)]} inputs post frames rest
+  | .assign (.loc name) (.use operand) :: rest => do
+    let some ty := state.types.lookup name | throw "proof loop: assignment has no declared place"
+    unless ty == (← state.operandType operand) do throw "proof loop: assignment changes the place type"
+    let value ← state.read operand
+    let state := match operand with | .move (.loc source) => state.assign source none | _ => state
+    body program context (state.assign name (some value)) inputs post frames rest
+  | .assign (.loc name) (.prim op a b) :: rest => do
+    unless state.types.lookup name == some .bool do throw "proof loop: comparison destination is not Bool"
+    let ty ← state.operandType a
+    unless ty == (← state.operandType b) do throw "proof loop: comparison operand types differ"
+    let left ← state.read a
+    let consumed ← state.consume a
+    let right ← consumed.read b
+    let consumed ← consumed.consume b
+    let fact ← TypedPostcondition.primitiveComparisonFacts op ty (shift 1 left) (shift 1 right) (.bound 0)
+    let next := ((consumed.shift 1).assign name (some (.bound 0))).shift 1
+    let goal ← body program context next (inputs.map (shift 2)) (shift 2 post) (shiftFrames 2 frames) rest
+    return .pi (c "Bool") (.pi fact goal)
+  | .assign (.loc name) call :: rest => do
+    let (callee,args) ← TypedPostcondition.runtimeCallee program call
+    unless callee.lparams.isEmpty && callee.lresults.isEmpty && callee.needs.isEmpty && callee.needsP.isEmpty &&
+        callee.gives.isEmpty && callee.givesP.isEmpty && callee.retMode == .val &&
+        callee.params.all (·.mode != .mut) && args.length == callee.params.length do
+      throw "proof loop: this call signature is not represented"
+    unless state.types.lookup name == some callee.ret do throw "proof loop: call result has the wrong destination type"
+    let resultType ← model state.models callee.ret
+    let mut consumed := state
+    let mut arguments := []
+    for (arg,parameter) in args.zip callee.params do
+      let operand ← match arg,parameter.mode with
+        | .val operand,.val => pure operand
+        | .shr (.loc name),.shr => pure (.copy (.loc name))
+        | _,_ => throw "proof loop: this call argument is not represented"
+      unless (← consumed.operandType operand) == parameter.ty do throw "proof loop: call argument has the wrong type"
+      arguments := arguments ++ [← consumed.read operand]
+      consumed ← consumed.consume operand
+    let next := (consumed.shift 1).assign name (some (.bound 0))
+    match callee.typedPostcondition with
+    | none => return .pi resultType (← body program context next (inputs.map (shift 1)) (shift 1 post) (shiftFrames 1 frames) rest)
+    | some contract =>
+      let condition ← TypedPostcondition.predicateInScope program context state.models state.evidence contract contract.condition
+      let fact := apply (shift 1 condition) (arguments.map (shift 1) ++ [.bound 0])
+      let goal ← body program context (next.shift 1) (inputs.map (shift 2)) (shift 2 post) (shiftFrames 2 frames) rest
+      return .pi resultType (.pi fact goal)
+  | .drop (.loc name) :: rest => do
+    unless state.types.lookup name |>.isSome do throw "proof loop: unknown disposed place"
+    body program context (state.assign name none) inputs post frames rest
+  | .end_ name :: rest =>
+    body program context {state with
+      types := state.types.filter (·.1 != name),locals := state.locals.filter (·.1 != name)} inputs post frames rest
+  | .ret operand [] :: _ => do
+    unless (← state.operandType operand) == state.resultType do
+      throw "proof loop: return has the wrong runtime type"
+    return apply post (inputs ++ [← state.read operand])
+  | .caseE operand arms :: rest => do
+    unless (← state.operandType operand) == .bool do throw "proof loop: branch condition is not Bool"
+    let (yes,no) ← match arms with
+      | .cons "true" [] yes (.cons "false" [] no .nil)
+      | .cons "false" [] no (.cons "true" [] yes .nil) => pure (yes,no)
+      | _ => throw "proof loop: Boolean branch is incomplete"
+    let value ← state.read operand
+    let state := match operand with | .move (.loc source) => state.assign source none | _ => state
+    let arm (tag : Bool) (code : Stmt) := do
+      let guard := equalBool value (c (if tag then "Bool.true" else "Bool.false"))
+      let next ← body program context (state.shift 1) (inputs.map (shift 1)) (shift 1 post) (shiftFrames 1 frames) (code::rest)
+      pure (ProofKernel.Term.pi guard next)
+    return conjunction (← arm true yes) (← arm false no)
+  | .cont label :: _ => do
+    let (frame,_) ← target frames label
+    return apply frame.invariant (← values state frame.carried)
+  | .brk label :: _ => do
+    let (frame,outer) ← target frames label
+    discard <| values state frame.carried
+    let state := {state with types := frame.types,locals := state.locals.filter (fun (name,_) => (frame.types.map Prod.fst).contains name)}
+    body program context state inputs post outer frame.continuation
+  | .loop label code :: rest => do
+    if frames.any (·.label == label) then throw "proof loop: duplicate enclosing loop label"
+    let carried ← carriedPlaces state code
+    let entry ← values state carried
+    let domains ← carried.zipIdx.mapM fun ((_,ty),index) => model (shiftModels index state.models) ty
+    let invariantType := domains.foldr ProofKernel.Term.pi (.sort 0)
+    let count := domains.length
+    let headValues := (List.range count).map fun index => ProofKernel.Term.bound (count - 1 - index)
+    let head := (state.shift (count+1)).freshen carried headValues
+    let invariant : Term := .bound count
+    let premise := apply invariant headValues
+    let frame : Frame := {label,types := state.types,carried,invariant,continuation := rest}
+    let headGoal ← body program context (head.shift 1) (inputs.map (shift (count+2))) (shift (count+2) post)
+      (shiftFrames 1 (frame :: shiftFrames (count+1) frames)) [code]
+    let stepDomains := domains.zipIdx.map fun (domain,index) => shift 1 domain index
+    let step := stepDomains.foldr ProofKernel.Term.pi (.pi premise headGoal)
+    let entryGoal := apply (.bound 0) (entry.map (shift 1))
+    return existsInvariant invariantType (conjunction entryGoal step)
+  | _ => throw "proof loop: this runtime statement is not represented"
+
+/-- Initial function-level model entry. The represented slice has scalar value
+parameters and a plain typed postcondition. No source event or assumed lemma is
+used in deriving the goal. -/
+def obligation (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : List FnDecl := [])
+    (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
+    (program : Program := {}) (bounds : List TraitApplication := []) : Except String (Term × Term) := do
+  let program := {program with fns := functions,genericFns}
+  let (scope,domains,result) ← TypedPostcondition.representedContractScope program f parameters bounds
+  let some code := f.body | throw "proof loop: missing runtime body"
+  let inputs := (List.range domains.length).map fun index => ProofKernel.Term.bound (domains.length - 1 - index)
+  let state : State := {
+    types := f.params.map fun p => (p.name,p.ty)
+    locals := (f.params.map (·.name)).zip (inputs.map some)
+    entryInputs := (f.params.map (·.name)).zip inputs
+    resultType := f.ret
+    models := shiftModels domains.length scope.models
+    evidence := shiftEvidence domains.length scope.evidence}
+  let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} state.models state.evidence post post.condition
+  let goal ← body program {parameters,bounds} state inputs condition [] [code]
+  let close (term : Term) := scope.domains.foldr ProofKernel.Term.pi (domains.foldr ProofKernel.Term.pi term)
+  return (close (.pi result (.sort 0)),close goal)
+
+/-- Check this certificate after ordinary core admission has independently
+validated runtime ownership/types and every supplied callee declaration and
+body. Like TypedPostcondition.check, this is a certificate component, not whole
+program admission: an arbitrary caller-supplied function list is not authority
+for assuming a new callee guarantee. Integration must preserve that seam. -/
+def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
+    (f : FnDecl) (post : Proverb.TypedPostcondition) (functions : List FnDecl := [])
+    (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
+    (program : Program := {}) (bounds : List TraitApplication := []) : Except String Unit := do
+  let (conditionType,goal) ← obligation f post functions parameters genericFns program bounds
+  let program := {program with fns := functions,genericFns}
+  let scope ← LogicalWitness.scope program parameters bounds
+  let condition ← TypedPostcondition.predicateInScope program {parameters,bounds} scope.models scope.evidence post post.condition
+  let proofPost := match post.proofArguments with
+    | none => post
+    | some arguments => {post with models := arguments.models,evidence := arguments.evidence}
+  let proof ← TypedPostcondition.predicateInScope program {parameters,bounds} scope.models scope.evidence proofPost post.proof
+  let close (term : Term) := scope.domains.foldr ProofKernel.Term.lam term
+  ProofKernel.check env {definitions,term := close condition,type := conditionType}
+  ProofKernel.check env {definitions,term := goal,type := .sort 0}
+  ProofKernel.check env {definitions,term := close proof,type := goal}
+
+end Proverb.ProofLoop

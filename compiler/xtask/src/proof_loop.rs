@@ -1,0 +1,197 @@
+//! Independent comparison of actual typed loop obligations, not source policy
+//! or whole-program admission. Callee signatures alone are not trusted proofs.
+use crate::proof_plan::{bound, constant, copy, function, lam, moved};
+use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
+use proverb_core::{Arg, FnDecl, Operand, Place, Program, RVal, Stmt, Ty, TypeParameter};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Child, Command, Stdio},
+};
+struct Adapter(Child);
+impl Drop for Adapter {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+fn generated(seed: usize) -> (Value, bool) {
+    let ty = match seed % 4 {
+        0 => Ty::Int(32),
+        1 => Ty::Bool,
+        2 => Ty::Unit,
+        _ => Ty::Param("T".into()),
+    };
+    let generic = matches!(ty, Ty::Param(_));
+    let parameters = if generic {
+        vec![TypeParameter {
+            name: "T".into(),
+            copy: true,
+            discard: true,
+        }]
+    } else {
+        vec![]
+    };
+    let mut caller = function("caller", &ty, Stmt::Skip, true);
+    if generic {
+        let post = caller.typed_postcondition.as_mut().unwrap();
+        post.models = vec![ty.clone()];
+        post.condition = lam(
+            Term::Sort { level: 1 },
+            lam(bound(0), lam(bound(1), constant("True"))),
+        );
+    }
+    let k = (seed / 4) % 12;
+    let l = format!("L{}", seed % 9);
+    let assign = || Stmt::Assign(Place::Loc("current".into()), RVal::Use(copy("input")));
+    let exit = || Stmt::Brk(l.clone());
+    let again = || Stmt::Cont(l.clone());
+    let mut code = vec![Stmt::Var("current".into(), ty.clone()), assign()];
+    let mut callee = function("callee", &ty, Stmt::Ret(moved("input"), vec![]), false);
+    if !generic && seed.is_multiple_of(2) {
+        callee.typed_postcondition = caller.typed_postcondition.clone();
+    }
+    let inner = match k {
+        0 => again(),
+        1 => Stmt::Block(vec![assign(), exit()]),
+        2 => Stmt::Ite(
+            Operand::Bool(true),
+            Box::new(Stmt::Block(vec![assign(), again()])),
+            Box::new(exit()),
+        ),
+        3 => Stmt::Loop(
+            "nested".into(),
+            Box::new(Stmt::Block(vec![assign(), exit()])),
+        ),
+        4 => Stmt::Block(vec![
+            Stmt::Var("temp".into(), ty.clone()),
+            Stmt::Assign(Place::Loc("temp".into()), RVal::Use(moved("current"))),
+            Stmt::Assign(Place::Loc("current".into()), RVal::Use(moved("temp"))),
+            Stmt::End("temp".into()),
+            exit(),
+        ]),
+        5 => Stmt::Block(vec![Stmt::Drop(Place::Loc("current".into())), exit()]),
+        6 => {
+            code.push(Stmt::Var("untouched".into(), ty.clone()));
+            exit()
+        }
+        7 => Stmt::Brk("missing".into()),
+        8 => {
+            code.push(Stmt::Var("unavailable".into(), ty.clone()));
+            Stmt::Block(vec![
+                Stmt::Assign(Place::Loc("unavailable".into()), RVal::Use(copy("input"))),
+                exit(),
+            ])
+        }
+        9 if !generic => Stmt::Block(vec![
+            Stmt::Assign(
+                Place::Loc("current".into()),
+                RVal::Call(
+                    "callee".into(),
+                    vec![Arg::Val(moved("current"))],
+                    vec![],
+                    vec![],
+                ),
+            ),
+            exit(),
+        ]),
+        9 => Stmt::Block(vec![assign(), again()]),
+        10 => Stmt::Block(vec![exit(), Stmt::Drop(Place::Loc("input".into()))]),
+        _ => Stmt::Block(vec![
+            Stmt::Loop("nested".into(), Box::new(Stmt::Brk("nested".into()))),
+            Stmt::Ite(Operand::Bool(false), Box::new(again()), Box::new(exit())),
+        ]),
+    };
+    code.push(Stmt::Loop(l, Box::new(inner)));
+    code.push(Stmt::Ret(moved("current"), vec![]));
+    caller.body = Some(Stmt::Block(code));
+    let program: Program = serde_json::from_value(json!({"structs":[],"enums":[],"perms":[],"fns":if generic { vec![] } else { vec![callee] }})).unwrap();
+    (
+        json!({"program":program,"function":caller,"parameters":parameters,"bounds":[]}),
+        ![5, 7, 8].contains(&k),
+    )
+}
+fn rust(request: &Value) -> Result<Value, String> {
+    let program: Program =
+        serde_json::from_value(request["program"].clone()).map_err(|e| e.to_string())?;
+    let f: FnDecl =
+        serde_json::from_value(request["function"].clone()).map_err(|e| e.to_string())?;
+    let parameters: Vec<TypeParameter> =
+        serde_json::from_value(request["parameters"].clone()).map_err(|e| e.to_string())?;
+    let bounds: Vec<proverb_core::TraitApplication> =
+        serde_json::from_value(request["bounds"].clone()).map_err(|e| e.to_string())?;
+    let (ty, goal) = proverb_core::typed_postcondition::obligation_in(
+        &program,
+        &f,
+        f.typed_postcondition.as_ref().unwrap(),
+        &parameters,
+        &bounds,
+    )?;
+    let mut env = CheckedLogicEnv::new(program.logical_definitions.clone())?;
+    env.check(goal.clone(), Term::Sort { level: 0 })?;
+    Ok(json!({"ok":true,"condition_type":ty,"goal":goal}))
+}
+pub fn compare(root: &Path, count: usize) -> bool {
+    let result = (|| -> Result<usize, String> {
+        let mut child = Adapter(
+            Command::new(root.join("lean/.lake/build/bin/proof-loop"))
+                .current_dir(root.join("lean"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .map_err(|e| format!("build `lake build proof-loop`: {e}"))?,
+        );
+        let mut input = child.0.stdin.take().unwrap();
+        let mut output = BufReader::new(child.0.stdout.take().unwrap());
+        let mut accepted = 0;
+        for seed in 0..count {
+            let (request, expect) = generated(seed);
+            writeln!(input, "{request}").map_err(|e| e.to_string())?;
+            input.flush().map_err(|e| e.to_string())?;
+            let mut line = String::new();
+            output.read_line(&mut line).map_err(|e| e.to_string())?;
+            let lean: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+            let actual = rust(&request);
+            if actual.is_ok() != expect
+                || lean["ok"] != expect
+                || actual.as_ref().is_ok_and(|a| *a != lean)
+            {
+                let dir = root.join("compiler/target/proof-loop-failure");
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                std::fs::write(
+                    dir.join("request.json"),
+                    serde_json::to_vec_pretty(&request).unwrap(),
+                )
+                .map_err(|e| e.to_string())?;
+                std::fs::write(
+                    dir.join("lean.json"),
+                    serde_json::to_vec_pretty(&lean).unwrap(),
+                )
+                .map_err(|e| e.to_string())?;
+                std::fs::write(dir.join("rust.txt"), format!("{actual:?}"))
+                    .map_err(|e| e.to_string())?;
+                return Err(format!(
+                    "loop {seed}: expected {expect}, Rust ok={}, Lean {}; saved comparison",
+                    actual.is_ok(),
+                    lean["ok"]
+                ));
+            }
+            accepted += usize::from(actual.is_ok());
+        }
+        Ok(accepted)
+    })();
+    match result {
+        Ok(accepted) => {
+            println!(
+                "proof loops: {count} requests, {accepted} exact obligations, 0 disagreements; source loop/exit replay and whole-program admission are separate checks"
+            );
+            true
+        }
+        Err(e) => {
+            eprintln!("proof loops: {e}");
+            false
+        }
+    }
+}

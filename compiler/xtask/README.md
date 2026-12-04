@@ -70,9 +70,9 @@ value joins. Persistent join contexts retain proofs through later straight-line
 assignments and calls; a fixed independently generated request checks that an
 old value equation survives overwriting its runtime place. Invalid scope stacks,
 forged proofs, unreachable/duplicate sites, later forks and loops are explicit
-rejections in this adapter. The frontend currently uses the shared context for
-final returns; general source proof statements after continuing joins remain
-unfinished. Source events grant no core evidence: final terms still check in the
+rejections in this adapter. The frontend also uses checked persistent contexts for proof statements, calls
+and overwrites after continuing and nested joins; composed later-fork helpers
+have separate fixed Rust/Lean tests rather than randomized adapter coverage. Source events grant no core evidence: final terms still check in the
 ordinary kernels.
 
 `diff-source-fact-scope --fuzz N` compares arithmetic source-scope overlays with
@@ -84,3 +84,11 @@ logical definitions and typed certificates reject this legacy scope entry.
 Both comparisons count unsupported constructs as rejections. Neither establishes
 source-map preservation, and unsupported shared-decoder forms remain outside the
 compared fragment.
+
+`diff-proof-loop --fuzz N` compares exact typed loop obligations with the
+independent `proof-loop` adapter. The generated matrix includes scalar/unit and
+arbitrary generic models, changed and read-only captures, actual calls, nested
+labeled control, moved/unavailable carried places and malformed targets. This
+entry derives obligations from actual core; it does not admit arbitrary callee
+contracts or establish source-loop scope preservation. Whole-program kernel/
+ownership checks and kept-template/source-exit tests run separately.
