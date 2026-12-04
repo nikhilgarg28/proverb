@@ -301,6 +301,18 @@ pub(crate) fn postcondition_proof(at: Span, goal: &str, body: Span) -> Diagnosti
         .help("check the returned value and the declared guarantee")
 }
 
+pub(crate) fn returned_postcondition(at: Span, contract: Span, goal: &str) -> Diagnostic {
+    Diagnostic::new(
+        PROOF_NOT_FOUND,
+        format!("cannot establish `{goal}`"),
+        at,
+        "this returned value does not establish the guarantee",
+    )
+    .also(contract, "this guarantee is required on return")
+    .note("the facts available at this return do not establish the declared guarantee")
+    .help("check the returned value and the declared guarantee")
+}
+
 /// A logical body cannot establish its own evidence through dispatch.
 pub(crate) fn logical_cycle(at: Span) -> Diagnostic {
     Diagnostic::new(PROOF_NOT_FOUND,"logical definition depends on itself",at,"this logical dependency forms a cycle")

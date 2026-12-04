@@ -290,3 +290,9 @@ tracing on eight identical existing source programs. Elaboration counts remain
 within 0.1%, and paired small-core counts change +0.0143%. Tracing is not yet
 used by source-loop proof replay, so these are regression measurements, not
 measurements of that future path. Exact sources, hashes and all samples remain.
+
+`generic-proof-integer-rebase.json` compares the unchanged proof workloads on
+frozen fc24d9c and its rebase f5e99d0 onto c20969b. It includes upstream integer
+changes: elaboration instructions decrease 0.63%–4.45% across eight inputs;
+small-core counts increase 0.93%. This is integration regression evidence,
+not a new proof feature's cost or a generated-runtime benchmark.

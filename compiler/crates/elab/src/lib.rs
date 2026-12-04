@@ -1179,6 +1179,35 @@ pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileI
             decl.child(proverb_syntax::Kind::Gives),
             decl.child(proverb_syntax::Kind::Block),
         ) {
+            use proverb_syntax::Kind;
+            fn has_control(n: proverb_syntax::Node<'_>) -> bool {
+                matches!(
+                    n.kind(),
+                    Kind::ReturnExpr
+                        | Kind::IfExpr
+                        | Kind::MatchExpr
+                        | Kind::LoopExpr
+                        | Kind::WhileExpr
+                        | Kind::ForExpr
+                ) || n.children().filter(|c| !c.is_token()).any(has_control)
+            }
+            // Until return provenance is retained, identify a returned value
+            // only when the source has one unambiguous straight-line tail.
+            let tail = body
+                .children()
+                .filter(|n| !n.is_token())
+                .last()
+                .filter(|n| n.kind() == Kind::ExprStmt && n.child(Kind::Semi).is_none());
+            if let Some(tail) = tail.filter(|_| !has_control(body)) {
+                return Some((
+                    *file,
+                    codes::returned_postcondition(
+                        tail.span(),
+                        gives.span(),
+                        gives.text(&source.text),
+                    ),
+                ));
+            }
             return Some((
                 *file,
                 codes::postcondition_proof(gives.span(), gives.text(&source.text), body.span()),

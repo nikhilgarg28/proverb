@@ -1,0 +1,10 @@
+error[P0312]: cannot establish `gives(@(r === 2))`
+ --> integers/main.prvb:2:5
+  |
+1 | fn wrong() -> (r: i8) gives(@(r === 2)) {
+  |                       ----------------- this guarantee is required on return
+2 |     -7i8 % 3i8
+  |     ^^^^^^^^^^ this returned value does not establish the guarantee
+  |
+  = the facts available at this return do not establish the declared guarantee
+help: check the returned value and the declared guarantee
