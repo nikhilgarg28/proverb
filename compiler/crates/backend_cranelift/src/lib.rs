@@ -281,6 +281,7 @@ fn emit_impl(
                 proverb_erase::Operand::U32(n) => u128::from(*n),
                 proverb_erase::Operand::Integer { value, .. } => value.bits(),
                 proverb_erase::Operand::Bool(b) => u128::from(*b),
+                proverb_erase::Operand::Char(n) => u128::from(*n),
                 proverb_erase::Operand::Unit => 0,
                 _ => return Err("unsupported native static initializer".into()),
             };

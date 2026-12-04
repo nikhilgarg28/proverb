@@ -62,6 +62,7 @@ pub enum IOperand {
     /// an integer literal that is not one: `true` if it is not written in
     /// canonical form or has no such width, `false` if it is out of range
     BadInt(bool),
+    InvalidChar,
     FnAddr(Name),
     Bool(bool),
     Unit,
@@ -184,6 +185,7 @@ pub enum IRVal {
     UnpreparedGeneric,
     Use(IOperand),
     Prim(Name, IOperand, IOperand),
+    Unary(crate::UnaryOp, IOperand),
     Call {
         f: Name,
         args: Run,
@@ -356,6 +358,13 @@ impl<'p> Lower<'_, 'p> {
                 }
             }
             Operand::FnAddr(f) => IOperand::FnAddr(self.name(f)),
+            Operand::Char(n) => {
+                if char::from_u32(*n).is_none() {
+                    IOperand::InvalidChar
+                } else {
+                    IOperand::Int(self.store.nat(u64::from(*n)), self.store.ty(TyNode::Char))
+                }
+            }
             Operand::Bool(b) => IOperand::Bool(*b),
             Operand::Unit => IOperand::Unit,
         }
@@ -424,6 +433,7 @@ impl<'p> Lower<'_, 'p> {
                 IRVal::UnpreparedGeneric
             }
             RVal::Use(o) => IRVal::Use(self.operand(o)),
+            RVal::Unary(op, o) => IRVal::Unary(*op, self.operand(o)),
             RVal::Prim(op, x, y) => IRVal::Prim(self.name(op), self.operand(x), self.operand(y)),
             RVal::Call(f, args, largs, binds) => IRVal::Call {
                 f: self.name(f),

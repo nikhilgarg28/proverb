@@ -52,7 +52,7 @@ error[P0300]: the compiler cannot translate proof or permission fields in a sour
    = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic
    = the function is left out of the core program; the rest is still checked
 
-error[P0300]: the compiler cannot translate this expression to the core yet
+error[P0300]: the compiler cannot translate this conversion to the core yet
   --> app/main.prvb:46:26
    |
 46 | fn cast(x: u32) -> i32 { x as i32 }

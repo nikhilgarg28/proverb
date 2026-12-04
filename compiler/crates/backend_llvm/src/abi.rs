@@ -3,7 +3,7 @@ use proverb_erase::*;
 
 pub(crate) fn scalar(p: &Program, t: TypeId) -> Option<String> {
     match p.types[t.0] {
-        Type::U32 => Some("i32".into()),
+        Type::U32 | Type::Char => Some("i32".into()),
         Type::Integer { bits, .. } => Some(format!("i{bits}")),
         Type::Bool => Some("i8".into()),
         Type::Pointer(_) | Type::FnPtr(..) => Some("ptr".into()),

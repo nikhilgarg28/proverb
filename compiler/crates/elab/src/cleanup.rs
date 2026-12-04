@@ -165,7 +165,7 @@ impl Cleanup<'_> {
     }
     fn rval(&mut self, r: &c::RVal) {
         match r {
-            c::RVal::Use(o) | c::RVal::ArrayRepeat(o, _) => self.operand(o),
+            c::RVal::Use(o) | c::RVal::ArrayRepeat(o, _) | c::RVal::Unary(_, o) => self.operand(o),
             c::RVal::Prim(_, a, b) => {
                 self.operand(a);
                 self.operand(b);

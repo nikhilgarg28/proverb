@@ -418,7 +418,7 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
       | some _ => pure (Ty.float 64)
       | none => fresh .float
     | "True" | "False" => pure Ty.bool
-    | "Char" => pure Ty.char
+    | "Char" => pure (if (f.text tok).startsWith "b'" then .int "u8" else .char)
     | "Str" => pure Ty.str
     | _ => pure Ty.unknown
   expect n t exp
@@ -963,6 +963,11 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       -- `Type::f(..)`: a declared associated function; a primitive's
       -- concrete trait implementations participate in the same lookup.
       if toks.size == 2 then
+        if f.text last == "from" then
+          if let .builtin "prim" "char" := ← nameOf toks[0]! then
+            args n #[(.val, .int "u32")]
+            expect n .char exp
+            return .char
         let sc := (← read).sc
         let abstractReceiver := match ← nameOf toks[0]! with
           | .loc d "generic" => sc.generics.findIdx? (·.decl == d) |>.map Ty.param

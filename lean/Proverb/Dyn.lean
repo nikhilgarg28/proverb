@@ -233,6 +233,7 @@ def evalOperand (st : MState) : Operand → Run Val
   | .copy p | .move p => readPlace st p
   | .nat n => pure (.int n)
   | .integer _ _ n | .targetInteger _ _ n => pure (.int n)
+  | .char n => pure (.int n)
   | .bool b => pure (.bool b)
   | .unit => pure .unit
   | .fnAddr f => pure (.fn f)
@@ -431,6 +432,7 @@ def evalRV (prog : Program) : Nat → RVal → MState → Run (Val × MState)
   | n + 1, r, st =>
     match r with
     | .use o => do let v ← evalOperand st o; pure (v, st)
+    | .unary _ o => do let v ← evalOperand st o; pure (v, st)
     | .prim op a b => do
         let x ← evalOperand st a
         let y ← evalOperand st b

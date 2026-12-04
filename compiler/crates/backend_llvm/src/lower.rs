@@ -199,6 +199,10 @@ impl Lower<'_> {
                 }),
                 v: value.to_string(),
             },
+            Operand::Char(n) => Val {
+                ty: self.type_id(Type::Char),
+                v: n.to_string(),
+            },
             Operand::Bool(b) => Val {
                 ty: self.type_id(Type::Bool),
                 v: u8::from(b).to_string(),
@@ -323,6 +327,10 @@ impl Lower<'_> {
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
         match v {
             Value::Use(o) => self.operand(*o),
+            Value::CharConversion(o) => Val {
+                ty: expected,
+                v: self.operand(*o).v,
+            },
             Value::PointerCast(o, t) => Val {
                 ty: *t,
                 v: self.operand(*o).v,

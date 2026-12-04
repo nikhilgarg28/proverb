@@ -135,6 +135,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
                 Operand::U32(n) => u128::from(*n),
                 Operand::Integer { value, .. } => value.bits(),
                 Operand::Bool(b) => u128::from(*b),
+                Operand::Char(n) => u128::from(*n),
                 Operand::Unit => 0,
                 _ => return Err("unsupported LLVM static initializer".into()),
             };

@@ -1,0 +1,12 @@
+error[P0006]: a character literal must contain one Unicode scalar value
+ --> bad-character.prvb:1:24
+  |
+1 | fn missing() -> char { '' }
+  |                        ^^ invalid character literal
+
+error[P0006]: a byte literal must contain one ASCII character or byte escape
+ --> bad-character.prvb:2:29
+  |
+2 | fn non_ascii_byte() -> u8 { b'é' }
+  |                             ^^^^ invalid character literal
+

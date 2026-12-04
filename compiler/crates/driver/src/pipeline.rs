@@ -55,17 +55,24 @@ pub struct Loaded {
 impl Loaded {
     pub fn report_index_obligation(&self, error: &str, json: bool) -> Option<Failure> {
         let name = proverb_elab::index_obligation_function(error)?;
-        let location = self
-            .locations
-            .iter()
-            .find(|location| location.name == name)?;
+        self.report_obligation(name, json, proverb_elab::index_obligation)
+    }
+
+    pub fn report_missing_scalar(&self, error: &str, json: bool) -> Option<Failure> {
+        let name = proverb_elab::unproved_character_function(error)?;
+        self.report_obligation(name, json, proverb_elab::character_proof_diagnostic)
+    }
+
+    fn report_obligation(
+        &self,
+        name: &str,
+        json: bool,
+        locate: fn(proverb_syntax::Node<'_>, &str) -> Option<proverb_syntax::Diagnostic>,
+    ) -> Option<Failure> {
+        let location = self.locations.iter().find(|location| location.name == name)?;
         let file = &self.files[location.file];
         let declaration = file.tree.node(location.declaration);
-        diagnostic(
-            file,
-            &proverb_elab::index_obligation(declaration, &file.text)?,
-            json,
-        );
+        diagnostic(file, &locate(declaration, &file.text)?, json);
         Some(Failure::reported())
     }
 }

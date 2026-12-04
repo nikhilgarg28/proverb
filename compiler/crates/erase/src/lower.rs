@@ -41,6 +41,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             Type::U32
             | Type::Integer { .. }
             | Type::Bool
+            | Type::Char
             | Type::Unit
             | Type::Pointer(_)
             | Type::FnPtr(..) => true,
@@ -278,6 +279,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::Operand::FnAddr(n) => Operand::Function(self.checked.functions[n.as_str()]),
             c::Operand::Bool(b) => Operand::Bool(*b),
+            c::Operand::Char(n) => Operand::Char(*n),
             c::Operand::Unit => Operand::Unit,
         })
     }
@@ -299,6 +301,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             Operand::U32(_) => self.checked.types[&Type::U32],
             Operand::Bool(_) => self.checked.types[&Type::Bool],
+            Operand::Char(_) => self.checked.types[&Type::Char],
             Operand::Unit => self.checked.types[&Type::Unit],
         }
     }
@@ -312,6 +315,14 @@ impl<'a, 'p> Lower<'a, 'p> {
             c::RVal::Use(o) => {
                 let o = self.operand(o)?;
                 (Value::Use(o), self.operand_ty(o))
+            }
+            c::RVal::Unary(op, a) => {
+                let operand = self.operand(a)?;
+                let result = self.type_id(match op {
+                    c::UnaryOp::CharCode => Type::U32,
+                    c::UnaryOp::CharFrom => Type::Char,
+                })?;
+                (Value::CharConversion(operand), result)
             }
             c::RVal::Prim(op, a, b) => {
                 let op = match proverb_core::intern::integer_op(op)

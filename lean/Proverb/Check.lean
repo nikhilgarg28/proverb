@@ -126,7 +126,7 @@ def Env.modeOf (env : Env) (s : Sym) (x : String) : Option Mode :=
   | none => (holdOf s x).map (·.mode)
 
 partial def isCopy (prog : Program) : Ty → Bool
-  | .int _ | .sint _ | .targetInt .. | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
+  | .int _ | .sint _ | .targetInt .. | .char | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
   | .named n | .indexed n _ =>
       match prog.struct? n, prog.enum? n with
       | some d, _ => d.copy
@@ -139,7 +139,7 @@ partial def isCopy (prog : Program) : Ty → Bool
 
 /-- core.ctx.own.cell: a type whose values may be discarded with no action. -/
 partial def isPlain (prog : Program) : Ty → Bool
-  | .int _ | .sint _ | .targetInt .. | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
+  | .int _ | .sint _ | .targetInt .. | .char | .bool | .unit | .ptr _ | .fnPtr _ _ | .externFn _ _ => true
   | .named n | .indexed n _ =>
       match prog.struct? n, prog.enum? n with
       | some d, _ => d.plain
@@ -389,6 +389,9 @@ def evalOp (env : Env) (s : Sym) : Operand → Chk (Term × Ty × Sym)
       pure (t, .targetInt bits signed, s)
   | .nat n => if n < 4294967296 then pure (.nat n, .int 32, s)
       else err "runtime integer literal is outside u32"
+  | .char n =>
+      if n ≤ 0x10FFFF && (n < 0xD800 || 0xE000 ≤ n) then pure (.nat n, .char, s)
+      else err "character literal is not a Unicode scalar value"
   | .bool b => pure (.bool b, .bool, s)
   | .unit => pure (.const "()", .unit, s)
   | .fnAddr f => do
@@ -613,6 +616,20 @@ private def evalLen (env : Env) (s : Sym) (a : Aux) (p : Place) (result : Ty) :
 
 def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × Aux)
   | .use o => do let (t, ty, s') ← evalOp env s o; pure (t, ty, s', a)
+  | .unary op value => do
+      let (x, ty, next) ← evalOp env s value
+      match op with
+      | .charCode =>
+          if ty != .char then err "char_code requires a character" else
+          let facts := next.facts ++ [Term.app (.const "unicodeScalar") x, Term.mk2 "le" x (.nat 0x10FFFF)]
+          pure (x, .int 32, { next with facts }, a)
+      | .charFrom =>
+          if ty != .int 32 then err "char_from requires u32" else
+          let ok := Term.provable next.facts
+          let valid := ok (Term.app (.const "unicodeScalar") x) ||
+            (ok (Term.mk2 "le" x (.nat 0x10FFFF)) &&
+              (ok (Term.mk2 "lt" x (.nat 0xD800)) || ok (Term.mk2 "le" (.nat 0xE000) x)))
+          if valid then pure (x, .char, next, a) else err "cannot prove the character code is a Unicode scalar value"
   | .prim op x y => do
       let (tx, tyx, s1) ← evalOp env s x
       let (ty_, tyy, s2) ← evalOp env s1 y
@@ -625,7 +642,7 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
         | .sint w => [8,16,32,64,128].contains w
         | .targetInt w _ => [32,64].contains w
         | _ => false
-      let res ← if ["eq", "lt", "ne"].contains op && (numeric || tyx == .bool) then pure Ty.bool
+      let res ← if ["eq", "lt", "ne"].contains op && (numeric || tyx == .bool || tyx == .char) then pure Ty.bool
         else if typed.isSome then
           if tyx == (if signed then .sint bits else .int bits) || tyx == .targetInt bits signed then pure tyx
           else err s!"{op}: unsupported primitive or operand type"

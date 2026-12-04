@@ -8,6 +8,7 @@ pub enum Type {
     U32,
     Integer { bits: u32, signed: bool },
     Bool,
+    Char,
     Unit,
     Pointer(TypeId),
     Struct(usize),
@@ -100,6 +101,7 @@ pub enum Operand {
         value: IntegerValue,
     },
     Bool(bool),
+    Char(u32),
     Unit,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -128,6 +130,7 @@ pub enum Op {
 pub enum Value {
     Use(Operand),
     Prim(Op, Operand, Operand),
+    CharConversion(Operand),
     Call(usize, Vec<Arg>),
     Struct(usize, Vec<Operand>),
     Enum(usize, usize, Vec<Operand>),

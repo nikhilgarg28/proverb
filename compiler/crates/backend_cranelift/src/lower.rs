@@ -328,6 +328,10 @@ impl Lower<'_, '_> {
                 ty: self.type_id(Type::U32),
                 value: self.b.ins().iconst(types::I32, i64::from(n)),
             },
+            Operand::Char(n) => Value {
+                ty: self.type_id(Type::Char),
+                value: self.b.ins().iconst(types::I32, i64::from(n)),
+            },
             Operand::Bool(b) => Value {
                 ty: self.type_id(Type::Bool),
                 value: self.b.ins().iconst(types::I8, i64::from(b)),
@@ -616,6 +620,10 @@ impl Lower<'_, '_> {
                 }
             }
             proverb_erase::Value::Use(o) => self.operand(*o),
+            proverb_erase::Value::CharConversion(o) => Value {
+                ty: expected,
+                value: self.operand(*o).value,
+            },
             proverb_erase::Value::Prim(op, a, b) => {
                 let left = self.operand(*a);
                 let operand_ty = self.shared.p.types[left.ty.0].clone();

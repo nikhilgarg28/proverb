@@ -70,12 +70,13 @@ impl Emit<'_> {
             }
             Operand::U32(n) => format!("UINT32_C({n})"),
             Operand::Bool(b) => b.to_string(),
+            Operand::Char(n) => format!("UINT32_C({n})"),
             Operand::Unit => "(void)0".into(),
         }
     }
     fn value(&self, v: &Value) -> String {
         match v {
-            Value::Use(o) => self.operand(*o),
+            Value::Use(o) | Value::CharConversion(o) => self.operand(*o),
             Value::ArrayRepeat(_) => unreachable!("repetition is emitted at its assignment"),
             Value::Array(os) => format!(
                 "{{ .data = {{{}}} }}",
@@ -279,6 +280,7 @@ impl Emit<'_> {
                     Operand::U32(_) => Type::U32,
                     Operand::Integer { bits, signed, .. } => Type::Integer { bits, signed },
                     Operand::Bool(_) => Type::Bool,
+                    Operand::Char(_) => Type::Char,
                     Operand::Unit => Type::Unit,
                     _ => unreachable!(),
                 };
