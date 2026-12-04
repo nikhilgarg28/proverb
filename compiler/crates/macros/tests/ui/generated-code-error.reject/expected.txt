@@ -4,6 +4,8 @@
 
 
 fn f(a: u32) -> u32 { ((a) + true) }
+
+fn wrongꞏdef(eꞏp0: u32) -> u32 { ((eꞏp0) + true) }
 == reported
 error[P0200]: expected `u32`, found `bool`
  --> app/main.prvb:5:23
@@ -13,4 +15,13 @@ error[P0200]: expected `u32`, found `bool`
   |                       --------- the other operand
   |
   = this is in the code that `wrong!` generates for this use
+
+error[P0200]: expected `u32`, found `bool`
+ --> app/main.prvb:3:45
+  |
+3 | macro fn wrong(e: Expr<u32>) -> Expr<u32> { `$e + true` }
+  |                                             ^^^^^^^^^^^ this is `bool`
+  |                                             ----------- the other operand
+  |
+  = in the template of `wrong`, checked where the macro is declared
 

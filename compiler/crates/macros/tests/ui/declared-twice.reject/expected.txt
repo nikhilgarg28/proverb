@@ -1,5 +1,10 @@
 == expanded app/main.prvb
 
+
+
+
+
+fn oneꞏdef() -> u32 { (1u32) }
 == reported
 error[P0101]: `one` is declared twice
  --> app/main.prvb:4:10

@@ -243,13 +243,11 @@ pub fn load(
         .program
         .fns
         .iter()
-        .zip(
-            checked
-                .sigs
-                .fns
-                .iter()
-                .filter(|f| !resolved.world.in_std(resolved.world.file(f.file).module)),
-        )
+        .zip(checked.sigs.fns.iter().filter(|f| {
+            !resolved.world.in_std(resolved.world.file(f.file).module)
+                && !f.logic
+                && !proverb_macros::is_definition(&f.name)
+        }))
         .map(|(core, f)| Location {
             name: core.name.clone(),
             file: f.file.0 as usize,

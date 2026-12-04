@@ -4,6 +4,8 @@
 
 
 fn f(a: u32) -> u32 { ꞏfailed }
+
+fn divideꞏdef(eꞏp0: u32) -> u32 { ((eꞏp0) / 0u32) }
 == reported
 error[P0402]: the argument for `by` must be a literal of type `u32`
  --> app/main.prvb:5:23

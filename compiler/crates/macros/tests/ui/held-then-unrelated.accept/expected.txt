@@ -13,6 +13,7 @@ fn spend(t: Token) -> u32 { let Token { id } = t; id }
 
 fn f(t: Token, u: Token) -> u32 { ({ let savedꞏ1 = (t); { let secondꞏa1x5: () = ({ spend(u); }); secondꞏa1x5 }; spendꞏd238672(savedꞏ1) }) }
 
+fn holdꞏdef(firstꞏp0: Token, secondꞏp1: ()) -> u32 { ({ let savedꞏv = (firstꞏp0); (secondꞏp1); spend(savedꞏv) }) }
 use app::spend as spendꞏd238672;
 == reported
 the core checker accepts the program

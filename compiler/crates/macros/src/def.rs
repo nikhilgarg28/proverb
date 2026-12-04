@@ -55,6 +55,8 @@ pub enum ParamKind {
 pub struct Param {
     pub name: String,
     pub kind: ParamKind,
+    /// for `Expr<T>`: `T`, as written, whether or not it is known
+    pub ty: Option<Template>,
 }
 
 /// A part of a template, in order.
@@ -73,6 +75,8 @@ pub enum Seg {
 #[derive(Clone, Debug)]
 pub struct Template {
     pub segs: Vec<Seg>,
+    /// where it is written
+    pub span: Span,
 }
 
 /// How a `let` in a macro's body makes its value.
@@ -108,6 +112,11 @@ pub enum Tail {
 
 #[derive(Clone, Debug)]
 pub struct Macro {
+    pub name: String,
+    pub name_span: Span,
+    pub generics: Vec<String>,
+    /// the type the result is of: `R` of `Expr<R>`, `T` of `Pat<T>`
+    pub result_ty: Option<Template>,
     pub result: Category,
     pub params: Vec<Param>,
     pub lets: Vec<Let>,
@@ -256,7 +265,19 @@ impl Reader<'_> {
             return None;
         };
         let (lets, tail) = self.body(body, &params, result?)?;
+        let result_ty = node
+            .child(Kind::Ret)
+            .and_then(|r| r.children().find(|c| !c.is_token()))
+            .and_then(|ty| head(ty, self.text))
+            .and_then(|(_, arg)| arg)
+            .map(|arg| self.type_text(arg));
+        let mut generics: Vec<String> = self.generics.iter().cloned().collect();
+        generics.sort();
         Some(Macro {
+            name,
+            name_span,
+            generics,
+            result_ty,
             result: result?,
             params,
             lets,
@@ -277,9 +298,11 @@ impl Reader<'_> {
         }
         let pname = p.child(Kind::Ident)?.text(self.text).to_string();
         let ty = type_after_colon(p)?;
+        let mut expr_ty = None;
         let kind = match head(ty, self.text) {
             Some((n, arg)) => match (n.as_str(), arg) {
                 ("Expr", Some(arg)) => {
+                    expr_ty = Some(self.type_text(arg));
                     let known = self.concrete(arg).then(|| self.type_text(arg));
                     ParamKind::Code(Category::Expr, known)
                 }
@@ -308,7 +331,11 @@ impl Reader<'_> {
                 return None;
             }
         };
-        Some(Param { name: pname, kind })
+        Some(Param {
+            name: pname,
+            kind,
+            ty: expr_ty,
+        })
     }
 
     /// Whether a type mentions none of the macro's generic parameters.
@@ -349,7 +376,10 @@ impl Reader<'_> {
         segs.push(Seg::Text(
             self.text[at as usize..ty.span().end as usize].to_string(),
         ));
-        Template { segs }
+        Template {
+            segs,
+            span: ty.span(),
+        }
     }
 
     fn result(&mut self, node: Node, name_span: Span) -> Option<Category> {
@@ -805,7 +835,10 @@ impl Reader<'_> {
         if !text.is_empty() {
             segs.push(Seg::Text(text));
         }
-        Some(Template { segs })
+        Some(Template {
+            segs,
+            span: tok.span(),
+        })
     }
 }
 

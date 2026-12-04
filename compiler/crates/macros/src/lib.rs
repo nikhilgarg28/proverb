@@ -20,7 +20,7 @@ pub mod codes;
 mod def;
 mod names;
 
-use def::{Category, Def, Init, Lit, ParamKind, Seg, Source, Tail, Template};
+use def::{Category, Def, Init, Lit, Macro, ParamKind, Seg, Source, Tail, Template};
 use proverb_syntax::shown::{GENERATED, Piece, Round};
 use proverb_syntax::{Diagnostic, Kind, Node, Parsed, Shown, Span};
 use std::collections::HashMap;
@@ -209,7 +209,19 @@ pub fn expand_package(package: &str, files: &[FileIn]) -> PackageOut {
             out.push(None);
             continue;
         }
-        out.push(Some(expand_file(f, &macros, std::mem::take(&mut diags[i]))));
+        let defs: Vec<&Macro> = order
+            .iter()
+            .filter_map(|n| match macros.get(n) {
+                Some((Def::Runs(m), file, _)) if *file == i => Some(m),
+                _ => None,
+            })
+            .collect();
+        out.push(Some(expand_file(
+            f,
+            &macros,
+            &defs,
+            std::mem::take(&mut diags[i]),
+        )));
     }
     PackageOut {
         files: out,
@@ -260,6 +272,8 @@ struct Edit {
     blanked: bool,
     /// declarations its code names, to be imported into the file
     items: Vec<String>,
+    /// parts of `text` that come from a template: (from, to, the template)
+    marks: Vec<(usize, usize, Span)>,
 }
 
 struct State<'a> {
@@ -272,6 +286,7 @@ struct State<'a> {
 fn expand_file(
     f: &FileIn,
     macros: &HashMap<String, (Def, usize, Span)>,
+    defs: &[&Macro],
     mut diags: Vec<Diagnostic>,
 ) -> FileOut {
     let mut state = State { macros, uses: 0 };
@@ -296,6 +311,23 @@ fn expand_file(
                     failed: false,
                     blanked: true,
                     items: Vec::new(),
+                    marks: Vec::new(),
+                });
+            }
+        }
+        // each macro's template, to be checked where it is declared
+        if round_no == 0 {
+            for m in defs {
+                let (text, marks) = definition(m);
+                edits.push(Edit {
+                    span: Span::at(f.text.len() as u32),
+                    text,
+                    copies: Vec::new(),
+                    by: Some(format!("@{}", m.name)),
+                    failed: false,
+                    blanked: false,
+                    items: Vec::new(),
+                    marks,
                 });
             }
         }
@@ -339,6 +371,7 @@ fn expand_file(
                     failed: true,
                     blanked: false,
                     items: Vec::new(),
+                    marks: Vec::new(),
                 }
             };
             if u.kind() == Kind::TemplateExpr {
@@ -403,6 +436,7 @@ fn expand_file(
                 failed: false,
                 blanked: false,
                 items: Vec::new(),
+                marks: Vec::new(),
             });
             // shown at the use that needed it
             import_from.push(span);
@@ -436,6 +470,27 @@ fn expand_file(
                     exact: true,
                     generated_by: None,
                 });
+            } else if let Some(name) = e.by.as_deref().filter(|b| b.starts_with('@')) {
+                // a definition check: shown at the macro, and its templates
+                // where they are written
+                let m = defs
+                    .iter()
+                    .find(|m| m.name == name[1..])
+                    .expect("its macro");
+                pieces.push(Piece {
+                    at: here,
+                    from: m.name_span,
+                    exact: false,
+                    generated_by: e.by.clone(),
+                });
+                for (a, b, from) in &e.marks {
+                    pieces.push(Piece {
+                        at: Span::new((start + a) as u32, (start + b) as u32),
+                        from: *from,
+                        exact: false,
+                        generated_by: e.by.clone(),
+                    });
+                }
             } else if e.span.start as usize == text.len()
                 && e.span.end == e.span.start
                 && !import_from.is_empty()
@@ -771,6 +826,7 @@ impl State<'_> {
             failed: false,
             blanked: false,
             items: b.items,
+            marks: Vec::new(),
         })
     }
 
@@ -821,6 +877,176 @@ fn alias_number(path: &str) -> u64 {
         h = h.wrapping_mul(0x100000001b3);
     }
     h % 1_000_000
+}
+
+/// The suffix of the function that checks a macro's template where the
+/// macro is declared. Elaboration leaves such a function out: what it
+/// checks is the template's names and types; each use's code is checked by
+/// the core checker where it is placed.
+pub const DEFINITION: &str = "\u{A78F}def";
+
+/// Whether a function is the check of a macro's template.
+pub fn is_definition(name: &str) -> bool {
+    name.ends_with(DEFINITION)
+}
+
+/// A template written as code to check where the macro is declared: each
+/// placement of an argument is a value of the parameter's type, of its own,
+/// and each variable is a local. Names are written as in the template, and
+/// mean what they mean in the macro's module.
+struct Definition<'m> {
+    m: &'m Macro,
+    out: String,
+    /// parameters made for placements: (name, type)
+    params: Vec<(String, String)>,
+    generics: Vec<String>,
+    /// the parts of `out` from each template: (from, to, the template)
+    marks: Vec<(usize, usize, Span)>,
+    lets: HashMap<String, &'m def::Let>,
+    var: usize,
+}
+
+impl Definition<'_> {
+    fn template(&mut self, t: &Template) {
+        let start = self.out.len();
+        for seg in &t.segs {
+            match seg {
+                Seg::Text(s) => self.out.push_str(s),
+                Seg::Binder(x) => self.out.push_str(x),
+                Seg::Item(path) => self.out.push_str(path.rsplit("::").next().unwrap_or(path)),
+                Seg::Splice(x) => self.splice(x),
+            }
+        }
+        self.marks.push((start, self.out.len(), t.span));
+    }
+
+    fn fresh_generic(&mut self) -> String {
+        let g = format!("A{GENERATED}{}", self.generics.len());
+        self.generics.push(g.clone());
+        g
+    }
+
+    fn type_of(&mut self, t: &Template) -> String {
+        let mut d = Definition {
+            m: self.m,
+            out: String::new(),
+            params: Vec::new(),
+            generics: Vec::new(),
+            marks: Vec::new(),
+            lets: HashMap::new(),
+            var: 0,
+        };
+        d.template(t);
+        d.out
+    }
+
+    fn splice(&mut self, x: &str) {
+        if let Some(p) = self.m.params.iter().find(|p| p.name == x) {
+            let text = match &p.kind {
+                ParamKind::Code(Category::Expr, _) => {
+                    let ty = match &p.ty {
+                        Some(t) => self.type_of(t),
+                        None => self.fresh_generic(),
+                    };
+                    let name = format!("{}{GENERATED}p{}", p.name, self.params.len());
+                    self.params.push((name.clone(), ty));
+                    format!("({name})")
+                }
+                ParamKind::Code(Category::Type, _) => self.fresh_generic(),
+                ParamKind::Code(Category::Pat, _) => "_".to_string(),
+                ParamKind::Code(_, _) => "true".to_string(),
+                ParamKind::Lit(Lit::Str) => "\"\"".to_string(),
+                ParamKind::Lit(Lit::Bool) => "false".to_string(),
+                ParamKind::Lit(Lit::Int(t)) => format!("0{t}"),
+            };
+            self.out.push_str(&text);
+            return;
+        }
+        let Some(l) = self.lets.get(x).copied() else {
+            return;
+        };
+        match &l.init {
+            Init::NewVar(Source::Written(n)) => self.out.push_str(&format!("{n}{GENERATED}v")),
+            Init::NewVar(Source::Param(_)) | Init::Exposed(Source::Param(_)) => {
+                self.var += 1;
+                self.out
+                    .push_str(&format!("{}{GENERATED}v{}", l.name, self.var));
+            }
+            Init::Exposed(Source::Written(n)) => self.out.push_str(n),
+            Init::Receiver => self.out.push_str("self"),
+            Init::Template(t) => self.template(t),
+        }
+    }
+}
+
+/// The function that checks a macro's template where it is declared, and
+/// the parts of it that come from each template.
+fn definition(m: &Macro) -> (String, Vec<(usize, usize, Span)>) {
+    let mut d = Definition {
+        m,
+        out: String::new(),
+        params: Vec::new(),
+        generics: m.generics.clone(),
+        marks: Vec::new(),
+        lets: m.lets.iter().map(|l| (l.name.clone(), l)).collect(),
+        var: 0,
+    };
+    match &m.tail {
+        Tail::Template(t) => d.template(t),
+        Tail::Name(x) => d.splice(x),
+    }
+    let code = std::mem::take(&mut d.out);
+    let marks = std::mem::take(&mut d.marks);
+    let result = m.result_ty.as_ref().map(|t| d.type_of(t));
+    let v = format!("v{GENERATED}");
+    // where the template's code goes: the body, or the type of a parameter
+    let (ret, before, after) = match m.result {
+        Category::Expr => (
+            format!(" -> {}", result.unwrap_or_else(|| "()".into())),
+            " { (".to_string(),
+            ") }".to_string(),
+        ),
+        Category::Pat => {
+            let t = result.unwrap_or_else(|| d.fresh_generic());
+            d.params.push((v.clone(), t));
+            (
+                String::new(),
+                format!(" {{ match {v} {{ "),
+                " => {}, _ => {} } }".to_string(),
+            )
+        }
+        _ => (String::new(), String::new(), String::new()),
+    };
+    let generics = if d.generics.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", d.generics.join(", "))
+    };
+    let mut text = format!("\nfn {}{DEFINITION}{generics}(", m.name);
+    let params: Vec<String> = d.params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+    text.push_str(&params.join(", "));
+    let at;
+    if m.result == Category::Type {
+        if !params.is_empty() {
+            text.push_str(", ");
+        }
+        text.push_str(&format!("{v}: "));
+        at = text.len();
+        text.push_str(&code);
+        text.push_str(") {}");
+    } else {
+        text.push(')');
+        text.push_str(&ret);
+        text.push_str(&before);
+        at = text.len();
+        text.push_str(&code);
+        text.push_str(&after);
+    }
+    let marks = marks
+        .into_iter()
+        .map(|(a, b, s)| (a + at, b + at, s))
+        .collect();
+    (text, marks)
 }
 
 /// Place a value in a template.

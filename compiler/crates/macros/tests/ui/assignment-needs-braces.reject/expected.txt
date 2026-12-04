@@ -4,6 +4,8 @@
 
 
 fn f() -> u32 { let mut x = 0u32; ꞏfailed; x }
+
+fn runꞏdef(eꞏp0: ()) -> () { ((eꞏp0)) }
 == reported
 error[P0402]: `run` has no option `x`
  --> app/main.prvb:5:35

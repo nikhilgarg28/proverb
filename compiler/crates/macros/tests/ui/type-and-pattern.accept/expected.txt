@@ -9,5 +9,8 @@ enum Light { Red, Green }
 fn wait(l: Light) -> u32 {
     match l { Light::Red => 1u32, Light::Green => 0u32 }
 }
+
+fn countꞏdef(vꞏ: u32) {}
+fn stopꞏdef(vꞏ: Light) { match vꞏ { Light::Red => {}, _ => {} } }
 == reported
 the core checker accepts the program

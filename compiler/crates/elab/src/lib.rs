@@ -465,7 +465,9 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     // each function on its own, on whichever thread takes it
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
-        if in_std(f.file) || f.logic {
+        // a macro's template is checked where it is declared for its names
+        // and types; its code is checked as core at each use (RFC 0006)
+        if in_std(f.file) || f.logic || proverb_macros::is_definition(&f.name) {
             return None;
         }
         let empty = proverb_types::Body::default();

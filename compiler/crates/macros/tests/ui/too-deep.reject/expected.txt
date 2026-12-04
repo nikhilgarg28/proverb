@@ -4,6 +4,8 @@
 
 
 fn f() -> u32 { ((((((((((((((((((((((((((((((((ꞏfailed)))))))))))))))))))))))))))))))) }
+
+fn foreverꞏdef(eꞏp0: u32) -> u32 { ((((((((((((((((((((((((((((((((ꞏfailed)))))))))))))))))))))))))))))))) }
 == reported
 error[P0408]: macros generate uses of macros more than 32 levels deep
  --> app/main.prvb:5:17
@@ -12,5 +14,14 @@ error[P0408]: macros generate uses of macros more than 32 levels deep
   |                 ^^^^^^^^^^^^^^ still a use after that many expansions
   |
   = this is in the code that `forever!` generates for this use
+  = a macro whose code uses the macro itself never stops expanding
+
+error[P0408]: macros generate uses of macros more than 32 levels deep
+ --> app/main.prvb:3:47
+  |
+3 | macro fn forever(e: Expr<u32>) -> Expr<u32> { `forever!($e)` }
+  |                                               ^^^^^^^^^^^^^^ still a use after that many expansions
+  |
+  = in the template of `forever`, checked where the macro is declared
   = a macro whose code uses the macro itself never stops expanding
 

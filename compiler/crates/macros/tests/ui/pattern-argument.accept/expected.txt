@@ -6,5 +6,7 @@ enum Light { Red, Green }
 
 
 fn go(l: Light) -> bool { (match (l) { Light::Green => true, _ => false }) }
+
+fn matchesꞏdef<T>(eꞏp0: T) -> bool { (match (eꞏp0) { _ => true, _ => false }) }
 == reported
 the core checker accepts the program

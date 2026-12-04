@@ -1,5 +1,9 @@
 == expanded app/main.prvb
 
+
+
+
+fn oneꞏdef() -> u32 { (1u32) }
 == reported
 error[P0100]: the module `macros` declares no `Nope`
  --> app/main.prvb:1:20

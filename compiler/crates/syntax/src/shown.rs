@@ -122,10 +122,11 @@ impl Shown {
         let (primary, by) = self.span(d.primary.span);
         d.primary.span = primary;
         if let Some(name) = by {
-            d.notes.insert(
-                0,
-                format!("this is in the code that `{name}!` generates for this use"),
-            );
+            let note = match name.strip_prefix('@') {
+                Some(m) => format!("in the template of `{m}`, checked where the macro is declared"),
+                None => format!("this is in the code that `{name}!` generates for this use"),
+            };
+            d.notes.insert(0, note);
         }
         for l in &mut d.secondary {
             l.span = self.span(l.span).0;

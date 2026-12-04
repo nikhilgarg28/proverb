@@ -4,6 +4,8 @@
 
 
 fn f(aꞏ1: u32) -> u32 { ((aꞏ1)) }
+
+fn idꞏdef(eꞏp0: u32) -> u32 { ((eꞏp0)) }
 == reported
 error[P0407]: the character U+A78F, LATIN LETTER SINOLOGICAL DOT, is kept for names macros generate
  --> app/main.prvb:5:7

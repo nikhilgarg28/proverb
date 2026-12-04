@@ -11,6 +11,7 @@ fn f() -> bool {
     ((base) < baseꞏd68205())
 }
 
+fn under_baseꞏdef(eꞏp0: u32) -> bool { ((eꞏp0) < base()) }
 use app::base as baseꞏd68205;
 == reported
 the core checker accepts the program
