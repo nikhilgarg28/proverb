@@ -61,8 +61,14 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard selectSlot false false matches .error .badPlacement
 #guard selectSlot false true matches .ok true
 private def coreCheckRevision : CoreCheckRevision :=
-  ⟨⟨"target", "compiler", [.flag "test"]⟩, "declarations", "body"⟩
+  ⟨⟨"target", "compiler", [.flag "test"]⟩, "declarations", "body",
+    [("used", .revision "api-v1")]⟩
 #guard reusableCoreCheck coreCheckRevision coreCheckRevision
+#guard reusableCoreCheck coreCheckRevision { coreCheckRevision with
+  signatures := [("unrelated", .revision "api-v2"), ("used", .revision "api-v1")] }
+#guard !reusableCoreCheck coreCheckRevision { coreCheckRevision with
+  signatures := [("used", .revision "api-v2")] }
+#guard !reusableCoreCheck coreCheckRevision { coreCheckRevision with signatures := [] }
 #guard !reusableCoreCheck coreCheckRevision { coreCheckRevision with functionRevision := "edit" }
 #guard !reusableCoreCheck coreCheckRevision { coreCheckRevision with declarationRevision := "impl" }
 #guard !reusableCoreCheck coreCheckRevision {
