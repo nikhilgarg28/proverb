@@ -45,6 +45,14 @@ def foreignCrate : ModuleId := ⟨"bin", ["a"]⟩
 #guard restrict child a == some (.within a)
 #guard restrict child b == none
 
+#guard visibilityAt child (.restricted none ["a"]) == some (.within a)
+#guard visibilityAt child (.restricted (some 1) []) == some (.within a)
+#guard visibilityAt child (.restricted (some 1) ["child"]) == some (.within child)
+#guard visibilityAt child (.restricted (some 3) []) == none
+#guard visibilityAt child (.restricted none ["b"]) == none
+#guard visibilityAt a (.restricted (some 0) ["child"]) == none
+#guard (Visibility.within a).intersect (.within child) == some (.within child)
+
 def x : Binding := ⟨a, "x", .value, "real-x", .everywhere⟩
 def hidden : Binding := ⟨a, "hidden", .value, "hidden", .within a⟩
 def globs : List Glob := [⟨a, b, .everywhere⟩, ⟨b, a, .everywhere⟩, ⟨b, app, .everywhere⟩]
