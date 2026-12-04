@@ -2,7 +2,7 @@
 
 use crate::{
     build_options::{Mode, Options},
-    manifest::{self, Selected},
+    manifest::{self, FeatureDemand, LocalDependency, Selected},
     pipeline::{Failure, Result},
 };
 use proverb_resolve::{CrateEdges, PackageId};
@@ -25,15 +25,28 @@ impl PackageGraph {
             units: vec![],
             edges: vec![],
         };
-        graph.insert(root, options, &mut BTreeMap::new())?;
+        let mut demand = FeatureDemand::default();
+        demand.include(&options.features, options.default_features);
+        let mut demands = BTreeMap::from([(root.manifest.clone(), demand)]);
+        graph.insert(root, options, &mut BTreeMap::new(), &mut demands)?;
+        // Features use a package-wide union. Keep it separate from exact cfg
+        // while checking graph edges, then apply it to each crate before parsing.
+        for unit in &mut graph.units {
+            unit.features.configure(
+                &demands[&unit.manifest],
+                &mut unit.configuration,
+                &unit.manifest,
+            )?;
+        }
         Ok(graph)
     }
 
     fn insert(
         &mut self,
-        unit: Selected,
+        mut unit: Selected,
         options: &Options,
         visited: &mut BTreeMap<(PathBuf, bool), Visit>,
+        demands: &mut BTreeMap<PathBuf, FeatureDemand>,
     ) -> Result<usize> {
         let key = (unit.manifest.clone(), unit.library);
         match visited.get(&key) {
@@ -53,14 +66,19 @@ impl PackageGraph {
         }
         let id = self.units.len();
         visited.insert(key.clone(), Visit::Active);
-        let mut reqs: Vec<_> = unit
-            .dependencies
-            .iter()
-            .map(|d| (Some(d.key.clone()), d.path.clone(), d.cfg.clone(), d.public))
-            .collect();
-        if unit.own_library {
-            reqs.insert(0, (None, key.0.clone(), options.cfg.clone(), true));
-        }
+        let dependencies = std::mem::take(&mut unit.dependencies);
+        let own_library = unit.own_library.then(|| LocalDependency {
+            key: String::new(),
+            path: key.0.clone(),
+            cfg: options.cfg.clone(),
+            public: true,
+            features: vec![],
+            default_features: false,
+        });
+        let reqs = own_library
+            .into_iter()
+            .map(|entry| (entry, true))
+            .chain(dependencies.into_iter().map(|entry| (entry, false)));
 
         let mut edges = CrateEdges {
             library: unit.library && !unit.test_build,
@@ -69,7 +87,15 @@ impl PackageGraph {
         self.units.push(unit);
         self.edges.push(CrateEdges::default());
         let mut own_alias = None;
-        for (key, path, cfg, public) in reqs {
+        for (entry, same_package) in reqs {
+            let LocalDependency {
+                key,
+                path,
+                cfg,
+                public,
+                features,
+                default_features,
+            } = entry;
             let mut dependency = options.clone();
             dependency.mode = Mode::Check;
             dependency.test_build = false;
@@ -82,22 +108,23 @@ impl PackageGraph {
             dependency.cfg = cfg;
             let target = manifest::select(&dependency)?
                 .ok_or_else(|| Failure::io(&path, "dependency did not select a library"))?;
-            let alias = match key {
-                Some(key) => {
-                    if own_alias.as_ref() == Some(&key) {
-                        return Err(Failure::io(
-                            &path,
-                            format!("dependency `{key}` collides with the own-library alias"),
-                        ));
-                    }
-                    key
+            let alias = if same_package {
+                own_alias = Some(target.name.clone());
+                target.name.clone()
+            } else {
+                if own_alias.as_ref() == Some(&key) {
+                    return Err(Failure::io(
+                        &path,
+                        format!("dependency `{key}` collides with the own-library alias"),
+                    ));
                 }
-                None => {
-                    own_alias = Some(target.name.clone());
-                    target.name.clone()
-                }
+                key
             };
-            let child = PackageId(self.insert(target, &dependency, visited)? as u32);
+            demands
+                .entry(target.manifest.clone())
+                .or_default()
+                .include(&features, default_features);
+            let child = PackageId(self.insert(target, &dependency, visited, demands)? as u32);
             match edges.aliases.entry(alias) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
                     slot.insert((child, public));

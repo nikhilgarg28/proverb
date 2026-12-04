@@ -1,7 +1,9 @@
 //! Manifest command roots, source targets and declared cfg inputs.
 
+mod features;
 mod workspace;
 
+pub use features::{FeatureDemand, Features};
 use workspace::Workspace;
 
 use crate::build_options::Options;
@@ -22,6 +24,7 @@ pub struct Selected {
     pub test_build: bool,
     pub own_library: bool,
     pub dependencies: Vec<LocalDependency>,
+    pub features: Features,
 }
 
 pub struct LocalDependency {
@@ -29,6 +32,8 @@ pub struct LocalDependency {
     pub path: PathBuf,
     pub cfg: Vec<String>,
     pub public: bool,
+    pub features: Vec<String>,
+    pub default_features: bool,
 }
 
 fn bad(path: &Path, message: impl Into<String>) -> Failure {
@@ -283,7 +288,12 @@ fn validate_metadata(package: &Table, path: &Path) -> Result<()> {
 
 pub fn select(options: &Options) -> Result<Option<Selected>> {
     let Some(path) = discover(options)? else {
-        if options.lib || options.bin.is_some() || !options.cfg.is_empty() {
+        if options.lib
+            || options.bin.is_some()
+            || !options.cfg.is_empty()
+            || !options.features.is_empty()
+            || !options.default_features
+        {
             return Err(bad(
                 Path::new("Proverb.toml"),
                 "package options need a manifest",
@@ -310,8 +320,8 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
     for key in manifest.keys() {
         match key.as_str() {
             "manifest-version" | "package" | "lib" | "bin" | "test" | "cfg" | "dependencies"
-            | "target" | "dev-dependencies" | "workspace" => {}
-            "features" | "patch" | "build" | "overrides" => {
+            | "target" | "dev-dependencies" | "workspace" | "features" => {}
+            "patch" | "build" | "overrides" => {
                 if !manifest[key].as_table().is_some_and(toml::Table::is_empty) {
                     return Err(bad(
                         &path,
@@ -392,6 +402,7 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
         options.test_build,
         workspace.as_ref(),
     )?;
+    let features = Features::read(&manifest, &path)?;
     Ok(Some(Selected {
         workspace_manifest: workspace.map(|root| root.manifest),
         manifest: path,
@@ -402,6 +413,7 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
         test_build: options.test_build,
         own_library,
         dependencies,
+        features,
     }))
 }
 
@@ -682,17 +694,18 @@ fn active_dependencies(
                 format!("development dependency `{key}` must be private and non-optional"),
             ));
         }
-        if optional
-            || entry
-                .get("features")
-                .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
-        {
+        if optional {
             return Err(bad(
                 path,
-                "dependency feature activation is not supported yet",
+                "optional dependency activation is not supported yet",
             ));
         }
-        bool_field("default-features", true)?;
+        let default_features = bool_field("default-features", true)?;
+        let features = entry
+            .get("features")
+            .map(|value| append_words(value, "features", path))
+            .transpose()?
+            .unwrap_or_default();
         let source = string(entry, "path", path)?
             .ok_or_else(|| bad(path, "this build supports local path dependencies"))?;
         if Path::new(source).is_absolute() {
@@ -729,6 +742,8 @@ fn active_dependencies(
                 path: source,
                 cfg: exact,
                 public,
+                features,
+                default_features,
             });
         }
     }
