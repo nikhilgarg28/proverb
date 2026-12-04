@@ -309,6 +309,85 @@ fn generic_case(seed: usize) -> (Program, source_fact_scope::Declaration, Code, 
     (p, target, code, wire, expected)
 }
 
+type ComparisonCase = (Program, source_fact_scope::Declaration, Code, Value, bool);
+
+/// This adapter admits the WHOLE source-produced core program before checking
+/// its ordinary main. The plain overlay adds no source fact policy and is not
+/// evidence that the frontend's lexical map is preserved.
+fn source_core_cases(root: &Path) -> Result<Vec<ComparisonCase>, String> {
+    fn plain(stmt: &Stmt) -> Code {
+        match stmt {
+            Stmt::Block(stmts) => Code::Block(stmts.iter().map(plain).collect()),
+            Stmt::Ite(test, yes, no) => {
+                Code::Ite(test.clone(), Box::new(plain(yes)), Box::new(plain(no)))
+            }
+            Stmt::CaseE(value, arms) => Code::Case(
+                value.clone(),
+                arms.iter()
+                    .map(|a| source_fact_scope::Case {
+                        variant: a.variant.clone(),
+                        binds: a.binds.clone(),
+                        body: plain(&a.body),
+                    })
+                    .collect(),
+            ),
+            Stmt::Loop(label, body) => Code::Loop(label.clone(), Box::new(plain(body))),
+            _ => Code::Leaf(stmt.clone()),
+        }
+    }
+    let mut cases = vec![];
+    for fixture in ["generic-proof-join.prvb", "generic-proof-forks.prvb"] {
+        let source = std::fs::read_to_string(root.join("compiler/crates/elab/tests").join(fixture))
+            .map_err(|e| e.to_string())?;
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&source));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        if resolved.errors() + checked.errors() != 0 {
+            return Err(format!(
+                "{fixture}: {}{}",
+                resolved.render(),
+                checked.render(&resolved)
+            ));
+        }
+        let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+        if !elaborated.diags.is_empty() {
+            return Err(format!("{fixture}: {}", elaborated.render(&resolved)));
+        }
+        let (index, main) = elaborated
+            .program
+            .fns
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.name == "main")
+            .ok_or_else(|| format!("{fixture}: missing ordinary main"))?;
+        let code = plain(
+            main.body
+                .as_ref()
+                .ok_or("source comparison main has no body")?,
+        );
+        let id = source_fact_scope::Declaration::Ordinary(index);
+        let mut forged = elaborated.program.clone();
+        let certificate = forged
+            .logical_definitions
+            .iter_mut()
+            .find(|d| d.name.starts_with("$source postcondition"))
+            .ok_or("source comparison has no runtime proof certificate")?;
+        certificate.value = proof_kernel::Term::Constant {
+            name: "True.intro".into(),
+            levels: vec![],
+        };
+        cases.push((
+            elaborated.program,
+            id,
+            code.clone(),
+            json!({"function":"main"}),
+            true,
+        ));
+        cases.push((forged, id, code, json!({"function":"main"}), false));
+    }
+    Ok(cases)
+}
+
 pub fn compare(root: &Path, count: usize) -> bool {
     let result = (|| -> Result<(usize, usize), String> {
         let mut child = Adapter(
@@ -322,8 +401,10 @@ pub fn compare(root: &Path, count: usize) -> bool {
         );
         let mut input = child.0.stdin.take().unwrap();
         let mut output = BufReader::new(child.0.stdout.take().unwrap());
+        let source_cases = source_core_cases(root)?;
+        let total = count * 2 + source_cases.len();
         let mut accepted = 0;
-        for seed in 0..count * 2 {
+        for seed in 0..total {
             let (program, identity, code, mut request, expected) = if seed < count {
                 let (code, expected) = generated(seed);
                 (
@@ -333,9 +414,11 @@ pub fn compare(root: &Path, count: usize) -> bool {
                     json!({"function":"test"}),
                     expected,
                 )
-            } else {
+            } else if seed < count * 2 {
                 let (p, id, code, target, expected) = generic_case(seed - count);
                 (p, id, code, json!({"target":target}), expected)
+            } else {
+                source_cases[seed - count * 2].clone()
             };
             request["program"] = json!(program);
             request["code"] = wire(&code);
@@ -382,12 +465,12 @@ pub fn compare(root: &Path, count: usize) -> bool {
         if !child.0.wait().map_err(|e| e.to_string())?.success() {
             return Err("source-fact-scope adapter failed".into());
         }
-        Ok((count * 2, accepted))
+        Ok((total, accepted))
     })();
     match result {
         Ok((total, accepted)) => {
             println!(
-                "source fact scope: {total} requests, {accepted} accepted, 0 disagreements; ordinary/generic functions and trait/impl members, lexical scopes, joins and labeled transfers; frontend scope-map preservation remains a separate obligation"
+                "source fact scope: {total} requests, {accepted} accepted, 0 disagreements; ordinary/generic functions and trait/impl members, whole source-produced generic join programs and forged certificates, lexical scopes, joins and labeled transfers; frontend scope-map preservation remains a separate obligation"
             );
             true
         }

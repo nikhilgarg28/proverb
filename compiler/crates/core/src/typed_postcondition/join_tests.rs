@@ -1,0 +1,200 @@
+use super::c;
+use super::join::*;
+fn lam(
+    domain: crate::proof_kernel::Term,
+    body: crate::proof_kernel::Term,
+) -> crate::proof_kernel::Term {
+    crate::proof_kernel::Term::Lam {
+        domain: Box::new(domain),
+        body: Box::new(body),
+    }
+}
+use crate::proof_kernel::CheckedLogicEnv;
+use crate::typed_postcondition::control::{self, Boundary, Event, EventKind, Origin, Phase};
+use crate::{FnDecl, Mode, Operand, Param, Place, Program, RVal, Stmt, Ty, TypedPostcondition};
+
+#[test]
+fn later_branches_compose_every_predecessor_without_losing_old_captures() {
+    let copy = |name: &str| Operand::Copy(Place::Loc(name.into()));
+    let assign = |value| Stmt::Assign(Place::Loc("answer".into()), RVal::Use(Operand::Nat(value)));
+    let post = TypedPostcondition {
+        models: vec![],
+        evidence: vec![],
+        proof_arguments: None,
+        condition: lam(c("Bool"), lam(c("Bool"), lam(c("Nat"), c("True")))),
+        proof: c("True.intro"),
+    };
+    let function = FnDecl {
+        name: "branchAgain".into(),
+        linkage: Default::default(),
+        params: ["choice", "other"]
+            .into_iter()
+            .map(|name| Param {
+                name: name.into(),
+                mode: Mode::Val,
+                ty: Ty::Bool,
+            })
+            .collect(),
+        lparams: vec![],
+        lresults: vec![],
+        needs: vec![],
+        needs_p: vec![],
+        ret: Ty::Int(32),
+        ret_mode: Mode::Val,
+        gives: vec![],
+        gives_p: vec![],
+        typed_postcondition: Some(post.clone()),
+        body: Some(Stmt::Block(vec![
+            Stmt::Var("answer".into(), Ty::Int(32)),
+            Stmt::Ite(copy("choice"), Box::new(assign(7)), Box::new(assign(9))),
+            Stmt::Skip,
+            Stmt::Ite(
+                copy("other"),
+                Box::new(Stmt::Block(vec![Stmt::Skip, assign(13)])),
+                Box::new(Stmt::Block(vec![Stmt::Skip, assign(17)])),
+            ),
+            Stmt::Ret(copy("answer"), vec![]),
+        ])),
+    };
+    let program: Program =
+        serde_json::from_str(r#"{"structs":[],"enums":[],"perms":[],"fns":[]}"#).unwrap();
+    let events = [
+        ([2].as_slice(), 200),
+        (&[3, 0, 0], 201),
+        (&[3, 1, 0], 202),
+        (&[4], 203),
+    ]
+    .into_iter()
+    .map(|(path, id)| Event {
+        boundary: Boundary {
+            path: path.to_vec(),
+            phase: Phase::Before,
+        },
+        kind: EventKind::Site(id),
+    })
+    .collect::<Vec<_>>();
+    let boundaries = events
+        .iter()
+        .map(|e| e.boundary.clone())
+        .collect::<Vec<_>>();
+    let raw = control::derive(&program, &function, &post, &[], &[], &boundaries).unwrap();
+    let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+    let raw = control::with_events_mode(&mut env, raw, &events, true).unwrap();
+    let at = |id| {
+        raw.points
+            .iter()
+            .filter(|p| p.id == id)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let joined = merge_conditional(&mut env, &at(200)).unwrap();
+    let old = joined.point.state.binders.clone();
+    let mut initial = FlowState {
+        joined,
+        predecessors: at(200),
+    };
+    let fact = initial.joined.point.source.facts[0].clone();
+    initial
+        .event(
+            &mut env,
+            &EventKind::BoundProof {
+                id: 800,
+                ty: fact.ty,
+                proof: fact.proof,
+            },
+        )
+        .unwrap();
+    let yes = initial.clone().enter_branch(&mut env, at(201)).unwrap();
+    let no = initial.clone().enter_branch(&mut env, at(202)).unwrap();
+    let ending = |tag| {
+        at(203)
+            .into_iter()
+            .filter(|p| {
+                p.state
+                    .binders
+                    .iter()
+                    .any(|b| b.path == vec![3] && b.origin == Origin::BranchGuard(tag))
+            })
+            .collect::<Vec<_>>()
+    };
+    let yes = yes.advance_straight(&mut env, ending(true)).unwrap();
+    let no = no.advance_straight(&mut env, ending(false)).unwrap();
+    let arms = vec![yes, no];
+    let merged = join_continuations(&mut env, &arms, at(203)).unwrap();
+    assert!(merged.joined.point.state.binders.starts_with(&old));
+    assert_eq!(merged.joined.edges.len(), 4);
+    assert!(
+        merged
+            .joined
+            .point
+            .source
+            .facts
+            .iter()
+            .any(|f| f.origin == control::FactOrigin::Named(800))
+    );
+    for fact in &merged.joined.point.source.facts {
+        let source = SourceLemma {
+            domains: merged.joined.point.state.domains.clone(),
+            goal: fact.ty.clone(),
+            proof: fact.proof.clone(),
+        };
+        let edges = merged
+            .joined
+            .edges
+            .iter()
+            .map(|e| Predecessor {
+                domains: e.domains.clone(),
+                arguments: e.arguments.clone(),
+                goal: substitute(&e.arguments, &fact.ty).unwrap(),
+            })
+            .collect::<Vec<_>>();
+        instantiate(&mut env, &source, &edges).unwrap();
+    }
+    assert!(join_continuations(&mut env, &arms, at(203)[1..].to_vec()).is_err());
+    let mut duplicated = at(203);
+    duplicated[1] = duplicated[0].clone();
+    assert!(join_continuations(&mut env, &arms, duplicated).is_err());
+    let mut forged = arms.clone();
+    forged[0].joined.edges[0].domains.push(c("True"));
+    assert!(join_continuations(&mut env, &forged, at(203)).is_err());
+    let mut wrong = at(201);
+    for point in &mut wrong {
+        point.state.binders.last_mut().unwrap().origin = Origin::CallGuarantee;
+    }
+    assert!(initial.enter_branch(&mut env, wrong).is_err());
+}
+
+#[test]
+fn composed_edges_cannot_add_assumptions_to_an_empty_raw_context() {
+    let point = control::SourcePoint {
+        id: 1,
+        boundary: Boundary {
+            path: vec![],
+            phase: Phase::Before,
+        },
+        state: control::PointState {
+            binders: vec![],
+            domains: vec![],
+            locals: Default::default(),
+            local_order: vec![],
+            models: Default::default(),
+            evidence: vec![],
+            entry_inputs: vec![],
+        },
+        source: Default::default(),
+    };
+    let mut arm = FlowState {
+        joined: JoinedPoint {
+            point: point.clone(),
+            edges: vec![Edge {
+                domains: vec![],
+                arguments: vec![],
+            }],
+        },
+        predecessors: vec![point.clone()],
+    };
+    let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+    join_continuations(&mut env, &[arm.clone()], vec![point.clone()]).unwrap();
+    arm.joined.edges[0].domains.push(c("False"));
+    assert!(join_continuations(&mut env, &[arm], vec![point]).is_err());
+}

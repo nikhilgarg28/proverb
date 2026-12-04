@@ -95,7 +95,7 @@ struct Replay<'a, 's> {
     block: Node<'s>,
     initial: usize,
     consumed: usize,
-    counts: BTreeMap<Boundary, usize>,
+    first_fork: Option<usize>,
     shared: Vec<SharedSite<'a>>,
 }
 fn spine(term: &Term) -> (&Term, Vec<Term>) {
@@ -244,7 +244,7 @@ impl Replay<'_, '_> {
                     self.runtime(cx, state);
                     for (event_index, event) in self.events.get(at).into_iter().flatten().copied() {
                         self.consumed += 1;
-                        let shared = if self.counts.get(at).is_some_and(|count| *count > 1) {
+                        let shared = if self.first_fork.is_some_and(|first| event_index >= first) {
                             let hole = self.shared.len();
                             self.shared.push(SharedSite {
                                 point: SourcePoint {
@@ -324,7 +324,7 @@ impl Replay<'_, '_> {
                                 ));
                             }
                             ProofEvent::Return => shared_return = shared,
-                            ProofEvent::Join => {}
+                            ProofEvent::Fork(_) | ProofEvent::Arm(..) | ProofEvent::Join(_) => {}
                         }
                     }
                 }
@@ -572,21 +572,123 @@ impl Replay<'_, '_> {
         for site in &self.shared {
             groups.entry(site.event_index).or_default().push(site);
         }
+        struct Branch {
+            id: u32,
+            initial: join::FlowState,
+            saved: Saved,
+            scopes: SourceScopes,
+            arms: Vec<join::FlowState>,
+            started: bool,
+        }
         let mut flow: Option<join::FlowState> = None;
         let mut scopes = vec![];
+        let mut branches = Vec::<Branch>::new();
+        let mut started = false;
         for sites in groups.values() {
-            let mut current = match flow.take() {
-                None => {
-                    let (initial, active) = self.initial_join(cx, sites)?;
-                    scopes = active;
-                    initial
+            let points = sites.iter().map(|s| s.point.clone()).collect::<Vec<_>>();
+            let event = sites[0].event;
+            let mut current = match *event {
+                ProofEvent::Arm(id, tag) => {
+                    if points.iter().any(|p| {
+                        !p.state.binders.last().is_some_and(|b| {
+                            b.origin
+                                == proverb_core::typed_postcondition::control::Origin::BranchGuard(
+                                    tag,
+                                )
+                        })
+                    }) {
+                        return Err(unsupported(
+                            self.block,
+                            "a source arm with the wrong control guard",
+                        ));
+                    }
+                    let position = branches
+                        .iter()
+                        .rposition(|b: &Branch| b.id == id)
+                        .ok_or_else(|| unsupported(self.block, "a source arm without its fork"))?;
+                    if branches.len() > position + 1 && flow.is_some() {
+                        return Err(unsupported(
+                            self.block,
+                            "an unfinished nested source branch",
+                        ));
+                    }
+                    branches.truncate(position + 1);
+                    let branch = branches.last_mut().unwrap();
+                    if branch.started
+                        && let Some(arm) = flow.take()
+                    {
+                        branch.arms.push(arm);
+                    }
+                    branch.started = true;
+                    branch.saved.restore(cx);
+                    scopes = branch.scopes.clone();
+                    branch
+                        .initial
+                        .clone()
+                        .enter_branch(&mut cx.environment, points)
+                        .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?
                 }
-                Some(previous) => previous
-                    .advance_straight(
-                        &mut cx.environment,
-                        sites.iter().map(|s| s.point.clone()).collect(),
-                    )
-                    .map_err(|_| unsupported(self.block, "a later branch in shared proof code"))?,
+                ProofEvent::Join(id) => {
+                    let position = branches
+                        .iter()
+                        .rposition(|b: &Branch| b.id == id)
+                        .ok_or_else(|| unsupported(self.block, "a source join without its fork"))?;
+                    if branches.len() > position + 1 && flow.is_some() {
+                        return Err(unsupported(
+                            self.block,
+                            "an unfinished nested source branch",
+                        ));
+                    }
+                    branches.truncate(position + 1);
+                    let mut branch = branches.pop().unwrap();
+                    if let Some(arm) = flow.take() {
+                        branch.arms.push(arm);
+                    }
+                    let mut arms = vec![];
+                    for arm in branch.arms {
+                        let mut next = vec![];
+                        for predecessor in &arm.predecessors {
+                            let matches = points
+                                .iter()
+                                .filter(|p| p.state.binders.starts_with(&predecessor.state.binders))
+                                .collect::<Vec<_>>();
+                            let [point] = matches.as_slice() else {
+                                return Err(unsupported(
+                                    self.block,
+                                    "an ambiguous continuing branch path",
+                                ));
+                            };
+                            next.push((*point).clone());
+                        }
+                        arms.push(
+                            arm.advance_straight(&mut cx.environment, next)
+                                .map_err(|e| {
+                                    Box::new(codes::core_rejected(self.block.span(), &e))
+                                })?,
+                        );
+                    }
+                    branch.saved.restore(cx);
+                    scopes = branch.scopes;
+                    join::join_continuations(&mut cx.environment, &arms, points)
+                        .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?
+                }
+                _ => match flow.take() {
+                    None if !started => {
+                        let (initial, active) = self.initial_join(cx, sites)?;
+                        scopes = active;
+                        started = true;
+                        initial
+                    }
+                    None => {
+                        return Err(unsupported(
+                            self.block,
+                            "source proof code after a terminal path",
+                        ));
+                    }
+                    Some(previous) => previous
+                        .advance_straight(&mut cx.environment, points)
+                        .map_err(|e| Box::new(codes::core_rejected(self.block.span(), &e)))?,
+                },
             };
             let depth = current.joined.point.state.domains.len();
             let initial_names = cx
@@ -607,7 +709,15 @@ impl Replay<'_, '_> {
             self.runtime(cx, &current.joined.point.state);
             self.visible(cx, &current.joined.point.source);
             match sites[0].event {
-                ProofEvent::Join => {}
+                ProofEvent::Fork(id) => branches.push(Branch {
+                    id: *id,
+                    initial: current.clone(),
+                    saved: Saved::new(cx),
+                    scopes: scopes.clone(),
+                    arms: vec![],
+                    started: false,
+                }),
+                ProofEvent::Arm(..) | ProofEvent::Join(_) => {}
                 ProofEvent::Enter { parent, scope } => {
                     current
                         .event(
@@ -721,7 +831,7 @@ impl Replay<'_, '_> {
                     ));
                 }
             }
-            flow = Some(current);
+            flow = (!matches!(event, ProofEvent::Return)).then_some(current);
         }
         Ok(holes)
     }
@@ -749,17 +859,8 @@ pub(super) fn prove(
     }
     let mut counts = BTreeMap::new();
     count(&plan.steps, &mut counts);
-    let first_shared = sites
-        .events
-        .iter()
-        .position(|(at, _)| counts.get(at).is_some_and(|n| *n > 1));
-    let shared_count = first_shared.map(|i| counts[&sites.events[i].0]);
-    if sites.events.iter().enumerate().any(|(i, (at, _))| {
-        counts.get(at).is_none_or(|n| {
-            first_shared.is_some_and(|first| i >= first) && Some(*n) != shared_count
-        })
-    }) {
-        return Err(unsupported(block, "a later fork in shared proof code"));
+    if sites.events.iter().any(|(at, _)| !counts.contains_key(at)) {
+        return Err(unsupported(block, "a missing source proof boundary"));
     }
     if plan.entry_domains
         != cx
@@ -785,7 +886,10 @@ pub(super) fn prove(
         block,
         initial: cx.parameters.len(),
         consumed: 0,
-        counts: counts.clone(),
+        first_fork: sites
+            .events
+            .iter()
+            .position(|(_, event)| matches!(event, ProofEvent::Fork(_))),
         shared: vec![],
     };
     let answer = replay

@@ -1,0 +1,27 @@
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a:A,b:A)->Prop { a === b }
+fn identity<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
+    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));
+    x
+}
+fn nested<T: Copy>(x:T,y:T,a:bool,b:bool)->T {
+    let first = if a { x } else { y };
+    let old = first;
+    let h: @(same<ModelOf<T>>(old,old)) = {
+        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));
+        _
+    };
+    let second = if b {
+        let inside = if a { identity<T>(first) } else { identity<T>(y) };
+        prove(same<ModelOf<T>>(old,old)) by h;
+        inside
+    } else { identity<T>(x) };
+    prove(same<ModelOf<T>>(old,old)) by h;
+    let last = identity<T>(second);
+    prove(same<ModelOf<T>>(second,last));
+    last
+}
+fn main()->u32 {
+    let flag = nested<bool>(false,true,true,true);
+    if flag { 0 } else { nested<u32>(7,42,false,true) }
+}

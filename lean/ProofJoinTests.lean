@@ -358,4 +358,64 @@ def main : IO Unit := do
     (!(joinContinuations env [] [trueDone,falseDone] ((repeatedAt 203).drop 1)).isOk)
   require "joining continuations cannot duplicate one path in place of another"
     (!(joinContinuations env [] [trueDone,falseDone] ((repeatedAt 203).set 1 (repeatedAt 203)[0]!)).isOk)
+  let extraPremise := {trueDone with joined := {trueDone.joined with edges := trueDone.joined.edges.map fun edge =>
+    {edge with
+      domains := edge.domains ++ [.constant "True" []]
+      arguments := edge.arguments.map (fun term =>
+        (substitute ((List.range edge.domains.length).map fun i => ProofKernel.Term.bound (edge.domains.length-i)) term).toOption.get!)}}}
+  require "a composed edge cannot name an actual predecessor while adding a private premise"
+    (!(joinContinuations env [] [extraPremise,falseDone] (repeatedAt 203)).isOk)
+
+  for (throughComparison,ordered) in [(false,false),(true,false),(true,true)] do
+    let scalarPost : Proverb.TypedPostcondition := {
+      condition := .lam (c "Bool") (.lam (c "Bool") (c "True")),proof := c "True.intro"}
+    let statements := [Stmt.var "negated" .bool,.var "unrelated" (.int 32),
+      .caseE (.copy (.loc "b"))
+        (.cons "true" [] (blk [.assign (.loc "negated") (.use (.bool false)),.assign (.loc "unrelated") (.use (.nat 7))])
+          (.cons "false" [] (blk [.assign (.loc "negated") (.use (.bool true)),.assign (.loc "unrelated") (.use (.nat 9))]) .nil)),
+      .skip] ++
+      (if throughComparison then [Stmt.var "condition" .bool,
+        .assign (.loc "condition") (.prim (if ordered then "lt" else "eq")
+          (.copy (.loc (if ordered then "unrelated" else "negated")))
+          (if ordered then .nat 8 else .bool false))] else []) ++
+      [.caseE (.copy (.loc (if throughComparison then "condition" else "negated")))
+        (.cons "true" [] (.ret (.copy (.loc "b")) []) (.cons "false" [] .skip .nil)),
+       .ret (.copy (.loc "b")) []]
+    let scalar : FnDecl := {
+      name := "guardedJoin",params := [{name := "b",mode := .val,ty := .bool}]
+      ret := .bool,typedPostcondition := some scalarPost,body := some (blk statements)}
+    let site (index : Nat) : TypedPostcondition.StatementPath :=
+      List.replicate index .seqRight ++ (if index+1 < statements.length then [.seqLeft] else [])
+    let casePath := site (statements.length-2)
+    let events : List ProofControl.Event := [
+      {boundary := {path := [],phase := .before},kind := .enter 0 1},
+      {boundary := {path := site 3,phase := .before},kind := .proofSite 300},
+      {boundary := {path := casePath,phase := .before},kind := .proofSite 301},
+      {boundary := {path := casePath ++ [.arm "false"],phase := .before},kind := .proofSite 302}]
+    let .ok raw := ProofControl.derive env [] scalar scalarPost events [] [] {} [] true
+      | throw (IO.userError "guard-dependent conditional facts did not derive")
+    let points (id : Nat) := raw.points.filter (·.id == id)
+    let .ok first := mergeConditional env [] (points 300)
+      | throw (IO.userError "guard-dependent conditional source join did not derive")
+    let .ok comparison := (FlowState.mk first (points 300)).advanceStraight env [] (points 301)
+      | throw (IO.userError "guard-dependent comparison continuation did not derive")
+    let .ok selected := comparison.enterBranch env [] (points 302)
+      | throw (IO.userError "guard-dependent source branch did not derive")
+    let relevant := if ordered then "unrelated" else "negated"
+    let irrelevant := if ordered then "negated" else "unrelated"
+    let some equation := selected.joined.point.source.facts.find? (·.origin == .joinValue 300 relevant)
+      | throw (IO.userError "conditional Bool equation disappeared")
+    let .ok named := selected.applyEvent env [] (.boundProof 901 equation.type equation.proof)
+      | throw (IO.userError "control equation named copy did not check")
+    let .ok copied := named.applyEvent env [] (.proved 902 equation.type equation.proof)
+      | throw (IO.userError "control equation anonymous copy did not check")
+    let .ok outside := copied.applyEvent env [] (.leave 1)
+      | throw (IO.userError "control equation lexical cleanup failed")
+    require "a surviving actual guard retains its checked conditional Bool definition transitively"
+      (outside.joined.point.source.facts.any (·.origin == .joinValue 300 relevant) &&
+        outside.joined.point.source.facts.length == (if throughComparison then 3 else 2))
+    require "control dependency retention does not export unrelated joins or source proof copies"
+      (!(outside.joined.point.source.facts.any (·.origin == .joinValue 300 irrelevant)) &&
+        !(outside.joined.point.source.facts.any (·.origin == .named 901)) &&
+        !(outside.joined.point.source.facts.any (·.origin == .anonymous 902)))
   IO.println "proof-join: checked source lemma transport, dependent telescopes and capture rejection controls passed"

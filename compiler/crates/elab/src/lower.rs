@@ -39,7 +39,9 @@ pub(crate) enum ProofEvent {
     Enter { parent: u32, scope: u32 },
     Leave(u32),
     Return,
-    Join,
+    Fork(u32),
+    Arm(u32, bool),
+    Join(u32),
     Locate(u32),
     EndLocation(u32),
 }
@@ -1547,7 +1549,7 @@ impl<'a> Lw<'a> {
                 let ty = self.ty_of(inner)?;
                 let c = self.operand(inner)?;
                 match self.tys.kind(ty) {
-                    Kind::Bool => Ok(RVal::Use(self.not(c))),
+                    Kind::Bool => Ok(RVal::Use(self.not(c, e.span())?)),
                     Kind::Int(t) => {
                         let all_bits = if t.signed() {
                             "-1".into()
@@ -1685,20 +1687,16 @@ impl<'a> Lw<'a> {
     }
 
     /// `!c`, as a `case` on `c`.
-    fn not(&mut self, c: Operand) -> Operand {
+    fn not(&mut self, c: Operand, at: Span) -> R<Operand> {
         let t = self.temp(CTy::Bool);
-        self.emit(Stmt::Ite(
+        self.emit_conditional(
             c,
-            Box::new(Stmt::Assign(
-                Place::Loc(t.clone()),
-                RVal::Use(Operand::Bool(false)),
-            )),
-            Box::new(Stmt::Assign(
-                Place::Loc(t.clone()),
-                RVal::Use(Operand::Bool(true)),
-            )),
-        ));
-        Operand::Move(Place::Loc(t))
+            Stmt::Assign(Place::Loc(t.clone()), RVal::Use(Operand::Bool(false))),
+            Stmt::Assign(Place::Loc(t.clone()), RVal::Use(Operand::Bool(true))),
+            true,
+            at,
+        )?;
+        Ok(Operand::Move(Place::Loc(t)))
     }
 
     fn operator(&self, n: Node<'_>) -> String {
@@ -1743,7 +1741,7 @@ impl<'a> Lw<'a> {
             } else {
                 (short, rest)
             };
-            self.emit(Stmt::Ite(a, Box::new(then), Box::new(els)));
+            self.emit_conditional(a, then, els, true, e.span())?;
             return Ok(RVal::Use(Operand::Move(Place::Loc(t))));
         }
         let ty = self.ty_of(l)?;
@@ -1806,7 +1804,7 @@ impl<'a> Lw<'a> {
                 let (x, y) = if op == "<=" { (b, a) } else { (a, b) };
                 let t = self.temp(CTy::Bool);
                 self.emit(Stmt::Assign(Place::Loc(t.clone()), prim("lt", x, y)));
-                RVal::Use(self.not(Operand::Move(Place::Loc(t))))
+                RVal::Use(self.not(Operand::Move(Place::Loc(t)), e.span())?)
             }
             _ => return Err(ny(e.span(), "here", &format!("the operator `{op}`"))),
         })
@@ -2285,6 +2283,41 @@ impl<'a> Lw<'a> {
 
     // ---- statements --------------------------------------------------------
 
+    /// Keep the source controller's fork/arm/join boundaries explicit even for
+    /// Boolean operators lowered without source blocks.
+    fn emit_conditional(
+        &mut self,
+        test: Operand,
+        yes: Stmt,
+        no: Stmt,
+        continuing: bool,
+        at: Span,
+    ) -> R<()> {
+        if !self.typed_proofs {
+            self.emit(Stmt::Ite(test, Box::new(yes), Box::new(no)));
+            return Ok(());
+        }
+        let branch = self
+            .proof_markers
+            .branch_id()
+            .map_err(|message| Box::new(crate::codes::core_rejected(at, &message)))?;
+        self.proof_event(ProofEvent::Fork(branch), at)?;
+        let mut arm = |tag, body| -> R<Stmt> {
+            let marker = self
+                .proof_markers
+                .insert(ProofEvent::Arm(branch, tag), &mut self.taken)
+                .map_err(|message| Box::new(crate::codes::core_rejected(at, &message)))?;
+            Ok(Stmt::Block(vec![marker, body]))
+        };
+        let yes = arm(true, yes)?;
+        let no = arm(false, no)?;
+        self.emit(Stmt::Ite(test, Box::new(yes), Box::new(no)));
+        if continuing {
+            self.proof_event(ProofEvent::Join(branch), at)?;
+        }
+        Ok(())
+    }
+
     fn proof_event(&mut self, event: ProofEvent, at: Span) -> R<()> {
         let marker = self
             .proof_markers
@@ -2402,7 +2435,7 @@ impl<'a> Lw<'a> {
                 let no = self.end_branch(true);
                 self.deferred = deferred;
                 self.opened = opened;
-                self.emit(Stmt::Ite(test, Box::new(yes), Box::new(no)));
+                self.emit_conditional(test, yes, no, false, value.span())?;
                 Ok(())
             }
             _ => {
@@ -3360,10 +3393,7 @@ impl<'a> Lw<'a> {
             .map(|(s, _)| s)
             .collect();
         self.opened = self.agree(last_token(e), open_reaching)?.unwrap_or(opened);
-        self.emit(Stmt::Ite(c, Box::new(a), Box::new(b)));
-        if self.typed_proofs && (!a_ended || !b_ended) {
-            self.proof_event(ProofEvent::Join, e.span())?;
-        }
+        self.emit_conditional(c, a, b, !a_ended || !b_ended, e.span())?;
         Ok(())
     }
 
@@ -3664,11 +3694,7 @@ impl<'a> Lw<'a> {
         if let Some(s) = self.scopes.last_mut() {
             s.clear();
         }
-        self.emit(Stmt::Ite(
-            c,
-            Box::new(Stmt::Block(test)),
-            Box::new(Stmt::Block(leave)),
-        ));
+        self.emit_conditional(c, Stmt::Block(test), Stmt::Block(leave), true, e.span())?;
         self.open();
         let v = self.block_value(body)?;
         if v.is_some() {

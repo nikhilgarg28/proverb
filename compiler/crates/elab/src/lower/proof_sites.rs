@@ -57,6 +57,13 @@ pub(super) struct Stripped {
 }
 
 impl Markers {
+    pub fn branch_id(&self) -> Result<u32, String> {
+        self.owned
+            .len()
+            .try_into()
+            .map_err(|_| "too many source proof boundaries".into())
+    }
+
     pub fn insert(
         &mut self,
         event: ProofEvent,
@@ -174,7 +181,10 @@ impl Markers {
                                             .push(Code::Located(id, Box::new(group(code))));
                                     }
                                     ProofEvent::Return => {}
-                                    ProofEvent::Statement(_) | ProofEvent::Join => {
+                                    ProofEvent::Statement(_)
+                                    | ProofEvent::Fork(_)
+                                    | ProofEvent::Arm(..)
+                                    | ProofEvent::Join(_) => {
                                         return Err(
                                             "typed proof code reached the arithmetic scope bridge"
                                                 .into(),

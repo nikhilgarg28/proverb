@@ -32,7 +32,7 @@ pub struct Binder {
     pub origin: Origin,
     pub domain: Term,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PointState {
     pub binders: Vec<Binder>,
     pub domains: Vec<Term>,
@@ -312,7 +312,7 @@ pub enum FactOrigin {
     Named(u32),
     Anonymous(u32),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fact {
     pub origin: FactOrigin,
     pub owner: u32,
@@ -328,7 +328,7 @@ pub struct Rewrite {
     pub right: Term,
     pub proof: Term,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceContext {
     pub scopes: Vec<u32>,
     pub facts: Vec<Fact>,
@@ -380,7 +380,7 @@ pub struct Event {
     pub boundary: Boundary,
     pub kind: EventKind,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourcePoint {
     pub id: u32,
     pub boundary: Boundary,
@@ -487,9 +487,18 @@ impl SourceContext {
             }
             guarded_value(domain)
         }
+        fn joined_value(term: &Term) -> Option<&Term> {
+            let (Term::Constant { name, levels }, args) = spine(term) else {
+                return None;
+            };
+            let [_, value, _] = args.as_slice() else {
+                return None;
+            };
+            (name == "Eq" && levels == &[1]).then_some(*value)
+        }
         let mut selected = BTreeSet::new();
         let mut values = vec![];
-        let mut comparisons = vec![];
+        let mut dependencies = vec![];
         for (i, fact) in self.facts.iter().enumerate() {
             match &fact.origin {
                 FactOrigin::Runtime {
@@ -506,23 +515,29 @@ impl SourceContext {
                     ..
                 } => {
                     if let Some(value) = comparison_value(&fact.ty) {
-                        comparisons.push((i, value));
+                        dependencies.push((i, value));
+                    }
+                }
+                FactOrigin::JoinValue(..) => {
+                    if let Some(value) = joined_value(&fact.ty) {
+                        dependencies.push((i, value));
                     }
                 }
                 _ => {}
             }
         }
-        // Reachability in a finite graph of actual comparison binders. This is
-        // neither an arbitrary search limit nor export of unrelated guarantees.
+        // Reachability through actual comparison relations and checked generated
+        // value equations. Never export unrelated user/callee facts, even when
+        // their proposition happens to equal a required control relation.
         let mut at = 0;
         while at < values.len() {
             let needed = values[at];
             at += 1;
-            for &(i, result) in &comparisons {
+            for &(i, result) in &dependencies {
                 if result != needed || !selected.insert(i) {
                     continue;
                 }
-                for &(_, dependency) in &comparisons {
+                for &(_, dependency) in &dependencies {
                     if !values.contains(&dependency) && contains(&self.facts[i].ty, dependency)? {
                         values.push(dependency);
                     }
