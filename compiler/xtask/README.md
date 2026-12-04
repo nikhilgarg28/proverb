@@ -56,3 +56,7 @@ The separate `generic-witness` generator covers generic implementation evidence,
 including dependent model/bound telescopes, merged actual arguments, declaration
 arity, missing bounds, false witnesses and cycles. Actual-kernel source requests
 include both supplied and inherited generic implementation laws.
+
+The core proof-case exporter and proof-kernel reference run from `lean/`,
+where Elan can find the pinned `lean-toolchain`. Neither command requires a
+global/default Elan toolchain; output paths remain rooted in the repository.

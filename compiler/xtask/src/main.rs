@@ -1016,6 +1016,7 @@ fn verdict(r: &Result<(), String>) -> String {
 fn diff_evidence(root: &Path, exporter: &Path, count: usize, kind: &str) -> bool {
     let out = root.join(format!("compiler/target/fuzz-{kind}.jsonl"));
     if !Command::new(exporter)
+        .current_dir(root.join("lean"))
         .arg(kind)
         .arg(count.to_string())
         .arg(&out)
@@ -1198,4 +1199,36 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
         && comparisons
         && evidence
         && members
+}
+
+#[cfg(all(test, unix))]
+mod exporter_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn proof_exports_run_beside_the_pinned_lean_toolchain() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("proverb-export-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(root.join("lean")).unwrap();
+        fs::create_dir_all(root.join("compiler/target")).unwrap();
+        fs::write(root.join("lean/lean-toolchain"), "pinned-test-toolchain").unwrap();
+        let exporter = root.join("lean/export");
+        fs::write(
+            &exporter,
+            "#!/bin/sh\ntest -f lean-toolchain || exit 23\n: > \"$3\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&exporter, fs::Permissions::from_mode(0o755)).unwrap();
+        let ok = diff_evidence(&root, &exporter, 0, "certificate");
+        fs::remove_dir_all(root).unwrap();
+        assert!(
+            ok,
+            "exporter could not find the project's pinned Lean toolchain"
+        );
+    }
 }

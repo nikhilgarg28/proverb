@@ -44,6 +44,7 @@ pub fn compare(root: &Path, generated: usize) -> bool {
         return false;
     }
     let result = Command::new(&executable)
+        .current_dir(root.join("lean"))
         .stdin(Stdio::from(File::open(&input).unwrap()))
         .stdout(Stdio::from(File::create(&output).unwrap()))
         .stderr(Stdio::piped())
