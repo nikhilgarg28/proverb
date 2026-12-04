@@ -3,19 +3,10 @@
 
 
 
-fn f(a: u32) -> u32 { ((a) + true) }
+fn f(a: u32) -> u32 { (wrongꞏdef((a))) }
 
 fn wrongꞏdef(eꞏp0: u32) -> u32 { ((eꞏp0) + true) }
 == reported
-error[P0200]: expected `u32`, found `bool`
- --> app/main.prvb:5:23
-  |
-5 | fn f(a: u32) -> u32 { wrong!(a) }
-  |                       ^^^^^^^^^ this is `bool`
-  |                       --------- the other operand
-  |
-  = this is in the code that `wrong!` generates for this use
-
 error[P0200]: expected `u32`, found `bool`
  --> app/main.prvb:3:45
   |

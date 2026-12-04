@@ -16,6 +16,7 @@
 
 mod cleanup;
 pub mod codes;
+mod inline;
 mod logic;
 pub mod logical_access;
 mod lower;
@@ -465,9 +466,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     // each function on its own, on whichever thread takes it
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
-        // a macro's template is checked where it is declared for its names
-        // and types; its code is checked as core at each use (RFC 0006)
-        if in_std(f.file) || f.logic || proverb_macros::is_definition(&f.name) {
+        if in_std(f.file) || f.logic {
             return None;
         }
         let empty = proverb_types::Body::default();
@@ -495,9 +494,32 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     let mut trait_members: HashMap<ItemId, Vec<proverb_core::GenericFnDecl>> = HashMap::default();
     let mut impl_members: HashMap<proverb_types::ImplId, Vec<proverb_core::GenericFnDecl>> =
         HashMap::default();
-    for (f, r) in sigs.fns.iter().zip(lowered) {
+    // the definition checks of macros, as core, and each function's uses
+    // (RFC 0006): placed by `inline` below
+    let mut defs: HashMap<String, (proverb_core::FnDecl, Vec<Vec<inline::Captured>>)> =
+        HashMap::default();
+    let mut def_failed: HashMap<String, (FileId, proverb_syntax::Diagnostic)> = HashMap::default();
+    let mut fn_uses: HashMap<String, (FileId, proverb_syntax::Span, Vec<Vec<inline::Captured>>)> =
+        HashMap::default();
+    for (i, (f, r)) in sigs.fns.iter().zip(lowered).enumerate() {
+        if proverb_macros::is_definition(&f.name) {
+            let core = names.fns[&FnId(i as u32)].clone();
+            match r {
+                Some(Ok((decl, uses))) => {
+                    defs.insert(core, (decl, uses));
+                }
+                Some(Err(d)) => {
+                    def_failed.insert(core, (f.file, *d));
+                }
+                None => {}
+            }
+            continue;
+        }
         match r {
-            Some(Ok(decl)) => {
+            Some(Ok((decl, uses))) => {
+                if !uses.is_empty() {
+                    fn_uses.insert(decl.name.clone(), (f.file, f.name_span, uses));
+                }
                 let lw = lower::Types {
                     sigs,
                     names: &names,
@@ -556,6 +578,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
             None => {}
         }
     }
+    place_macro_uses(&mut program, defs, def_failed, fn_uses, &mut diags);
     let mut traits: Vec<_> = sigs.traits.iter().collect();
     traits.sort_by_key(|(id, _)| id.0);
     'traits: for (&id, tr) in traits {
@@ -978,4 +1001,79 @@ pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileI
         None => (FileId(0), proverb_syntax::Span::at(0)),
     };
     Some((file, codes::core_rejected(span, &err)))
+}
+
+/// Place the code of each macro use the front end checked as a call
+/// (`inline`): first in the definitions, whose templates may use macros,
+/// then in the program's functions.
+fn place_macro_uses(
+    program: &mut proverb_core::Program,
+    mut defs: HashMap<String, (proverb_core::FnDecl, Vec<Vec<inline::Captured>>)>,
+    def_failed: HashMap<String, (FileId, proverb_syntax::Diagnostic)>,
+    mut fn_uses: HashMap<String, (FileId, proverb_syntax::Span, Vec<Vec<inline::Captured>>)>,
+    diags: &mut Vec<(FileId, proverb_syntax::Diagnostic)>,
+) {
+    if defs.is_empty() && fn_uses.is_empty() {
+        return;
+    }
+    let mut done: HashMap<String, proverb_core::FnDecl> = HashMap::default();
+    let mut next = 0usize;
+    // a definition whose template uses macros is placed after theirs
+    for _ in 0..=proverb_macros::ROUNDS {
+        let names: Vec<String> = defs.keys().cloned().collect();
+        for name in names {
+            let (decl, uses) = &defs[&name];
+            let mut d = decl.clone();
+            let ok = match d.body.as_mut() {
+                Some(b) => inline::uses(b, uses, &done, &mut next).is_ok(),
+                None => true,
+            };
+            if ok {
+                defs.remove(&name);
+                done.insert(name, d);
+            }
+        }
+        if defs.is_empty() {
+            break;
+        }
+    }
+    let mut reported: std::collections::HashSet<String> = Default::default();
+    for f in program.fns.iter_mut().chain(
+        program
+            .generics
+            .functions
+            .iter_mut()
+            .map(|g| &mut g.definition),
+    ) {
+        let Some((file, span, uses)) = fn_uses.remove(&f.name) else {
+            continue;
+        };
+        let Some(body) = f.body.as_mut() else {
+            continue;
+        };
+        if let Err(why) = inline::uses(body, &uses, &done, &mut next) {
+            // a template that could not be made core is reported once, at
+            // the macro
+            let failed = def_failed
+                .iter()
+                .find(|(n, _)| why.contains(n.as_str()))
+                .filter(|(n, _)| reported.insert((*n).clone()));
+            match failed {
+                Some((_, (file, d))) => diags.push((*file, d.clone())),
+                None if failed.is_none()
+                    && !def_failed.keys().any(|n| why.contains(n.as_str())) =>
+                {
+                    diags.push((
+                        file,
+                        codes::not_yet(
+                            span,
+                            "in this function",
+                            &format!("a macro use whose code cannot be placed: {why}"),
+                        ),
+                    ))
+                }
+                None => {}
+            }
+        }
+    }
 }

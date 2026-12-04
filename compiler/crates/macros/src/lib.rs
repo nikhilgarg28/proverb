@@ -281,6 +281,8 @@ struct State<'a> {
     /// how many uses have been expanded in the file: each gives the
     /// variables of its templates names of their own
     uses: usize,
+    /// each macro's summary, from its definition check
+    summaries: HashMap<String, Option<Vec<(String, bool)>>>,
 }
 
 fn expand_file(
@@ -289,7 +291,11 @@ fn expand_file(
     defs: &[&Macro],
     mut diags: Vec<Diagnostic>,
 ) -> FileOut {
-    let mut state = State { macros, uses: 0 };
+    let mut state = State {
+        macros,
+        uses: 0,
+        summaries: HashMap::new(),
+    };
     let mut text = f.text.to_string();
     let mut parsed = f.parsed.clone();
     let mut rounds: Vec<Round> = Vec::new();
@@ -318,7 +324,7 @@ fn expand_file(
         // each macro's template, to be checked where it is declared
         if round_no == 0 {
             for m in defs {
-                let (text, marks) = definition(m);
+                let (text, marks, _) = definition(m);
                 edits.push(Edit {
                     span: Span::at(f.text.len() as u32),
                     text,
@@ -725,6 +731,56 @@ impl State<'_> {
                 format!("{n} expected"),
             )));
         }
+        // the cheap path: the use is checked as a call of the template's
+        // definition check, with the arguments in the order the template
+        // places them; elaboration places each argument's code where the
+        // template places it. An argument that names anything may touch the
+        // caller's places, so it must be placed exactly once, evaluated
+        // whenever the template is.
+        let summary = self
+            .summaries
+            .entry(name.to_string())
+            .or_insert_with(|| definition(m).2)
+            .clone();
+        if let Some(placed) = summary {
+            let names_something = |a: &Node| {
+                a.children()
+                    .any(|t| matches!(t.kind(), Kind::Ident | Kind::SelfLower | Kind::SelfUpper))
+            };
+            let fits = m.params.iter().zip(&args).all(|(p, a)| {
+                let at: Vec<&(String, bool)> =
+                    placed.iter().filter(|(b, _)| *b == p.name).collect();
+                !names_something(a) || (at.len() == 1 && at[0].1)
+            });
+            if fits {
+                let mut b = Built::default();
+                b.push(&format!("({}{DEFINITION}(", m.name));
+                for (j, (base, _)) in placed.iter().enumerate() {
+                    if j > 0 {
+                        b.push(", ");
+                    }
+                    let i = m
+                        .params
+                        .iter()
+                        .position(|p| p.name == *base)
+                        .expect("a parameter");
+                    b.push("(");
+                    b.copy(args[i].text(text), args[i].span());
+                    b.push(")");
+                }
+                b.push("))");
+                return Ok(Edit {
+                    span,
+                    text: b.text,
+                    copies: b.copies,
+                    by: Some(name.to_string()),
+                    failed: false,
+                    blanked: false,
+                    items: Vec::new(),
+                    marks: Vec::new(),
+                });
+            }
+        }
         // the values of the parameters
         let mut env: HashMap<String, Value> = HashMap::new();
         for (p, a) in m.params.iter().zip(&args) {
@@ -904,6 +960,8 @@ struct Definition<'m> {
     marks: Vec<(usize, usize, Span)>,
     lets: HashMap<String, &'m def::Let>,
     var: usize,
+    /// whether a literal parameter is placed: its value is known only at a use
+    lit_placed: bool,
 }
 
 impl Definition<'_> {
@@ -935,6 +993,7 @@ impl Definition<'_> {
             marks: Vec::new(),
             lets: HashMap::new(),
             var: 0,
+            lit_placed: false,
         };
         d.template(t);
         d.out
@@ -942,6 +1001,9 @@ impl Definition<'_> {
 
     fn splice(&mut self, x: &str) {
         if let Some(p) = self.m.params.iter().find(|p| p.name == x) {
+            if matches!(p.kind, ParamKind::Lit(_)) {
+                self.lit_placed = true;
+            }
             let text = match &p.kind {
                 ParamKind::Code(Category::Expr, _) => {
                     let ty = match &p.ty {
@@ -979,9 +1041,14 @@ impl Definition<'_> {
     }
 }
 
+/// What a template's summary says: each placement's parameter, and whether
+/// it is evaluated exactly once whenever the template is; `None` when uses
+/// are checked by expansion.
+type Summary = Option<Vec<(String, bool)>>;
+
 /// The function that checks a macro's template where it is declared, and
 /// the parts of it that come from each template.
-fn definition(m: &Macro) -> (String, Vec<(usize, usize, Span)>) {
+fn definition(m: &Macro) -> (String, Vec<(usize, usize, Span)>, Summary) {
     let mut d = Definition {
         m,
         out: String::new(),
@@ -990,6 +1057,7 @@ fn definition(m: &Macro) -> (String, Vec<(usize, usize, Span)>) {
         marks: Vec::new(),
         lets: m.lets.iter().map(|l| (l.name.clone(), l)).collect(),
         var: 0,
+        lit_placed: false,
     };
     match &m.tail {
         Tail::Template(t) => d.template(t),
@@ -1046,7 +1114,97 @@ fn definition(m: &Macro) -> (String, Vec<(usize, usize, Span)>) {
         .into_iter()
         .map(|(a, b, s)| (a + at, b + at, s))
         .collect();
-    (text, marks)
+    let exposed = m.lets.iter().any(|l| matches!(l.init, Init::Exposed(_)));
+    let code_only = m.params.iter().all(|p| {
+        matches!(
+            p.kind,
+            ParamKind::Code(Category::Expr, _) | ParamKind::Lit(_)
+        )
+    });
+    // a value of `()` has no place in the core to put its argument's code at
+    let units = d.params.iter().any(|(_, t)| t.replace(' ', "") == "()");
+    let cheap = (m.result == Category::Expr
+        && !units
+        && d.generics.is_empty()
+        && !d.lit_placed
+        && !exposed
+        && code_only)
+        .then(|| placements(&text, &d.params))
+        .flatten();
+    (text, marks, cheap)
+}
+
+/// What the summary of a template says, from its definition check: for each
+/// placement in order, its parameter and whether it is evaluated exactly
+/// once whenever the template is (not under a branch, a loop, a closure or
+/// the right of `&&` or `||`). `None` when the template can leave the code
+/// it is placed in (`return`, `?`, `break` or `continue` of a loop it does
+/// not declare): such a use is checked by expansion.
+fn placements(text: &str, params: &[(String, String)]) -> Option<Vec<(String, bool)>> {
+    let parsed = proverb_syntax::parse(text);
+    if !parsed.diags.is_empty() {
+        return None;
+    }
+    let mut once: HashMap<String, bool> = HashMap::new();
+    let mut exits = false;
+    fn walk(
+        n: Node,
+        text: &str,
+        cond: bool,
+        loops: usize,
+        once: &mut HashMap<String, bool>,
+        exits: &mut bool,
+    ) {
+        match n.kind() {
+            Kind::ReturnExpr | Kind::TryExpr => *exits = true,
+            Kind::BreakExpr | Kind::ContinueExpr if loops == 0 => *exits = true,
+            Kind::PathExpr => {
+                let t = n.text(text);
+                if t.contains(GENERATED) {
+                    once.insert(t.to_string(), !cond);
+                }
+            }
+            _ => {}
+        }
+        let kids: Vec<Node> = n.children().filter(|c| !c.is_token()).collect();
+        let is_loop = matches!(n.kind(), Kind::WhileExpr | Kind::LoopExpr | Kind::ForExpr);
+        let toks: Vec<&str> = n
+            .children()
+            .filter(|c| c.is_token())
+            .map(|c| c.text(text))
+            .collect();
+        let lazy_op = n.kind() == Kind::BinExpr && toks.iter().any(|t| *t == "&" || *t == "|");
+        for (i, c) in kids.iter().enumerate() {
+            // what of a node is evaluated once whenever the node is
+            let first = i == 0;
+            let c_cond = cond
+                || match n.kind() {
+                    Kind::IfExpr | Kind::MatchExpr => !first,
+                    Kind::ForExpr => c.kind() == Kind::Block,
+                    Kind::WhileExpr | Kind::LoopExpr | Kind::ClosureExpr => true,
+                    Kind::BinExpr => lazy_op && !first,
+                    _ => false,
+                };
+            walk(*c, text, c_cond, loops + usize::from(is_loop), once, exits);
+        }
+    }
+    let f = parsed
+        .tree
+        .root()
+        .children()
+        .find(|c| c.kind() == Kind::FnItem)?;
+    let body = f.child(Kind::Block)?;
+    walk(body, text, false, 0, &mut once, &mut exits);
+    if exits {
+        return None;
+    }
+    params
+        .iter()
+        .map(|(p, _)| {
+            let base = p.split(GENERATED).next().unwrap_or(p).to_string();
+            Some((base, *once.get(p)?))
+        })
+        .collect()
 }
 
 /// Place a value in a template.

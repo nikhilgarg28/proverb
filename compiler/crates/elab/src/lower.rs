@@ -220,6 +220,9 @@ struct Lw<'a> {
     /// Prefix openings are checked by typed contract elaboration against entry
     /// captures. Other positions fail closed until their captures are retained.
     logical_rewrites: FastSet<u32>,
+    /// the arguments of each macro use in the function, as lowered, for
+    /// `inline` to place (RFC 0006)
+    uses: Vec<Vec<crate::inline::Captured>>,
 }
 
 /// An alias, `let x = &p;` or `let x = &mut p;` (`values.alias`): in the
@@ -403,7 +406,7 @@ pub(crate) fn function(
     id: FnId,
     f: &FnSig,
     body: &Body,
-) -> R<FnDecl> {
+) -> R<(FnDecl, Vec<Vec<crate::inline::Captured>>)> {
     let world = &resolved.world;
     let file = world.file(f.file);
     let tree = &file.parsed.tree;
@@ -463,6 +466,7 @@ pub(crate) fn function(
         aliases: Vec::new(),
         flows: Vec::new(),
         shown: HashMap::default(),
+        uses: Vec::new(),
         logical_rewrites: if crate::logic::typed_postcondition(resolved, checked, id) {
             decl.child(K::Block)
                 .into_iter()
@@ -546,21 +550,25 @@ pub(crate) fn function(
     }
     let stmts = lw.blocks.pop().unwrap_or_default();
     let _ = id;
-    Ok(FnDecl {
-        lresults: Vec::new(),
-        ret_mode: proverb_core::Mode::Val,
-        typed_postcondition: None,
-        linkage: crate::linkage(decl, f.vis, &f.name),
-        name: names.fns[&id].clone(),
-        params,
-        lparams: Vec::new(),
-        needs: Vec::new(),
-        needs_p,
-        ret,
-        gives: Vec::new(),
-        gives_p,
-        body: block.map(|_| Stmt::Block(stmts)),
-    })
+    let uses = std::mem::take(&mut lw.uses);
+    Ok((
+        FnDecl {
+            lresults: Vec::new(),
+            ret_mode: proverb_core::Mode::Val,
+            typed_postcondition: None,
+            linkage: crate::linkage(decl, f.vis, &f.name),
+            name: names.fns[&id].clone(),
+            params,
+            lparams: Vec::new(),
+            needs: Vec::new(),
+            needs_p,
+            ret,
+            gives: Vec::new(),
+            gives_p,
+            body: block.map(|_| Stmt::Block(stmts)),
+        },
+        uses,
+    ))
 }
 
 impl<'a> Lw<'a> {
@@ -1515,6 +1523,31 @@ impl<'a> Lw<'a> {
             )
         })?;
         self.not_std(fid, callee.span())?;
+        // a macro use the front end checked as a call of the template's
+        // definition check: its arguments are lowered each on its own, and
+        // placed where the template places them (`inline`)
+        if proverb_macros::is_definition(&f.name) {
+            let args: Vec<Node<'a>> = e.child(K::Args).map(exprs).unwrap_or_default();
+            let mut captured = Vec::new();
+            for a in args {
+                self.blocks.push(Vec::new());
+                let value = self.operand(a);
+                let stmts = self.blocks.pop().unwrap_or_default();
+                captured.push((stmts, value?));
+            }
+            self.uses.push(captured);
+            return Ok(RVal::Call(
+                format!(
+                    "{}{}{}",
+                    self.tys.names.fns[&fid],
+                    crate::inline::USE,
+                    self.uses.len() - 1
+                ),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ));
+        }
         let modes = Self::modes_of(f);
         let args = self.args(e, &modes)?;
         if !f.generics.is_empty()

@@ -3,7 +3,7 @@
 
 
 
-fn f(aꞏ1: u32) -> u32 { ((aꞏ1)) }
+fn f(aꞏ1: u32) -> u32 { (idꞏdef((aꞏ1))) }
 
 fn idꞏdef(eꞏp0: u32) -> u32 { ((eꞏp0)) }
 == reported

@@ -567,6 +567,11 @@ impl World {
     /// Whether an item can be named from a file (`mod.vis`).
     pub fn visible(&self, item: &Item, from: FileId) -> bool {
         let here = self.file(from).module;
+        // the definition check of a macro is reached by the macro's uses,
+        // and what it names is judged where the macro is declared (RFC 0006)
+        if proverb_macros::is_definition(&item.name) {
+            return self.module(item.module).package == self.module(here).package;
+        }
         item.file == from
             || match item.vis {
                 Vis::File => false,
