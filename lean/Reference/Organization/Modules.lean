@@ -91,6 +91,10 @@ inductive ImportTree where
   | group (parentPath : List String) (entries : List ImportTree)
   deriving Repr
 
+/-- Explicit dependency anchors bypass a local name of the same spelling. -/
+def importRoot (absolute : Bool) (localBinding dependency : Option String) : Option String :=
+  if absolute then dependency else localBinding.orElse (fun _ => dependency)
+
 structure ImportRequest where
   path : List String
   alias : Option String
@@ -160,6 +164,21 @@ def globClosure (named : List Binding) (rules : List Glob) : List Binding :=
   let bound := named.length * (rules.length + 1) * (rules.length + named.length + 1)
   (List.range bound).foldl (fun known _ =>
     globStep named rules known) named
+
+structure MethodCandidate where
+  identity : String
+  traitId : Option String
+  accessible : Bool := true
+  deriving BEq, Repr
+
+/-- Typed receiver matching precedes discovery. A declared or imported
+trait, prelude entry, or applicable bound supplies its identity. -/
+def selectMethods (scope evidence : List String) (candidates : List MethodCandidate) :
+    List MethodCandidate :=
+  let visible := candidates.filter fun c =>
+    c.accessible && c.traitId.all (fun t => scope.contains t || evidence.contains t)
+  let inherent := visible.filter (fun c => c.traitId.isNone)
+  if inherent.isEmpty then visible.eraseDups else inherent.eraseDups
 
 inductive ModuleFileError where
   | missing | ambiguous | packageBoundary | cycle
