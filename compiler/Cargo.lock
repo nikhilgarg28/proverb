@@ -469,6 +469,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-eval"
+version = "0.0.0"
+dependencies = [
+ "proverb-core",
+ "serde_json",
+]
+
+[[package]]
 name = "proverb-macros"
 version = "0.0.0"
 dependencies = [
@@ -516,6 +524,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-eval",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-target",
