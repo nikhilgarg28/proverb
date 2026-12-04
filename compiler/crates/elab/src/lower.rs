@@ -9,7 +9,9 @@
 
 use crate::Names;
 use crate::codes::not_yet;
-use proverb_core::{Arg, Arm, FnDecl, Operand, Param, Place, RVal, Stmt, Term, Ty as CTy};
+use proverb_core::{
+    Arg, Arm, FnDecl, Ix, Operand, Param, Place, RVal, Root, Stmt, Term, Ty as CTy,
+};
 use proverb_resolve::{Def, FileId, LocalKind, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 use proverb_types::ty::{FastHasher, FastMap};
@@ -87,6 +89,10 @@ impl Types<'_> {
                 CTy::Int(t.bits(self.sigs.target))
             }),
             Kind::Bool => Some(CTy::Bool),
+            Kind::Array(elem, Some(len)) if len <= u64::from(u32::MAX) => {
+                Some(CTy::Array(Box::new(self.core_ty(elem)?), len))
+            }
+            Kind::Slice(elem) => Some(CTy::Slice(Box::new(self.core_ty(elem)?))),
             Kind::Tuple(l) if self.list_empty(l) => Some(CTy::Unit),
             Kind::Never => Some(CTy::Unit),
             Kind::Param(i) => self
@@ -156,6 +162,7 @@ impl Types<'_> {
         match self.kind(t) {
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Never => true,
             Kind::Tuple(l) => self.list_empty(l),
+            Kind::Array(elem, _) => self.copy(elem),
             Kind::Param(i) => self.parameters.get(i as usize).is_some_and(|p| p.copy),
             Kind::Associated(id, token, _) => self
                 .sigs
@@ -176,6 +183,7 @@ impl Types<'_> {
         match self.kind(t) {
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Never | Kind::Float(_) => true,
             Kind::Tuple(l) => self.list_empty(l),
+            Kind::Array(elem, _) => self.plain(elem),
             Kind::Adt(id, _) => self.sigs.adts.get(&id).is_some_and(|a| {
                 !a.not_discard
                     && a.fields.iter().all(|f| f.logical || self.plain(f.ty))
@@ -712,8 +720,7 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
-    /// A temporary of a type, declared in the current block.
-    fn temp(&mut self, ty: CTy) -> String {
+    fn fresh_name(&mut self) -> String {
         let name = loop {
             let n = format!("_t{}", self.next);
             self.next += 1;
@@ -722,6 +729,12 @@ impl<'a> Lw<'a> {
             }
         };
         self.taken.insert(name.clone());
+        name
+    }
+
+    /// A temporary of a type, declared in the current block.
+    fn temp(&mut self, ty: CTy) -> String {
+        let name = self.fresh_name();
         self.emit(Stmt::Var(name.clone(), ty));
         self.scopes
             .last_mut()
@@ -900,7 +913,8 @@ impl<'a> Lw<'a> {
                     self.open_place(&x);
                 }
             }
-            _ => return Err(ny(inner.span(), "here", "this alias")),
+            Place::Elem(..) | Place::Range(..) => {}
+            Place::Stat(..) => return Err(ny(inner.span(), "here", "this alias")),
         }
         let core = self.declare(name_tok.index(), name_tok.text(self.text));
         let core_mode = match mode {
@@ -997,6 +1011,13 @@ impl<'a> Lw<'a> {
     /// whole alias leaves it moved-out until it is given a value again.
     fn place_operand(&mut self, p: Place, ty: Ty, at: Span) -> R<Operand> {
         let copy = self.tys.copy(ty);
+        if !copy && matches!(p, Place::Elem(..) | Place::Range(..)) {
+            return Err(ny(
+                at,
+                "borrow the indexed place instead",
+                "moving an array or slice element",
+            ));
+        }
         let kind = if copy { Use::Read } else { Use::Change };
         self.check_use(&p, kind, at)?;
         if !copy && let Some((held, bound)) = self.held_by_shared(&p) {
@@ -1075,6 +1096,7 @@ impl<'a> Lw<'a> {
                     "a place that is not a local or a field of one",
                 )),
             },
+            K::IndexExpr => self.index_place(e),
             K::FieldExpr => {
                 let base = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this field"))?;
                 let field = e
@@ -1095,12 +1117,77 @@ impl<'a> Lw<'a> {
         }
     }
 
+    /// Save the evaluated index before another call argument can change it.
+    fn index_value(&mut self, e: Node<'a>) -> R<Ix> {
+        let core = self.core_ty(self.ty_of(e)?, e.span())?;
+        if !matches!(core, CTy::TargetInt(_, false)) {
+            return Err(ny(e.span(), "an index requires `usize`", "this index"));
+        }
+        let value = self.operand(e)?;
+        if let Operand::TargetInteger(_, false, ref n) = value
+            && let Ok(n) = n.parse()
+        {
+            return Ok(Ix::Lit(n));
+        }
+        let name = self.temp(core);
+        self.emit(Stmt::Assign(Place::Loc(name.clone()), RVal::Use(value)));
+        Ok(Ix::Loc(name))
+    }
+
+    fn index_place(&mut self, e: Node<'a>) -> R<Place> {
+        let parts = exprs(e);
+        let [base, index] = parts.as_slice() else {
+            return Err(ny(e.span(), "here", "this index"));
+        };
+        if !matches!(
+            self.tys.kind(self.ty_of(*base)?),
+            Kind::Array(..) | Kind::Slice(_)
+        ) {
+            return Err(ny(base.span(), "here", "indexing through an accessor"));
+        }
+        let Place::Loc(name) = self.place(*base)? else {
+            return Err(ny(
+                base.span(),
+                "here",
+                "indexing a place other than a local",
+            ));
+        };
+        if index.kind() != K::RangeExpr {
+            return Ok(Place::Elem(Root::Loc(name), self.index_value(*index)?));
+        }
+        let dots = index.child(K::DotDot).ok_or_else(|| {
+            ny(
+                index.span(),
+                "use a half-open range",
+                "an inclusive slice range",
+            )
+        })?;
+        let ends = exprs(*index);
+        let lo = match ends.iter().find(|end| end.span().end <= dots.span().start) {
+            Some(lo) => self.index_value(*lo)?,
+            None => Ix::Lit(0),
+        };
+        let hi = match ends.iter().find(|end| end.span().start >= dots.span().end) {
+            Some(hi) => self.index_value(*hi)?,
+            None => {
+                let bits = IntTy::Usize.bits(self.checked.sigs.target);
+                let saved = self.temp(CTy::TargetInt(bits, false));
+                self.emit(Stmt::Assign(
+                    Place::Loc(saved.clone()),
+                    RVal::LenUsize(Place::Loc(name.clone()), bits),
+                ));
+                Ix::Loc(saved)
+            }
+        };
+        Ok(Place::Range(Root::Loc(name), lo, hi))
+    }
+
     /// Whether an expression names a place, without writing anything.
     fn is_place(&self, e: Node<'_>) -> bool {
         match e.kind() {
             K::ParenExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             K::PathExpr => self.local_of(e).is_some(),
-            K::FieldExpr => first_expr(e).is_some_and(|b| self.is_place(b)),
+            K::FieldExpr | K::IndexExpr => first_expr(e).is_some_and(|b| self.is_place(b)),
             _ => false,
         }
     }
@@ -1245,6 +1332,8 @@ impl<'a> Lw<'a> {
     /// A right-hand side: what can be assigned to a place in one statement.
     fn rval(&mut self, e: Node<'a>) -> R<RVal> {
         match e.kind() {
+            K::ArrayExpr => self.array(e),
+            K::RepeatExpr => self.repeat(e),
             K::BinExpr => self.binary(e),
             K::PrefixExpr if e.child(K::Bang).is_some() => {
                 let inner = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this negation"))?;
@@ -1292,6 +1381,57 @@ impl<'a> Lw<'a> {
             _ if self.is_place(e) => Ok(RVal::Use(self.operand(e)?)),
             _ => Err(ny(e.span(), "here", "this expression")),
         }
+    }
+
+    fn array(&mut self, e: Node<'a>) -> R<RVal> {
+        let elements = exprs(e);
+        if elements.is_empty() {
+            let CTy::Array(elem, _) = self.core_ty(self.ty_of(e)?, e.span())? else {
+                return Err(ny(e.span(), "here", "this array literal"));
+            };
+            return Ok(RVal::EmptyArray(*elem));
+        }
+        let mut values = Vec::with_capacity(elements.len());
+        for (i, elem) in elements.iter().enumerate() {
+            let value = self.operand(*elem)?;
+            let value =
+                if i + 1 < elements.len() && matches!(value, Operand::Copy(_) | Operand::Move(_)) {
+                    let core = self.core_ty(self.ty_of(*elem)?, elem.span())?;
+                    let saved = self.temp(core);
+                    self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(value)));
+                    Operand::Move(Place::Loc(saved))
+                } else {
+                    value
+                };
+            values.push(value);
+        }
+        Ok(RVal::Array(values))
+    }
+
+    fn repeat(&mut self, e: Node<'a>) -> R<RVal> {
+        let Kind::Array(elem, Some(n)) = self.tys.kind(self.ty_of(e)?) else {
+            return Err(ny(
+                e.span(),
+                "here",
+                "an array repetition without a literal length",
+            ));
+        };
+        let value = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this array repetition"))?;
+        if n == 0 {
+            return Err(ny(
+                e.span(),
+                "use `[]` for an empty array",
+                "a zero-count array repeat",
+            ));
+        }
+        if n > 1 && !self.tys.copy(elem) {
+            return Err(ny(
+                value.span(),
+                "the element must be Copy",
+                "repeating a non-Copy element",
+            ));
+        }
+        Ok(RVal::ArrayRepeat(self.operand(value)?, n))
     }
 
     fn integer_operand(&self, ty: IntTy, value: String) -> Operand {
@@ -1738,6 +1878,11 @@ impl<'a> Lw<'a> {
         ))
     }
 
+    fn is_len_call(&self, call: Node<'_>, name: Node<'_>) -> bool {
+        name.text(self.text) == "len"
+            && call.child(K::Args).is_some_and(|a| first_expr(a).is_none())
+    }
+
     fn method_call(&mut self, e: Node<'a>) -> R<RVal> {
         let recv = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this call"))?;
         let name_tok = e
@@ -1745,6 +1890,20 @@ impl<'a> Lw<'a> {
             .skip_while(|c| c.kind() != K::Dot)
             .find(|c| c.kind() == K::Ident)
             .ok_or_else(|| ny(e.span(), "here", "this call"))?;
+        if self.is_len_call(e, name_tok)
+            && matches!(
+                self.tys.kind(self.ty_of(recv)?),
+                Kind::Array(..) | Kind::Slice(_)
+            )
+        {
+            let place = self.place(recv)?;
+            self.check_use(&place, Use::Read, recv.span())?;
+            if let Place::Loc(x) = &place {
+                self.whole(x, recv.span())?;
+            }
+            let bits = IntTy::Usize.bits(self.checked.sigs.target);
+            return Ok(RVal::LenUsize(place, bits));
+        }
         let sigs = &self.checked.sigs;
         let found = self
             .body
@@ -2290,6 +2449,29 @@ impl<'a> Lw<'a> {
                 let base = self.term(base)?;
                 Ok(app(&format!(".{}", field.text(self.text)), vec![base]))
             }
+            K::MethodCall => {
+                let recv = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this method"))?;
+                let name = e
+                    .children()
+                    .skip_while(|c| c.kind() != K::Dot)
+                    .find(|c| c.kind() == K::Ident)
+                    .ok_or_else(|| ny(e.span(), "here", "this method"))?;
+                let ty = self.ty_of(recv).ok().or_else(|| {
+                    let local = self.local_of(recv)?;
+                    self.body.locals.get(&local).map(|info| info.ty)
+                });
+                if self.is_len_call(e, name) {
+                    match ty.map(|ty| self.tys.kind(ty)) {
+                        Some(Kind::Array(_, Some(len))) => {
+                            self.term(recv)?;
+                            return Ok(Term::Nat(len));
+                        }
+                        Some(Kind::Slice(_)) => return Ok(app("len", vec![self.term(recv)?])),
+                        _ => {}
+                    }
+                }
+                Err(ny(e.span(), "here", "this method in a proposition"))
+            }
             // `final(x)`: what the `&mut` parameter `x` holds at the end
             K::CallExpr if self.is_final(e) => {
                 let arg = e
@@ -2351,6 +2533,9 @@ impl<'a> Lw<'a> {
         };
         if l.kind() == K::FieldExpr {
             return self.assign_field(e, l, r);
+        }
+        if l.kind() == K::IndexExpr {
+            return self.assign_element(e, l, r);
         }
         if l.kind() != K::PathExpr {
             return Err(ny(
@@ -2474,6 +2659,41 @@ impl<'a> Lw<'a> {
 
     /// `let S { f, g: y, .. } = e;`: the value's place opened, and each
     /// field named moved or copied into a local of its own
+    fn assign_element(&mut self, e: Node<'a>, left: Node<'a>, right: Node<'a>) -> R<()> {
+        let ty = self.ty_of(left)?;
+        if self.operator(e) != "=" || !self.tys.plain(ty) {
+            return Err(ny(
+                e.span(),
+                "here",
+                "a compound or non-plain indexed assignment",
+            ));
+        }
+        let core = self.core_ty(ty, left.span())?;
+        let place = self.place(left)?;
+        if !matches!(place, Place::Elem(..)) {
+            return Err(ny(left.span(), "here", "assigning to a whole slice"));
+        }
+        self.check_use(&place, Use::Change, left.span())?;
+        let value = self.operand(right)?;
+        let saved = self.temp(core.clone());
+        self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(value)));
+        // Replace the content through a hold. Core never assigns to the
+        // element projection itself.
+        let alias = self.fresh_name();
+        self.emit(Stmt::Hold(alias.clone(), proverb_core::Mode::Mut, place));
+        let old = self.temp(core);
+        self.emit(Stmt::Assign(
+            Place::Loc(old),
+            RVal::Use(Operand::Move(Place::Loc(alias.clone()))),
+        ));
+        self.emit(Stmt::Assign(
+            Place::Loc(alias.clone()),
+            RVal::Use(Operand::Move(Place::Loc(saved))),
+        ));
+        self.emit(Stmt::Release(alias));
+        Ok(())
+    }
+
     /// (`values.open.move`). A field not named stays in the place.
     fn let_struct(&mut self, pat: Node<'a>, init: Node<'a>) -> R<()> {
         if self.is_place(init) && !self.aliases.is_empty() {

@@ -199,7 +199,9 @@ def ixTerm (s : Sym) : Ix → Chk Term
   | .lit n => pure (.nat n)
   | .loc y => do
       let (ty, c) ← getLocal s y
-      if ty != .int 32 then err s!"the index {y} is not an integer" else
+      if ty != .int 32 && ty != .targetInt 32 false && ty != .targetInt 64 false then
+        err s!"the index {y} is not an integer"
+      else
       match c.norm with
       | .flat (.whole t) => pure t
       | _ => err s!"the index {y} is not whole"
@@ -302,7 +304,14 @@ def Ty.mentions (x : String) : Ty → Bool
 whole struct, an element and a range update the whole's term. -/
 def updatePart (prog : Program) (s : Sym) (p : Place) (v : Term) : Chk Sym :=
   match p with
-  | .loc x => pure (setLocal s x (.flat (.whole v)))
+  | .loc x => do
+      let (ty, content) ← getLocal s x
+      let mut next := setLocal s x (.flat (.whole v))
+      if let (.slice _, .flat (.whole old)) := (ty, content) then
+        let before ← lenTerm ty old
+        let after ← lenTerm ty v
+        next := { next with facts := next.facts ++ [Term.mk2 "eq" after before] }
+      pure next
   | .field x f => do
       let (ty, c) ← getLocal s x
       match c with
@@ -593,6 +602,14 @@ def evalOps (env : Env) : List Operand → Sym → Chk (List Term × List Ty × 
       let (ts, tys, s2) ← evalOps env os s1
       pure (t :: ts, ty :: tys, s2)
 
+private def evalLen (env : Env) (s : Sym) (a : Aux) (p : Place) (result : Ty) :
+    Chk (Term × Ty × Sym × Aux) := do
+  let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
+  holdCheck s p true
+  match ← readFC env.prog s p with
+  | .whole t => do let n ← lenTerm ty t; pure (n, result, s, a)
+  | _ => err s!"len of {repr p}: the place is not whole"
+
 def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × Aux)
   | .use o => do let (t, ty, s') ← evalOp env s o; pure (t, ty, s', a)
   | .prim op x y => do
@@ -627,6 +644,7 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
         err s!"shift: the count is not known to be less than {bits}" else
       let result := Term.mk2 op tx ty_
       let s2 := if base == "mod" && !signed then { s2 with facts := s2.facts ++ [Term.mk2 "lt" result ty_] } else s2
+      let s2 := if base == "sub" && !signed then { s2 with facts := s2.facts ++ [Term.mk2 "le" result tx] } else s2
       pure (result, res, s2, a)
   | .call f args largs binds => do
       let (r, ty, s1, a1, _) ← checkCall env s a f args largs binds
@@ -681,13 +699,18 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       | t :: rest =>
           if rest.any (· != t) then err "the elements of an array value differ in type" else
           pure (ts.foldl Term.app (.const "arr"), .array t ts.length, s1, a)
-  | .len p => do
-      -- core.check.len
-      let ty ← Generics.normalize env.prog env.genericScope (← placeTy env.prog s p)
-      holdCheck s p true
-      match ← readFC env.prog s p with
-      | .whole t => do let n ← lenTerm ty t; pure (n, .int 32, s, a)
-      | _ => err s!"len of {repr p}: the place is not whole"
+  | .emptyArray elem => do
+      let t ← Generics.normalize env.prog env.genericScope elem
+      pure (.const "arr", .array t 0, s, a)
+  | .arrayRepeat elem count => do
+      if count == 0 then err "array repetition needs a positive count"
+      let (v, t, s') ← evalOp env s elem
+      if count > 1 && !(← Generics.classes env.prog env.genericScope [] t).copy then err "a repeated element is not Copy"
+      pure (Term.mk2 "arrRepeat" v (.nat count), .array t count, s', a)
+  | .len p => evalLen env s a p (.int 32)
+  | .lenUsize p bits =>
+      if bits == 32 || bits == 64 then evalLen env s a p (.targetInt bits false)
+      else err "invalid target width for len"
   | .callPtr o args => do
       -- core.check.call-pointer
       let (_, ty, s1) ← evalOp env s o

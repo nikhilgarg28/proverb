@@ -49,6 +49,8 @@ private def rvalQueries : RVal → List Query
   | .variant t _ os => typeQueries t ++ os.flatMap operandQueries
   | .struct _ fs => fs.flatMap (fun (_,o) => operandQueries o)
   | .enum _ _ os | .array os => os.flatMap operandQueries
+  | .emptyArray t => typeQueries t
+  | .arrayRepeat o _ => operandQueries o
   | .callPtr o args => operandQueries o ++ args.flatMap argQueries
   | _ => []
 mutual

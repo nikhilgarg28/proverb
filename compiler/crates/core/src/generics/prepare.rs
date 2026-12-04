@@ -314,6 +314,8 @@ impl Builder<'_> {
                     .map(|o| self.operand(scope, rename, o))
                     .collect::<Result<_>>()?,
             ),
+            RVal::EmptyArray(t) => RVal::EmptyArray(self.ty(scope, rename, t)?),
+            RVal::ArrayRepeat(o, n) => RVal::ArrayRepeat(self.operand(scope, rename, o)?, *n),
             RVal::Array(os) => RVal::Array(
                 os.iter()
                     .map(|o| self.operand(scope, rename, o))

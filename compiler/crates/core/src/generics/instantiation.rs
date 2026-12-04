@@ -140,6 +140,8 @@ fn rval(r: &RVal, out: &mut Vec<Query>) {
                 operand(o, out);
             }
         }
+        RVal::EmptyArray(t) => types(t, out),
+        RVal::ArrayRepeat(o, _) => operand(o, out),
         RVal::CallPtr(o, as_) => {
             operand(o, out);
             args(as_, out);

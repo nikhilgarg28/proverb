@@ -593,7 +593,10 @@ impl<'a, 'p> Cx<'a, 'p> {
             IIx::Lit(n) => Ok(self.st.nat(n)),
             IIx::Loc(y) => {
                 let l = self.local(s, y)?;
-                if self.st.ty_node(l.ty) != TyNode::Int(32) {
+                if !matches!(
+                    self.st.ty_node(l.ty),
+                    TyNode::Int(32) | TyNode::TargetInt(32 | 64, false)
+                ) {
                     return Err(format!("the index {} is not an integer", self.n(y)));
                 }
                 l.c.whole()
@@ -766,6 +769,14 @@ impl<'a, 'p> Cx<'a, 'p> {
     fn update_part(&mut self, s: &mut Sym, p: IPlace, v: TermId) -> Chk<()> {
         match p {
             IPlace::Loc(x) => {
+                let local = self.local(s, x)?;
+                if self.st.is_unsized(local.ty)
+                    && let Some(old) = local.c.whole()
+                {
+                    let before = self.len_term(local.ty, old)?;
+                    let after = self.len_term(local.ty, v)?;
+                    s.facts.push(self.st.mk2(EQ, after, before));
+                }
                 s.set_local(x, Content::Flat(FC::Whole(v)));
                 Ok(())
             }
@@ -1506,6 +1517,9 @@ impl<'a, 'p> Cx<'a, 'p> {
                 if base == MOD && !signed {
                     s.facts.push(self.st.mk2(LT, result, ty_));
                 }
+                if base == SUB && !signed {
+                    s.facts.push(self.st.mk2(LE, result, tx));
+                }
                 Ok((result, res))
             }
             IRVal::Call {
@@ -1582,14 +1596,37 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let n = self.st.nat(ops.len() as u64);
                 Ok((t, self.st.ty(TyNode::Array(ty, n))))
             }
-            IRVal::Len(p) => {
+            IRVal::EmptyArray(t) => {
+                let n = self.st.nat(0);
+                Ok((self.st.konst(ARR), self.st.ty(TyNode::Array(*t, n))))
+            }
+            IRVal::ArrayRepeat(o, n) => {
+                if *n == 0 {
+                    return Err("array repetition needs a positive count".into());
+                }
+                let (v, ty) = self.eval_op(s, *o)?;
+                if *n > 1 && !self.is_copy(ty) {
+                    return Err("a repeated element is not Copy".into());
+                }
+                let n = self.st.nat(*n);
+                let term = self.st.mk2(crate::intern::ARR_REPEAT, v, n);
+                Ok((term, self.st.ty(TyNode::Array(ty, n))))
+            }
+            IRVal::Len(p) | IRVal::LenUsize(p, _) => {
                 // core.check.len
+                let result = match r {
+                    IRVal::LenUsize(_, bits @ (32 | 64)) => {
+                        self.st.ty(TyNode::TargetInt(*bits, false))
+                    }
+                    IRVal::LenUsize(..) => return Err("invalid target width for len".into()),
+                    _ => TY_U32,
+                };
                 let ty = self.place_ty(s, *p)?;
                 self.hold_check(s, *p, true)?;
                 match self.read_fc(s, *p)? {
                     FC::Whole(t) => {
                         let n = self.len_term(ty, t)?;
-                        Ok((n, TY_U32))
+                        Ok((n, result))
                     }
                     _ => Err(format!("len of {}: the place is not whole", self.place(*p))),
                 }

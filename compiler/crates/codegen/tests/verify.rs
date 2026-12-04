@@ -431,7 +431,10 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
             "reversed literal range",
         ),
         (
-            Stmt::Assign(Place::Local(LocalId(0)), Value::Len(LocalId(0))),
+            Stmt::Assign(
+                Place::Local(LocalId(0)),
+                Value::Len(Place::Local(LocalId(0)), 32),
+            ),
             "length requires",
         ),
         (

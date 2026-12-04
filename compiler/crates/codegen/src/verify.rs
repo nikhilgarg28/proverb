@@ -204,7 +204,16 @@ struct Verify<'a> {
 impl Verify<'_> {
     fn index(&self, i: Index) -> Result<()> {
         if let Index::Local(l) = i {
-            self.expect(self.local(l)?, self.ty(Type::U32)?)?;
+            if !matches!(
+                self.p.types[self.local(l)?.0],
+                Type::U32
+                    | Type::Integer {
+                        bits: 64,
+                        signed: false
+                    }
+            ) {
+                return Err("index requires u32 or a 64-bit unsigned integer".into());
+            }
         }
         Ok(())
     }
@@ -340,6 +349,16 @@ impl Verify<'_> {
                 self.operands(os, std::iter::repeat_n(t, os.len()))?;
                 Ok(expected)
             }
+            Value::ArrayRepeat(o) => {
+                let Type::Array(t, n) = self.p.types[expected.0] else {
+                    return Err("repetition assigned to a non-array".into());
+                };
+                if n == 0 {
+                    return Err("repetition requires a positive length".into());
+                }
+                self.expect(self.operand(*o)?, t)?;
+                Ok(expected)
+            }
             Value::Range(l, lo, hi) => {
                 self.index(*lo)?;
                 self.index(*hi)?;
@@ -362,14 +381,21 @@ impl Verify<'_> {
                 }
                 self.ty(Type::Slice(t))
             }
-            Value::Len(l) => {
+            Value::Len(p, bits) => {
                 if !matches!(
-                    self.p.types[self.local(*l)?.0],
+                    self.p.types[self.place(*p)?.0],
                     Type::Array(..) | Type::Slice(_)
                 ) {
                     return Err("length requires an array or slice".into());
                 }
-                self.ty(Type::U32)
+                match bits {
+                    32 => self.ty(Type::U32),
+                    64 => self.ty(Type::Integer {
+                        bits: 64,
+                        signed: false,
+                    }),
+                    _ => Err("invalid length width".into()),
+                }
             }
             Value::CallPtr(o, args) => {
                 let Type::FnPtr(params, result) = &self.p.types[self.operand(*o)?.0] else {

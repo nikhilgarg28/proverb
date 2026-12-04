@@ -134,7 +134,11 @@ fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Op
                 .measure("generic-specialize", || {
                     proverb_core::generics::specialize::Specialized::new(&loaded.program)
                 })
-                .map_err(backend_error)?,
+                .map_err(|error| {
+                    loaded
+                        .report_index_obligation(&error, options.json)
+                        .unwrap_or_else(|| backend_error(error))
+                })?,
         )
     } else {
         None
@@ -144,6 +148,9 @@ fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Op
         .map_or(&loaded.program, |p| p.program());
     let checked = timings.measure("core-check+erase-prepare",||proverb_erase::Checked::new(runtime_source)).map_err(|e| {
         if e.kind==proverb_erase::ErrorKind::Rejected {
+            if let Some(failure) = loaded.report_index_obligation(&e.message, options.json) {
+                return failure;
+            }
             let mut failure = Failure::new(900,e.to_string(),"The checked-core boundary rejected this program. If it came from source, report this compiler bug with the saved core.");
             if !options.core {
                 let path = PathBuf::from("target/proverb-bugs").join(format!("core-{}.json",std::process::id()));

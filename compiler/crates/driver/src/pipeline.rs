@@ -28,7 +28,7 @@ impl Failure {
         f.file = Some(path.into());
         f
     }
-    fn reported() -> Self {
+    pub(crate) fn reported() -> Self {
         let mut f = Self::new(0, "", "");
         f.reported = true;
         f
@@ -50,6 +50,32 @@ pub struct Loaded {
     pub locations: Vec<Location>,
     pub inputs: Vec<PathBuf>,
 }
+impl Loaded {
+    pub fn report_index_obligation(&self, error: &str, json: bool) -> Option<Failure> {
+        use proverb_syntax::Kind;
+
+        let name = proverb_elab::index_obligation_function(error)?;
+        let location = self
+            .locations
+            .iter()
+            .find(|location| location.name == name)?;
+        let file = &self.files[location.file];
+        let parsed = proverb_syntax::parse(&file.text);
+        let declaration = parsed.tree.all().find(|node| {
+            node.kind() == Kind::FnItem
+                && node
+                    .child(Kind::Ident)
+                    .is_some_and(|name| name.span() == location.span)
+        })?;
+        diagnostic(
+            file,
+            &proverb_elab::index_obligation(declaration, &file.text)?,
+            json,
+        );
+        Some(Failure::reported())
+    }
+}
+
 pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
     let source = Source::new(&file.path, &file.text);
     if json {
@@ -238,20 +264,14 @@ pub fn load(
         return Err(Failure::reported());
     }
     let locations = elaborated
-        .program
-        .fns
-        .iter()
-        .zip(
-            checked
-                .sigs
-                .fns
-                .iter()
-                .filter(|f| !resolved.world.in_std(resolved.world.file(f.file).module)),
-        )
-        .map(|(core, f)| Location {
-            name: core.name.clone(),
-            file: f.file.0 as usize,
-            span: f.name_span,
+        .source_declarations()
+        .filter_map(|(name, file, node)| {
+            let decl = resolved.world.file(file).parsed.tree.node(node);
+            Some(Location {
+                name: name.into(),
+                file: file.0 as usize,
+                span: decl.child(proverb_syntax::Kind::Ident)?.span(),
+            })
         })
         .collect();
     let files = resolved

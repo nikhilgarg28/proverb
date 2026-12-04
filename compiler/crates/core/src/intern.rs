@@ -247,6 +247,7 @@ known! {
     BAND_I128 = 128 "band_i128",
     BOR_I128 = 129 "bor_i128",
     BXOR_I128 = 130 "bxor_i128",
+    ARR_REPEAT = 131 "arrRepeat",
 
 }
 

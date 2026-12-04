@@ -103,6 +103,8 @@ def indexOf : Term → Term → Term
       | nat l, nat k => indexOf t (nat (l + k))
       | nat 0, _ => indexOf t i
       | _, _ => mk2 "index" (app (app (app (const "slice") t) lo) hi) i
+  | app (app (const "arrRepeat") e) (nat n), nat i =>
+      if i < n then e else mk2 "index" (mk2 "arrRepeat" e (nat n)) (nat i)
   | t, i =>
       match arrElems t, i with
       | some es, nat k => es.getD k (mk2 "index" t i)
@@ -120,10 +122,12 @@ def projOf (f : String) : Term → Term
 literals. -/
 def lenOf : Term → Term
   | app (app (app (const "update") t) _) _ => lenOf t
+  | app (app (app (app (const "splice") t) _) _) _ => lenOf t
   | app (app (app (const "slice") _) lo) hi =>
       match lo, hi with
       | nat l, nat h => if l ≤ h then nat (h - l) else mk2 "sub" hi lo
       | _, _ => if lo == nat 0 then hi else mk2 "sub" hi lo
+  | app (app (const "arrRepeat") _) (nat n) => nat n
   | t => match arrElems t with
     | some es => nat es.length
     | none => app (const "len") t
@@ -687,7 +691,10 @@ inductive RVal where
   /-- `[o, ..]` -/
   | array (elems : List Operand)
   /-- `len(&p)` -/
+  | emptyArray (elem : Ty)
+  | arrayRepeat (elem : Operand) (count : Nat)
   | len (p : Place)
+  | lenUsize (p : Place) (bits : Nat)
   /-- `call o(args)`: a call through a function pointer -/
   | callPtr (o : Operand) (args : List Arg)
   deriving Repr, Inhabited

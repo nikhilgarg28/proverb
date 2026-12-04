@@ -30,7 +30,7 @@ fn-closure/closure-consumes-once.accept.prvb: 1 left out
 fn-closure/move-closure-called-twice.reject.prvb: 2 left out
 fn-closure/move-closure-captures-borrow.reject.prvb: 1 left out
 fn-closure/move-closure-stored.accept.prvb: 1 left out
-fn-contract/index-by-needs.accept.prvb: 1 left out
+fn-contract/index-by-needs.accept.prvb: core accepts
 fn-contract/perm-ambiguous.reject.prvb: 2 left out
 fn-pointer/fn-pointer-compare.reject.prvb: 1 left out
 fn-pointer/fn-pointer-contract.reject.prvb: 2 left out
@@ -58,7 +58,7 @@ gen-trait/default-body-not-known.reject.prvb: core rejects
 life-lend/using-lend-mut.accept.prvb: 1 left out
 logic-facts/negated-condition-after-break.reject.prvb: 1 left out
 logic-facts/negated-condition-no-break.accept.prvb: core accepts
-logic-facts/short-circuit-fact.accept.prvb: 1 left out
+logic-facts/short-circuit-fact.accept.prvb: core accepts
 logic-fn/create-is-not-a-term.reject.prvb: 1 left out
 logic-hole/hole-does-not-instantiate.reject.prvb: 1 left out
 logic-kept/kept-fact-in-while.accept.prvb: 1 left out
@@ -108,7 +108,7 @@ name-binding/private-representation.accept.prvb: core accepts
 name-binding/signature-public-predicate.accept.prvb: 1 left out
 name-binding/struct-function.accept.prvb: core accepts
 name-binding/struct-value-shadow.accept.prvb: core accepts
-ops-assert/assert-gives-fact.accept.prvb: 1 left out
+ops-assert/assert-gives-fact.accept.prvb: core accepts
 ops-for/for-consume.accept.prvb: 1 left out
 ops-for/for-lend-holds.reject.prvb: 1 left out
 ops-for/for-lend.accept.prvb: 1 left out
@@ -120,9 +120,9 @@ ops-int/shift-by-u32.accept.prvb: 1 left out
 ops-precedence/arithmetic-groups.accept.prvb: core accepts
 ops-precedence/comparisons-joined.accept.prvb: core accepts
 ops-precedence/subtraction-groups-left.reject.prvb: core rejects
-ops-proved/index-by-test.accept.prvb: 1 left out
+ops-proved/index-by-test.accept.prvb: core accepts
 ops-split/divide-without-fact.reject.prvb: core rejects
-ops-split/index-without-fact.reject.prvb: 1 left out
+ops-split/index-without-fact.reject.prvb: core rejects
 ops-using/token-borrowed-by-helper.accept.prvb: 2 left out
 ops-using/token-hidden-in-struct.reject.prvb: 2 left out
 ops-using/token-to-helper.reject.prvb: 2 left out
@@ -211,7 +211,7 @@ types-param/param-used-twice.reject.prvb: 1 left out
 types-primitive/number-fixed-by-use.accept.prvb: core accepts
 types-primitive/unfixed-number-is-i32.accept.prvb: 1 left out
 values-alias/alias-as-accessor-result.accept.prvb: 3 left out
-values-alias/alias-index-frozen.accept.prvb: 1 left out
+values-alias/alias-index-frozen.accept.prvb: core accepts
 values-alias/alias-left-moved-out.reject.prvb: P0309
 values-alias/alias-read-keeps-root-readable.accept.prvb: 1 left out
 values-alias/alias-restored.accept.prvb: core accepts
@@ -224,7 +224,7 @@ values-alias/alias-shared-root-changed.reject.prvb: P0307
 values-alias/alias-slice.accept.prvb: 1 left out
 values-alias/alias-twice.reject.prvb: P0307
 values-drop/drop-wraps-linear.accept.prvb: 2 left out
-values-element/assign-element.accept.prvb: 1 left out
+values-element/assign-element.accept.prvb: core accepts
 values-element/assign-linear-element.reject.prvb: 1 left out
 values-element/fact-about-old-version-kept.accept.prvb: 1 left out
 values-element/fact-about-old-version.reject.prvb: core rejects
@@ -242,7 +242,7 @@ values-hold/nested-alias-writes-through.accept.prvb: core accepts
 values-local/assigned-later.accept.prvb: core accepts
 values-local/assigned-twice.reject.prvb: P0302
 values-local/read-before-assigned.reject.prvb: P0303
-values-modes/modes-at-call-site.accept.prvb: 4 left out
+values-modes/modes-at-call-site.accept.prvb: 2 left out
 values-open/dependent-fields-reassigned.accept.prvb: 2 left out
 values-open/nested-stale-field.reject.prvb: 2 left out
 values-open/stale-field.reject.prvb: 2 left out

@@ -69,7 +69,10 @@ def substRVal (types : Types) (indices : Indices) : RVal → RVal
   | .struct n fs => .struct n (fs.map fun (n,o) => (n,substOperand types indices o))
   | .enum n v os => .enum n v (os.map (substOperand types indices))
   | .array os => .array (os.map (substOperand types indices))
+  | .emptyArray t => .emptyArray (subst types indices t)
+  | .arrayRepeat o n => .arrayRepeat (substOperand types indices o) n
   | .len p => .len p
+  | .lenUsize p bits => .lenUsize p bits
   | .callPtr o as => .callPtr (substOperand types indices o) (as.map (substArg types indices))
 
 mutual

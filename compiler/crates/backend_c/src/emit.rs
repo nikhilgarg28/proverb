@@ -76,6 +76,7 @@ impl Emit<'_> {
     fn value(&self, v: &Value) -> String {
         match v {
             Value::Use(o) => self.operand(*o),
+            Value::ArrayRepeat(_) => unreachable!("repetition is emitted at its assignment"),
             Value::Array(os) => format!(
                 "{{ .data = {{{}}} }}",
                 os.iter()
@@ -84,24 +85,25 @@ impl Emit<'_> {
                     .join(", ")
             ),
             Value::Range(id, lo, hi) => {
-                let t = match self.p.types[self.f.locals[id.0].ty.0] {
+                let root = self.f.locals[id.0].ty;
+                let t = match self.p.types[root.0] {
                     Type::Array(t, _) | Type::Slice(t) => t,
                     _ => unreachable!(),
                 };
-                let address = if self.p.zero_sized(t) {
+                let lo = self.index(*lo);
+                let hi = self.index(*hi);
+                let address = if self.p.zero_sized(t) || self.p.zero_sized(root) {
                     "((void *)0)".into()
                 } else {
-                    format!("&({}.data[{}])", self.local(*id), self.index(*lo))
+                    let data = format!("{}.data", self.local(*id));
+                    // An empty slice may carry a null data pointer.
+                    format!("({lo} == 0 ? {data} : {data} + {lo})")
                 };
-                format!(
-                    "{{ .data = {address}, .len = {} - {} }}",
-                    self.index(*hi),
-                    self.index(*lo)
-                )
+                format!("{{ .data = {address}, .len = (uint32_t)({hi} - {lo}) }}")
             }
-            Value::Len(id) => match self.p.types[self.f.locals[id.0].ty.0] {
-                Type::Array(_, n) => format!("UINT32_C({n})"),
-                Type::Slice(_) => format!("{}.len", self.local(*id)),
+            Value::Len(p, bits) => match self.p.types[self.operand_ty(Operand::Read(*p)).0] {
+                Type::Array(_, n) => format!("UINT{bits}_C({n})"),
+                Type::Slice(_) => format!("((uint{bits}_t)({}).len)", self.place(*p)),
                 _ => unreachable!(),
             },
             Value::CallPtr(o, args) => {
@@ -291,6 +293,20 @@ impl Emit<'_> {
                     if matches!(v, Value::Call(..) | Value::CallPtr(..)) {
                         self.line(format!("{};", self.value(v)));
                     }
+                } else if let Value::ArrayRepeat(o) = v {
+                    let Type::Array(t, n) = self.p.types[self.operand_ty(Operand::Read(*p)).0]
+                    else {
+                        unreachable!()
+                    };
+                    let dst = self.place(*p);
+                    self.line("{");
+                    self.depth += 1;
+                    self.line(format!("{} pv_elem = {};", c_type(t), self.operand(*o)));
+                    self.line(format!(
+                        "for (uint32_t pv_i = 0; pv_i < UINT32_C({n}); ++pv_i) {dst}.data[pv_i] = pv_elem;"
+                    ));
+                    self.depth -= 1;
+                    self.line("}");
                 } else {
                     let value = if matches!(v, Value::Array(_) | Value::Range(..)) {
                         format!(

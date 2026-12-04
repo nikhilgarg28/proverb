@@ -128,7 +128,9 @@ impl Substitution {
             RVal::CallPtr(o, args) => {
                 RVal::CallPtr(self.operand(o), args.iter().map(|a| self.arg(a)).collect())
             }
-            RVal::Len(_) | RVal::Deref(..) => r.clone(),
+            RVal::EmptyArray(t) => RVal::EmptyArray(self.ty(t)),
+            RVal::ArrayRepeat(o, n) => RVal::ArrayRepeat(self.operand(o), *n),
+            RVal::Len(_) | RVal::LenUsize(..) | RVal::Deref(..) => r.clone(),
         }
     }
     pub fn statement(&self, s: &Stmt) -> Stmt {

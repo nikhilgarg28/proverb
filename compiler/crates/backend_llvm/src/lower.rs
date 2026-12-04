@@ -123,7 +123,11 @@ impl Lower<'_> {
             Index::Literal(n) => n.to_string(),
             Index::Local(l) => {
                 let v = self.load(&self.locals[l.0].clone(), self.f.locals[l.0].ty);
-                self.expr(format!("zext i32 {} to i64", v.v))
+                if self.p.types[v.ty.0] == Type::U32 {
+                    self.expr(format!("zext i32 {} to i64", v.v))
+                } else {
+                    v.v
+                }
             }
         }
     }
@@ -453,6 +457,31 @@ impl Lower<'_> {
                     v: ptr,
                 }
             }
+            Value::ArrayRepeat(o) => {
+                let Type::Array(t, count) = self.p.types[expected.0] else {
+                    unreachable!()
+                };
+                let ptr = self.stack(expected);
+                let stride = self.layouts[t.0].size;
+                if stride != 0 {
+                    let elem = self.operand(*o);
+                    self.store(&ptr, &elem);
+                    let mut filled = 1;
+                    while filled < count {
+                        let copy = filled.min(count - filled);
+                        let dst = self.offset(&ptr, filled as u32 * stride);
+                        let size = copy as u32 * stride;
+                        self.ins(format!(
+                            "call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {ptr}, i64 {size}, i1 false)"
+                        ));
+                        filled += copy;
+                    }
+                }
+                Val {
+                    ty: expected,
+                    v: ptr,
+                }
+            }
             Value::Range(l, lo, hi) => {
                 let (base, _) = self.element(&self.locals[l.0].clone(), self.f.locals[l.0].ty, *lo);
                 let a = self.index(*lo);
@@ -468,12 +497,18 @@ impl Lower<'_> {
                     v: ptr,
                 }
             }
-            Value::Len(l) => {
-                let v = match self.p.types[self.f.locals[l.0].ty.0] {
+            Value::Len(p, bits) => {
+                let (address, ty) = self.place(*p);
+                let v = match self.p.types[ty.0] {
                     Type::Array(_, n) => n.to_string(),
                     Type::Slice(_) => {
-                        let p = self.offset(&self.locals[l.0].clone(), 8);
-                        self.expr(format!("load i32, ptr {p}, align 4"))
+                        let p = self.offset(&address, 8);
+                        let len = self.expr(format!("load i32, ptr {p}, align 4"));
+                        if *bits == 64 {
+                            self.expr(format!("zext i32 {len} to i64"))
+                        } else {
+                            len
+                        }
                     }
                     _ => unreachable!(),
                 };

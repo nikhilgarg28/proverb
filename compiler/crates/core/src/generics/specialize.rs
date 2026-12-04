@@ -426,6 +426,8 @@ impl<'p> Builder<'p> {
                 v.clone(),
                 os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?,
             ),
+            RVal::EmptyArray(t) => RVal::EmptyArray(self.ty(t)?),
+            RVal::ArrayRepeat(o, n) => RVal::ArrayRepeat(self.operand(o)?, *n),
             RVal::Array(os) => {
                 RVal::Array(os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?)
             }

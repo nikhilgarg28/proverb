@@ -605,6 +605,31 @@ def partTests : List Test := [
 ]
 
 def elementTests : List Test := [
+  { name := "a target width array index proved by the length", rule := "core.check.element", accept := true,
+    run := some (.returned "2"), prog := withCore u32 [
+      arr3,
+      letv "n" (.targetInt 64 false) (.lenUsize (.loc "a") 64),
+      letv "i" (.targetInt 64 false) (.use (.targetInteger 64 false 1)),
+      letv "ok" .bool (.prim "lt" (cp "i") (cp "n")),
+      ite (cp "ok") (.ret (.copy (el "a" (.loc "i"))) []) (.ret (.nat 0) []) ] },
+  { name := "a repeated array evaluates to copies of the element", rule := "core.check.element", accept := true,
+    run := some (.returned "42"), prog := withCore u32 [
+      letv "a" (.array u32 5) (.arrayRepeat (.nat 42) 5),
+      .ret (.copy (el "a" (.lit 4))) [] ] },
+  { name := "array repetition cannot duplicate a linear element", rule := "core.check.element", accept := false,
+    prog := withCore .unit [
+      letv "t" Ticket (call "mint" []),
+      letv "a" (.array Ticket 2) (.arrayRepeat (mv "t") 2),
+      .abort ] },
+  { name := "a typed empty array has length zero", rule := "core.check.len", accept := true,
+    run := some (.returned "0"), prog := withCore u32 [
+      letv "a" (.array u32 0) (.emptyArray u32),
+      letv "n" u32 (.len (.loc "a")), .ret (mv "n") [] ] },
+  { name := "a signed target index is rejected", rule := "core.check.element", accept := false,
+    prog := withCore u32 [
+      arr3,
+      letv "i" (.targetInt 64 true) (.use (.targetInteger 64 true 1)),
+      .ret (.copy (el "a" (.loc "i"))) [] ] },
   { name := "an element read in bounds", rule := "core.check.element", accept := true,
     run := some (.returned "3"), prog := withCore u32 [arr3, .ret (.copy (el "a" (.lit 2))) []] },
   { name := "an element read out of bounds", rule := "core.check.element", accept := false,
