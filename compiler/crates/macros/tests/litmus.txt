@@ -1,4 +1,4 @@
-# 48 fails, 44 not yet, 29 passes, 7 unparsed
+# 47 fails, 44 not yet, 30 passes, 7 unparsed
 passes    argument-names-template-local.reject
 not yet   argument-returns.accept
 passes    argument-type.reject
@@ -24,7 +24,7 @@ not yet   conditional-member.accept
 passes    constant-as-literal.accept
 passes    definition-site-name.accept
 not yet   derive-by-macro.accept
-fails     derive-impl-retired.reject
+passes    derive-impl-retired.reject
 passes    derive-list.accept
 not yet   derive-macro-by-name.accept
 passes    derive-macro-elsewhere.reject

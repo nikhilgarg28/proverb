@@ -10,6 +10,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "derive impl is not part of the language; write a derive macro and derive Count using it"
+    "contains": "`derive impl` is not part of the language; write a derive macro and `derive Count using` it",
+    "stage": "syntax"
   }
 }

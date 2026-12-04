@@ -214,6 +214,22 @@ impl P<'_> {
             Const | Static => self.constant(),
             Prop => self.proposition(),
             Ident if self.at_word(0, "derive") && self.nth(1) == Impl => {
+                // retired by RFC 0006: a derive macro replaces it
+                let tr = self.derived_trait();
+                self.report(|p| {
+                    let span = p.tok(0).span();
+                    Diagnostic::new(
+                        codes::OLD_SPELLING,
+                        format!(
+                            "`derive impl` is not part of the language; write a derive macro and `derive {tr} using` it"
+                        ),
+                        span,
+                        "not written so",
+                    )
+                    .note(format!(
+                        "`derive {tr} using m;` beside the trait makes the macro `m` derive it, and `#[derive({tr})]` on an item uses `m` on it"
+                    ))
+                });
                 self.bump();
                 self.implementation()
             }
@@ -313,6 +329,32 @@ impl P<'_> {
                 now,
             )
         });
+    }
+
+    /// The trait a `derive impl` names: the first name after `impl` and its
+    /// generic parameters.
+    fn derived_trait(&self) -> String {
+        let mut i = 2;
+        if self.nth(i) == Lt {
+            let mut depth = 0;
+            loop {
+                match self.nth(i) {
+                    Lt => depth += 1,
+                    Gt => depth -= 1,
+                    Eof => return "X".into(),
+                    _ => {}
+                }
+                i += 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        if self.nth(i) == Ident {
+            self.text_of(i).to_string()
+        } else {
+            "X".into()
+        }
     }
 
     /// `#[derive(A, !B)]`: the classes and derived traits of a declaration.

@@ -67,3 +67,7 @@ land.
 Implemented with RFC 0004: the specification, library, examples and
 tests use the new spelling, the parser reports the old one (P0017), and
 the rule ids are renamed.
+
+### 2026-12-04, `derive impl` retired
+
+RFC 0006 retires the `derive impl` form this issue mentions: a derive macro, made a trait's by `derive X using m;`, does what it did. The parser now reports `derive impl` (P0017) with the derive macro to write; the macro build (`issues/macros-build.md`) has the details. The text above is history and is not rewritten.
