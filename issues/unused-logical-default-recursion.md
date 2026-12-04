@@ -112,3 +112,15 @@ values. Only definite mutual-call cycles report P0312. A reference cycle through
 function values remains P0300 pending higher-order call provenance; unused
 references are not declared to violate totality. Acyclic function values remain
 supported. This narrows the partial implementation claim, not the owner rule.
+
+### 2026-12-04, represented helper-mediated declaration cycles
+
+The completion branch now follows unchanged source type identity through ordinary
+generic helper arguments, including permutations and imported declarations.
+A cycle returning to a default on the same abstract Self rejects at declaration,
+even without an implementation or with an override. Another nominal type does
+not become Self because its runtime layout or logical model agrees. Native and
+source identity-propagation mutations fail when weakened and pass after restoring
+the checks. Higher-order calls, associated/indexed helper argument forms and
+complete structural/measure recursion remain in P7; the accepted decision is
+unchanged.

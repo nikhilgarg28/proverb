@@ -24,7 +24,7 @@ This task does not reopen them or make pending proposals accepted.
 | P4: generic logical interfaces | Self-dependent interfaces, ordinary trait/member parameters, associated logical families, checked operations/laws/defaults and generic evidence composition | Open |
 | P5: frontend completeness | Ordinary transparent type-alias elaboration, parameterized/indexed/cross-module associated lookup, trait-import scope, complete represented requirements and exact source signature diagnostics | Open |
 | P6: ownership and resources | Generic mutable/resource contracts, lawful permission transfer, associated Copy/Discard rules, accessors/holds, memory operations, intrinsic binding identity and eligible function addresses across actual layouts | Open |
-| P7: termination and totality | Declared logical recursion/measure rules, default dependency checking, complete generic/bound-cycle diagnostics, and validation of the accepted size-change/finite-instantiation criteria without a depth-limit acceptance rule | In progress; direct self and mutual default calls checked |
+| P7: termination and totality | Declared logical recursion/measure rules, default dependency checking, complete generic/bound-cycle diagnostics, and validation of the accepted size-change/finite-instantiation criteria without a depth-limit acceptance rule | In progress; direct self, mutual and helper-mediated default calls checked |
 | P8: independent references and adversarial coverage | Independent Lean coverage for added frontend/elaboration behavior, exact contract/proposition comparisons, accepted/rejected source boundaries and mutations that detect weakened checks | Open; accompanies each task |
 | P9: integration and release checks | Cross-package/re-export integration under accepted organization rules, body-dependency invalidation across two builds, full source-to-execution matrix, compile-time/runtime measurements and clean CI | Open; accompanies each task |
 
@@ -1802,3 +1802,77 @@ an alternating-order recheck used the same frozen binaries and exact inputs:
 retained in the artifact. The same binaries show substantial timing variability;
 no precise wall-time regression estimate or speedup is claimed. Broader controlled
 compile-time measurement remains part of P9.
+
+### 2026-12-04, P7 helper-mediated default declaration cycles
+
+The declaration graph now carries source type identity through represented
+ordinary generic logical helpers. Each formal type parameter has its own slot;
+resolved calls connect actual identities to formals, including permutations,
+repeated arguments, imports and qualified member targets. The graph follows only
+reachable helper bodies once, without cloning specializations. A return to a
+default on the original Self rejects as mutual logical recursion, even when the
+default is unused or overridden. Required members do not add body edges.
+Concrete types with equal runtime layouts or mathematical models remain distinct
+from Self, and Wrap<Self> is not identified with Self.
+
+The independent Lean reference evaluates finite identity substitutions until
+saturation. Native controls cover constructed and concrete receivers, stored
+function references and argument permutations; sixteen generated compositions
+have eight cycles. Matching source compositions cover accepted concrete receivers
+and rejected Self returns. Cross-file imports retain declaration identity.
+Weakening the native identity propagation or the Rust local-parameter edge each
+makes its rejection regression fail; restored checks pass. The rendered P0312
+diagnostic identifies the default call and names the participating helpers.
+
+Initial source tests exposed syntax unsupported by the current parser for a
+bare generic function value, and an existing missing model for Wrap<Self>.
+Function-value cycle tests now use supported local member references. The wrapper
+control explicitly retains P0300 and asserts it is not misclassified P0312; it
+is not claimed as full source support. The initial native fixture needed ordinary
+Lean constructor/inhabited declarations, and an attempted UI command named a
+nonexistent test target before the correct elab UI suite was run. These attempts
+are not passing results.
+
+Higher-order provenance, associated/indexed helper arguments and structural or
+measure recursion remain unfinished. The independent identity model does not
+parse source or prove graph extraction/source-to-core preservation. No unchecked
+fixpoint, trusted evidence, runtime identity storage or ownership counter is added.
+
+The first small-core benchmark invocation used `bench`, which launches a fresh
+build instead of measuring its own frozen executable. It was stopped before any
+record was appended; its newly created build cache was removed. Measurements use
+`bench-run` on the exact frozen binaries below. The failed launch is not a
+baseline observation.
+
+The complete Rust workspace and docs pass, including 201 logical tests,
+41 generic execution tests and 42 core unit tests. Formatting and workspace
+clippy pass. Existing generic source executes in both profiles through sanitized
+C, Cranelift and LLVM O0/O3. The accepted helper identity fixture additionally
+enters the actual-kernel corpus, including forged-definition controls; this does
+not establish an independent Lean parser for source helper dispatch.
+
+`perf/generic-proof-helper-cycles.json` retains fresh same-machine frozen
+binaries, exact sources, verdicts and raw samples against d3e09aa. Four existing
+accepted examples change -0.004% to +0.011% elaboration instructions. Sixteen
+independent defaults change +0.123% (41,360,708 to 41,411,634); the 32-default
+chain changes +0.109% (110,415,739 to 110,536,423); a 16-helper chain changes
++0.359% (72,205,268 to 72,464,272). All accepted inputs keep their verdicts.
+The invalid helper-mediated default changes from acceptance to P0312, so its
+cheaper rejection is not equivalent accepted work.
+
+The unchanged 20-copy package changes +0.031% (445,351,219 to 445,489,878), with
+the same 7,481 expected errors. Wall medians vary substantially (package
+209.8/120.0 ms); helper-chain medians are 11.20/11.71 ms. No wall-time speedup or
+precise regression estimate is claimed. Small-core instructions change
+13,912,623 to 13,912,270 (-0.003%). Long-loop stress was not repeated. These are
+compiler costs, not generated runtime measurements; broader controlled P9
+measurement remains open.
+
+The final actual-kernel comparison checks 6,741 terms/2,355 accepted terms and
+318 direct contexts, with zero disagreements. The added helper fixture contributes
+five requests, including the forged-body and witness controls. Source-scope
+comparison retains 4,044 requests/2,024 accepted with zero disagreements.
+Repository validation reports 547 rules, 362 examples and 109 issues, zero errors
+and the two existing warnings. Core/plan/control/loop algorithms and their
+previously recorded comparison corpora are unchanged and were not re-compared
+for this declaration-graph increment. The completion task remains open.

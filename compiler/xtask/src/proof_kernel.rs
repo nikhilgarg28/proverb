@@ -194,6 +194,7 @@ fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
         // evidence belongs in this kernel corpus, not the arithmetic adapter.
         "logical-enum-evidence.prvb",
         "logical-struct-models.prvb",
+        "logical-helper-identity.prvb",
     ] {
         let text =
             fs::read_to_string(root.join("compiler/crates/elab/tests").join(fixture)).ok()?;

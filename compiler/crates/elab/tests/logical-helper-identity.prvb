@@ -1,0 +1,21 @@
+trait Fact {
+    logic fn law(n: Nat) -> @(n === n) { relay<Self, S>(n) }
+}
+struct S {}
+impl Fact for S {
+    logic fn law(n: Nat) -> @(n === n) { _ }
+}
+logic fn relay<A: ?Discard + Fact, B: ?Discard + Fact>(n: Nat) -> @(n === n) {
+    forward<B, A>(n)
+}
+logic fn forward<A: ?Discard + Fact, B: ?Discard + Fact>(n: Nat) -> @(n === n) {
+    A::law(n)
+}
+
+trait Required {
+    logic fn base(n: Nat) -> @(n === n);
+    logic fn derived(n: Nat) -> @(n === n) { independent<Self>(n) }
+}
+logic fn independent<T: ?Discard + Required>(n: Nat) -> @(n === n) {
+    T::base(n)
+}

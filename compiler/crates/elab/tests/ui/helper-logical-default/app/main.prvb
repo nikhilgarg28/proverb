@@ -1,0 +1,6 @@
+trait Bad {
+    logic fn law(n: Nat) -> @(n === n) { helper<Self>(n) }
+}
+logic fn helper<T: ?Discard + Bad>(n: Nat) -> @(n === n) {
+    T::law(n)
+}
