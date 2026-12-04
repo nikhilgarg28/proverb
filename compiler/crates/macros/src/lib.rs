@@ -556,11 +556,13 @@ fn expand_file(
         // replaced by those of its code, parsed alone; the whole file again
         // only if some code does not parse alone
         let spliced = splice_round(&parsed, &edits, &starts, &round, text.len() as u32);
-        // in a debug build, the splice is held to a parse of the whole text
-        #[cfg(debug_assertions)]
-        if let Some(p) = &spliced {
+        // when asked (the tests ask), the splice is held to a parse of the
+        // whole text; no build pays for it otherwise
+        if let Some(p) = &spliced
+            && verify_splices()
+        {
             let whole = proverb_syntax::parse(&out);
-            debug_assert_eq!(
+            assert_eq!(
                 p.tree.dump(&out),
                 whole.tree.dump(&out),
                 "a spliced tree differs from the parse of its text"
@@ -580,6 +582,13 @@ fn expand_file(
         diags,
         failed,
     }
+}
+
+/// Whether to compare each spliced tree with a parse of its text:
+/// `PROVERB_VERIFY_SPLICES` set, as the tests of this crate set it.
+fn verify_splices() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PROVERB_VERIFY_SPLICES").is_some())
 }
 
 /// The parse of the text a round made, from the parse of the text before:
@@ -1238,10 +1247,12 @@ impl Definition<'_> {
     fn splice(&mut self, x: &str) {
         if let Some(p) = self.m.params.iter().find(|p| p.name == x) {
             self.placed.insert(p.name.clone());
-            // a string is not yet a value the core holds
+            // a `str` is unsized: it is not a value a parameter or a local
+            // of the core holds, so such a use goes to expansion
             if matches!(p.kind, ParamKind::Lit(Lit::Str)) {
                 self.lit_placed = true;
             }
+
             let text = match &p.kind {
                 ParamKind::Code(Category::Expr, _) => {
                     let ty = match &p.ty {
@@ -1261,7 +1272,7 @@ impl Definition<'_> {
                     let ty = match l {
                         Lit::Bool => "bool".to_string(),
                         Lit::Int(t) => t.clone(),
-                        Lit::Str => unreachable!("handled above"),
+                        Lit::Str => "str".to_string(),
                     };
                     let name = format!("{}{GENERATED}p{}", p.name, self.params.len());
                     self.params.push((name.clone(), ty));
@@ -1369,10 +1380,7 @@ fn definition(m: &Macro) -> (String, Vec<(usize, usize, Span)>, Summary) {
             ParamKind::Code(Category::Expr, _) | ParamKind::Lit(_)
         )
     });
-    // a value of `()` has no place in the core to put its argument's code at
-    let units = d.params.iter().any(|(_, t)| t.replace(' ', "") == "()");
     let cheap = (m.result == Category::Expr
-        && !units
         && d.generics.is_empty()
         && !d.lit_placed
         && !exposed

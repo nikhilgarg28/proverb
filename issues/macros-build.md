@@ -70,8 +70,12 @@ The summary, from the definition check's parse: each placement is evaluated once
 
 ### 2026-12-03, splicing instead of parsing again
 
-A round no longer parses the expanded file again. The old tree is spliced: each node a use replaced is replaced by the tree of its code, and everything after it moves (`Tree::splice`, one walk with a stack of open nodes). A use checked as a call needs no parsing at all: the parser now reads an argument that is an expression as one, kept inside its `MacroArg`, and the call is built around those nodes (`Tree::call_part`). Code that goes to expansion is parsed in one batch per round. In a debug build every spliced tree is compared with a parse of its text; the comparison found the bugs this work had.
+A round no longer parses the expanded file again. The old tree is spliced: each node a use replaced is replaced by the tree of its code, and everything after it moves (`Tree::splice`, one walk with a stack of open nodes). A use checked as a call needs no parsing at all: the parser now reads an argument that is an expression as one, kept inside its `MacroArg`, and the call is built around those nodes (`Tree::call_part`). Code that goes to expansion is parsed in one batch per round. With `PROVERB_VERIFY_SPLICES` set, as this crate's tests set it, every spliced tree is compared with a parse of its text; no build pays for it otherwise. The comparison found the bugs this work had.
 
 The benchmark's expansion is back to 132 ms (2.6 µs a use) from 233 ms for the first splice: building calls without parsing removed most of it, and two of its five uses per function still go to expansion. Instructions to resolve the 2,000-function benchmark: 573M at the start of the day, 431M now.
 
 Literal parameters of `bool` and integer types now take the cheap path, as parameters of the definition check (14 of 33 recorded cases take it). A template that uses its own macro is reported at the macro (P0408), found when the definition checks are placed. `cargo xtask check` now takes the examples of P0400 to P0499 through elaboration, as it does those of P0300 to P0399.
+
+### 2026-12-04, after merging main
+
+A placement of an argument of type `()` is now a read of its parameter in the definition check's core (elaboration keeps it, in definition checks only), so `inline` has a place to put the argument's code: such uses take the cheap path. Strings from main work through expansion; a `str` parameter placed by value stays on expansion, as `str` is unsized and no core parameter or local holds one. 17 of 34 recorded cases take the cheap path.

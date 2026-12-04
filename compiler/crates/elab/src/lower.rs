@@ -241,6 +241,9 @@ struct Lw<'a> {
     /// the arguments of each macro use in the function, as lowered, for
     /// `inline` to place (RFC 0006)
     uses: Vec<Vec<crate::inline::Captured>>,
+    /// whether this is a macro's definition check, whose placements of
+    /// arguments are each a read of a parameter, even of `()`
+    definition: bool,
 }
 
 /// An alias, `let x = &p;` or `let x = &mut p;` (`values.alias`): in the
@@ -491,6 +494,7 @@ pub(crate) fn function(
         flows: Vec::new(),
         shown: HashMap::default(),
         uses: Vec::new(),
+        definition: proverb_macros::is_definition(&f.name),
         logical_rewrites: if crate::logic::typed_postcondition(resolved, checked, id) {
             decl.child(K::Block)
                 .into_iter()
@@ -1307,6 +1311,9 @@ impl<'a> Lw<'a> {
             return self.literal(e);
         }
         if e.kind() == K::TupleExpr && first_expr(e).is_none() {
+            return Ok(Operand::Unit);
+        }
+        if self.unit_placement(e)? {
             return Ok(Operand::Unit);
         }
         if self.is_place(e) {
@@ -2407,7 +2414,34 @@ impl<'a> Lw<'a> {
     }
 
     /// An expression for what it does, its value dropped.
+    /// In a macro's definition check, a placement of an argument of type
+    /// `()` is a read of its parameter all the same, so that `inline` finds
+    /// where to put the argument's code. Whether `e` was one.
+    fn unit_placement(&mut self, e: Node<'a>) -> R<bool> {
+        if !self.definition {
+            return Ok(false);
+        }
+        let mut e = e;
+        while e.kind() == K::ParenExpr && exprs(e).len() == 1 {
+            e = exprs(e)[0];
+        }
+        if e.kind() != K::PathExpr || !e.text(self.text).contains('\u{A78F}') {
+            return Ok(false);
+        }
+        let ty = self.ty_of(e)?;
+        if !matches!(self.core_ty(ty, e.span())?, CTy::Unit) {
+            return Ok(false);
+        }
+        let p = self.place(e)?;
+        let t = self.temp(CTy::Unit);
+        self.emit(Stmt::Assign(Place::Loc(t), RVal::Use(Operand::Move(p))));
+        Ok(true)
+    }
+
     fn effect(&mut self, e: Node<'a>) -> R<()> {
+        if self.unit_placement(e)? {
+            return Ok(());
+        }
         match e.kind() {
             K::ParenExpr if exprs(e).len() == 1 => self.effect(exprs(e)[0]),
             K::AssignExpr => self.assign(e),

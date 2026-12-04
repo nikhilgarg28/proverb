@@ -3,7 +3,7 @@
 
 
 
-fn f() -> u32 { let mut x = 0u32; ({ let eꞏa1x0: () = ({ x = 1u32; }); eꞏa1x0 }); x }
+fn f() -> u32 { let mut x = 0u32; (runꞏdef(({ x = 1u32; }))); x }
 
 fn runꞏdef(eꞏp0: ()) -> () { ((eꞏp0)) }
 == reported

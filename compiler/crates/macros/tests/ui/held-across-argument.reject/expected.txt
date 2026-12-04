@@ -11,10 +11,9 @@ fn spend(t: Token) -> u32 { let Token { id } = t; id }
 
 
 
-fn f(t: Token) -> u32 { ({ let savedꞏ1 = (t); { let secondꞏa1x5: () = ({ spend(t); }); secondꞏa1x5 }; spendꞏd238672(savedꞏ1) }) }
+fn f(t: Token) -> u32 { (holdꞏdef((t), ({ spend(t); }))) }
 
 fn holdꞏdef(firstꞏp0: Token, secondꞏp1: ()) -> u32 { ({ let savedꞏv = (firstꞏp0); (secondꞏp1); spend(savedꞏv) }) }
-use app::spend as spendꞏd238672;
 == reported
 error[P0301]: the core checker rejects this program: f: use of a place that is not whole: t
   --> app/main.prvb:13:4

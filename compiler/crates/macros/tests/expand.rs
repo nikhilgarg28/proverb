@@ -88,6 +88,9 @@ fn run(sources: Vec<PackageSource>) -> (String, Vec<proverb_syntax::Code>) {
 /// one ending in `.reject` must not. Run with `BLESS=1` to record.
 #[test]
 fn macro_uses_expand_and_check_as_recorded() {
+    // every spliced tree is compared with a parse of its text
+    // SAFETY: set before any thread of this test reads the environment
+    unsafe { std::env::set_var("PROVERB_VERIFY_SPLICES", "1") };
     let mut wrong = Vec::new();
     let mut seen = Vec::new();
     for case in sorted(&here().join("tests/ui")) {
