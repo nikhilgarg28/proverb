@@ -166,6 +166,7 @@ kinds! {
         ModItem,
         Vis,
         UseItem,
+        UseTree,
         ImportList,
         ForeignBlock,
         FnItem,
