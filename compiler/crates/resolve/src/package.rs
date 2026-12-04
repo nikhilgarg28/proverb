@@ -305,6 +305,7 @@ impl PackageSource {
 
 #[derive(Default)]
 pub struct World {
+    pub crate_edges: Vec<crate::CrateEdges>,
     /// Organized module declarations carry visibility at their parent binding.
     pub organized_modules: HashMap<ModuleId, (bool, bool)>,
     pub packages: Vec<Package>,
@@ -342,6 +343,42 @@ impl World {
             .iter()
             .position(|p| p.name == name)
             .map(|i| PackageId(i as u32))
+    }
+
+    pub fn package_named_from(&self, from: ModuleId, name: &str) -> Option<PackageId> {
+        let source = self.module(from).package;
+        if let Some(edges) = self.crate_edges.get(source.0 as usize) {
+            if name == "std" {
+                return self.std;
+            }
+            edges.aliases.get(name).map(|edge| edge.0)
+        } else {
+            self.package_named(name)
+        }
+    }
+
+    pub fn public_path(&self, from: PackageId, to: PackageId) -> bool {
+        if Some(to) == self.std {
+            return true;
+        }
+        let mut pending = vec![from];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = pending.pop() {
+            if id == to {
+                return true;
+            }
+            if seen.insert(id)
+                && let Some(edges) = self.crate_edges.get(id.0 as usize)
+            {
+                pending.extend(
+                    edges
+                        .aliases
+                        .values()
+                        .filter_map(|&(target, public)| public.then_some(target)),
+                );
+            }
+        }
+        false
     }
 
     fn add_module(&mut self, package: PackageId, path: Vec<String>) -> ModuleId {
@@ -603,19 +640,39 @@ impl World {
                 .is_some_and(|parent| self.is_descendant(parent, from))
     }
 
-    /// Whether an item can be named from a file (`mod.vis`).
-    pub fn visible(&self, item: &Item, from: FileId) -> bool {
+    /// Whether a visibility declared in one source scope permits another.
+    pub fn visibility_permits(&self, visibility: Vis, declared: FileId, from: FileId) -> bool {
         let here = self.file(from).module;
-        item.file == from
-            || match item.vis {
+        let there = self.file(declared).module;
+        declared == from
+            || match visibility {
                 Vis::File => {
-                    self.organized_modules.contains_key(&item.module)
-                        && self.is_descendant(item.module, here)
+                    self.organized_modules.contains_key(&there) && self.is_descendant(there, here)
                 }
-                Vis::Module => item.module == here,
-                Vis::Package => self.module(item.module).package == self.module(here).package,
+                Vis::Module => there == here,
+                Vis::Package => self.module(there).package == self.module(here).package,
                 Vis::Public => true,
             }
+    }
+
+    pub fn exported_module(&self, mut id: ModuleId) -> bool {
+        loop {
+            if self
+                .organized_modules
+                .get(&id)
+                .is_some_and(|&(public, _)| !public)
+            {
+                return false;
+            }
+            let Some(parent) = self.parent_module(id) else {
+                return true;
+            };
+            id = parent;
+        }
+    }
+
+    pub fn visible(&self, item: &Item, from: FileId) -> bool {
+        self.visibility_permits(item.vis, item.file, from)
     }
 }
 

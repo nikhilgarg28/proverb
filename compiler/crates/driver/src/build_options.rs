@@ -14,6 +14,9 @@ Aliases: b = build, c = check, r = run.
                               all except exe are libraries with no host launcher
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
   --core                      read core JSON instead of source (explicit file required)
+  --manifest-path <path>      select an exact Proverb.toml
+  --lib / --bin <name>         select a manifest crate target
+  --cfg <option>              select a declared exact flag/value
   --std <directory>           replace the built-in standard library
   --pointer-width 32|64       selected target pointer width (default: host)
   --endian little|big          selected target byte order (default: host)
@@ -84,6 +87,7 @@ impl Emit {
         }
     }
 }
+#[derive(Clone)]
 pub struct Options {
     pub mode: Mode,
     pub target: proverb_target::Target,
@@ -93,6 +97,7 @@ pub struct Options {
     pub lib: bool,
     pub bin: Option<String>,
     pub cfg: Vec<String>,
+    pub test_build: bool,
     pub release: bool,
     pub backend: Backend,
     pub emit: Emit,
@@ -128,6 +133,7 @@ impl Options {
             lib: false,
             bin: None,
             cfg: vec![],
+            test_build: false,
             release: false,
             backend: Backend::C,
             emit: Emit::Exe,

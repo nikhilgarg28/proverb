@@ -13,6 +13,16 @@ pub struct Selected {
     pub root: PathBuf,
     pub name: String,
     pub configuration: Configuration,
+    pub library: bool,
+    pub own_library: bool,
+    pub dependencies: Vec<LocalDependency>,
+}
+
+pub struct LocalDependency {
+    pub key: String,
+    pub path: PathBuf,
+    pub cfg: Vec<String>,
+    pub public: bool,
 }
 
 fn bad(path: &Path, message: impl Into<String>) -> Failure {
@@ -128,6 +138,7 @@ fn build_cfg(manifest: &Table, options: &Options, path: &Path) -> Result<Configu
     }
     for (flag, active) in [
         ("debug_assertions", !options.release),
+        ("test", options.test_build),
         ("unix", cfg!(unix)),
         ("windows", cfg!(windows)),
     ] {
@@ -252,9 +263,9 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
     }
     for key in manifest.keys() {
         match key.as_str() {
-            "manifest-version" | "package" | "lib" | "bin" | "cfg" => {}
-            "dependencies" | "dev-dependencies" | "target" | "workspace" | "features" | "test"
-            | "patch" | "build" | "overrides" => {
+            "manifest-version" | "package" | "lib" | "bin" | "cfg" | "dependencies" | "target" => {}
+            "dev-dependencies" | "workspace" | "features" | "test" | "patch" | "build"
+            | "overrides" => {
                 if !manifest[key].as_table().is_some_and(toml::Table::is_empty) {
                     return Err(bad(
                         &path,
@@ -314,7 +325,7 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
             }
         }
     }
-    let mut explicit = std::collections::BTreeSet::new();
+    let mut explicit = std::collections::BTreeMap::new();
     for bin in bins.into_iter().flatten() {
         let bin = bin
             .as_table()
@@ -322,7 +333,7 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
         unsupported_target_fields(bin, &path)?;
         let target =
             string(bin, "name", &path)?.ok_or_else(|| bad(&path, "binary target needs a name"))?;
-        if !explicit.insert(target) {
+        if explicit.insert(target, bin).is_some() {
             return Err(bad(&path, format!("duplicate binary target `{target}`")));
         }
         let root = string(bin, "path", &path)?
@@ -344,12 +355,6 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
         }
     });
     let (root, crate_name) = if let Some(bin) = chosen_bin {
-        if lib_exists {
-            return Err(bad(
-                &path,
-                "binary builds with an automatic library dependency are not supported yet",
-            ));
-        }
         (
             binaries
                 .get(bin)
@@ -376,18 +381,181 @@ pub fn select(options: &Options) -> Result<Option<Selected>> {
         return Err(bad(&path, "target path must be relative to its package"));
     }
     let configuration = build_cfg(&manifest, options, &path)?;
+    let own_library = lib_exists && chosen_bin.is_some();
+    let target = match chosen_bin {
+        Some(bin) => explicit.get(bin).copied(),
+        None => lib,
+    };
+    let dependencies = active_dependencies(&manifest, target, &configuration, &path)?;
     Ok(Some(Selected {
         manifest: path,
         root,
         name: crate_name,
         configuration,
+        library: chosen_bin.is_none(),
+        own_library,
+        dependencies,
     }))
+}
+
+fn active_dependencies(
+    manifest: &Table,
+    target: Option<&Table>,
+    cfg: &Configuration,
+    path: &Path,
+) -> Result<Vec<LocalDependency>> {
+    let mut entries = Vec::new();
+    let empty = Table::new();
+    let shared = table(manifest, "dependencies", path)?.unwrap_or(&empty);
+    let local = target
+        .and_then(|t| t.get("dependencies"))
+        .map(|v| {
+            v.as_table()
+                .ok_or_else(|| bad(path, "`dependencies` must be a table"))
+        })
+        .transpose()?
+        .unwrap_or(&empty);
+    if let Some(key) = shared.keys().find(|key| local.contains_key(*key)) {
+        return Err(bad(
+            path,
+            format!("dependency `{key}` occurs in both unconditional tables"),
+        ));
+    }
+    for owner in std::iter::once(manifest).chain(target) {
+        if let Some(deps) = table(owner, "dependencies", path)? {
+            entries.extend(deps.iter().map(|(k, v)| (k, v, true)));
+        }
+        if let Some(platforms) = table(owner, "target", path)? {
+            for (selector, data) in platforms {
+                let data = data
+                    .as_table()
+                    .ok_or_else(|| bad(path, "target selector needs a table"))?;
+                if data.keys().any(|k| k != "dependencies") {
+                    return Err(bad(
+                        path,
+                        "only normal target dependencies are supported here",
+                    ));
+                }
+                let Some(predicate) = selector
+                    .strip_prefix("cfg(")
+                    .and_then(|s| s.strip_suffix(')'))
+                else {
+                    return Err(bad(
+                        path,
+                        "exact target identifiers need the target toolchain configuration",
+                    ));
+                };
+                let predicate = parse_predicate(predicate).map_err(|e| bad(path, e))?;
+                let mut target_only = cfg.clone();
+                for set in [&mut target_only.declared, &mut target_only.enabled] {
+                    set.retain(|a| match a {
+                        Atom::Flag(name) => name == "unix" || name == "windows",
+                        Atom::Value(key, _) => key.starts_with("target_"),
+                    });
+                }
+                let active = target_only.evaluate(&predicate).map_err(|unknown| {
+                    bad(
+                        path,
+                        format!("unsupported target predicate option {unknown:?}"),
+                    )
+                })?;
+                if let Some(deps) = table(data, "dependencies", path)? {
+                    entries.extend(deps.iter().map(|(k, v)| (k, v, active)));
+                }
+            }
+        }
+    }
+
+    let mut aliases = std::collections::BTreeMap::new();
+    let mut families = std::collections::BTreeMap::new();
+    let directory = path.parent().expect("absolute manifest has a parent");
+    let mut output = Vec::new();
+    for (key, value, active) in entries {
+        let alias = named(key, path)?;
+        if aliases
+            .insert(alias.clone(), key)
+            .is_some_and(|prior| prior != key)
+        {
+            return Err(bad(
+                path,
+                format!("dependency aliases collide as `{alias}`"),
+            ));
+        }
+        let entry = value
+            .as_table()
+            .ok_or_else(|| bad(path, format!("dependency `{key}` needs a source table")))?;
+        for field in entry.keys() {
+            if !matches!(
+                field.as_str(),
+                "path" | "cfg" | "public" | "optional" | "features" | "default-features"
+            ) {
+                return Err(bad(path, format!("unsupported dependency field `{field}`")));
+            }
+        }
+        let bool_field = |name, default| {
+            entry.get(name).map_or(Ok(default), |v| {
+                v.as_bool()
+                    .ok_or_else(|| bad(path, format!("dependency `{key}` needs Boolean `{name}`")))
+            })
+        };
+        if bool_field("optional", false)?
+            || entry
+                .get("features")
+                .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
+        {
+            return Err(bad(
+                path,
+                "dependency feature activation is not supported yet",
+            ));
+        }
+        bool_field("default-features", true)?;
+        let public = bool_field("public", false)?;
+        let source = string(entry, "path", path)?
+            .ok_or_else(|| bad(path, "this build supports local path dependencies"))?;
+        if Path::new(source).is_absolute() {
+            return Err(bad(
+                path,
+                "dependency paths must be relative to their manifest",
+            ));
+        }
+        let source = directory.join(source).join("Proverb.toml");
+        let source = source.canonicalize().map_err(|e| Failure::io(&source, e))?;
+        if source == path {
+            return Err(bad(
+                path,
+                format!("dependency `{key}` names its own package"),
+            ));
+        }
+        if families
+            .insert(key, source.clone())
+            .is_some_and(|prior| prior != source)
+        {
+            return Err(bad(
+                path,
+                format!("dependency `{key}` has conflicting source locations"),
+            ));
+        }
+        let exact = entry
+            .get("cfg")
+            .map(|v| append_words(v, "cfg", path))
+            .transpose()?
+            .unwrap_or_default();
+        if active {
+            output.push(LocalDependency {
+                key: alias,
+                path: source,
+                cfg: exact,
+                public,
+            });
+        }
+    }
+    Ok(output)
 }
 
 fn unsupported_target_fields(entry: &Table, path: &Path) -> Result<()> {
     if let Some(key) = entry
         .keys()
-        .find(|key| !matches!(key.as_str(), "name" | "path"))
+        .find(|key| !matches!(key.as_str(), "name" | "path" | "dependencies" | "target"))
     {
         return Err(bad(path, format!("unsupported target field `{key}`")));
     }

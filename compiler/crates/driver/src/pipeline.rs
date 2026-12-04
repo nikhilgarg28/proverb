@@ -50,6 +50,7 @@ pub struct Loaded {
     pub program: proverb_core::Program,
     pub files: Vec<SourceFile>,
     pub locations: Vec<Location>,
+    pub tests: Vec<crate::testing::Test>,
     pub inputs: Vec<PathBuf>,
 }
 impl Loaded {
@@ -192,10 +193,18 @@ pub fn load(
             program,
             files: vec![],
             locations: vec![],
+            tests: vec![],
             inputs: vec![path.clone()],
         });
     }
     let selected = timings.measure("manifest", || crate::manifest::select(options))?;
+    if options.test_build && selected.is_none() {
+        return Err(Failure::new(
+            903,
+            "unit tests need Proverb.toml",
+            "Select a manifest package.",
+        ));
+    }
     let (resolved, inputs) = if let Some(selected) = selected {
         if options.standard.is_some() {
             return Err(Failure::new(
@@ -204,34 +213,62 @@ pub fn load(
                 "Use the compiler's standard library or select loose source inputs.",
             ));
         }
-        let dir = selected
-            .manifest
-            .parent()
-            .expect("absolute manifest has a parent");
-        let crate_input = timings
-            .measure("load-modules", || {
-                proverb_resolve::organization::read_crate(
-                    dir,
-                    &selected.root,
-                    &selected.name,
-                    &selected.configuration,
-                )
-            })
-            .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
-        let inputs: Vec<PathBuf> = std::iter::once(selected.manifest)
-            .chain(crate_input.modules.iter().map(|m| m.physical_path.clone()))
-            .collect();
+        let graph = timings.measure("package-graph", || {
+            crate::package_graph::PackageGraph::load(selected, options)
+        })?;
+        let mut organization = Vec::new();
+        let mut parsed = Vec::new();
+        let mut sources = Vec::new();
+        let mut inputs = Vec::new();
+        for (index, selected) in graph.units.into_iter().enumerate() {
+            let dir = selected
+                .manifest
+                .parent()
+                .expect("absolute manifest has a parent");
+            let mut crate_input = timings
+                .measure("load-modules", || {
+                    proverb_resolve::organization::read_crate(
+                        dir,
+                        &selected.root,
+                        &selected.name,
+                        &selected.configuration,
+                    )
+                })
+                .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
+            if index != 0 {
+                // Aliases govern user lookup. The index keeps same-named local
+                // instances distinct for generated names within this build.
+                crate_input.source.name = format!("{}#{}", crate_input.source.name, index);
+            }
+            inputs.extend(
+                crate_input
+                    .modules
+                    .iter()
+                    .map(|module| module.physical_path.clone()),
+            );
+            inputs.push(selected.manifest);
+            organization.extend(crate_input.modules.into_iter().map(Some));
+            parsed.extend(crate_input.parsed);
+            sources.push(crate_input.source);
+        }
         protected.extend(inputs.iter().cloned());
-        let mut organization: Vec<_> = crate_input.modules.into_iter().map(Some).collect();
-        let sources =
-            proverb_resolve::with_std_for_target(vec![crate_input.source], options.target);
-        let mut parsed = crate_input.parsed;
-        for std_source in sources.iter().skip(1) {
+        let crate_count = sources.len();
+        let sources = proverb_resolve::with_std_for_target(sources, options.target);
+        for std_source in sources.iter().skip(crate_count) {
             organization.extend((0..std_source.files.len()).map(|_| None));
         }
-        parsed.extend(proverb_resolve::parse_all(&sources[1..], options.threads));
+        parsed.extend(proverb_resolve::parse_all(
+            &sources[crate_count..],
+            options.threads,
+        ));
         let resolved = timings.measure("resolve", || {
-            proverb_resolve::resolve_organized(sources, parsed, organization, options.threads)
+            proverb_resolve::resolve_organized(
+                sources,
+                parsed,
+                organization,
+                graph.edges,
+                options.threads,
+            )
         });
         (resolved, inputs)
     } else {
@@ -301,6 +338,11 @@ pub fn load(
         return Err(Failure::reported());
     }
     source_entry(&resolved, &checked, options)?;
+    let tests = if options.test_build {
+        crate::testing::discover(&resolved, &checked)?
+    } else {
+        vec![]
+    };
     let elaborated = timings.measure("elaborate", || {
         proverb_elab::elaborate(&resolved, &checked, options.threads)
     });
@@ -344,6 +386,7 @@ pub fn load(
         program: elaborated.program,
         files,
         locations,
+        tests,
         inputs,
     })
 }

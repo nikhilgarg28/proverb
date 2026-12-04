@@ -10,7 +10,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-fn backend_error(message: String) -> Failure {
+pub(crate) fn backend_error(message: String) -> Failure {
     if message.starts_with("invalid runtime IR:") || message.starts_with("compiler bug:") {
         Failure::new(
             900,
@@ -74,11 +74,11 @@ fn protect(path: &Path, inputs: &[PathBuf]) -> Result<()> {
     }
     Ok(())
 }
-struct Scratch {
-    path: PathBuf,
+pub(crate) struct Scratch {
+    pub(crate) path: PathBuf,
 }
 impl Scratch {
-    fn new(output: &Path) -> Result<Self> {
+    pub(crate) fn new(output: &Path) -> Result<Self> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let parent = output
             .parent()
@@ -98,13 +98,13 @@ impl Scratch {
             }
         }
     }
-    fn write(&self, name: &str, bytes: impl AsRef<[u8]>) -> Result<PathBuf> {
+    pub(crate) fn write(&self, name: &str, bytes: impl AsRef<[u8]>) -> Result<PathBuf> {
         let path = self.path.join(name);
         fs::write(&path, bytes).map_err(|e| Failure::io(&path, e))?;
         Ok(path)
     }
 }
-fn tool(command: &mut Command, stage: &str) -> Result<()> {
+pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
     let output = command.output().map_err(|e| {
         Failure::new(
             903,

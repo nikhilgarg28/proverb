@@ -1,7 +1,9 @@
 mod build;
 mod build_options;
 mod manifest;
+mod package_graph;
 mod pipeline;
+mod testing;
 mod timings;
 
 // The `proverb` command. So far it reads source and says what is wrong with
@@ -26,6 +28,7 @@ usage: proverb <command>
                                      --types prints the type of each local
   elab [--core] <path>..             translate packages to the core and check it there
                                      --core prints the core program as JSON
+  test                              run manifest unit tests; use --help
   build / check / run               compile, check through core, or build and execute; use --help
                                      aliases: b / c / r
   explain <code>                     what an error code means and how to fix it
@@ -44,6 +47,7 @@ const PAGES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/pages.rs"));
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("test") => testing::command(&args[1..]),
         Some("parse") => parse_files(&args[1..]),
         Some("resolve") => resolve(&args[1..]),
         Some("check" | "c") => build::command(build_options::Mode::Check, &args[1..]),

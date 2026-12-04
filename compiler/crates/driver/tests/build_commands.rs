@@ -807,3 +807,113 @@ fn inline_modules_and_path_attributes_use_logical_identities() {
     let boundary = w.run(&["check"]);
     assert!(!boundary.status.success() && text(&boundary).contains("crosses a nested package"));
 }
+
+#[test]
+#[cfg(unix)]
+fn local_dependency_aliases_compose_cfg_and_public_authorization() {
+    let w = Workspace::new();
+    for dir in ["app/src", "codec/src", "wire/src"] {
+        fs::create_dir_all(w.0.join(dir)).unwrap();
+    }
+    w.write(
+        "codec/Proverb.toml",
+        "[package]\nname=\"codec\"\n[cfg]\nflags=[\"trace\"]\n\
+        [dependencies]\nwire={path=\"../wire\"}\n",
+    );
+    w.write("wire/Proverb.toml", "[package]\nname=\"wire\"\n");
+    w.write("wire/src/lib.prvb", "pub fn value() -> u32 { 42u32 }");
+    w.write(
+        "codec/src/lib.prvb",
+        "pub struct Value {}\n\
+        #[cfg(trace)] pub fn value() -> u32 { wire::value() }",
+    );
+    let manifest = "[package]\nname=\"app\"\n[dependencies]\n\
+        alias={path=\"../codec\", cfg=[\"trace\"]}\n\
+        [target.'cfg(unix)'.dependencies]\nalias={path=\"../codec\", cfg=[\"trace\"], public=true}\n";
+    w.write("app/Proverb.toml", manifest);
+    w.write(
+        "app/src/lib.prvb",
+        "pub fn signature(x: alias::Value) -> alias::Value { x }\n\
+        pub fn value() -> u32 { alias::value() }",
+    );
+    success(w.run(&["check", "app"]));
+
+    w.write(
+        "app/Proverb.toml",
+        manifest.replace("public=true", "public=false"),
+    );
+    let private = w.run(&["check", "app"]);
+    assert!(!private.status.success() && text(&private).contains("private dependency"));
+
+    w.write(
+        "app/Proverb.toml",
+        manifest.replace("cfg=[\"trace\"], public=true", "cfg=[], public=true"),
+    );
+    let disagreement = w.run(&["check", "app"]);
+    assert!(
+        !disagreement.status.success() && text(&disagreement).contains("conflicting exact cfg")
+    );
+
+    w.write("app/Proverb.toml", manifest);
+    w.write("app/src/lib.prvb", "fn value() -> u32 { wire::value() }");
+    let transitive = w.run(&["check", "app"]);
+    assert!(!transitive.status.success() && text(&transitive).contains("wire"));
+}
+
+#[test]
+fn binary_target_uses_its_own_library_through_a_direct_alias() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname=\"app\"\n");
+    w.write("src/lib.prvb", "pub fn value() -> u32 { 7u32 }");
+    w.write("src/main.prvb", "fn main() -> u32 { app::value() }");
+    let output = w.run(&["run", "--bin", "app", "--backend", "c"]);
+    assert_eq!(output.status.code(), Some(7), "{}", text(&output));
+}
+
+#[test]
+fn unit_tests_use_cfg_and_require_a_normal_exit_and_report() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname=\"harness\"\n");
+    w.write(
+        "src/lib.prvb",
+        "#[test]\nfn aborts() { assert(false); }\n\
+        #[test]\nmod invalid_if_active {}\n",
+    );
+    let bad = w.run(&["test"]);
+    assert!(
+        !bad.status.success() && text(&bad).contains("module-level function"),
+        "{}",
+        text(&bad)
+    );
+    w.write(
+        "src/lib.prvb",
+        "#[test]\nfn aborts() { assert(false); }\n\
+        #[cfg(test)] mod inner { #[test] fn survives() {} }\n\
+        #[test] #[ignore = \"fixture\"] fn ignored() {}\n",
+    );
+    success(w.run(&["check"]));
+    let output = w.run(&["test", "--", "--test-threads", "1"]);
+    assert!(!output.status.success(), "{}", text(&output));
+    let log = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        log.contains("aborts ... FAILED")
+            && log.contains("inner::survives ... ok")
+            && !log.contains("ignored ..."),
+        "{log}\n{}",
+        text(&output)
+    );
+    success(w.run(&[
+        "test",
+        "inner::survives",
+        "--",
+        "--exact",
+        "--require-match",
+    ]));
+    success(w.run(&["test", "unknown", "--", "--exact"]));
+    let strict = w.run(&["test", "unknown", "--", "--exact", "--require-match"]);
+    assert!(!strict.status.success() && text(&strict).contains("no tests match the selection"));
+    let listed = success(w.run(&["test", "--", "--list", "--ignored"]));
+    assert_eq!(String::from_utf8_lossy(&listed.stdout), "ignored: test\n");
+}
