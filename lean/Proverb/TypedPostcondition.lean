@@ -55,6 +55,10 @@ def runtimeConstruct (p : Program) (models : Models) (types : Types) (locals : L
   let (tail,marker) := RuntimeModel.marker shape.origin
   RuntimeModel.productValue fields tail arguments marker
 
+def runtimeVariant (p : Program) (models : Models) (types : Types) (locals : Locals)
+    (ty : Ty) (name : String) (arguments : List Operand) : Except String LTerm := do
+  RuntimeModel.variantValue p models ty name (← arguments.mapM (value locals · p models types))
+
 private def shift (n : Nat) (t : LTerm) : LTerm :=
   let rec go (depth : Nat) : LTerm → LTerm
     | .bound i => .bound (if i < depth then i else i+n)
@@ -186,6 +190,12 @@ private partial def body (p : Program) (context : Generics.Scope) (models : Mode
     body p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
   | .assign (.loc x) (.struct name fields) :: rest =>
     body p context models evidence types locals inputs post (.assign (.loc x) (.construct (.named name) fields)::rest)
+  | .assign (.loc x) (.variant ty name arguments) :: rest => do
+    if (locals.lookup x).isNone then throw "typed postcondition: undeclared enum destination"
+    let v ← runtimeVariant p models types locals ty name arguments
+    body p context models evidence types ((x,some v)::locals.filter (fun p => p.1 != x)) inputs post rest
+  | .assign (.loc x) (.enum ty name arguments) :: rest =>
+    body p context models evidence types locals inputs post (.assign (.loc x) (.variant (.named ty) name arguments)::rest)
   | .assign (.loc x) (.prim op a b) :: rest => do
     unless types.lookup x == some .bool do throw "typed postcondition: comparison destination must be bool"
     let ty ← operandType types a p models
@@ -419,6 +429,8 @@ private partial def planBody (control : Bool) (p : Program) (context : Generics.
     return .point {path,phase := .after} s (← planBody control p context s post rest)
   | (path,some (.assign place (.struct name fields))) :: rest =>
     planBody control p context s post ((path,some (.assign place (.construct (.named name) fields)))::rest)
+  | (path,some (.assign place (.enum ty name arguments))) :: rest =>
+    planBody control p context s post ((path,some (.assign place (.variant (.named ty) name arguments)))::rest)
   | (path,some (.seq a b)) :: rest => do
     let tail := if control then (path,none) :: rest else rest
     let next ← planBody control p context s post
@@ -443,6 +455,11 @@ private partial def planBody (control : Bool) (p : Program) (context : Generics.
         if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared constructor destination"
         let captured ← runtimeConstruct p s.models s.types s.symbols ty fields
         let consumed ← fields.foldlM (fun state (_,operand) => consumeOperand p state operand) s
+        after (consumed.assign x (some captured)) post
+      | .assign (.loc x) (.variant ty name arguments) => do
+        if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared enum destination"
+        let captured ← runtimeVariant p s.models s.types s.symbols ty name arguments
+        let consumed ← arguments.foldlM (consumeOperand p) s
         after (consumed.assign x (some captured)) post
       | .assign (.loc x) (.prim op a b) => do
         unless s.types.lookup x == some .bool do throw "proof-site plan: comparison destination is not bool"

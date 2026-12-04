@@ -229,6 +229,11 @@ impl Trace {
                             self.operand(o)?;
                         }
                     }
+                    crate::RVal::Enum(_, _, arguments) | crate::RVal::Variant(_, _, arguments) => {
+                        for argument in arguments {
+                            self.operand(argument)?;
+                        }
+                    }
                     crate::RVal::Prim(_, a, b) => {
                         self.operand(a)?;
                         self.operand(b)?;

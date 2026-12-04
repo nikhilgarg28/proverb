@@ -397,6 +397,7 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                             .iter()
                             .all(|v| v.payload.iter().all(|t| lw.plain(*t)));
                     let mut definition = EnumDecl {
+                        model_origin: None,
                         linkage,
                         name,
                         variants,

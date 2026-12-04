@@ -1,0 +1,61 @@
+use std::logical::ModelOf;
+#[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }
+#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }
+#[derive(Copy)] struct Wrap<T:Copy> { value:T }
+logic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }
+fn keep<T:?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
+    rewrite same<ModelOf<T>>(x,x) => x === x using unfold!(same<ModelOf<T>>(x,x));
+    x
+}
+fn pass<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(same<ModelOf<Maybe<T>>>(x,r))) {
+    let y=keep<Maybe<T>>(x);
+    prove(same<ModelOf<Maybe<T>>>(x,y));
+    y
+}
+fn through<T:Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
+    let y=keep<T>(x);
+    let h=prove(same<ModelOf<T>>(x,y));
+    let mut again=again;
+    while again { again=false; }
+    prove(same<ModelOf<T>>(x,y)) by h;
+    y
+}
+fn constructed()->Choice {
+    let c=Choice::One(42);
+    let y=keep<Choice>(c);
+    prove(same<ModelOf<Choice>>(c,y));
+    y
+}
+trait View {
+    logic fn identity(x:ModelOf<Self>)->ModelOf<Self>;
+    logic fn forward(x:ModelOf<Self>)->ModelOf<Self> { Self::identity(x) }
+}
+impl View for Choice { logic fn identity(x:ModelOf<Choice>)->ModelOf<Choice> { x } }
+logic fn helper<T:View>(x:ModelOf<T>)->ModelOf<T> { T::forward(x) }
+logic fn choice(x:ModelOf<Choice>)->ModelOf<Choice> { helper<Choice>(x) }
+fn inspect(x:Maybe<Choice>)->u32 {
+    match x {
+        Maybe::Nothing => 0,
+        Maybe::Value(c) => match c {
+            Choice::Empty => 0,
+            Choice::One(n) => n,
+            Choice::Other(n) => 99,
+        },
+    }
+}
+fn main()->u32 {
+    if inspect(pass<Choice>(Maybe::Nothing)) != 0 { return 1; }
+    if inspect(pass<Choice>(Maybe::Value(Choice::Other(7)))) != 99 { return 2; }
+    if inspect(pass<Choice>(Maybe::Value(Choice::Empty))) != 0 { return 3; }
+    let c=through<Choice>(constructed(),true);
+    let wrapper=Wrap { value:c };
+    let nested=pass<Wrap<Choice>>(Maybe::Value(wrapper));
+    match nested {
+        Maybe::Nothing => 0,
+        Maybe::Value(w) => match w.value {
+            Choice::Empty => 0,
+            Choice::One(n) => n,
+            Choice::Other(n) => 99,
+        },
+    }
+}

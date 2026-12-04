@@ -24,17 +24,21 @@ field names there.
 
 ## Retained logical model identity
 
-Concrete struct declarations may carry `model_origin`, an object with a source
+Concrete struct and enum declarations may carry `model_origin`, an object with a source
 `name` and `arguments` (closed typed-kernel model terms). Layout specialization
 uses it to retain the original constructor and model arguments when assigning a
-physical layout name. Generic struct templates cannot override this metadata.
+physical layout name. Generic struct/enum templates cannot override this metadata.
 Every argument must check as `Sort 1`, including unused declarations. Omitting
 it uses the concrete declaration's own name and no model arguments.
 
 For represented nonrecursive structs, models are checked dependent products of
 the actual field models, followed by a nominal marker. Origin metadata never
 replaces field types, grants a proof or adds runtime storage. The marker retains
-phantom model arguments as well. Recursive, indexed and enum models remain
+phantom model arguments as well. Nonrecursive enums use a tagged payload sum,
+represented by nested Boolean-dependent products, then the same nominal marker.
+Each variant's payload retains its actual field models; equal payloads in
+different variants remain distinct. The empty enum has an empty model in Type,
+without introducing a new kernel primitive. Recursive and indexed models remain
 outside this representation. Both the ordinary and generic declaration exporters
 preserve this field; the independent comparison decoder rejects unknown fields.
 

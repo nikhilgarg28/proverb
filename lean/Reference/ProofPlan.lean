@@ -131,6 +131,8 @@ private def rval (j : Json) : Except String RVal := do
   | ("Use",v) => return .use (← operand v)
   | ("Struct",v) => let a ← args v 2; return .struct (← a[0]!.getStr?) (← list (pair Json.getStr? operand) a[1]!)
   | ("Construct",v) => let a ← args v 2; return .construct (← ty a[0]!) (← list (pair Json.getStr? operand) a[1]!)
+  | ("Enum",v) => let a ← args v 3; return .enum (← a[0]!.getStr?) (← a[1]!.getStr?) (← list operand a[2]!)
+  | ("Variant",v) => let a ← args v 3; return .variant (← ty a[0]!) (← a[1]!.getStr?) (← list operand a[2]!)
   | ("Prim",v) => let a ← args v 3; return .prim (← a[0]!.getStr?) (← operand a[1]!) (← operand a[2]!)
   | ("Call",v) => let a ← args v 4; return .call (← a[0]!.getStr?) (← list arg a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!)
   | ("Instance",v) => let a ← args v 4; return .instance (← target a[0]!) (← list arg a[1]!) (← list larg a[2]!) (← list Json.getStr? a[3]!)
@@ -257,16 +259,33 @@ private def genericStruct (j : Json) : Except String GenericStructDecl := do
     bounds := ← items application j "bounds"
     definition := ← structDecl (← j.getObjVal? "definition")}
 
+private def enumDecl (j : Json) : Except String EnumDecl := do
+  fields j ["name","linkage","model_origin","variants","copy","plain"]
+  return {
+    name := ← (← j.getObjVal? "name").getStr?
+    linkage := ← linkage (field j "linkage" (.str "Internal"))
+    modelOrigin := ← optional origin (field j "model_origin")
+    variants := ← list (pair Json.getStr? (list ty)) (← j.getObjVal? "variants")
+    copy := ← (field j "copy" (.bool false)).getBool?
+    plain := ← (field j "plain" (.bool false)).getBool?}
+private def genericEnum (j : Json) : Except String GenericEnumDecl := do
+  fields j ["parameters","indices","bounds","linear","definition"]
+  return {
+    parameters := ← items typeParameter j "parameters"
+    indices := ← items Json.getStr? j "indices"
+    bounds := ← items application j "bounds"
+    linear := ← (field j "linear" (.bool false)).getBool?
+    definition := ← enumDecl (← j.getObjVal? "definition")}
+
 private def requireEmpty (j : Json) (names : List String) : Except String Unit := do
   for name in names do
     unless (← (field j name (.arr #[])).getArr?).isEmpty do
       throw s!"unsupported: nonempty {name} metadata"
 private def program (j : Json) : Except String Program := do
   fields j ["logical_definitions","generics","target","type_exports","structs","enums","perms","fns","scopes","statics"]
-  requireEmpty j ["type_exports","enums","perms","scopes","statics"]
+  requireEmpty j ["type_exports","perms","scopes","statics"]
   let generic := field j "generics" (Json.mkObj [])
   fields generic ["functions","structs","enums","traits","impls"]
-  requireEmpty generic ["enums"]
   -- Target-independent logical models use the already concrete Ty widths.
   -- Validate the observational target metadata instead of dropping unknowns.
   if !(field j "target").isNull then
@@ -278,6 +297,8 @@ private def program (j : Json) : Except String Program := do
   return {
     structs := ← items structDecl j "structs"
     genericStructs := ← items genericStruct generic "structs"
+    enums := ← items enumDecl j "enums"
+    genericEnums := ← items genericEnum generic "enums"
     logicalDefinitions := ← items (fromJson? (α := ProofKernel.Definition)) j "logical_definitions"
     fns := ← items function j "fns"
     genericFns := ← items genericFunction generic "functions"

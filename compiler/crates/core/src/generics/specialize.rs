@@ -214,6 +214,10 @@ impl<'p> Builder<'p> {
                     let mut definition = d.definition.clone();
                     definition.name = name.clone();
                     definition.copy = classes.copy;
+                    definition.model_origin =
+                        crate::runtime_model::enum_model(self.env.program, &Default::default(), &t)
+                            .ok()
+                            .map(|(shape, _)| shape.origin);
                     definition.plain = classes.plain;
                     let index = self.out.enums.len();
                     self.out.enums.push(definition.clone());

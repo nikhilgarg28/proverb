@@ -360,6 +360,17 @@ impl Derivation<'_> {
         let (tail, marker) = crate::runtime_model::marker(&shape.origin)?;
         crate::runtime_model::product_value(&types, tail, &values, marker)
     }
+    fn variant(&self, locals: &Locals, ty: &Ty, name: &str, arguments: &[Operand]) -> Result<Term> {
+        let program = self
+            .declarations
+            .program
+            .ok_or("typed postcondition: enum needs declarations")?;
+        let values = arguments
+            .iter()
+            .map(|o| self.value(locals, o))
+            .collect::<Result<Vec<_>>>()?;
+        crate::runtime_model::variant_value(program, &self.models, ty, name, &values)
+    }
     fn callee<'b>(
         &'b self,
         call: &'b crate::RVal,
@@ -526,6 +537,20 @@ impl Derivation<'_> {
                     return Err("typed postcondition: undeclared constructor destination".into());
                 }
                 let value = self.construct(locals, &Ty::Named(ty.clone()), fields)?;
+                locals.get_mut(name).unwrap().value = Some(value);
+            }
+            Stmt::Assign(Place::Loc(name), crate::RVal::Variant(ty, tag, arguments)) => {
+                if !locals.contains_key(name) {
+                    return Err("typed postcondition: undeclared enum destination".into());
+                }
+                let value = self.variant(locals, ty, tag, arguments)?;
+                locals.get_mut(name).unwrap().value = Some(value);
+            }
+            Stmt::Assign(Place::Loc(name), crate::RVal::Enum(ty, tag, arguments)) => {
+                if !locals.contains_key(name) {
+                    return Err("typed postcondition: undeclared enum destination".into());
+                }
+                let value = self.variant(locals, &Ty::Named(ty.clone()), tag, arguments)?;
                 locals.get_mut(name).unwrap().value = Some(value);
             }
             Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, left, right)) => {

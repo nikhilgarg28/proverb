@@ -77,6 +77,11 @@ fn effects(code: &Stmt) -> Result<Effects> {
                         consumed(o, &mut writes)?;
                     }
                 }
+                crate::RVal::Enum(_, _, arguments) | crate::RVal::Variant(_, _, arguments) => {
+                    for argument in arguments {
+                        consumed(argument, &mut writes)?;
+                    }
+                }
                 crate::RVal::Prim(_, a, b) => {
                     consumed(a, &mut writes)?;
                     consumed(b, &mut writes)?;
@@ -209,6 +214,24 @@ impl State {
         }
         let value = d.construct(&self.locals, ty, fields)?;
         for (_, operand) in fields {
+            self.consume(d, operand)?;
+        }
+        self.locals.get_mut(name).unwrap().value = Some(value);
+        Ok(())
+    }
+    fn variant(
+        &mut self,
+        d: &Derivation<'_>,
+        name: &str,
+        ty: &Ty,
+        tag: &str,
+        arguments: &[Operand],
+    ) -> Result<()> {
+        if self.locals.get(name).is_none_or(|local| local.ty != *ty) {
+            return Err("typed loop: enum destination type mismatch".into());
+        }
+        let value = d.variant(&self.locals, ty, tag, arguments)?;
+        for operand in arguments {
             self.consume(d, operand)?;
         }
         self.locals.get_mut(name).unwrap().value = Some(value);
@@ -365,6 +388,12 @@ fn walk<'a>(
             }
             Stmt::Assign(Place::Loc(name), crate::RVal::Construct(ty, fields)) => {
                 state.construct(d, name, ty, fields)?;
+            }
+            Stmt::Assign(Place::Loc(name), crate::RVal::Enum(ty, tag, arguments)) => {
+                state.variant(d, name, &Ty::Named(ty.clone()), tag, arguments)?;
+            }
+            Stmt::Assign(Place::Loc(name), crate::RVal::Variant(ty, tag, arguments)) => {
+                state.variant(d, name, ty, tag, arguments)?;
             }
             Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, a, b)) => {
                 if state

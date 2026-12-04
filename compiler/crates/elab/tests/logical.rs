@@ -2,6 +2,24 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn enum_models_support_generic_contracts_construction_and_carried_proofs() {
+    let (core, diagnostics) = elaborate(include_str!("generic-enum-models.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let source = include_str!("generic-enum-models.prvb");
+    for changed in [
+        source.replace("let y=keep<Choice>(c);", "let y=Choice::Other(42);"),
+        source.replace("let y=keep<Choice>(c);", "let y=Choice::One(7);"),
+    ] {
+        let (core, diagnostics) = elaborate(&changed);
+        assert!(
+            !diagnostics.is_empty() || proverb_core::check_program(&core.program).is_err(),
+            "changed enum value retained the old certificate"
+        );
+    }
+}
+
+#[test]
 fn explicit_struct_models_support_observers_aliases_and_nested_fields() {
     let (core, diagnostics) = elaborate(include_str!("logical-struct-models.prvb"));
     assert!(diagnostics.is_empty(), "{diagnostics}");

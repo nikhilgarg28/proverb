@@ -136,6 +136,12 @@ private partial def analyze (requested : Option (List Boundary)) (program : Prog
       | .assign (.loc name) (.construct ty fields) => do
         let next ← state.construct program name ty fields
         after next telescope inputs post frames
+      | .assign (.loc name) (.enum ty tag arguments) => do
+        let next ← state.variant program name (.named ty) tag arguments
+        after next telescope inputs post frames
+      | .assign (.loc name) (.variant ty tag arguments) => do
+        let next ← state.variant program name ty tag arguments
+        after next telescope inputs post frames
       | .assign (.loc name) (.prim op a b) => do
         unless state.types.lookup name == some .bool do throw "proof loop trace: comparison destination is not Bool"
         let ty ← state.operandType a program

@@ -3188,6 +3188,12 @@ pub(crate) fn check_program_with_sources(
     }
     let mut logic = (!prog.logical_definitions.is_empty()
         || prog.structs.iter().any(|d| d.model_origin.is_some())
+        || prog.enums.iter().any(|d| d.model_origin.is_some())
+        || prog
+            .generics
+            .enums
+            .iter()
+            .any(|d| d.definition.model_origin.is_some())
         || prog
             .generics
             .structs

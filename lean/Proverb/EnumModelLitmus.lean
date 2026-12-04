@@ -1,0 +1,63 @@
+import Proverb.TypedPostconditionLitmus
+import Proverb.RuntimeModel
+
+namespace Proverb.EnumModelLitmus
+open Litmus
+abbrev Term := ProofKernel.Term
+private def c (name : String) : Term := .constant name []
+private def apps (f : Term) (xs : List Term) : Term := xs.foldl .app f
+private def eq (ty left right : Term) : Term := apps (.constant "Eq" [1]) [ty,left,right]
+private def refl (ty value : Term) : Term := apps (.constant "Eq.refl" [1]) [ty,value]
+
+def sample (seed fault : Nat) : Program := Id.run do
+  let name := s!"Choice{seed%13}"
+  let ty := Ty.named name
+  let n := seed*23%65536
+  let declaration : EnumDecl := {
+    name,copy := true,plain := true
+    variants := [("Empty",[]),("One",[.int 32]),("Other",[.int 32])]
+    modelOrigin := if seed%2 == 0 then none else some {name := s!"Source{seed%11}",arguments := [c "Int"]}}
+  let p : Program := {enums := [declaration]}
+  let .ok model := RuntimeModel.type p [] ty | return p
+  let .ok promised := RuntimeModel.variantValue p [] ty
+      (if fault == 1 then "Other" else "One") [.nat (toString (if fault == 2 then n+1 else n))] | return p
+  let .ok actual := RuntimeModel.variantValue p [] ty "One" [.nat (toString n)] | return p
+  let make : FnDecl := {
+    name := "make",ret := ty
+    body := some (blk [letv "x" ty (.enum name (if fault == 3 then "Other" else "One") [.nat n]),.ret (mv "x") []])
+    typedPostcondition := some {
+      condition := .lam model (eq model (.bound 0) promised)
+      proof := if fault == 4 then c "True.intro" else refl model actual}}
+  let keep : FnDecl := {
+    name := "keep",params := [{name := "x",ty,mode := .val}],ret := ty
+    body := some (.ret (mv "x") [])
+    typedPostcondition := some {
+      condition := .lam model (.lam model (eq model (.bound 0) (.bound 1)))
+      proof := .lam model (refl model (.bound 0))}}
+  let main : FnDecl := {
+    name := "main",ret := .int 32
+    body := some (blk [
+      letv "x" ty (.call "make" [] [] []),
+      letv "y" ty (.call "keep" [.val (mv "x")] [] []),
+      .caseE (mv "y") (.cons "Empty" [] (.ret (.nat 0) [])
+        (.cons "One" ["n"] (.ret (mv "n") [])
+          (.cons "Other" ["n"] (.ret (.nat 99) []) .nil)))])}
+  let p := {p with fns := [make,keep,main]}
+  if fault == 5 then return {p with enums := [{declaration with modelOrigin := some {name := "Different"}}]}
+  if fault == 6 then return {p with enums := [{declaration with modelOrigin := some {name,arguments := [c "False"]}}]}
+  if fault == 7 then return {p with fns := [{make with body := some (blk [
+      letv "x" ty (.enum name "One" [.bool true]),.ret (mv "x") []])},keep,main]}
+  return p
+
+def tests : List Test := (List.range 4).flatMap fun seed => (List.range 8).map fun fault => {
+  name := s!"enum model {seed} certificate fault {fault}"
+  rule := if fault == 0 then "types.logical.model.structural" else if fault == 7 then "core.check.construct" else "logic.theory"
+  accept := fault == 0,prog := sample seed fault
+  run := if fault == 0 then some (.returned (toString (seed*23%65536))) else none}
+
+def generated (seed : Nat) : Program × Bool := (sample (seed/8+19) (seed%8),seed%8 == 0)
+def generatedChecks (env : Lean.Environment) (count : Nat) : Bool :=
+  (List.range count).all fun seed =>
+    let (p,expected) := generated seed
+    (checkProgram p (some env)).isOk == expected
+end Proverb.EnumModelLitmus

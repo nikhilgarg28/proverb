@@ -830,3 +830,27 @@ closures and named free-function results. These are source-type annotations,
 not facts supplied to the kernel: final definitions and runtime certificates
 still check using ordinary projections. Source field visibility and provenance
 construction remain outside the independent Lean parser comparison.
+
+### Nonrecursive enum logical models
+
+EnumModel uses the existing Bool recursor and dependent products for finite
+tagged payload sums. RuntimeModel derives each payload from its declaration,
+retains nominal origins and phantom arguments, and constructs exact variant
+values. The empty enum has an empty model in Type. No new primitive, trust or
+runtime identity storage is added. Generic/nested payloads retain binder scope;
+recursive and indexed models remain outside this representation.
+
+Typed straight-line and loop obligations now model enum constructors. Native
+tests distinguish equal payloads with different tags, nominal declarations,
+phantom arguments, malformed unused metadata and physical renaming. Whole
+program admission validates enum metadata even without any typed function.
+The new family contributes 32 fixed and 1,000 generated core cases. Rust and
+native mutations that collapse tags or omit model-argument Sort checks fail.
+
+Independent plan/loop decoding retains enum declarations, constructor values,
+model origins and generic linearity. Source certificates are also checked by
+the actual kernel. Full core comparison covers 780 fixtures and nine generated
+certificate families without disagreement; actual-kernel comparison checks
+6,636 terms, 2,288 accepted, and 259 direct contexts. Typed enum matches and
+logical match expressions remain unsupported. Ordinary runtime match execution
+in the source fixture does not close that gap or prove source preservation.

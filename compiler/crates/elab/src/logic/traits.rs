@@ -467,12 +467,13 @@ impl Traits {
                 structs: program.structs.clone(),
                 generics: proverb_core::GenericDeclarations {
                     structs: program.generics.structs.clone(),
+                    enums: program.generics.enums.clone(),
                     ..Default::default()
                 },
                 logical_definitions: vec![],
                 target: program.target,
                 type_exports: vec![],
-                enums: vec![],
+                enums: program.enums.clone(),
                 perms: vec![],
                 fns: vec![],
                 scopes: vec![],

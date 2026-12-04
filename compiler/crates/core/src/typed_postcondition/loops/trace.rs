@@ -338,6 +338,16 @@ impl Engine<'_> {
                     pending = after.into();
                     continue;
                 }
+                Stmt::Assign(Place::Loc(name), crate::RVal::Enum(ty, tag, arguments)) => {
+                    state.variant(d, name, &Ty::Named(ty.clone()), tag, arguments)?;
+                    pending = after.into();
+                    continue;
+                }
+                Stmt::Assign(Place::Loc(name), crate::RVal::Variant(ty, tag, arguments)) => {
+                    state.variant(d, name, ty, tag, arguments)?;
+                    pending = after.into();
+                    continue;
+                }
                 Stmt::Assign(Place::Loc(name), crate::RVal::Prim(op, left, right)) => {
                     if state.locals.get(name).is_none_or(|l| l.ty != Ty::Bool) {
                         return Err("proof loop trace: comparison destination is not Bool".into());

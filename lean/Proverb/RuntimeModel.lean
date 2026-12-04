@@ -1,62 +1,36 @@
 import Proverb.GenericEnvironment
+import Proverb.EnumModel
 
 /-! Mathematical models of represented runtime types. Products retain a nominal
 marker and model arguments, including unused arguments. The marker is ordinary
 checked function/equality data, with no axioms and no runtime identity storage.
 Physical field models are always derived from actual declarations. -/
 namespace Proverb.RuntimeModel
-abbrev Term := ProofKernel.Term
 abbrev Models := List (String × Term)
 private def c (name : String) : Term := .constant name []
 private def unit : Term := .constant "PUnit" [1]
-private def unitValue : Term := .constant "PUnit.unit" [1]
-private def apps (f : Term) (xs : List Term) : Term := xs.foldl ProofKernel.Term.app f
-
-def shift (n : Nat) (term : Term) : Term :=
-  let rec go (depth : Nat) : Term → Term
-    | .bound i => .bound (if i < depth then i else i+n)
-    | .app f a => .app (go depth f) (go depth a)
-    | .lam d b => .lam (go depth d) (go (depth+1) b)
-    | .pi d b => .pi (go depth d) (go (depth+1) b)
-    | .letE d v b => .letE (go depth d) (go depth v) (go (depth+1) b)
-    | t => t
-  go 0 term
-
-/-- An injective encoding of declaration names, not a hash or a claim of fresh
-runtime values. The leading one distinguishes prefixes containing zero bytes. -/
-private def identity (name : String) : Term :=
-  .nat (toString (name.toUTF8.data.foldl (fun n byte => n*256+byte.toNat) 1))
-
-private def markerDomains (origin : ModelOrigin) : List Term :=
-  let id := identity origin.name
-  let tag := apps (.constant "Eq" [1]) [c "Nat",id,id]
-  ((tag :: origin.arguments).zipIdx).map fun (t,i) => shift i t
-
-def marker (origin : ModelOrigin) : Term × Term :=
-  let domains := markerDomains origin
-  (domains.foldr ProofKernel.Term.pi unit,domains.foldr ProofKernel.Term.lam unitValue)
-
-def productType : List Term → Term → Term
-  | [],tail => tail
-  | first::rest,tail => apps (.constant "PSigma" [1,1])
-      [first,.lam first (shift 1 (productType rest tail))]
-
-def productValue : List Term → Term → List Term → Term → Except String Term
-  | [],_,[],tail => pure tail
-  | first::rest,tailType,value::values,tail => do
-    let family := .lam first (shift 1 (productType rest tailType))
-    return apps (.constant "PSigma.mk" [1,1]) [first,family,value,← productValue rest tailType values tail]
-  | _,_,_,_ => throw "runtime model: wrong constructor field arity"
-
-def project (types : List Term) (tail : Term) (value : Term) (index : Nat) : Except String Term := do
-  let first::rest := types | throw "runtime model: unknown field"
-  let family := .lam first (shift 1 (productType rest tail))
-  if index == 0 then return apps (.constant "PSigma.fst" [1,1]) [first,family,value]
-  project rest tail (apps (.constant "PSigma.snd" [1,1]) [first,family,value]) (index-1)
 
 structure StructShape where
   origin : ModelOrigin
   fields : List (String × Ty)
+
+structure EnumShape where
+  origin : ModelOrigin
+  variants : List (String × List Ty)
+
+private def enumShape (p : Program) : Ty → Except String (EnumShape × List Ty)
+  | .named name => do
+    let some d := p.enums.find? (·.name == name) | throw "runtime model: unknown enum"
+    return ({origin := d.modelOrigin.getD {name},variants := d.variants},[])
+  | .apply name arguments [] => do
+    let some d := p.genericEnums.find? (·.definition.name == name)
+      | throw "runtime model: this enum is not represented"
+    unless d.indices.isEmpty && d.parameters.length == arguments.length && d.definition.modelOrigin.isNone do
+      throw "runtime model: indexed or malformed enum application"
+    let substitution := (d.parameters.map (·.name)).zip arguments
+    return ({origin := {name},variants := d.definition.variants.map fun (n,ts) =>
+      (n,ts.map (Generics.subst substitution []))},arguments)
+  | _ => throw "runtime model: this enum type is not represented"
 
 private def shape (p : Program) : Ty → Except String (StructShape × List Ty)
   | .named name => do
@@ -83,11 +57,20 @@ private partial def model (p : Program) (models : Models) (active : List String)
   | .unit => return unit
   | .named name | .apply name .. =>
     if active.contains name then throw "runtime model: recursive aggregate models are not represented"
-    let (s,arguments) ← shape p ty
-    let args ← arguments.mapM (model p models active known)
-    let origin := {s.origin with arguments := s.origin.arguments ++ args}
-    let fields ← s.fields.mapM fun (_,t) => model p models (name::active) (arguments.zip args ++ known) t
-    return productType fields (marker origin).1
+    if (match ty with
+        | .named _ => p.enums.any (·.name == name)
+        | _ => p.genericEnums.any (·.definition.name == name)) then
+      let (s,arguments) ← enumShape p ty
+      let args ← arguments.mapM (model p models active known)
+      let origin := {s.origin with arguments := s.origin.arguments ++ args}
+      let variants ← s.variants.mapM fun (_,ts) => ts.mapM (model p models (name::active) (arguments.zip args ++ known))
+      return productType [EnumModel.payloadType variants] (marker origin).1
+    else
+      let (s,arguments) ← shape p ty
+      let args ← arguments.mapM (model p models active known)
+      let origin := {s.origin with arguments := s.origin.arguments ++ args}
+      let fields ← s.fields.mapM fun (_,t) => model p models (name::active) (arguments.zip args ++ known) t
+      return productType fields (marker origin).1
   | _ => throw "runtime model: this runtime type is not represented"
 
 def type (p : Program) (models : Models) (ty : Ty) : Except String Term := model p models [] [] ty
@@ -97,6 +80,19 @@ def structModel (p : Program) (models : Models) (ty : Ty) : Except String (Struc
   let args ← arguments.mapM (type p models)
   let fields ← s.fields.mapM fun (_,t) => type p models t
   return ({s with origin := {s.origin with arguments := s.origin.arguments ++ args}},fields)
+
+def enumModel (p : Program) (models : Models) (ty : Ty) : Except String (EnumShape × List (List Term)) := do
+  let (s,arguments) ← enumShape p ty
+  let args ← arguments.mapM (type p models)
+  let variants ← s.variants.mapM fun (_,ts) => ts.mapM (type p models)
+  return ({s with origin := {s.origin with arguments := s.origin.arguments ++ args}},variants)
+
+def variantValue (p : Program) (models : Models) (ty : Ty) (name : String) (values : List Term) : Except String Term := do
+  let (s,variants) ← enumModel p models ty
+  let some index := s.variants.findIdx? (·.1 == name) | throw "runtime model: unknown enum variant"
+  let value ← EnumModel.payloadValue variants index values
+  let (tail,markerValue) := marker s.origin
+  productValue [EnumModel.payloadType variants] tail [value] markerValue
 
 /-- Candidate-building helper for source points which deliberately carry no
 program copy. Infer an aggregate's model from its checked current value under
@@ -122,6 +118,12 @@ def validate (env : Lean.Environment) (p : Program) : Except String Unit := do
   for d in p.genericStructs do
     unless d.definition.modelOrigin.isNone do throw "runtime model: generic templates cannot rename their model identity"
   for d in p.structs do
+    if let some origin := d.modelOrigin then
+      for argument in origin.arguments do
+        ProofKernel.check env {definitions := p.logicalDefinitions,term := argument,type := .sort 1}
+  for d in p.genericEnums do
+    unless d.definition.modelOrigin.isNone do throw "runtime model: generic templates cannot rename their model identity"
+  for d in p.enums do
     if let some origin := d.modelOrigin then
       for argument in origin.arguments do
         ProofKernel.check env {definitions := p.logicalDefinitions,term := argument,type := .sort 1}

@@ -1260,7 +1260,8 @@ def checkProgram (prog : Program) (kernelEnvironment : Option Lean.Environment :
       term := .constant "True.intro" []
       type := .constant "True" [] }
 
-  if prog.structs.any (·.modelOrigin.isSome) || prog.genericStructs.any (·.definition.modelOrigin.isSome) then
+  if prog.structs.any (·.modelOrigin.isSome) || prog.genericStructs.any (·.definition.modelOrigin.isSome) ||
+      prog.enums.any (·.modelOrigin.isSome) || prog.genericEnums.any (·.definition.modelOrigin.isSome) then
     let some env := kernelEnvironment | err "runtime model metadata requires the proof kernel environment"
     RuntimeModel.validate env prog
 
