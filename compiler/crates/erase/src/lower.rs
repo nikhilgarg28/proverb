@@ -400,21 +400,36 @@ impl<'a, 'p> Lower<'a, 'p> {
                     self.type_id(Type::Array(t, os.len() as u64))?,
                 )
             }
-            c::RVal::Len(c::Place::Loc(n)) => {
-                let id = self.local(n)?;
-                (Value::Len(id), self.type_id(Type::U32)?)
+            c::RVal::EmptyArray(t) => {
+                let t = self
+                    .checked
+                    .ty(t)?
+                    .ok_or_else(|| Error::new("erased array element"))?;
+                (Value::Array(vec![]), self.type_id(Type::Array(t, 0))?)
             }
-            c::RVal::Len(c::Place::Range(_, lo, hi)) => {
-                if let (c::Ix::Lit(lo), c::Ix::Lit(hi)) = (lo, hi) {
-                    (
-                        Value::Use(Operand::U32((hi - lo) as u32)),
-                        self.type_id(Type::U32)?,
-                    )
+            c::RVal::ArrayRepeat(o, n) => {
+                let o = self.operand(o)?;
+                (
+                    Value::ArrayRepeat(o),
+                    self.type_id(Type::Array(self.operand_ty(o), *n))?,
+                )
+            }
+            c::RVal::Len(p) | c::RVal::LenUsize(p, _) => {
+                let bits = match r {
+                    c::RVal::LenUsize(_, bits) => *bits,
+                    _ => 32,
+                };
+                let ty = self.type_id(if bits == 32 {
+                    Type::U32
                 } else {
-                    return Err(Error::new("dynamic range length is not implemented"));
-                }
+                    Type::Integer {
+                        bits,
+                        signed: false,
+                    }
+                })?;
+                let p = self.borrow_place(p)?;
+                (Value::Len(p, bits), ty)
             }
-            c::RVal::Len(_) => return Err(Error::new("length of this place is not implemented")),
             c::RVal::CallPtr(o, args) => {
                 let o = self.operand(o)?;
                 let Type::FnPtr(_, ret) = self.node(self.operand_ty(o)).clone() else {

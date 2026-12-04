@@ -135,7 +135,11 @@ impl Lower<'_, '_> {
             Index::Literal(n) => self.b.ins().iconst(types::I64, n as i64),
             Index::Local(l) => {
                 let v = self.load(self.locals[l.0], self.f.locals[l.0].ty).value;
-                self.b.ins().uextend(types::I64, v)
+                if self.b.func.dfg.value_type(v) == types::I64 {
+                    v
+                } else {
+                    self.b.ins().uextend(types::I64, v)
+                }
             }
         }
     }
@@ -521,6 +525,28 @@ impl Lower<'_, '_> {
                     value: ptr,
                 }
             }
+            proverb_erase::Value::ArrayRepeat(o) => {
+                let Type::Array(t, count) = self.shared.p.types[expected.0] else {
+                    unreachable!()
+                };
+                let ptr = self.stack(expected)?;
+                let stride = self.shared.layouts[t.0].size;
+                if stride != 0 {
+                    let elem = self.operand(*o);
+                    self.store(ptr, elem);
+                    let mut filled = 1;
+                    while filled < count {
+                        let copy = filled.min(count - filled);
+                        let dst = self.offset(ptr, filled as u32 * stride);
+                        self.copy(dst, ptr, copy as u32 * stride);
+                        filled += copy;
+                    }
+                }
+                Value {
+                    ty: expected,
+                    value: ptr,
+                }
+            }
             proverb_erase::Value::Range(l, lo, hi) => {
                 let (base, _) = self.element(self.locals[l.0], self.f.locals[l.0].ty, *lo);
                 let a = self.index(*lo);
@@ -535,18 +561,20 @@ impl Lower<'_, '_> {
                     value: ptr,
                 }
             }
-            proverb_erase::Value::Len(l) => {
-                let value = match self.shared.p.types[self.f.locals[l.0].ty.0] {
+            proverb_erase::Value::Len(p, bits) => {
+                let (ptr, ty) = self.place(*p);
+                let value = match self.shared.p.types[ty.0] {
                     Type::Array(_, n) => self.b.ins().iconst(types::I32, n as i64),
-                    Type::Slice(_) => {
-                        self.b
-                            .ins()
-                            .load(types::I32, MemFlagsData::new(), self.locals[l.0], 8)
-                    }
+                    Type::Slice(_) => self.b.ins().load(types::I32, MemFlagsData::new(), ptr, 8),
                     _ => unreachable!(),
                 };
+                let value = if *bits == 64 {
+                    self.b.ins().uextend(types::I64, value)
+                } else {
+                    value
+                };
                 Value {
-                    ty: self.type_id(Type::U32),
+                    ty: expected,
                     value,
                 }
             }

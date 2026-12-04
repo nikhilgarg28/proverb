@@ -193,7 +193,10 @@ pub enum IRVal {
     Struct(Name, Run),
     Enum(Name, Name, Run),
     Array(Run),
+    EmptyArray(TyId),
+    ArrayRepeat(IOperand, u64),
     Len(IPlace),
+    LenUsize(IPlace, u32),
     CallPtr(IOperand, Run),
     /// read through a reference; the second name is the lifetime's token
     Deref(Name, Name),
@@ -449,7 +452,13 @@ impl<'p> Lower<'_, 'p> {
                 IRVal::Enum(n, v, self.operands(ops))
             }
             RVal::Array(os) => IRVal::Array(self.operands(os)),
+            RVal::EmptyArray(t) => {
+                let (scope, names) = (&mut self.scope, &mut self.names);
+                IRVal::EmptyArray(self.store.lower_ty(t, &mut |s| scope.resolve(names, s)))
+            }
+            RVal::ArrayRepeat(o, n) => IRVal::ArrayRepeat(self.operand(o), *n),
             RVal::Len(p) => IRVal::Len(self.place(p)),
+            RVal::LenUsize(p, bits) => IRVal::LenUsize(self.place(p), *bits),
             RVal::CallPtr(o, args) => {
                 let o = self.operand(o);
                 IRVal::CallPtr(o, self.args(args))

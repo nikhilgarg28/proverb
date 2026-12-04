@@ -26,7 +26,10 @@ functions are declared with their bodies still to be written
 | An extern declaration | Preserve private C versus unrestricted public export linkage. Extern structs retain qualification and publication. Resolved extern aliases publish target typedefs only when unrestricted public |
 | A function, an associated function, a method | A core function. One in the root module of the first package keeps its name; any other is named by its module's path, `a::b::name`; a method by its type, `Type::name`. File-private duplicates and block-local functions have internal declaration suffixes so their identities survive removal of lexical scopes. Noncapturing block-local functions are collected before their bodies, so forward calls lower normally. A receiver is the parameter `self`, with its mode |
 | `let x = e;`, `let x;` | `var x: T;` and, with a value, the statements computing `e` into `x` |
-| A place in value position | `copy p` if its type is `Copy`, else `move p`. A place is a local or a field of a local |
+| A place in value position | `copy p` if its type is `Copy`, else `move p`. A place is a local, a field, or a supported element projection |
+| A fixed array literal, including an annotated empty array, or a positive literal repetition | Array construction. A repeat evaluates the element once and needs `Copy` when the count exceeds one |
+| Indexing a local array or borrowed slice, and borrowing a half-open range of one | Core element and range places. The checker proves the bounds and any required argument disjointness. An index uses the target's unsigned width, and a computed index is saved before later argument evaluation |
+| Array and slice `len()`, or simple assignment to a plain element | A target-width length, or a scoped exclusive hold followed by a replacement through the hold. Mutable slice access preserves length |
 | A value with no place | A temporary `_tN`, declared where it is computed, ended with its block |
 | `x = e;`, `x += e;` | The new value computed first; a Copy or borrowed old value moved into a temporary; for an owned plain non-Copy local the old binding ends without reading it, so it may have been unavailable after a join; then `x := ..` |
 | `p.f = e;`, `p.f += e;`, on a local or a parameter | The new value computed first; `unpack p` if `p` is whole; the old value moved into a temporary unless the field is moved out; then `p.f := ..` |
@@ -142,7 +145,7 @@ emission cover both target widths; native execution uses the host target.
 
 Reported as P0300, the function or declaration left out:
 
-- pointer-width integers without a chosen target, floats, `char`, `str`, nonempty tuples, arrays, slices, `Ptr`, `Option` and `Result`;
+- pointer-width integers without a chosen target, floats, `char`, `str`, nonempty tuples, `Ptr`, `Option` and `Result`;
 - proof and permission fields in source structs (reported instead of silently erased);
 - accessors, functions that return by `&` or `&mut`;
 - a call of a function of the standard library other than `assert`;

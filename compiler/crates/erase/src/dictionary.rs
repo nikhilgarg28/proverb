@@ -99,7 +99,8 @@ fn roots_args(args: &[c::Arg], out: &mut Vec<String>) {
 }
 fn roots_rval(r: &c::RVal, out: &mut Vec<String>) {
     match r {
-        c::RVal::Use(o) => roots_operand(o, out),
+        c::RVal::Use(o) | c::RVal::ArrayRepeat(o, _) => roots_operand(o, out),
+        c::RVal::EmptyArray(_) => {}
         c::RVal::Prim(_, a, b) => {
             roots_operand(a, out);
             roots_operand(b, out);
@@ -119,7 +120,7 @@ fn roots_rval(r: &c::RVal, out: &mut Vec<String>) {
                 roots_operand(o, out);
             }
         }
-        c::RVal::Len(p) => roots_place(p, out),
+        c::RVal::Len(p) | c::RVal::LenUsize(p, _) => roots_place(p, out),
         c::RVal::Deref(n, _) => {
             if !out.contains(n) {
                 out.push(n.clone());
@@ -255,7 +256,10 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
                         .map(|o| operand(o, &rename))
                         .collect::<Result<_>>()?,
                 ),
+                c::RVal::EmptyArray(t) => c::RVal::EmptyArray(t.clone()),
+                c::RVal::ArrayRepeat(o, n) => c::RVal::ArrayRepeat(operand(o, &rename)?, *n),
                 c::RVal::Len(p) => c::RVal::Len(place(p, &rename)?),
+                c::RVal::LenUsize(p, bits) => c::RVal::LenUsize(place(p, &rename)?, *bits),
                 c::RVal::Deref(n, k) => c::RVal::Deref(rename(n)?, k.clone()),
             };
             c::Stmt::Assign(place(p, &rename)?, r)
@@ -688,6 +692,8 @@ impl<'p> Builder<'p> {
                 v.clone(),
                 os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?,
             ),
+            c::RVal::EmptyArray(t) => c::RVal::EmptyArray(self.layouts.ty(t).map_err(err)?),
+            c::RVal::ArrayRepeat(o, n) => c::RVal::ArrayRepeat(self.operand(o)?, *n),
             c::RVal::Array(os) => {
                 c::RVal::Array(os.iter().map(|o| self.operand(o)).collect::<Result<_>>()?)
             }

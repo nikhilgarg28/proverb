@@ -976,6 +976,12 @@ impl Store {
                 _ => self.mk2(INDEX, t, i),
             };
         }
+        if let Some((crate::intern::ARR_REPEAT, v, n)) = self.as_binary(t)
+            && let (Node::Nat(i), Node::Nat(n)) = (self.node(i), self.node(n))
+            && i < n
+        {
+            return v;
+        }
         let mut es = Vec::new();
         if self.arr_elems(t, &mut es)
             && let Node::Nat(k) = self.node(i)
@@ -992,6 +998,11 @@ impl Store {
         if let Some((u, _, _)) = self.as_ternary(t, UPDATE) {
             return self.len_of(u);
         }
+        if let Node::App(f, _) = self.node(t)
+            && let Some((u, _, _)) = self.as_ternary(f, crate::intern::SPLICE)
+        {
+            return self.len_of(u);
+        }
         if let Some((_, lo, hi)) = self.as_ternary(t, SLICE) {
             return match (self.node(lo), self.node(hi)) {
                 (Node::Nat(l), Node::Nat(h)) if l <= h => self.nat(h - l),
@@ -999,6 +1010,9 @@ impl Store {
                 (Node::Nat(0), _) => hi,
                 _ => self.mk2(SUB, hi, lo),
             };
+        }
+        if let Some((crate::intern::ARR_REPEAT, _, n)) = self.as_binary(t) {
+            return n;
         }
         let mut es = Vec::new();
         if self.arr_elems(t, &mut es) {

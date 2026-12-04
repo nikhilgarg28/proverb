@@ -37,6 +37,12 @@ pub struct Elaborated {
 }
 
 impl Elaborated {
+    pub fn source_declarations(&self) -> impl Iterator<Item = (&str, FileId, u32)> {
+        self.sources
+            .iter()
+            .map(|(name, file, node)| (name.as_str(), *file, *node))
+    }
+
     pub fn render(&self, resolved: &Resolved) -> String {
         let mut out = String::new();
         for (file, d) in &self.diags {
@@ -895,11 +901,74 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     }
 }
 
+/// Function named in a Core bounds-check failure. Raw Core input does not
+/// use this source diagnostic.
+pub fn index_obligation_function(error: &str) -> Option<&str> {
+    let error = error
+        .strip_prefix("core rejected the program: ")
+        .unwrap_or(error);
+    let (name, detail) = error.split_once(": cannot prove the ")?;
+    (detail.starts_with("index ") || detail.starts_with("range ")).then_some(name)
+}
+
+/// Attribute a missing bounds proof to the source occurrences that can
+/// require it. Core statement provenance is not retained yet.
+pub fn index_obligation(
+    decl: proverb_syntax::Node<'_>,
+    text: &str,
+) -> Option<proverb_syntax::Diagnostic> {
+    use proverb_syntax::{Diagnostic, Kind};
+    fn collect<'a>(n: proverb_syntax::Node<'a>, sites: &mut Vec<proverb_syntax::Node<'a>>) {
+        if n.kind() == Kind::IndexExpr {
+            sites.push(n);
+        }
+        for child in n
+            .children()
+            .filter(|c| !c.is_token() && c.kind() != Kind::FnItem)
+        {
+            collect(child, sites);
+        }
+    }
+
+    let mut sites = Vec::new();
+    collect(decl.child(Kind::Block)?, &mut sites);
+    let diagnostic = match sites.as_slice() {
+        [] => return None,
+        [site] => Diagnostic::new(
+            codes::PROOF_NOT_FOUND,
+            format!("cannot prove that `{}` is in bounds", site.text(text)),
+            site.span(),
+            "a bounds proof is needed here",
+        ),
+        _ => {
+            let mut d = Diagnostic::new(
+                codes::PROOF_NOT_FOUND,
+                "cannot prove all index and range bounds",
+                decl.span(),
+                "a bounds proof is missing in this function",
+            );
+            for site in sites {
+                d = d.also(site.span(), "this access requires a proof");
+            }
+            d
+        }
+    };
+    Some(diagnostic.help("establish the bounds with a branch, `needs` contract or `assert`"))
+}
+
 /// Whether the core checker accepts the program, as a diagnostic if not:
 /// where in the source it is cannot be said yet, so it is reported at the
 /// function the checker names, or at the start of the first file.
 pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileId, Diagnostic)> {
     let err = proverb_core::check_program(&elaborated.program).err()?;
+    if let Some(name) = index_obligation_function(&err)
+        && let Some((_, file, node)) = elaborated.sources.iter().find(|(n, _, _)| n == name)
+    {
+        let source = resolved.world.file(*file);
+        if let Some(d) = index_obligation(source.parsed.tree.node(*node), &source.text) {
+            return Some((*file, d));
+        }
+    }
     let signed_remainder =
         err.strip_suffix(": remainder: cannot exclude signed minimum with divisor minus one");
     let obligation = err

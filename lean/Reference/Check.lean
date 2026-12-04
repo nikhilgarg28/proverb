@@ -302,6 +302,16 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let t := Ty.array elem (some parts.size)
     expect n t exp
     return t
+  | "RepeatExpr" =>
+    let elem ← expr parts[0]! none
+    let length := parts[1]!
+    let _ ← expr length (some (.int "usize"))
+    let nElems := if f.kind length == "Lit" then
+      ((f.children length)[0]?).bind (intValue ∘ f.text)
+      else none
+    let t := Ty.array elem nElems
+    expect n t exp
+    return t
   | "IfExpr" => ifExpr n exp res
   | "WhileExpr" =>
     let _ ← expr parts[0]! (some .bool)
@@ -362,6 +372,13 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       | .slice e => pure (Ty.int "usize", e)
       | .error => pure (Ty.unknown, Ty.error)
       | _ => pure (Ty.unknown, Ty.unknown)
+    let i := parts[1]!
+    if f.kind i == "RangeExpr" && idx == .int "usize" then
+      for endpoint in f.nodes i do
+        let _ ← expr endpoint (some idx)
+      let result := Ty.slice t
+      expect n result exp
+      return result
     let _ ← expr parts[1]! (some idx)
     expect n t exp
     return t
@@ -1092,6 +1109,13 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let rt ← expr recv none
   let rt ← resolvedType rt
   let name := ((f.children n).find? (fun c => f.kind c == "Ident")).map f.text |>.getD ""
+  let hasLength := match ← shallow rt with
+    | .array .. | .slice _ => true
+    | _ => false
+  if hasLength && name == "len" && ((f.child n "Args").map (fun a => (f.nodes a).isEmpty)).getD false then
+    let result := Ty.int "usize"
+    expect n result exp
+    return result
   let abstract := match ← shallow rt with
     | .param _ | .assoc .. => true
     | _ => false

@@ -122,7 +122,10 @@ def rval : RVal → String
   | .struct n fields => con "Struct" [jstr n, jarr (fields.map fun (f, o) => jarr [jstr f, operand o])]
   | .enum n v args => con "Enum" [jstr n, jstr v, jarr (args.map operand)]
   | .array os => con "Array" [jarr (os.map operand)]
+  | .emptyArray t => con "EmptyArray" [ty t]
+  | .arrayRepeat o n => con "ArrayRepeat" [operand o, toString n]
   | .len p => con "Len" [place p]
+  | .lenUsize p bits => con "LenUsize" [place p, toString bits]
   | .callPtr o args => con "CallPtr" [operand o, jarr (args.map arg)]
 
 mutual

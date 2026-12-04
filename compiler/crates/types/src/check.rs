@@ -3021,6 +3021,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let name = name_tok.text(self.text).to_string();
         match self.kind(rty) {
+            Kind::Array(..) | Kind::Slice(_) if name == "len" && args.is_empty() => {
+                self.mk(Kind::Int(IntTy::Usize))
+            }
             kind @ (Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Tuple(_)) => {
                 let shown = self.show(rty);
                 let (fid, owner) = match self.find_primitive_method(kind, &shown, &name, name_tok) {
@@ -3333,7 +3336,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match self.kind(bty) {
             Kind::Array(e, _) | Kind::Slice(e) => {
                 if idx.kind() == K::RangeExpr {
-                    self.check(idx, None);
+                    let usize_ty = self.mk(Kind::Int(IntTy::Usize));
+                    let expect = Exp {
+                        ty: usize_ty,
+                        why: None,
+                    };
+                    for end in exprs(idx) {
+                        self.check(end, Some(&expect));
+                    }
                     return self.mk(Kind::Slice(e));
                 }
                 let usize_ty = self.mk(Kind::Int(IntTy::Usize));

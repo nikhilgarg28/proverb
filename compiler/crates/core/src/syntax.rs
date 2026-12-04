@@ -202,7 +202,10 @@ pub enum RVal {
     Struct(String, Vec<(String, Operand)>),
     Enum(String, String, Vec<Operand>),
     Array(Vec<Operand>),
+    EmptyArray(Ty),
+    ArrayRepeat(Operand, u64),
     Len(Place),
+    LenUsize(Place, u32),
     CallPtr(Operand, Vec<Arg>),
     /// read through a reference; the second name is the lifetime's token
     Deref(String, String),

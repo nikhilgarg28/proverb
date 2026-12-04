@@ -137,8 +137,9 @@ pub enum Value {
     /// Erasure introduces this after the original generic body was checked.
     PointerCast(Operand, TypeId),
     Array(Vec<Operand>),
+    ArrayRepeat(Operand),
     Range(LocalId, Index, Index),
-    Len(LocalId),
+    Len(Place, u32),
     CallPtr(Operand, Vec<Arg>),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
