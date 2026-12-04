@@ -441,6 +441,7 @@ impl Lexer<'_> {
             self.push(Kind::Unknown, start);
             return;
         }
+        let prior_errors = self.out.diags.len();
         match self.peek(0) {
             b'\\' => self.escape(bytes),
             b'\'' | b'\n' | 0 => {}
@@ -448,6 +449,20 @@ impl Lexer<'_> {
         }
         if self.peek(0) == b'\'' {
             self.pos += 1;
+            let text = &self.text[start..self.pos];
+            if self.out.diags.len() == prior_errors && character_value(text).is_none() {
+                let span = Span::new(start as u32, self.pos as u32);
+                self.error(Diagnostic::new(
+                    codes::BAD_CHARACTER,
+                    if bytes {
+                        "a byte literal must contain one ASCII character or byte escape"
+                    } else {
+                        "a character literal must contain one Unicode scalar value"
+                    },
+                    span,
+                    "invalid character literal",
+                ));
+            }
         } else {
             let span = Span::new(quote as u32, quote as u32 + 1);
             self.error(

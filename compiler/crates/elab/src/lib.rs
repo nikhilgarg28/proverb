@@ -950,6 +950,57 @@ pub fn index_obligation(
     Some(diagnostic.help("establish the bounds with a branch, `needs` contract or `assert`"))
 }
 
+/// Find the function whose character conversion lacks a scalar proof.
+pub fn unproved_character_function(error: &str) -> Option<&str> {
+    error
+        .strip_prefix("core rejected the program: ")
+        .unwrap_or(error)
+        .strip_suffix(": cannot prove the character code is a Unicode scalar value")
+}
+
+pub fn character_proof_diagnostic(
+    decl: proverb_syntax::Node<'_>,
+    text: &str,
+) -> Option<Diagnostic> {
+    use proverb_syntax::{Kind, Node};
+    fn find_calls<'a>(node: Node<'a>, text: &str, calls: &mut Vec<Node<'a>>) {
+        if node.kind() == Kind::CallExpr
+            && let Some(path) = node.child(Kind::PathExpr)
+        {
+            let parts: Vec<_> = path
+                .children()
+                .filter(|n| n.kind() == Kind::PathSeg)
+                .filter_map(|n| n.child(Kind::Ident))
+                .map(|n| n.text(text))
+                .collect();
+            if parts.as_slice() == ["char", "from"] {
+                calls.push(node);
+            }
+        }
+        for child in node
+            .children()
+            .filter(|n| !n.is_token() && n.kind() != Kind::FnItem)
+        {
+            find_calls(child, text, calls);
+        }
+    }
+    let mut calls = Vec::new();
+    find_calls(decl.child(Kind::Block)?, text, &mut calls);
+    let span = match calls.as_slice() {
+        [] => return None,
+        [call] => call.span(),
+        _ => decl.span(),
+    };
+    let diagnostic = Diagnostic::new(
+        codes::PROOF_NOT_FOUND,
+        "cannot prove the character code is a Unicode scalar value",
+        span,
+        "a scalar proof is needed",
+    )
+    .help("prove the code is at most 0x10FFFF and outside 0xD800..0xE000");
+    Some(diagnostic)
+}
+
 /// Whether the core checker accepts the program, as a diagnostic if not:
 /// where in the source it is cannot be said yet, so it is reported at the
 /// function the checker names, or at the start of the first file.
@@ -960,6 +1011,14 @@ pub fn check_core(resolved: &Resolved, elaborated: &Elaborated) -> Option<(FileI
     {
         let source = resolved.world.file(*file);
         if let Some(d) = index_obligation(source.parsed.tree.node(*node), &source.text) {
+            return Some((*file, d));
+        }
+    }
+    if let Some(name) = unproved_character_function(&err)
+        && let Some((_, file, node)) = elaborated.sources.iter().find(|(n, _, _)| n == name)
+    {
+        let f = resolved.world.file(*file);
+        if let Some(d) = character_proof_diagnostic(f.parsed.tree.node(*node), &f.text) {
             return Some((*file, d));
         }
     }

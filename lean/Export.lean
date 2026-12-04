@@ -61,6 +61,7 @@ partial def ty : Ty → String
   | .sint b => con "SInt" [toString b]
   | .targetInt b sign => con "TargetInt" [toString b,jbool sign]
   | .bool => jstr "Bool"
+  | .char => jstr "Char"
   | .unit => jstr "Unit"
   | .ptr t => con "Ptr" [ty t]
   | .named n => con "Named" [jstr n]
@@ -101,6 +102,7 @@ def operand : Operand → String
   | .nat n => con "Nat" [toString n]
   | .integer w sign n => con "Integer" [toString w, jbool sign, jstr (toString n)]
   | .targetInteger w sign n => con "TargetInteger" [toString w,jbool sign,jstr (toString n)]
+  | .char n => con "Char" [toString n]
   | .bool b => con "Bool" [jbool b]
   | .unit => jstr "Unit"
   | .fnAddr f => con "FnAddr" [jstr f]
@@ -118,7 +120,12 @@ def larg : LArg → String
 
 def strs (xs : List String) : String := jarr (xs.map jstr)
 
+def unary : UnaryOp → String
+  | .charCode => jstr "CharCode"
+  | .charFrom => jstr "CharFrom"
+
 def rval : RVal → String
+  | .unary op o => con "Unary" [unary op, operand o]
   | .use o => con "Use" [operand o]
   | .prim op a b => con "Prim" [jstr op, operand a, operand b]
   | .call f args largs binds => con "Call" [jstr f, jarr (args.map arg), jarr (largs.map larg), strs binds]

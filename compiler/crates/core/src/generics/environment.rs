@@ -485,6 +485,7 @@ impl<'p> Environment<'p> {
                 | Ty::SInt(_)
                 | Ty::TargetInt(..)
                 | Ty::Bool
+                | Ty::Char
                 | Ty::Unit
                 | Ty::Ptr(_)
                 | Ty::FnPtr(..)
@@ -720,7 +721,7 @@ impl<'p> Environment<'p> {
                     return Err("unsupported fixed integer width".into());
                 }
             }
-            Ty::Bool | Ty::Unit | Ty::Str => {}
+            Ty::Bool | Ty::Unit | Ty::Str | Ty::Char => {}
         }
         Ok(())
     }

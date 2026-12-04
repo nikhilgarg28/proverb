@@ -1368,7 +1368,25 @@ def textTests : List Test :=
       prog := withCore .unit [retU] [{text with isMut := true}] }
   ]
 
-def tests : List Test := textTests ++ previousTests ++ decisionTests ++ stateTests ++ linearTests ++ naturalTests ++ booleanTests
+def charTests : List Test := [
+  { name := "a character converts to its scalar code", rule := "text.char", accept := true,
+    run := some (.returned "128512"), prog := prog u32 [
+      letv "c" .char (.use (.char 0x1F600)),
+      letv "n" u32 (.unary .charCode (cp "c")),
+      prove (Term.mk2 "le" (tv "n") (.nat 0x10FFFF)),
+      .ret (mv "n") [] ] },
+  { name := "a character from a proved scalar code", rule := "text.char", accept := true,
+    run := some (.returned "42"), prog := prog u32 [
+      letv "c" .char (.unary .charFrom (.nat 42)),
+      letv "n" u32 (.unary .charCode (mv "c")),
+      .ret (mv "n") [] ] },
+  { name := "a surrogate is not a character literal", rule := "text.char", accept := false,
+    prog := prog .unit [letv "c" .char (.use (.char 0xD800)), retU] },
+  { name := "a surrogate cannot be converted to a character", rule := "text.char", accept := false,
+    prog := prog .unit [letv "c" .char (.unary .charFrom (.nat 0xD800)), retU] }
+]
+
+def tests : List Test := charTests ++ textTests ++ previousTests ++ decisionTests ++ stateTests ++ linearTests ++ naturalTests ++ booleanTests
 
 structure Report where
   test : Test

@@ -6,7 +6,7 @@ use proverb_erase::{Function, Mode, Program, Type, TypeId};
 
 pub(crate) fn scalar(p: &Program, t: TypeId) -> Option<ir::Type> {
     match p.types[t.0] {
-        Type::U32 => Some(types::I32),
+        Type::U32 | Type::Char => Some(types::I32),
         Type::Integer { bits, .. } => Some(match bits {
             8 => types::I8,
             16 => types::I16,

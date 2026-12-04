@@ -307,6 +307,12 @@ impl Verify<'_> {
             Operand::Read(p) => self.place(p),
             Operand::U32(_) => self.ty(Type::U32),
             Operand::Bool(_) => self.ty(Type::Bool),
+            Operand::Char(n) => {
+                if char::from_u32(n).is_none() {
+                    return Err("character literal is not a Unicode scalar value".into());
+                }
+                self.ty(Type::Char)
+            }
             Operand::Unit => self.ty(Type::Unit),
         }
     }
@@ -405,6 +411,11 @@ impl Verify<'_> {
                 Ok(*result)
             }
             Value::Use(o) => self.operand(*o),
+            Value::CharConversion(o) => match self.p.types[self.operand(*o)?.0] {
+                Type::Char => self.ty(Type::U32),
+                Type::U32 => self.ty(Type::Char),
+                _ => Err("character conversion requires char or u32".into()),
+            },
             Value::Prim(op, a, b) => {
                 let a = self.operand(*a)?;
                 let right = if matches!(op, Op::Shl | Op::Shr) {
@@ -418,7 +429,10 @@ impl Verify<'_> {
                     op,
                     Op::Eq | Op::Lt | Op::Ne | Op::BitAnd | Op::BitOr | Op::BitXor
                 );
-                if !numeric && !(bool_op && self.p.types[a.0] == Type::Bool) {
+                let comparison = matches!(op, Op::Eq | Op::Ne | Op::Lt);
+                let is_char = self.p.types[a.0] == Type::Char;
+                let is_bool = self.p.types[a.0] == Type::Bool;
+                if !(numeric || (bool_op && is_bool) || (comparison && is_char)) {
                     return Err("primitive type mismatch: requires integer operands (or bool for comparisons and bitwise operations)".into());
                 }
                 if matches!(op, Op::Eq | Op::Lt | Op::Ne) {

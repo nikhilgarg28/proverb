@@ -58,6 +58,7 @@ def substArg (types : Types) (indices : Indices) : Arg → Arg
   | a => a
 
 def substRVal (types : Types) (indices : Indices) : RVal → RVal
+  | .unary op o => .unary op (substOperand types indices o)
   | .use o => .use (substOperand types indices o)
   | .prim n a b => .prim n (substOperand types indices a) (substOperand types indices b)
   | .call n as ls bs => .call n (as.map (substArg types indices)) ls bs
@@ -191,6 +192,7 @@ partial def pattern (parameters : List String) : Ty → Option GenericHead.Patte
   | .int w => some (.node s!"u{w}" [])
   | .sint w => some (.node s!"i{w}" [])
   | .targetInt w sign => some (.node s!"target:{sign}:{w}" [])
+  | .char => some (.node "char" [])
   | .bool => some (.node "bool" [])
   | .str => some (.node "str" [])
   | .unit => some (.node "unit" [])

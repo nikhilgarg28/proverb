@@ -1,0 +1,2 @@
+fn missing() -> char { '' }
+fn non_ascii_byte() -> u8 { b'é' }

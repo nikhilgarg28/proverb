@@ -536,6 +536,7 @@ inductive Ty where
   | sint (bits : Nat)
   /-- Resolved usize/isize: concrete width with distinct source identity. -/
   | targetInt (bits : Nat) (signed : Bool)
+  | char
   | bool
   | unit
   | ptr (t : Ty)
@@ -662,6 +663,7 @@ inductive Operand where
   | nat (n : Nat)
   | integer (bits : Nat) (signed : Bool) (value : Int)
   | targetInteger (bits : Nat) (signed : Bool) (value : Int)
+  | char (scalar : Nat)
   | bool (b : Bool)
   | unit
   /-- `fn g`: the address of a function -/
@@ -682,7 +684,13 @@ inductive LArg where
   | mut (k : String)
   deriving Repr, BEq, Inhabited
 
+inductive UnaryOp where
+  | charCode
+  | charFrom
+  deriving Repr, BEq, Inhabited
+
 inductive RVal where
+  | unary (op : UnaryOp) (value : Operand)
   | use (o : Operand)
   | prim (op : String) (a b : Operand)
   | call (f : String) (args : List Arg) (largs : List LArg) (binds : List String)

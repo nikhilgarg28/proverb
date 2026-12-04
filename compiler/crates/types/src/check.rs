@@ -1871,6 +1871,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn lit_token(&mut self, tok: Node<'r>) -> Ty {
         match tok.kind() {
             K::True | K::False => self.bool(),
+            K::Char if tok.text(self.text).starts_with('b') => self.mk(Kind::Int(IntTy::U8)),
             K::Char => self.mk(Kind::Char),
             K::Str => {
                 let text = tok.text(self.text);
@@ -2271,6 +2272,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.error_ty()
                         }
                     };
+                }
+                if name == "from" && std_name(base).is_some_and(|(name, _, _)| name == "char") {
+                    let u32_ty = self.mk(Kind::Int(IntTy::U32));
+                    self.payload_args(n, &args, &[u32_ty], "`char::from`", None);
+                    return self.mk(Kind::Char);
                 }
                 if let Some(t) = std_name(base).and_then(|(name, _, _)| IntTy::from_name(name)) {
                     return match self.find_primitive_method(Kind::Int(t), t.name(), &name, last) {

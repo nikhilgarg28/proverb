@@ -410,6 +410,7 @@ impl<'p> Builder<'p> {
                 )
             }
             RVal::Use(o) => RVal::Use(self.operand(o)?),
+            RVal::Unary(op, o) => RVal::Unary(*op, self.operand(o)?),
             RVal::Prim(n, a, b) => RVal::Prim(n.clone(), self.operand(a)?, self.operand(b)?),
             RVal::Call(n, args, ls, gs) => {
                 RVal::Call(n.clone(), self.args(args)?, ls.clone(), gs.clone())

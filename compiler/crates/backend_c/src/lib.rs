@@ -24,6 +24,7 @@ fn representation(p: &Program, ty: TypeId) -> String {
         Type::Integer { bits, signed } => format!("{}int{bits}_t", if signed { "" } else { "u" }),
         Type::U32 => "uint32_t".into(),
         Type::Bool => "bool".into(),
+        Type::Char => "uint32_t".into(),
         Type::Unit => "pv_unit".into(),
         Type::Struct(i) => format!("pv_s{i}"),
         Type::Enum(i) => format!("pv_e{i}"),
@@ -113,7 +114,12 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
         }
         Type::FnPtr(..) => (),
         // A pointer needs only its pointee's forward declaration.
-        Type::Pointer(_) | Type::U32 | Type::Integer { .. } | Type::Bool | Type::Unit => (),
+        Type::Pointer(_)
+        | Type::U32
+        | Type::Integer { .. }
+        | Type::Bool
+        | Type::Char
+        | Type::Unit => (),
     }
     state[ty.0] = 2;
     Ok(())
@@ -167,7 +173,7 @@ fn signature_uses_wide_integer(p: &Program, f: &Function) -> bool {
                 todo.extend(params.iter().map(|(_, ty)| *ty));
                 todo.push(*ret);
             }
-            Type::U32 | Type::Integer { .. } | Type::Bool | Type::Unit => (),
+            Type::U32 | Type::Integer { .. } | Type::Bool | Type::Char | Type::Unit => (),
         }
     }
     false
@@ -307,6 +313,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                     value,
                 } => format!("UINT8_C({value})"),
                 Operand::Bool(b) => b.to_string(),
+                Operand::Char(n) => format!("UINT32_C({n})"),
                 _ => unreachable!(),
             })
             .collect::<Vec<_>>()

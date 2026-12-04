@@ -286,6 +286,7 @@ impl Builder<'_> {
                 )
             }
             RVal::Use(o) => RVal::Use(self.operand(scope, rename, o)?),
+            RVal::Unary(op, o) => RVal::Unary(*op, self.operand(scope, rename, o)?),
             RVal::Prim(n, a, b) => RVal::Prim(
                 n.clone(),
                 self.operand(scope, rename, a)?,

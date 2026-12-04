@@ -94,6 +94,7 @@ impl Types<'_> {
                 Some(CTy::Array(Box::new(self.core_ty(elem)?), len))
             }
             Kind::Slice(elem) => Some(CTy::Slice(Box::new(self.core_ty(elem)?))),
+            Kind::Char => Some(CTy::Char),
             Kind::Tuple(l) if self.list_empty(l) => Some(CTy::Unit),
             Kind::Never => Some(CTy::Unit),
             Kind::Param(i) => self
@@ -1309,6 +1310,17 @@ impl<'a> Lw<'a> {
         match tok.kind() {
             K::True => Ok(Operand::Bool(true)),
             K::False => Ok(Operand::Bool(false)),
+            K::Char => {
+                let text = tok.text(self.text);
+                let scalar = proverb_syntax::lex::character_value(text).ok_or_else(|| {
+                    ny(tok.span(), "expected a character", "this character literal")
+                })?;
+                if text.starts_with('b') {
+                    Ok(Operand::Integer(8, false, scalar.to_string()))
+                } else {
+                    Ok(Operand::Char(scalar))
+                }
+            }
             K::Int => {
                 let Kind::Int(t) = self.tys.kind(self.ty_of(e)?) else {
                     return Err(ny(e.span(), "here", "this integer type"));
@@ -1400,6 +1412,18 @@ impl<'a> Lw<'a> {
                 }
             }
             K::CallExpr => self.call(e),
+            K::CastExpr => {
+                let value = first_expr(e).ok_or_else(|| ny(e.span(), "here", "this conversion"))?;
+                if self.tys.kind(self.ty_of(value)?) != Kind::Char
+                    || self.tys.kind(self.ty_of(e)?) != Kind::Int(IntTy::U32)
+                {
+                    return Err(ny(e.span(), "here", "this conversion"));
+                }
+                Ok(RVal::Unary(
+                    proverb_core::UnaryOp::CharCode,
+                    self.operand(value)?,
+                ))
+            }
             K::MethodCall => self.method_call(e),
             K::StructExpr => self.struct_expr(e),
             K::PathExpr if !self.is_place(e) => self.unit_variant(e),
@@ -1571,7 +1595,7 @@ impl<'a> Lw<'a> {
             return Ok(RVal::Use(Operand::Move(Place::Loc(t))));
         }
         let ty = self.ty_of(l)?;
-        if !matches!(self.tys.kind(ty), Kind::Int(_) | Kind::Bool) {
+        if !matches!(self.tys.kind(ty), Kind::Int(_) | Kind::Bool | Kind::Char) {
             return Err(ny(
                 e.span(),
                 "here",
@@ -1781,6 +1805,21 @@ impl<'a> Lw<'a> {
             let c = self.operand(*c)?;
             self.emit(Stmt::Assert(c));
             return Ok(RVal::Use(Operand::Unit));
+        }
+        if callee.kind() == K::PathExpr
+            && let [base, method] = segments(callee).as_slice()
+            && let Some(Def::Builtin(id)) = self.def(*base)
+            && proverb_resolve::names::BUILTIN[id as usize].0 == "char"
+            && method.text(self.text) == "from"
+        {
+            let args = e.child(K::Args).map(exprs).unwrap_or_default();
+            let [code] = args.as_slice() else {
+                return Err(ny(e.span(), "here", "this character conversion"));
+            };
+            return Ok(RVal::Unary(
+                proverb_core::UnaryOp::CharFrom,
+                self.operand(*code)?,
+            ));
         }
         // a variant with a payload
         if callee.kind() == K::PathExpr
@@ -2411,6 +2450,9 @@ impl<'a> Lw<'a> {
                 match tok.kind() {
                     K::True => Ok(Term::Bool(true)),
                     K::False => Ok(Term::Bool(false)),
+                    K::Char => proverb_syntax::lex::character_value(tok.text(self.text))
+                        .map(|n| Term::Nat(u64::from(n)))
+                        .ok_or_else(|| ny(tok.span(), "here", "this character literal")),
                     K::Int => {
                         let text: String =
                             tok.text(self.text).chars().filter(|c| *c != '_').collect();

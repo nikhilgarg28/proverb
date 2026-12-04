@@ -278,6 +278,7 @@ impl<'p> LoweringInput<'p> {
                 signed: *signed,
             },
             core::Ty::Bool => Type::Bool,
+            core::Ty::Char => Type::Char,
             core::Ty::Unit => Type::Unit,
             core::Ty::Perm(..) => return Ok(None),
             core::Ty::Indexed(n, _) if self.model_view(n).is_some() => {

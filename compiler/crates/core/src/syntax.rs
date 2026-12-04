@@ -37,6 +37,7 @@ pub enum Ty {
     SInt(u32),
     /// Resolved usize/isize: fixed width and retained source identity.
     TargetInt(u32, bool),
+    Char,
     Bool,
     Unit,
     Ptr(Box<Ty>),
@@ -120,6 +121,7 @@ pub enum Operand {
     /// Width, signedness, canonical decimal mathematical value.
     Integer(u32, bool, String),
     TargetInteger(u32, bool, String),
+    Char(u32),
     FnAddr(String),
     FnInstance(CallTarget),
     Bool(bool),
@@ -193,10 +195,17 @@ pub enum LArg {
     Mut(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnaryOp {
+    CharCode,
+    CharFrom,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RVal {
     Use(Operand),
     Prim(String, Operand, Operand),
+    Unary(UnaryOp, Operand),
     /// function, arguments, permission arguments, names for the permissions given
     Call(String, Vec<Arg>, Vec<LArg>, Vec<String>),
     Instance(CallTarget, Vec<Arg>, Vec<LArg>, Vec<String>),

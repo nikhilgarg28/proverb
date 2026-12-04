@@ -99,7 +99,7 @@ fn roots_args(args: &[c::Arg], out: &mut Vec<String>) {
 }
 fn roots_rval(r: &c::RVal, out: &mut Vec<String>) {
     match r {
-        c::RVal::Use(o) | c::RVal::ArrayRepeat(o, _) => roots_operand(o, out),
+        c::RVal::Use(o) | c::RVal::ArrayRepeat(o, _) | c::RVal::Unary(_, o) => roots_operand(o, out),
         c::RVal::EmptyArray(_) => {}
         c::RVal::Prim(_, a, b) => {
             roots_operand(a, out);
@@ -131,7 +131,12 @@ fn roots_rval(r: &c::RVal, out: &mut Vec<String>) {
 fn scalar(t: &c::Ty) -> bool {
     matches!(
         t,
-        c::Ty::Int(_) | c::Ty::SInt(_) | c::Ty::TargetInt(..) | c::Ty::Bool | c::Ty::Unit
+        c::Ty::Int(_)
+            | c::Ty::SInt(_)
+            | c::Ty::TargetInt(..)
+            | c::Ty::Bool
+            | c::Ty::Char
+            | c::Ty::Unit
     )
 }
 
@@ -213,6 +218,7 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
             }
             let r = match r {
                 c::RVal::Use(o) => c::RVal::Use(operand(o, &rename)?),
+                c::RVal::Unary(op, o) => c::RVal::Unary(*op, operand(o, &rename)?),
                 c::RVal::Prim(n, a, b) => {
                     c::RVal::Prim(n.clone(), operand(a, &rename)?, operand(b, &rename)?)
                 }
@@ -382,6 +388,7 @@ impl Plan {
         let p = match o {
             c::Operand::Copy(p) | c::Operand::Move(p) => p,
             c::Operand::Bool(_) => return Ok(c::Ty::Bool),
+            c::Operand::Char(_) => return Ok(c::Ty::Char),
             _ => return Err(err("case operand has no enum place")),
         };
         let ty = self
@@ -675,6 +682,7 @@ impl<'p> Builder<'p> {
                 )
             }
             c::RVal::Use(o) => c::RVal::Use(self.operand(o)?),
+            c::RVal::Unary(op, o) => c::RVal::Unary(*op, self.operand(o)?),
             c::RVal::Prim(n, a, b) => c::RVal::Prim(n.clone(), self.operand(a)?, self.operand(b)?),
             c::RVal::Call(n, args, ls, gs) => {
                 c::RVal::Call(n.clone(), self.args(args)?, ls.clone(), gs.clone())
@@ -1016,6 +1024,7 @@ impl Runtime<'_> {
                 signed: true,
             },
             c::Ty::Bool => Type::Bool,
+            c::Ty::Char => Type::Char,
             c::Ty::Unit => Type::Unit,
             _ => return Err(err("a shared scalar operation depends on a generic layout")),
         }))

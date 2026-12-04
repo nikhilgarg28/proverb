@@ -371,6 +371,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 format!("{}size ({} bits)", if signed { "i" } else { "u" }, w)
             }
             TyNode::Bool => "bool".to_string(),
+            TyNode::Char => "char".to_string(),
             TyNode::Unit => "()".to_string(),
             TyNode::Ptr(u) => format!("Ptr<{}>", self.ty(u)),
             TyNode::Named(n) => self.n(n),
@@ -971,6 +972,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             IOperand::Int(t, ty) => Ok((t, ty)),
             IOperand::BadInt(true) => Err("invalid resolved integer literal".into()),
             IOperand::BadInt(false) => Err("integer literal is outside its resolved type".into()),
+            IOperand::InvalidChar => Err("character literal is not a Unicode scalar value".into()),
             IOperand::Bool(b) => Ok((self.st.boolean(b), TY_BOOL)),
             IOperand::Unit => Ok((self.st.konst(UNIT), TY_UNIT)),
             IOperand::FnAddr(f) => {
@@ -1445,6 +1447,41 @@ impl<'a, 'p> Cx<'a, 'p> {
         match r {
             IRVal::UnpreparedGeneric => Err("generic operation has no checked instance".into()),
             IRVal::Use(o) => self.eval_op(s, *o),
+            IRVal::Unary(op, value) => {
+                let (tx, tyx) = self.eval_op(s, *value)?;
+                use crate::intern::UNICODE_SCALAR;
+                if *op == crate::UnaryOp::CharCode {
+                    if self.st.ty_node(tyx) != TyNode::Char {
+                        return Err("char_code requires a character".into());
+                    }
+                    let scalar = self.st.konst(UNICODE_SCALAR);
+                    s.facts.push(self.st.app(scalar, tx));
+                    let max = self.st.nat(0x10ffff);
+                    s.facts.push(self.st.mk2(LE, tx, max));
+                    return Ok((tx, TY_U32));
+                }
+                if tyx != TY_U32 {
+                    return Err("char_from requires u32".into());
+                }
+                let scalar = self.st.konst(UNICODE_SCALAR);
+                let scalar = self.st.app(scalar, tx);
+                if !self.provable(&s.facts, scalar) {
+                    let max = self.st.nat(0x10ffff);
+                    let first_surrogate = self.st.nat(0xd800);
+                    let past_surrogates = self.st.nat(0xe000);
+                    let in_range = self.st.mk2(LE, tx, max);
+                    let before = self.st.mk2(LT, tx, first_surrogate);
+                    let after = self.st.mk2(LE, past_surrogates, tx);
+                    if !(self.provable(&s.facts, in_range)
+                        && (self.provable(&s.facts, before) || self.provable(&s.facts, after)))
+                    {
+                        return Err(
+                            "cannot prove the character code is a Unicode scalar value".into()
+                        );
+                    }
+                }
+                Ok((tx, self.st.ty(TyNode::Char)))
+            }
             IRVal::Prim(op, x, y) => {
                 let (tx, tyx) = self.eval_op(s, *x)?;
                 let (ty_, tyy) = self.eval_op(s, *y)?;
@@ -1464,7 +1501,9 @@ impl<'a, 'p> Cx<'a, 'p> {
                     TyNode::TargetInt(w, _) => [32, 64].contains(&w),
                     _ => false,
                 };
-                let res = if matches!(*op, EQ | LT | NE) && (numeric || node == TyNode::Bool) {
+                let res = if matches!(*op, EQ | LT | NE)
+                    && (numeric || matches!(node, TyNode::Bool | TyNode::Char))
+                {
                     TY_BOOL
                 } else if typed.is_some()
                     && (node
