@@ -1,0 +1,4 @@
+struct Number { value: u32 }
+trait Convert { type Output; }
+type Unused = <Number as Convert>::Output;
+fn main() -> u32 { 0 }

@@ -121,7 +121,7 @@ inductive RDef where
   | planned (m n : String)
   | selfType
   | member
-  | module
+  | module (path : String)
   | unresolved
   deriving BEq, Inhabited
 
@@ -141,7 +141,7 @@ def RDef.parse (s : String) : RDef :=
     | _ => .unresolved
   | ["Self"] => .selfType
   | ["member"] => .member
-  | "module" :: _ => .module
+  | ["module", path] => .module path
   | _ => .unresolved
 
 /-! ## The world -/
@@ -162,6 +162,27 @@ structure TFile where
   src : SFile
   names : Std.HashMap Nat RDef
   deriving Inhabited
+
+def TFile.modulePath (f : TFile) : String := "::".intercalate (f.pkg :: f.src.dirs)
+
+/-- Only imported module bindings count, including brace entries and aliases.
+The path traversed to import a single declaration does not import parents. -/
+def TFile.importsModule (tf : TFile) (path : String) : Bool := Id.run do
+  let f := tf.src
+  for n in f.nodes 0 do
+    if f.kind n != "UseItem" then continue
+    let tokens := (f.children n).toList
+    let ids := (tokens.takeWhile (fun t => f.kind t != "As")).filter (fun t => f.kind t == "Ident")
+    if let some list := f.child n "ImportList" then
+      let mut alias := false
+      for tok in f.children list do
+        if f.kind tok == "As" then alias := true
+        if f.kind tok == "Ident" then
+          if !alias && tf.names[tok]? == some (.module path) then return true
+          alias := false
+    else if ids.getLast?.any (fun tok => tf.names[tok]? == some (.module path)) then
+      return true
+  return false
 
 inductive GKind | type | const | logical
   deriving BEq, Inhabited
@@ -410,6 +431,32 @@ def isType (k : String) : Bool :=
   ["PathType", "RefType", "ProofType", "ArrayType", "SliceType", "TupleType", "FnType",
    "ClosureType", "ArrowType", "QualifiedType"].contains k
 
+private partial def shortReceiver (w : World) (d : RDef) (visited : List String := []) : Option Ty := do
+  match d with
+  | .item key =>
+    if let some a := w.adts[key]? then
+      if a.generics.isEmpty then some (.adt key []) else none
+    else if visited.contains key || w.kinds[key]? != some "TypeItem" then none
+    else
+      let (fi, decl) ← w.locate key
+      let tf := w.files[fi]!
+      if !(genericsIn tf.src decl).isEmpty then none else
+        let target ← (tf.src.nodes decl).find? (fun c => isType (tf.src.kind c))
+        if tf.src.kind target != "PathType" || (tf.src.child target "ValueArgs").isSome then none else
+          let (tokens, args) := segments tf.src target
+          if args.isSome then none else
+            let tok ← tokens.back?
+            let targetDef ← tf.names[tok]?
+            shortReceiver w targetDef (key :: visited)
+  | .builtin "prim" name =>
+    if intNames.contains name then some (.int name)
+    else if name == "bool" then some .bool
+    else if name == "char" then some .char
+    else if name == "str" then some .str
+    else if name == "f32" then some (.float 32)
+    else if name == "f64" then some (.float 64) else none
+  | _ => none
+
 /-- Candidate identity comes from the source scope, never from the desired output. -/
 private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
     (read : Nat → Ty) : Option (List Ty) := Id.run do
@@ -417,7 +464,6 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
   let f := tf.src
   let (segs,_) := segments f n
   let some last := segs.back? | return none
-  if segs.size > 2 then return none
   if (f.child n "ValueArgs").isSome || (f.nodes n).any (fun s => f.kind s == "PathSeg" &&
       ((f.child s "GenericArgs").isSome || (f.child s "ValueArgs").isSome)) then return none
   let name := f.text last
@@ -425,40 +471,29 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
   if let some context := sc.traitContext then
     if segs.size == 1 || (segs.size == 2 && tf.names[segs[0]!]? == some .selfType) then
       applications := [context]
-  if segs.size == 2 then
-    match tf.names[segs[0]!]? with
-    | some (.item key) => if !w.adts.contains key then return none
-    | some (.builtin "prim" name) =>
-      if !(intNames ++ ["bool","char","f32","f64"]).contains name then return none
-    | some (.loc _ "generic") | some .selfType => pure ()
-    | _ => return none
-    if let some (.loc decl "generic") := tf.names[segs[0]!]? then
-      if let some i := sc.generics.findIdx? (·.decl == decl) then
-        for b in sc.generics[i]!.boundNodes do
-          let some path := f.child b "PathType" | continue
-          let (names,args) := segments f path
-          let some tok := names.back? | continue
-          let some (.item key) := tf.names[tok]? | continue
-          if w.kinds[key]? != some "TraitItem" then continue
-          -- Defensive declaration-reading cycle detection; no fallback
-          -- identity is manufactured from a recursive query.
-          let arguments := ((args.map f.nodes).getD #[]).map (read)
-          applications := applications ++ [{key,receiver := .param i,arguments}]
+  if segs.size >= 2 then
+    let receiverDef := tf.names[segs[segs.size - 2]!]?
+    if segs.size == 2 then
+      if let some (.loc decl "generic") := receiverDef then
+        if let some i := sc.generics.findIdx? (·.decl == decl) then
+          for b in sc.generics[i]!.boundNodes do
+            let some path := f.child b "PathType" | continue
+            let (names,args) := segments f path
+            let some tok := names.back? | continue
+            let some (.item key) := tf.names[tok]? | continue
+            if w.kinds[key]? != some "TraitItem" then continue
+            let arguments := ((args.map f.nodes).getD #[]).map (read)
+            applications := applications ++ [{key,receiver := .param i,arguments}]
     -- Concrete lookup uses already collected implementation identities. It
     -- does not inspect associated outputs or the expected result. Collecting
     -- all heads before signatures makes this independent of declaration order.
-    let concrete : Option Ty := match tf.names[segs[0]!]? with
-      | some (.item key) => do
-        let a ← w.adts[key]?
-        if a.generics.isEmpty then some (.adt key []) else none
-      | some (.builtin "prim" name) =>
-        if intNames.contains name then some (.int name)
-        else if name == "bool" then some .bool
-        else if name == "char" then some .char
-        else if name == "f32" then some (.float 32)
-        else if name == "f64" then some (.float 64) else none
+    let concrete : Option Ty := match receiverDef with
       | some .selfType => if sc.traitContext.isNone then sc.selfTy else none
-      | _ => none
+      | _ => receiverDef.bind (fun d => shortReceiver w d)
+    if concrete.isNone then
+      match receiverDef with
+      | some (.loc _ "generic") | some .selfType => pure ()
+      | _ => return none
     if let some receiver := concrete then
       for candidate in w.instances do
         if candidate.application.receiver != receiver then continue
@@ -469,14 +504,10 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
         let members := ((source.src.child decl "ItemList").map source.src.nodes).getD #[]
         if !members.any (fun m => source.src.kind m == "TypeItem" &&
             ((source.src.child m "Ident").map source.src.text == some name)) then continue
-        -- This first concrete slice covers declarations in the same module,
-        -- with no implementation or trait arguments. A relevant unsupported
-        -- candidate is never silently dropped to make another one unique.
+        -- A relevant unsupported candidate cannot make another one unique.
         let implementationFile := w.files[candidate.file]!
         if !candidate.generics.isEmpty || !app.arguments.isEmpty ||
             !(genericsIn source.src decl).isEmpty || (source.src.child decl "Params").isSome ||
-            source.pkg != tf.pkg || source.src.dirs != tf.src.dirs ||
-            implementationFile.pkg != tf.pkg || implementationFile.src.dirs != tf.src.dirs ||
             (implementationFile.src.child candidate.node "WhereClause").isSome then return none
         applications := applications ++ [app]
   let mut candidates : List Ty := []
@@ -637,11 +668,15 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
               if candidates.length != 1 then
                 acc := acc.push (if candidates.isEmpty then "P0203" else "P0219",last)
         if let some (.item key) := tf.names[last]? then
-          if let some a := w.adts[key]? then
+          let arity := (w.adts[key]?).map (·.generics.size) <|> do
+            if w.kinds[key]? != some "TypeItem" then none else
+              let (fi, decl) ← w.locate key
+              some (genericsIn w.files[fi]!.src decl).size
+          if let some arity := arity then
             let given := match gargs with
               | some g => (f.nodes g).size
               | none => 0
-            if given != a.generics.size then acc := acc.push ("P0201", n)
+            if given != arity then acc := acc.push ("P0201", n)
     for c in f.nodes n do
       if f.kind c == "GenericArgs" || isType (f.kind c) || f.kind c == "PathSeg" then
         acc := acc ++ walk c
@@ -942,7 +977,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               let body ← traitFile.child tn "ItemList"
               return ((traitFile.nodes body).filter (fun m => traitFile.kind m == "FnItem")).filterMap
                 (fun m => (traitFile.child m "Ident").map traitFile.text)
-            w := { w with ifaceReceivers := w.ifaceReceivers.insert k ((w.ifaceReceivers[k]?.getD #[]).push (selfTy,members)) }
+            if implementedTrait.isNone || members.isNone then
+              w := { w with ifaceReceivers := w.ifaceReceivers.insert k ((w.ifaceReceivers[k]?.getD #[]).push (selfTy,members)) }
             if let some last := (segments f i).1.back? then
               w := { w with ifaces := w.ifaces.insert k ((w.ifaces[k]?.getD #[]).push (f.text last)) }
               if let some d := tf.names[last]? then

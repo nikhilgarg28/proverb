@@ -1,7 +1,7 @@
 error[P0204]: the field `secret` of `Point` is visible only in its file
-  --> app/main.prvb:15:15
+  --> app/main.prvb:16:15
    |
-15 |     let s = p.secret;
+16 |     let s = p.secret;
    |               ^^^^^^ used here, outside it
   ::: app/geo/shapes.prvb:1:42
    |
@@ -9,25 +9,25 @@ error[P0204]: the field `secret` of `Point` is visible only in its file
    |                                          ------ declared with no visibility, so for its file alone
 
 error[P0203]: `Wheel` has no field `colour`
-  --> app/main.prvb:16:15
+  --> app/main.prvb:17:15
    |
-16 |     let t = w.colour;
+17 |     let t = w.colour;
    |               ^^^^^^ not a field
    |
    = its fields are `size`
 
 error[P0203]: `Wheel` has no method `grow`
-  --> app/main.prvb:17:15
+  --> app/main.prvb:18:15
    |
-17 |     let g = w.grow(2);
+18 |     let g = w.grow(2);
    |               ^^^^ not found
    |
    = no matching `impl` block of `Wheel` declares an applicable function
 
 error[P0204]: the method `area` of `Circle` is visible only in its file
-  --> app/main.prvb:18:15
+  --> app/main.prvb:19:15
    |
-18 |     let v = c.area();
+19 |     let v = c.area();
    |               ^^^^ used here, outside it
   ::: app/geo/shapes.prvb:6:8
    |
@@ -35,31 +35,31 @@ error[P0204]: the method `area` of `Circle` is visible only in its file
    |        ---- declared here
 
 error[P0203]: `(u8, u8)` has no field `2`
-  --> app/main.prvb:19:24
+  --> app/main.prvb:20:24
    |
-19 |     let q = (1u8, 2u8).2;
+20 |     let q = (1u8, 2u8).2;
    |                        ^ a tuple of 2 has fields `0` to `1`
 
 error[P0219]: `Both` has 2 methods named `go`
-  --> app/main.prvb:20:15
+  --> app/main.prvb:21:15
    |
- 9 | impl Both { fn go(&self) -> u32 { 1 } }
+10 | impl Both { fn go(&self) -> u32 { 1 } }
    |                -- one of its ordinary methods
 ...
-11 | trait Run { fn go(&self) -> u32; }
+12 | trait Run { fn go(&self) -> u32; }
    |                -- from the implementation of `Run`
 ...
-20 |     let n = b.go();
+21 |     let n = b.go();
    |               ^^ which one is meant is not known
 help: write a fully qualified call naming the receiver type and the intended trait application
 
 error[P0219]: `Rect` has 2 methods named `len`
-  --> app/main.prvb:21:15
+  --> app/main.prvb:22:15
    |
- 4 | impl Rect { fn len(&self) -> u32 { self.w } }
+ 5 | impl Rect { fn len(&self) -> u32 { self.w } }
    |                --- one of its ordinary methods
 ...
-21 |     let l = r.len();
+22 |     let l = r.len();
    |               ^^^ which one is meant is not known
   ::: app/geo/shapes.prvb:11:26
    |

@@ -22,7 +22,7 @@ This task does not reopen them or make pending proposals accepted.
 | P2: proof scope and control flow | Lexical proof/rewrite scopes through branches and early returns, joins, mutation and represented loops; earlier equations keep old snapshots, missing facts cannot cross paths, and unproved statements cannot be silently erased | In progress |
 | P3: logical models and identity | Explicit `snap!(x)` and `model!(x)`; aggregate, associated and indexed model arguments and equality transport; logical indices retain source identity and relationships while erasing at runtime | In progress |
 | P4: generic logical interfaces and propositions | User-defined `prop` declarations, proof construction and proof matching; Self-dependent interfaces, ordinary trait/member parameters, associated logical families, checked operations/laws/defaults and generic evidence composition | In progress |
-| P5: frontend completeness | Ordinary transparent type-alias elaboration, parameterized/indexed/cross-module associated lookup, trait-import scope, complete represented requirements and exact source signature diagnostics | Open |
+| P5: frontend completeness | Ordinary transparent type-alias elaboration, parameterized/indexed/cross-module associated lookup, trait-import scope, complete represented requirements and exact source signature diagnostics | In progress |
 | P6: ownership and resources | Generic mutable/resource contracts, lawful permission transfer, associated Copy/Discard rules, accessors/holds, memory operations, intrinsic binding identity and eligible function addresses across actual layouts | Open |
 | P7: termination and totality | Declared logical recursion/measure rules, default dependency checking, complete generic/bound-cycle diagnostics, and validation of the accepted size-change/finite-instantiation criteria without a depth-limit acceptance rule | In progress; direct self, mutual and helper-mediated default calls checked |
 | P8: independent references and adversarial coverage | Independent Lean coverage for added frontend/elaboration behavior, exact contract/proposition comparisons, accepted/rejected source boundaries and mutations that detect weakened checks | Open; accompanies each task |
@@ -2347,3 +2347,48 @@ costs 66.64 million elaboration instructions and rejects at the baseline.
 Exact sources, binary hashes, verdicts and all samples are recorded.
 These measurements cover compiler work. Long-loop stress and generated
 runtime speed were outside this measurement.
+
+### 2026-12-04, P5 generic library and client
+
+After #66 merged, the owner prioritized everyday frontend use. This increment
+makes parameter-free transparent aliases reach checked core through their
+actual targets. Unused aliases still check their targets, including associated
+requirements. A declaration-pass cache shares completed targets within the same
+interner. Cyclic expansions report the same source edge from any entry.
+Extern aliases continue through their separate ABI checks.
+
+Short associated paths with represented parameter-free implementations use
+visible declarations across packages and modules, including transparent alias
+receivers. Explicit qualification continues to name fully applied traits.
+Concrete short trait calls respect the trait module's import scope before
+counting candidates. Own methods and explicit qualification retain their
+established rules. A selected declaration import does not import its enclosing
+module. Renamed module imports preserve the module's identity.
+
+A source library and client in separate packages exercise alias targets,
+an out-of-module trait implementation, a short associated result, a qualified
+application with an ordinary type argument, and a generic function called
+across the package boundary. The program returns 42 with dictionaries and
+specialization through C, Cranelift and LLVM. Negative UI cases cover a missing
+module import and an unused alias with missing trait evidence. Weakening either
+check fails its UI test. The Lean source reference independently checks the
+represented associated lookup and method scope cases. Normative litmus
+expectations are unchanged.
+
+Parameterized alias declarations, parameterized or indexed short associated
+paths, logical index transport, and complete requirement/signature diagnostics
+remain open. Package loading uses the compiler's existing explicit input
+packages. Associated ownership, logical lifetime indices and source permission
+elaboration remain separate completion work.
+
+The ordinary driver builds the fixture from its separate input packages, and
+all six backend/profile executables return 42. The Lean litmus/random suite
+passes. The core differential comparison reports no disagreements across
+890 fixed programs, 2,000 generated programs, eleven 1,000-case certificate
+families and 2,000 proof-search questions.
+
+`perf/generic-frontend.json` records the frozen baseline and target. On the
+unchanged accepted package the resolve, types and elab instruction deltas
+are +0.019%, +0.042% and +0.032%. The 64-alias chain costs +0.200% in type
+checking with the cache. The library now accepts and uses 1.11 million
+elaboration instructions. Small core changes +0.016%.

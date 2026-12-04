@@ -1,0 +1,21 @@
+use catalog::record::Number;
+
+pub trait Reader {
+    type Output;
+    fn read(self) -> Self::Output;
+}
+impl Reader for Number {
+    type Output = u32;
+    fn read(self) -> u32 { self.value }
+}
+
+pub fn read_generic<T: Reader>(x: T) -> T::Output { x.read() }
+
+pub trait Convert<A> {
+    type Converted;
+    fn convert(self) -> Self::Converted;
+}
+impl Convert<u32> for Number {
+    type Converted = u32;
+    fn convert(self) -> u32 { self.value }
+}

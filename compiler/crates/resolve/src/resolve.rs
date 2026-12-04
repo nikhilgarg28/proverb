@@ -414,6 +414,14 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
     r.uses.sort_by_key(|u| u.at);
     r.local_functions.sort_unstable();
     FileNames {
+        imported_modules: r
+            .imports
+            .iter()
+            .filter_map(|import| match import.def {
+                Def::Module(module) => Some(module),
+                _ => None,
+            })
+            .collect(),
         local_functions: r.local_functions,
         uses: r.uses,
         diags: r.diags,

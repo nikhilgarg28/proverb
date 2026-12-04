@@ -207,6 +207,8 @@ pub struct Sigs {
     pub target: proverb_target::Target,
     /// Resolved targets of nongeneric extern aliases, for checking/publication.
     pub foreign_aliases: FastMap<ItemId, Ty>,
+    /// Resolved targets of ordinary aliases with no declaration parameters.
+    pub transparent_aliases: FastMap<ItemId, Ty>,
     pub interner: Interner,
     pub adts: FastMap<ItemId, AdtSig>,
     pub fns: Vec<FnSig>,
@@ -318,8 +320,10 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     pub short_queries: Vec<(FileId, u32)>,
     pub diags: &'a mut Vec<(FileId, Diagnostic)>,
     pub aliases: &'a FastMap<ItemId, (FileId, u32)>,
-    /// aliases being expanded, against a cycle
-    pub expanding: Vec<ItemId>,
+    /// Only the declaration pass shares results, in its own interner.
+    pub alias_cache: Option<&'a mut FastMap<ItemId, Ty>>,
+    /// Aliases being expanded and the source use that entered each one.
+    pub expanding: Vec<(ItemId, FileId, Span)>,
 }
 
 impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
@@ -629,8 +633,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 applications.extend(self.requirements(receiver, &[node]));
             }
         }
-        if names.len() == 2
-            && let Some(def) = self.reader.def(self.file, names[0].index())
+        if names.len() >= 2
+            && let Some(def) = self.reader.def(self.file, names[names.len() - 2].index())
             && let Some(root) = crate::associated::root(self.reader, def).or_else(|| {
                 if def != Def::SelfType || self.trait_context.is_some() {
                     return None;
@@ -841,25 +845,47 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let Some(&(file, node)) = self.aliases.get(&id) else {
             return self.unknown();
         };
-        if self.expanding.contains(&id) {
-            let name = self.reader.resolved.world.item(id).name.clone();
+        if let Some(start) = self.expanding.iter().position(|(alias, _, _)| *alias == id) {
+            // Use the same edge regardless of which declaration entered the
+            // cycle, so distinct uses do not produce duplicate errors.
+            let (alias, file, span) = self.expanding[start + 1..]
+                .iter()
+                .copied()
+                .chain([(id, self.file, at.span())])
+                .min_by_key(|(alias, _, _)| alias.0)
+                .unwrap();
+            let name = &self.reader.resolved.world.item(alias).name;
             let d = Diagnostic::new(
                 codes::ALIAS_CYCLE,
                 format!("the type `{name}` is defined in terms of itself"),
-                at.span(),
+                span,
                 format!("expanding this needs `{name}` again"),
             );
-            return self.error(d);
+            self.diags.push((file, d));
+            return self.mk(Kind::Error);
         }
         let args = self.args(at);
+        if args.is_empty()
+            && let Some(cached) = self.alias_cache.as_ref().and_then(|cache| cache.get(&id))
+        {
+            return *cached;
+        }
         let decl = self.reader.tree(file).node(node);
-        let Some(target) = decl.children().find(|c| {
-            !c.is_token() && !matches!(c.kind(), K::Generics | K::Vis | K::Attr | K::Bounds)
-        }) else {
+        let Some(target) = decl.children().find(|c| is_type_node(c.kind())) else {
             return self.unknown();
         };
         let generics = read_generics(self.reader, file, decl, &[]);
-        self.expanding.push(id);
+        if args.len() != generics.len() {
+            let name = &self.reader.resolved.world.item(id).name;
+            return self.error(Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!("`{name}` takes {} type arguments", generics.len()),
+                at.span(),
+                format!("{} supplied here", args.len()),
+            ));
+        }
+        self.expanding.push((id, self.file, at.span()));
+        let errors_before = self.diags.len();
         let mut inner = Lower {
             heads: self.heads,
             reader: self.reader,
@@ -869,6 +895,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             self_ty: None,
             diags: &mut *self.diags,
             aliases: self.aliases,
+            alias_cache: self.alias_cache.as_deref_mut(),
             expanding: std::mem::take(&mut self.expanding),
             trait_context: None,
             short_queries: vec![],
@@ -876,6 +903,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let ty = inner.ty(target);
         self.expanding = inner.expanding;
         self.expanding.pop();
+        if generics.is_empty()
+            && self.diags.len() == errors_before
+            && let Some(cache) = &mut self.alias_cache
+        {
+            cache.insert(id, ty);
+        }
         // the alias's parameters are its arguments here
         self.interner.subst(ty, &args)
     }
@@ -1120,10 +1153,11 @@ pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
     let reader = Reader { resolved };
     let mut ids: Vec<_> = sigs.aliases.keys().copied().collect();
     ids.sort_by_key(|id| id.0);
+    let mut alias_cache = FastMap::default();
     for id in ids {
         let (file, node) = sigs.aliases[&id];
         let decl = reader.tree(file).node(node);
-        if decl.child(K::Extern).is_none() || decl.child(K::Generics).is_some() {
+        if decl.child(K::Generics).is_some() {
             continue;
         }
         let Some(target) = decl.children().find(|n| is_type_node(n.kind())) else {
@@ -1138,12 +1172,26 @@ pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
             self_ty: None,
             diags: &mut sigs.diags,
             aliases: &sigs.aliases,
+            alias_cache: Some(&mut alias_cache),
             expanding: Vec::new(),
             trait_context: None,
             short_queries: vec![],
         };
-        let target = lower.ty(target);
-        sigs.foreign_aliases.insert(id, target);
+        let errors_before = lower.diags.len();
+        let target = lower
+            .alias_cache
+            .as_ref()
+            .and_then(|cache| cache.get(&id))
+            .copied()
+            .unwrap_or_else(|| lower.ty(target));
+        if lower.diags.len() == errors_before {
+            alias_cache.insert(id, target);
+        }
+        if decl.child(K::Extern).is_some() {
+            sigs.foreign_aliases.insert(id, target);
+        } else {
+            sigs.transparent_aliases.insert(id, target);
+        }
     }
     sigs
 }
@@ -1223,6 +1271,7 @@ fn collect_file(
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
+            alias_cache: None,
             expanding: Vec::new(),
             trait_context: None,
             short_queries: vec![],
@@ -1378,6 +1427,7 @@ fn collect_file(
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
+            alias_cache: None,
             expanding: vec![],
             trait_context: None,
             short_queries: vec![],
@@ -1430,6 +1480,7 @@ fn collect_file(
             self_ty: None,
             diags: &mut sigs.diags,
             aliases,
+            alias_cache: None,
             expanding: Vec::new(),
             trait_context: None,
             short_queries: vec![],
@@ -1650,6 +1701,7 @@ fn implementation(
         self_ty: None,
         diags: &mut sigs.diags,
         aliases,
+        alias_cache: None,
         expanding: Vec::new(),
         trait_context: None,
         short_queries: vec![],
@@ -1782,6 +1834,7 @@ fn function(
         self_ty,
         diags: &mut sigs.diags,
         aliases,
+        alias_cache: None,
         expanding: Vec::new(),
         trait_context,
         short_queries: vec![],

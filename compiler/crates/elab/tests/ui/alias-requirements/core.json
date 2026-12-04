@@ -1,0 +1,79 @@
+{
+  "generics": {
+    "functions": [],
+    "structs": [],
+    "enums": [],
+    "traits": [
+      {
+        "name": "Convert",
+        "parameters": [],
+        "indices": [],
+        "bounds": [],
+        "associated": [
+          {
+            "name": "Output",
+            "indices": [],
+            "copy": false,
+            "discard": true,
+            "bounds": []
+          }
+        ],
+        "members": []
+      }
+    ],
+    "impls": []
+  },
+  "target": {
+    "pointer_width": "W64",
+    "endian": "Little"
+  },
+  "structs": [
+    {
+      "name": "Number",
+      "fields": [
+        [
+          "value",
+          {
+            "Int": 32
+          }
+        ]
+      ],
+      "copy": false,
+      "plain": true,
+      "linear": false,
+      "invariants": []
+    }
+  ],
+  "enums": [],
+  "perms": [],
+  "fns": [
+    {
+      "name": "main",
+      "params": [],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Nat": 0
+              },
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
+    }
+  ],
+  "scopes": [],
+  "statics": []
+}

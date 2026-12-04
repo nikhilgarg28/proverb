@@ -1,0 +1,7 @@
+error[P0203]: the trait method `measure` of `Number` needs a module import
+ --> app/main.prvb:4:34
+  |
+4 | fn measure(n: Number) -> u32 { n.measure() }
+  |                                  ^^^^^^^ the trait's module is outside this file's imports
+help: add `use app::operations;` or write a qualified call naming the trait application
+

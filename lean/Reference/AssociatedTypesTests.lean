@@ -141,9 +141,7 @@ def run : IO Unit := do
     node "TypeItem" [tok "Type" "type",tok "Ident" "Alias",tok "Eq" "=",ty "S"],
     fnTree (some (short "Alias")) [stmt (lit "42")]]
   typeAlias := named typeAlias "Alias" (.item (keyOf typeAlias (typeAlias.src.nodes 0)[3]!))
-  let (aliasBoundary,_) := checkAll #[typeAlias] false
-  assertThat "type-alias receiver expansion is an explicit later slice"
-    (aliasBoundary.all (·.errors.isEmpty) && aliasBoundary.any (fun r => !r.skipped.isEmpty))
+  checkFile "transparent type-alias receivers keep the underlying declaration" typeAlias []
   let declarations := source [exported shape,exported (data "S"),implementation "S" (ty "u32")]
   let mut caller := source [fnTree (some (short "Alias")) [stmt (lit "42")]]
   caller := named caller "Alias" (.item (keyOf declarations (declarations.src.nodes 0)[1]!))
@@ -152,9 +150,7 @@ def run : IO Unit := do
   assertThat "another file in the same module retains identity"
     (sameResults.all (fun r => r.errors.isEmpty && r.skipped.isEmpty))
   let childModule : TFile := {caller with path := "child/main.prvb",src := {caller.src with path := "child/main.prvb"}}
-  let (childResults,_) := checkAll #[declarations,childModule] false
-  assertThat "cross-module short lookup is explicitly outside this slice"
-    (!childResults[1]!.skipped.isEmpty)
+  checkFiles "cross-module lookup keeps the public declaration" #[declarations,childModule] []
   -- Candidate discovery must enforce the trait declaration's ordinary
   -- visibility before counting candidates. Associated members inherit it.
   let hidden := source [shape "Hidden",exported (data "S"),implementation "S" (ty "u32") "Hidden"]
@@ -186,9 +182,8 @@ def run : IO Unit := do
   let childImpl := named (named childImpl "Shape" (.item (keyOf interface (interface.src.nodes 0)[0]!)))
     "S" (.item (keyOf interface (interface.src.nodes 0)[1]!))
   let childImpl : TFile := {childImpl with path := "child/implementation.prvb",src := {childImpl.src with path := "child/implementation.prvb"}}
-  let (childImplResults,_) := checkAll #[interface,childImpl,inheritedCaller] false
-  assertThat "foreign-module implementation location remains explicit omitted coverage"
-    (childImplResults[2]!.errors.isEmpty && !childImplResults[2]!.skipped.isEmpty)
+  checkFiles "foreign-module implementation supplies the associated output"
+    #[interface,childImpl,inheritedCaller] ["P0200"]
   let wrapper := node "StructItem" [tok "Struct" "struct",tok "Ident" "Wrap",
     node "Generics" [node "GenericParam" [tok "Ident" "W"]],node "FieldList" []]
   let wrapped := node "PathType" [node "PathSeg" [tok "Ident" "Wrap",node "GenericArgs" [ty "T"]]]

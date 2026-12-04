@@ -1,6 +1,7 @@
 import Reference.Foreign
 import Reference.Coherence
 import Reference.GenericQueries
+import Reference.Resolve
 
 /-!
 The bodies of functions: what type each expression has, and whether each
@@ -472,7 +473,7 @@ partial def pathValue (n : Nat) : B Ty := do
   | .builtin "prim" _ | .selfType =>
     report "P0209" last
     return .error
-  | .module | .unresolved => return .error
+  | .module _ | .unresolved => return .error
   | _ => return .unknown
 
 /-- A block: its statements, and the value of the last if it is an
@@ -1075,6 +1076,18 @@ partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
   for j in [:w.instances.size] do
     let inst := w.instances[j]!
     if !receiverMayMatch w inst.application.receiver actual then continue
+    if let some (tf, decl) := w.locate inst.application.key then
+      let source := w.files[tf]!
+      let caller := w.files[(← read).fi]!
+      let receiverModule := match actual with
+        | .adt key _ => (w.locate key).map (fun (fi, _) => w.files[fi]!.modulePath)
+        | _ => some "std::prim"
+      let traitModule := source.modulePath
+      let nameTok := source.src.child decl "Ident"
+      let prelude := source.standard && nameTok.any (fun t => Reference.Resolve.prelude.any
+        (fun (name, mod) => source.src.text t == name && source.src.dirs == [mod]))
+      unless receiverModule == some w.files[inst.file]!.modulePath || caller.modulePath == traitModule ||
+          caller.importsModule traitModule || prelude do continue
     for i in (w.traitMembers[inst.application.key]?).getD #[] do
       if w.fns[i]!.name == name then out := out.push (i,some j)
   return out

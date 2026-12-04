@@ -1,0 +1,4 @@
+use app::data::Number;
+use app::operations::Measure;
+
+fn measure(n: Number) -> u32 { n.measure() }

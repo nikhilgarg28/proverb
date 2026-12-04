@@ -1,0 +1,6 @@
+use catalog::readers::Convert;
+use catalog::record::{Record, number};
+
+pub(mod) fn qualified() -> <Record as Convert<u32>>::Converted {
+    <Record as Convert<u32>>::convert(number())
+}

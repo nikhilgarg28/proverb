@@ -442,3 +442,12 @@ mixed package changes +0.079% with the same diagnostics and small-core
 checking changes -0.0175%. The new recursive input uses 66.64 million
 elaboration instructions at head and rejects at the baseline. The artifact
 retains sources, hashes, verdicts and all samples. These are compiler costs.
+
+`generic-frontend.json` measures transparent alias validation and cross-module
+trait lookup against the compiler on main at 4309e06. The unchanged accepted
+192-function package changes +0.019% in resolution, +0.042% in type checking
+and +0.032% in elaboration instructions. The 64-alias chain changes +0.200% in
+type checking. The library example needs 1.11 million elaboration instructions
+after the change. Both new examples reject at the baseline and accept at head.
+Their baseline elaboration counts measure rejection. Small-core checking
+changes +0.016%. The artifact retains exact sources, verdicts and binary hashes.
