@@ -962,3 +962,20 @@ and runtime contracts tied to logical matches with explicit source rewrites.
 Actual emitted definitions and certificates join the existing Rust/native-kernel
 comparison corpus. This is not an independent source parser or a preservation
 proof; custom/indexed/recursive models and advanced source patterns remain work.
+
+
+### Universal logical propositions
+
+`LogicalForallTests` checks the dependent-function representation with abstract
+carriers, proposition universes, proof-domain implications and sixteen generated
+nested quantifier depths. Changed quantified variables reject. Source fixtures
+exercise explicitly applied proofs, contextual proof closures, renamed trait
+binders, generic models and source-to-execution erasure. Emitted definitions and
+witnesses join the actual-kernel corpus. A Rust source-policy mutation allowing
+implicit application of a zero-argument member's quantified result makes its
+rejection regression fail; the guard is restored.
+
+The kernel's ability to check proof-domain products does not claim full source
+quantifier support. Source proof-domain quantification and existential
+propositions remain unsupported, and the no-implicit-instantiation source
+policy has no independent Lean frontend parser/reference yet.

@@ -2,6 +2,64 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn quantified_signatures_keep_exact_bodies_and_lexical_facts() {
+    let source = include_str!("generic-logical-forall.prvb")
+        .replace("forall |i:Nat| Self::p(i)", "forall |i:Nat| Self::p(i + 0)");
+    let (_, diagnostics) = elaborate(&source);
+    assert!(
+        diagnostics.contains("signature does not match"),
+        "{diagnostics}"
+    );
+    for source in [
+        "logic fn bad()->@(forall |x:Nat,y:Nat| x === y) { |x,y| _ }",
+        "logic fn p(n:Nat)->Prop { n === n } logic fn bad(n:Nat)->@(p(n)) { let q=forall |x:Nat| { rewrite p(n) => (n === n) using unfold!(p(n)); prove(p(n)); x === x }; _ }",
+    ] {
+        let (_, diagnostics) = elaborate(source);
+        assert!(diagnostics.contains("P0312"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn a_quantified_trait_result_requires_explicit_instantiation() {
+    let source = "trait Facts { logic fn p(n:Nat)->Prop; logic fn all()->@(forall |n:Nat| Self::p(n)); } logic fn bad<T:Facts>(n:Nat)->@(T::p(n)) { _ }";
+    let (_, diagnostics) = elaborate(source);
+    assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn quantified_proofs_use_explicit_applications_and_expected_closures() {
+    let (core, diagnostics) = elaborate(include_str!("generic-logical-forall.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn quantified_proofs_are_not_instantiated_by_search() {
+    for (source, code) in [
+        (
+            "logic fn p(n:Nat)->Prop { n === n } logic fn bad(n:Nat,h:@(forall |x:Nat| p(x)))->@(p(n)) { _ }",
+            "P0312",
+        ),
+        (
+            "logic fn bad()->@(forall |x:Nat| x === 0) { |x| _ }",
+            "P0312",
+        ),
+        ("logic fn bad()->Prop { forall |x:Nat| x }", "P0200"),
+        (
+            "logic fn bad()->@(forall |x:Nat| x === x) { |x:bool| _ }",
+            "P0200",
+        ),
+        ("logic fn bad(p:Prop)->Prop { forall |h:@p| p }", "P0300"),
+    ] {
+        let (_, diagnostics) = elaborate(source);
+        assert!(
+            diagnostics.contains(code),
+            "expected {code} for {source}: {diagnostics}"
+        );
+    }
+}
+
+#[test]
 fn logical_enum_matches_retain_used_constructor_evidence() {
     let source = include_str!("logical-enum-evidence.prvb");
     let (core, diagnostics) = elaborate(source);

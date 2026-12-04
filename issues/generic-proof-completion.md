@@ -1625,3 +1625,54 @@ no runtime source-fact map and is not sent through the arithmetic scope adapter.
 The runtime generic match fixture remains in both applicable corpora. The
 kernel corpus checks the full emitted logical environment, including unused
 logical definitions and malformed-body controls.
+
+### 2026-12-04, P3 universal propositions and explicit proof applications
+
+Logical `forall` expressions now build ordinary dependent function types. Proof
+closures receive their parameter types from the expected proposition, including
+through parentheses; explicit annotations are still checked. Coverage includes
+abstract logical carriers, runtime models, dependent implications, proposition
+parameters, alpha-renamed trait signatures and runtime generic contracts. A
+quantified proof is instantiated with an explicit application such as `h(n)`;
+proof search cannot silently apply a zero-argument trait member's quantified
+result. Declared ordinary law parameters retain their existing search behavior.
+
+Independent native tests check universal propositions and witnesses before the
+source implementation, including sixteen generated nesting depths and rejection
+of interchanged quantified variables. The implementation uses existing kernel
+function types and lambdas, with no new primitive or trust. Removing the source
+parameter guard makes the implicit-instantiation rejection regression fail;
+restoring it restores the regression. Lexical facts and rewrite directives from
+a quantified body cannot escape. Exact trait signatures reject changing the
+predicate even when the alternative is mathematically equivalent.
+
+Existential expressions and quantification over proof values remain explicit
+P0300 implementation gaps. Proof-domain universal binders need source provenance
+to distinguish them from implications before search can preserve the explicit
+instantiation rule. An expected mathematical model type does not recover source
+declaration identity: a closure reading model fields still needs its explicit
+`ModelOf<...>` annotation. Native kernel capability alone does not implement
+these source policies, and there is no independent Lean source parser or
+source-to-core preservation theorem. The completion task remains open.
+
+Validation: full Rust workspace tests and docs pass (191 logical tests,
+41 generic execution tests and 42 core unit tests). The final parenthesized
+closure adjustment passes all 191 logical tests and the quantified source
+matrix again. Formatting and final workspace clippy pass. Quantified contracts
+execute through sanitized C, Cranelift and LLVM O0/O3 in both profiles. Native
+universal-binder tests pass. Final actual-kernel comparison checks 6,736 terms,
+2,352 accepted and 318 direct contexts; source scope checks 4,044 requests,
+2,024 accepted. Both have zero disagreements. Unchanged core, plan, control and
+loop algorithms were not re-compared in this increment; their previously
+reported validation remains the applicable evidence, not a new run.
+
+`perf/generic-proof-logical-forall.json` retains final frozen binaries, exact
+sources, raw samples and the earlier checkpoint hashes. Six existing accepted
+sources change -0.325% to +0.037% elaboration instructions. The unchanged mixed
+20-copy package changes 444,822,744 to 445,130,329 (+0.069%), with the same 7,481
+expected errors. Wall medians are noisy at 232.2/267.4 ms; no speed claim is
+made. Small-core checking changes 13,913,013 to 13,912,720 (-0.002%). The new
+quantified source costs 46,987,294 instructions, with an 11.4 ms elaboration
+median and 96.6 ms complete-check median. The baseline rejects it, so its
+cheaper failure is not equivalent checking. Long-loop stress was not repeated.
+These measure compiler costs, not generated runtime speed.

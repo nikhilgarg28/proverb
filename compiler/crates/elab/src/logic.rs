@@ -16,6 +16,7 @@ mod matching;
 mod model_values;
 mod opening;
 mod proof_exports;
+mod quantification;
 pub(crate) mod runtime;
 mod search;
 mod sequence;
@@ -698,7 +699,8 @@ impl<'a> Context<'a> {
             K::MatchExpr => self.logical_match(n, None),
             K::UnfoldExpr => self.unfold(one(n)?),
             K::Block => self.inferred_block(n),
-            K::ClosureExpr => self.logical_closure(n),
+            K::ClosureExpr => self.logical_closure(n, None),
+            K::QuantExpr => self.logical_forall(n),
             K::ProveExpr => self.prove_expression(n),
             K::Lit => {
                 let token = n
@@ -816,6 +818,13 @@ impl<'a> Context<'a> {
         proof
     }
     fn logical_value(&mut self, body: Node<'_>, ty: &Term, result: Node<'_>) -> Result<Term> {
+        if body.kind() == K::ParenExpr {
+            return self.logical_value(one(body)?, ty, result);
+        }
+        if body.kind() == K::ClosureExpr {
+            let value = self.logical_closure(body, Some(ty))?;
+            return self.convert(value, ty).ok_or_else(|| self.mismatch(body));
+        }
         if body.kind() == K::IfExpr {
             return self.logical_conditional(body, Some(ty));
         }
@@ -1042,8 +1051,15 @@ impl<'a> Context<'a> {
             for (index, _) in members.iter().enumerate().filter(|(_, m)| m.level == 0) {
                 let law = traits::projection(&members, index, witness.clone());
                 candidates.push(law.clone());
-                for argument in &visible_arguments {
-                    candidates.push(app(law.clone(), argument.clone()));
+                // A zero-argument member may return a quantified proof. Its
+                // result must be applied explicitly; it is not a source formal.
+                if !self.checked.sigs.fns[members[index].function.0 as usize]
+                    .params
+                    .is_empty()
+                {
+                    for argument in &visible_arguments {
+                        candidates.push(app(law.clone(), argument.clone()));
+                    }
                 }
             }
         }

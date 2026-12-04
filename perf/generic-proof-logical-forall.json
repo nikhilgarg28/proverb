@@ -1,0 +1,3151 @@
+{
+  "machine": "b038eec645a2",
+  "base_revision": "d8b6cdda05f5c395bb799f2c6fa4ad428e412e3b",
+  "scope": "Fresh same-machine paired elaboration measurements after integrating main eb523bf. Six existing accepted sources, the new logical-forall fixture and the same 20-copy package. A rejected baseline is not equivalent checking. Small-core benchmark checkpoints are recorded separately. Long-loop stress was not repeated. Compiler costs, not runtime speed.",
+  "binaries": {
+    "before_d8b6cdd": {
+      "xtask": "78ee7e5ce9cda9edf9ac74deb9f5593a2841365f9c85a1bea1ec7e26f2dbc4fe",
+      "proverb": "d1df6a92edb416da5d2e6bcf5c098024ca56f4bf30f4170b91da826670f8ef2c"
+    },
+    "logical_forall": {
+      "xtask": "da2c6fcb9424b84b44826c6ec932cc20ff4ba427934770ef88a80745c1730d66",
+      "proverb": "2ca77cacbc262185ccb082e5738603991082265bcbd8e8d7877306a8a8d44b5c"
+    }
+  },
+  "cases": [
+    {
+      "name": "sparse_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let y8 = identity(x); let y9 = identity(x); let y10 = identity(x); let y11 = identity(x); let y12 = identity(x); let y13 = identity(x); let y14 = identity(x); let y15 = identity(x); let y16 = identity(x); let y17 = identity(x); let y18 = identity(x); let y19 = identity(x); let y20 = identity(x); let y21 = identity(x); let y22 = identity(x); let y23 = identity(x); let y24 = identity(x); let y25 = identity(x); let y26 = identity(x); let y27 = identity(x); let y28 = identity(x); let y29 = identity(x); let y30 = identity(x); let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "elab": {
+        "before_d8b6cdd": [
+          {
+            "accepted": true,
+            "check_ms": 9.324404999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13020
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.788368,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12896
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.029159,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13152
+          }
+        ],
+        "logical_forall": [
+          {
+            "accepted": true,
+            "check_ms": 5.21578,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13652
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.305812,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13648
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.140556999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13704
+          }
+        ]
+      },
+      "instructions": {
+        "before_d8b6cdd": 25335488,
+        "logical_forall": 25329967
+      },
+      "source_check": {
+        "before_d8b6cdd": [
+          {
+            "exit_code": 0,
+            "process_ms": 41.99639201397076,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.751363,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 14.394742,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.716673,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 7.904321,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 12.093948000000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.212026,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.037926999999999995,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.013689999999999999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 38.343504
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 17.019196006003767,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.113939,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.741023,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.907634,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.586414,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.524614,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.15421,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.037815999999999995,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.01344,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.242942
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 22.295181988738477,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.136993,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.6041609999999995,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.015174,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.7247900000000005,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.341132,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.769333,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.036524,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.01354,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 18.054188999999997
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/sparse_32\n"
+          }
+        ],
+        "logical_forall": [
+          {
+            "exit_code": 0,
+            "process_ms": 24.161851033568382,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 1.1196190000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.101882000000001,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9095979999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.290451,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.7944770000000005,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.755121,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.037967,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012108,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 19.22193
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 18.417037033941597,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.09539199999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.0128070000000005,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.901366,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.049783000000001,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.1701109999999995,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.210033,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.035403,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012679,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.655391
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 20.17192798666656,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.08058,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.870667,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.280167,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.7509120000000005,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.374414,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.449788,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.035432000000000005,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015333000000000001,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 16.386628
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/sparse_32\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "generic_join",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn choose<T: Copy>(x: T, y: T, branch: bool) -> T {\n    let result = if branch { x } else { y };\n    let old = result;\n    let h: @(same<ModelOf<T>>(old,old)) = {\n        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));\n        _\n    };\n    let result = identity<T>(result);\n    prove(same<ModelOf<T>>(old,result));\n    { prove(same<ModelOf<T>>(old,old)) by h; };\n    prove(same<ModelOf<T>>(old,old)) by h;\n    result\n}\nfn main() -> u32 {\n    let flag = choose<bool>(false,true,true);\n    if flag { 0 } else { choose<u32>(7,42,false) }\n}\n",
+      "elab": {
+        "before_d8b6cdd": [
+          {
+            "accepted": true,
+            "check_ms": 12.303346999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13468
+          },
+          {
+            "accepted": true,
+            "check_ms": 8.829721000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13828
+          },
+          {
+            "accepted": true,
+            "check_ms": 14.338803,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13656
+          }
+        ],
+        "logical_forall": [
+          {
+            "accepted": true,
+            "check_ms": 11.267092,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13984
+          },
+          {
+            "accepted": true,
+            "check_ms": 8.665007000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 14208
+          },
+          {
+            "accepted": true,
+            "check_ms": 8.145457,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 14352
+          }
+        ]
+      },
+      "instructions": {
+        "before_d8b6cdd": 56046446,
+        "logical_forall": 56059699
+      },
+      "source_check": {
+        "before_d8b6cdd": [
+          {
+            "exit_code": 0,
+            "process_ms": 40.67764099454507,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.22023600000000002,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.365988000000001,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.953112,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.695517,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 13.056753,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 8.511339,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.4683669999999998,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.538029,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.065477,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 37.102995
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 26.50428400374949,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.112787,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.742845,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.814978,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.185511,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.153439,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.629295,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.533884,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.206838,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.031867,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 23.590157
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 45.86653801379725,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.130514,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.2592799999999995,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.063175,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.013676,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 14.125475999999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 11.902913,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 4.443652999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.494114,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.027841,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 42.017246
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/generic_join\n"
+          }
+        ],
+        "logical_forall": [
+          {
+            "exit_code": 0,
+            "process_ms": 32.37764595542103,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.551247,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.831617,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.859253,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.0627390000000005,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 9.755220999999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.664058,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.443129,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.147069,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.026519,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 27.538647
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 27.92318200226873,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.101301,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.606685,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9156070000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.075659,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.205386,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.7492929999999998,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.350663,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.289371,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.033209,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 24.550671
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 26.05327096534893,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.086768,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.799168,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.820846,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.396662,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.113109,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.522386,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.018049,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.089203,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.026399,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 22.034844
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/generic_join\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "aggregate_models",
+      "source": "use std::logical::ModelOf;\n#[derive(Copy)] struct Pair { n:u32, b:bool }\n#[derive(Copy)] struct Wrap<T:Copy> { value:T }\nlogic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }\nfn keep<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => x === x using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn pass<T:Copy>(x:Wrap<T>)->(r:Wrap<T>) gives(@(same<ModelOf<Wrap<T>>>(x,r))) {\n    let y=keep<Wrap<T>>(x);\n    prove(same<ModelOf<Wrap<T>>>(x,y));\n    y\n}\nfn through<T:Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    let y=keep<T>(x);\n    let h=prove(same<ModelOf<T>>(x,y));\n    let mut again=again;\n    while again { again=false; }\n    prove(same<ModelOf<T>>(x,y)) by h;\n    y\n}\nfn choose(x:Pair,y:Pair,b:bool)->Pair {\n    let r=if b { keep<Pair>(x) } else { keep<Pair>(y) };\n    let h=unfold!(same<ModelOf<Pair>>(r,r));\n    rewrite same<ModelOf<Pair>>(r,r) => r === r using h;\n    prove(same<ModelOf<Pair>>(r,r));\n    r\n}\ntrait ModelIdentity {\n    logic fn identity(value:ModelOf<Self>)->ModelOf<Self>;\n    logic fn forward(value:ModelOf<Self>)->ModelOf<Self> { Self::identity(value) }\n}\nimpl ModelIdentity for Pair { logic fn identity(value:ModelOf<Pair>)->ModelOf<Pair> { value } }\nlogic fn helper<T:ModelIdentity>(value:ModelOf<T>)->ModelOf<T> { T::forward(value) }\nlogic fn pair(value:ModelOf<Pair>)->ModelOf<Pair> { helper<Pair>(value) }\nfn field(p:Pair)->(r:u32) gives(@(same<Nat>(p.n,r))) {\n    let n=p.n;\n    rewrite same<Nat>(p.n,n) => p.n === n using unfold!(same<Nat>(p.n,n));\n    n\n}\nfn generic_field<T:Copy>(p:Wrap<T>)->(r:T) gives(@(same<ModelOf<T>>(p.value,r))) {\n    let value=p.value;\n    rewrite same<ModelOf<T>>(p.value,value) => p.value === value using unfold!(same<ModelOf<T>>(p.value,value));\n    value\n}\nfn carried_pair(p:Pair,again:bool)->(r:Pair) gives(@(same<ModelOf<Pair>>(p,r))) {\n    let mut current=keep<Pair>(p);\n    let mut h: @(same<ModelOf<Pair>>(p,current)) = _;\n    let mut again=again;\n    while again {\n        current=keep<Pair>(p);\n        h=_;\n        again=false;\n    }\n    prove(same<ModelOf<Pair>>(p,current)) by h;\n    current\n}\nfn main()->u32 {\n    let p=through<Pair>(choose(Pair { n:42, b:true }, Pair { n:7, b:false }, true),true);\n    let w=pass<u32>(Wrap { value:field(carried_pair(p,true)) });\n    let nested=pass<Wrap<u32>>(Wrap { value:w });\n    generic_field<u32>(generic_field<Wrap<u32>>(nested))\n}\n",
+      "elab": {
+        "before_d8b6cdd": [
+          {
+            "accepted": true,
+            "check_ms": 65.703908,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18768
+          },
+          {
+            "accepted": true,
+            "check_ms": 68.80384000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18680
+          },
+          {
+            "accepted": true,
+            "check_ms": 62.685485,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18592
+          }
+        ],
+        "logical_forall": [
+          {
+            "accepted": true,
+            "check_ms": 67.328561,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19096
+          },
+          {
+            "accepted": true,
+            "check_ms": 75.444797,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19228
+          },
+          {
+            "accepted": true,
+            "check_ms": 60.036485,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19088
+          }
+        ]
+      },
+      "instructions": {
+        "before_d8b6cdd": 472724355,
+        "logical_forall": 472897781
+      },
+      "source_check": {
+        "before_d8b6cdd": [
+          {
+            "exit_code": 0,
+            "process_ms": 151.74242801731452,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.137594,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.307972,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.319665,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.639563,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 71.117487,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 34.472349,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 16.221131,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.12057899999999999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 132.621072
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 130.482082022354,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.12929200000000002,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.483843,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9937220000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.470152,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 67.003357,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 32.8151,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 14.957559,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.070134,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 125.201531
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 134.27254295675084,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.125756,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.804519,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.845946,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.417567,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 63.97115,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 36.987649,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 16.921118999999997,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.07444999999999999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 128.687576
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/aggregate_models\n"
+          }
+        ],
+        "logical_forall": [
+          {
+            "exit_code": 0,
+            "process_ms": 127.9663749737665,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.13237700000000002,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.432257,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.013411,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.293613,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 66.848598,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 33.018609,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 13.02436,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.0678,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 123.08465100000001
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 128.35109600564465,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.3105,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.407752,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9945030000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.437798,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 69.30218500000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 30.238879,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 10.274363999999998,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.07097500000000001,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 121.716203
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/aggregate_models\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 113.9523729798384,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.09210600000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.426449,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.912232,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.7404629999999996,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 62.185683999999995,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 25.578203000000002,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 11.653168,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.231013,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 109.08785499999999
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/aggregate_models\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bare_contracts",
+      "source": "#[derive(Copy)] struct Pair { a:u32, b:u32 }\n#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }\nenum Split<T:?Discard> { Left(T), Right(T) }\nstruct Payload { n:u32 }\nfn identity<T:?Discard>(x:T)->(r:T) gives(@(x === r)) { x }\nfn pair(x:Pair)->(r:Pair) gives(@((x) === (r))) {\n    Pair { a:x.a, b:x.b }\n}\nfn restore<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(x === r)) {\n    match x { Maybe::Nothing => Maybe::Nothing, Maybe::Value(n) => Maybe::Value(n) }\n}\nfn linear<T:?Discard>(x:Split<T>)->(r:Split<T>) gives(@(x === r)) {\n    loop { return match x { Split::Left(n) => Split::Left(n), Split::Right(n) => Split::Right(n) }; }\n}\nimpl Pair {\n    fn identical(&self)->(r:u32) gives(@(self === self), @(r === self.a)) { self.a }\n}\nfn main()->u32 {\n    let p=identity<Payload>(Payload { n:42 });\n    let p=match linear<Payload>(Split::Right(p)) { Split::Left(p)=>p, Split::Right(p)=>p };\n    let q=pair(Pair { a:p.n,b:17 });\n    match restore<Pair>(Maybe::Value(q)) { Maybe::Nothing=>0, Maybe::Value(q)=>q.identical() }\n}\n",
+      "elab": {
+        "before_d8b6cdd": [
+          {
+            "accepted": true,
+            "check_ms": 136.631788,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22152
+          },
+          {
+            "accepted": true,
+            "check_ms": 125.13702400000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22076
+          },
+          {
+            "accepted": true,
+            "check_ms": 131.51648899999998,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22504
+          }
+        ],
+        "logical_forall": [
+          {
+            "accepted": true,
+            "check_ms": 129.967353,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22856
+          },
+          {
+            "accepted": true,
+            "check_ms": 138.454311,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22916
+          },
+          {
+            "accepted": true,
+            "check_ms": 148.373752,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22808
+          }
+        ]
+      },
+      "instructions": {
+        "before_d8b6cdd": 1112060804,
+        "logical_forall": 1112068171
+      },
+      "source_check": {
+        "before_d8b6cdd": [
+          {
+            "exit_code": 0,
+            "process_ms": 213.05816795211285,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.145866,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.336696,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.039931,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.39853,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 123.055129,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 48.994287,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 20.997377,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.087179,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 204.43314600000002
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 210.26366704609245,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.12129999999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.5840009999999998,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.820346,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.4685760000000005,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 122.34785099999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 43.992133,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 23.499774000000002,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.09501,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 201.310919
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 226.19328799191862,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.196301,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 7.060938,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.879905,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 8.089038,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 127.069673,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 48.695053,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 26.724844,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.072197,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 219.239207
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/bare_contracts\n"
+          }
+        ],
+        "logical_forall": [
+          {
+            "exit_code": 0,
+            "process_ms": 214.81125499121845,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.100559,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.814127,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.854367,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.154662,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 121.599553,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 50.112191,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 28.232091,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.046068,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 209.19663799999998
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 447.98147096298635,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.112266,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.899273,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.891332,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.83658,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 283.957715,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 112.889085,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 24.57697,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.08213200000000001,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 435.201314
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/bare_contracts\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 269.9412230285816,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.498429,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 6.880254,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.985051,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.032634,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 140.820037,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 71.55222499999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 33.358264999999996,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.066369,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 259.434831
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/bare_contracts\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "logical_if",
+      "source": "use std::logical::ModelOf;\nlogic fn select<A: Logical + Copy>(b: bool, x: A, y: A) -> A {\n    if b { x } else { y }\n}\nlogic fn cases(b: bool) -> @(b === true || b === false) {\n    if b { _ } else { _ }\n}\nlogic fn same(n:Nat)->Prop { n === n }\nlogic fn carry_proof(b:bool,n:Nat)->@(same(n)) {\n    let h=if b {\n        rewrite same(n) => (n === n) using unfold!(same(n));\n        prove(same(n))\n    } else {\n        rewrite same(n) => (n === n) using unfold!(same(n));\n        prove(same(n))\n    };\n    h\n}\nlogic fn nested<A: Logical + Copy>(a: bool, b: bool, x: A, y: A) -> A {\n    let selected = if a { x } else if b { x } else { y };\n    selected\n}\nlogic fn selected_true<A: Logical + Copy>(x: A, y: A) -> @(select<A>(true,x,y) === x) {\n    rewrite select<A>(true,x,y) => (if true { x } else { y }) using unfold!(select<A>(true,x,y));\n    _\n}\nfn choose<T: Copy>(b: bool, x: T, y: T) -> (r: T)\n    gives(@(select<ModelOf<T>>(b,x,y) === r)) {\n    rewrite select<ModelOf<T>>(b,x,y) => (if b { x } else { y }) using unfold!(select<ModelOf<T>>(b,x,y));\n    if b {\n        rewrite b => true using prove(b === true);\n        x\n    } else {\n        rewrite b => false using prove(b === false);\n        y\n    }\n}\n#[derive(Copy)] struct Pair { a: u32, b: u32 }\nlogic fn field(b:bool,x:ModelOf<Pair>,y:ModelOf<Pair>)->Nat {\n    let p=if b { x } else { y };\n    p.a\n}\ntrait Choose {\n    logic fn choose(b:bool,x:ModelOf<Self>,y:ModelOf<Self>)->ModelOf<Self> {\n        if b { x } else { y }\n    }\n    logic fn cases(b:bool)->@(b === true || b === false) {\n        if b { _ } else { _ }\n    }\n}\nimpl Choose for Pair {}\nfn main() -> u32 {\n    let flag = choose<bool>(true,true,false);\n    let p = choose<Pair>(flag,Pair { a:42,b:17 },Pair { a:7,b:9 });\n    choose<u32>(false,7,p.a)\n}\n",
+      "elab": {
+        "before_d8b6cdd": [
+          {
+            "accepted": true,
+            "check_ms": 33.051574,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18796
+          },
+          {
+            "accepted": true,
+            "check_ms": 17.829083,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18668
+          },
+          {
+            "accepted": true,
+            "check_ms": 17.972334999999998,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18788
+          }
+        ],
+        "logical_forall": [
+          {
+            "accepted": true,
+            "check_ms": 37.713912,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19332
+          },
+          {
+            "accepted": true,
+            "check_ms": 21.615599,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19372
+          },
+          {
+            "accepted": true,
+            "check_ms": 33.84012,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19456
+          }
+        ]
+      },
+      "instructions": {
+        "before_d8b6cdd": 95193459,
+        "logical_forall": 95126248
+      },
+      "source_check": {
+        "before_d8b6cdd": [
+          {
+            "exit_code": 0,
+            "process_ms": 219.63735698955134,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.608161,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.66109,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.3727539999999998,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 11.885845000000002,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 30.695062,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 102.827274,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 55.09297,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.126147,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 208.740121
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_if\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 125.9914500406012,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.121631,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.3643,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.94479,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.988521,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 15.928797000000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 54.81682,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 34.468063,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.026148,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 116.778059
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_if\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 126.25594198470935,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.131385,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.7709789999999996,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.927565,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.0909830000000005,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 16.418603,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 57.968071,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 34.402997,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.027381000000000003,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 117.969065
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_if\n"
+          }
+        ],
+        "logical_forall": [
+          {
+            "exit_code": 0,
+            "process_ms": 164.0226939925924,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.466662,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.082031,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.838082,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.324904999999999,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 17.335577,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 81.73327900000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 43.024454,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.022654,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 155.056064
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_if\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 138.82069301325828,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.088181,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.891057,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.931461,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.590792,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 16.1033,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 64.48182800000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 38.066434,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.034702000000000004,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 127.51195600000001
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_if\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 214.4376719952561,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.23566,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 11.671521,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 4.158684,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 8.68261,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 28.350994,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 118.073926,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 32.073291,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.027962,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 204.087973
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_if\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "logical_enum",
+      "source": "use std::logical::ModelOf;\n#[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }\n#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }\n#[derive(Copy)] struct Pair { a:u32, b:u32 }\nlogic fn number(x:ModelOf<Choice>)->Nat {\n    match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }\n}\nlogic fn fallback<T:Copy>(x:ModelOf<Maybe<T>>,otherwise:ModelOf<T>)->ModelOf<T> {\n    match x { Maybe::Nothing=>otherwise, Maybe::Value(n)=>n }\n}\nlogic fn second(x:ModelOf<Maybe<Pair>>)->Nat {\n    match x { Maybe::Nothing=>0, Maybe::Value(p)=>p.b }\n}\nlogic fn positive(x:ModelOf<Choice>)->@(number(x) === number(x)) {\n    match x { Choice::Empty=>_, Choice::One(n)=>_, Choice::Other(n)=>_ }\n}\nfn read(x:Choice)->(r:u32) gives(@(number(x) === r)) {\n    rewrite number(x) => (match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }) using unfold!(number(x));\n    match x {\n    Choice::Empty=> { rewrite x => Choice::Empty using prove(x === Choice::Empty); 0 },\n    Choice::One(n)=> { rewrite x => Choice::One(n) using prove(x === Choice::One(n)); n },\n    Choice::Other(n)=> { rewrite x => Choice::Other(n) using prove(x === Choice::Other(n)); n }\n }\n}\nlogic fn value<T:Copy>(n:ModelOf<T>)->ModelOf<Maybe<T>> { Maybe<T>::Value(n) }\nlogic fn value_law<T:Copy>(n:ModelOf<T>)->@(fallback<T>(value<T>(n),n) === n) {\n    rewrite value<T>(n) => Maybe<T>::Value(n) using unfold!(value<T>(n));\n    rewrite fallback<T>(Maybe<T>::Value(n),n) => (match Maybe<T>::Value(n) { Maybe::Nothing=>n, Maybe::Value(v)=>v }) using unfold!(fallback<T>(Maybe<T>::Value(n),n));\n    _\n}\nlogic fn nested(x:ModelOf<Maybe<Pair>>,otherwise:ModelOf<Pair>)->Nat {\n    let p=match x { Maybe::Nothing=>otherwise, Maybe::Value(p)=>p };\n    p.a\n}\nlogic fn need_model<T:Copy>()->Prop { let identity=|x:ModelOf<T>| x; 0 === 0 }\nlogic fn forward_model<T:Copy>()->Prop { need_model<T>() }\nfn choose<T:Copy>(x:Maybe<T>,otherwise:T)->(r:T) gives(@(fallback<T>(x,otherwise) === r)) {\n    rewrite fallback<T>(x,otherwise) => (match x { Maybe::Nothing=>otherwise, Maybe::Value(n)=>n }) using unfold!(fallback<T>(x,otherwise));\n    match x {\n        Maybe::Nothing => { rewrite x => Maybe<T>::Nothing using prove(x === Maybe<T>::Nothing); otherwise },\n        Maybe::Value(n) => { rewrite x => Maybe<T>::Value(n) using prove(x === Maybe<T>::Value(n)); n }\n    }\n}\nfn main()->u32 {\n    let p=choose<Pair>(Maybe::Value(Pair { a:42,b:17 }),Pair { a:7,b:9 });\n    read(Choice::One(choose<u32>(Maybe::Nothing,p.a)))\n}\n\nenum Void {}\nlogic fn eliminate_empty(x:ModelOf<Void>)->@(0 === 1) { match x {} }\n",
+      "elab": {
+        "before_d8b6cdd": [
+          {
+            "accepted": true,
+            "check_ms": 284.65577399999995,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 82884
+          },
+          {
+            "accepted": true,
+            "check_ms": 263.86113300000005,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 82880
+          },
+          {
+            "accepted": true,
+            "check_ms": 270.856576,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 82944
+          }
+        ],
+        "logical_forall": [
+          {
+            "accepted": true,
+            "check_ms": 253.05551999999997,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 83592
+          },
+          {
+            "accepted": true,
+            "check_ms": 486.388839,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 83572
+          },
+          {
+            "accepted": true,
+            "check_ms": 267.429102,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 83572
+          }
+        ]
+      },
+      "instructions": {
+        "before_d8b6cdd": 1363222676,
+        "logical_forall": 1358795061
+      },
+      "source_check": {
+        "before_d8b6cdd": [
+          {
+            "exit_code": 0,
+            "process_ms": 3046.4354639989324,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 4.005037000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 12.235286,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 2.514767,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 15.386898,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 353.087549,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2104.058165,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 460.63587299999995,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.055031000000000004,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 2967.59445
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_enum\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 2169.9785150121897,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.17141399999999998,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.825163000000001,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.983999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.378609,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 235.561526,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1287.90962,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 541.6904890000001,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.083735,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 2090.3484959999996
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_enum\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 2533.657362975646,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.13377899999999998,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.472319,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.246828,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.115001,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 739.237524,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1137.1670250000002,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 543.879013,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.067189,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 2460.4739480000003
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_enum\n"
+          }
+        ],
+        "logical_forall": [
+          {
+            "exit_code": 0,
+            "process_ms": 2805.8646920253523,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.339082,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.69801,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.946192,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.3086649999999995,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 252.330496,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2036.5308450000002,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 429.12687300000005,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.046950000000000006,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 2741.286214
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_enum\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 2367.33620101586,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 1.204866,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.8745220000000002,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.867115,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.953441000000001,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 218.340079,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1482.681165,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 570.735284,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.052968,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 2298.8385940000003
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_enum\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 1712.5681870384142,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.268117,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.765112,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.23467,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.498098,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 273.478041,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 821.992969,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 536.707983,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.119147,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 1658.124615
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_enum\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "logical_forall",
+      "source": "use std::logical::ModelOf;\nlogic fn self_eq<A:Logical+Copy>()->@(forall |x:A| x === x) { |x| _ }\nlogic fn trans<A:Logical+Copy>()->@(forall |a:A,b:A,c:A| a === b ==> b === c ==> a === c) {\n    |a,b,c,ab,bc| { rewrite a => b using ab; rewrite b => c using bc; _ }\n}\nlogic fn apply<A:Logical+Copy>(x:A,h:@(forall |y:A| y === y))->@(x === x) { h(x) }\nlogic fn apply_implication(n:Nat,h:@(forall |x:Nat| x === 0 ==> x <= 0))->@(n === 0 ==> n <= 0) {\n    |zero| h(n,zero)\n}\nlogic fn models<T:?Discard>()->@(forall |x:ModelOf<T>| x === x) { |x| _ }\nlogic fn pred(n:Nat)->Prop { n === n }\nlogic fn export_predicates()->@(forall |x:Nat| pred(x)) {\n    |x| { rewrite pred(x) => (x === x) using unfold!(pred(x)); _ }\n}\nlogic fn use_pred(n:Nat,h:@(forall |x:Nat| pred(x)))->@(pred(n)) { h(n) }\n#[derive(Copy)] struct Pair { a:u32,b:u32 }\nfn same<T:Copy>(x:T)->(r:T) gives(@(x === r)) {\n    let all=models<T>();\n    prove(x === x) by all(x);\n    x\n}\nfn main()->u32 { let p=same<Pair>(Pair { a:42,b:17 }); p.a }\n\ntrait Facts {\n    logic fn p(n:Nat)->Prop;\n    logic fn all()->@(forall |n:Nat| Self::p(n));\n}\nimpl Facts for u32 {\n    logic fn p(n:Nat)->Prop { n === n }\n    logic fn all()->@(forall |i:Nat| Self::p(i)) {\n        |n| { rewrite Self::p(n) => (n === n) using unfold!(Self::p(n)); _ }\n    }\n}\nlogic fn use_all<T:Facts>(n:Nat)->@(T::p(n)) { T::all()(n) }\nlogic fn quantified_prop()->@(forall |p:Prop| p ==> p) { |p,h| h }\nlogic fn pair_field()->@(forall |p:ModelOf<Pair>| p.a === p.a) { |p:ModelOf<Pair>| _ }\n\nlogic fn parenthesized()->@(forall |n:Nat| n === n) { (|n| _) }\n",
+      "elab": {
+        "before_d8b6cdd": [
+          {
+            "accepted": true,
+            "check_ms": 4.712314,
+            "errors": 13,
+            "parse_ms": 0.0,
+            "rss_kb": 11408
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.968365,
+            "errors": 13,
+            "parse_ms": 0.0,
+            "rss_kb": 11520
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.9623970000000001,
+            "errors": 13,
+            "parse_ms": 0.0,
+            "rss_kb": 11380
+          }
+        ],
+        "logical_forall": [
+          {
+            "accepted": true,
+            "check_ms": 13.340631,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15960
+          },
+          {
+            "accepted": true,
+            "check_ms": 11.448807,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 16020
+          },
+          {
+            "accepted": true,
+            "check_ms": 8.004142,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15880
+          }
+        ]
+      },
+      "instructions": {
+        "before_d8b6cdd": 3626562,
+        "logical_forall": 46987294
+      },
+      "source_check": {
+        "before_d8b6cdd": [
+          {
+            "exit_code": 1,
+            "process_ms": 17.01962301740423,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.368356,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.211742,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.105718,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.295027,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.621964,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 13.169437
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:2:39\n  |\n2 | logic fn self_eq<A:Logical+Copy>()->@(forall |x:A| x === x) { |x| _ }\n  |                                       ^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:3:37\n  |\n3 | logic fn trans<A:Logical+Copy>()->@(forall |a:A,b:A,c:A| a === b ==> b === c ==> a === c) {\n  |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:6:40\n  |\n6 | logic fn apply<A:Logical+Copy>(x:A,h:@(forall |y:A| y === y))->@(x === x) { h(x) }\n  |                                        ^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:7:38\n  |\n7 | logic fn apply_implication(n:Nat,h:@(forall |x:Nat| x === 0 ==> x <= 0))->@(n === 0 ==> n <= 0) {\n  |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:10:34\n   |\n10 | logic fn models<T:?Discard>()->@(forall |x:ModelOf<T>| x === x) { |x| _ }\n   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:12:33\n   |\n12 | logic fn export_predicates()->@(forall |x:Nat| pred(x)) {\n   |                                 ^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:15:29\n   |\n15 | logic fn use_pred(n:Nat,h:@(forall |x:Nat| pred(x)))->@(pred(n)) { h(n) }\n   |                             ^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:26:23\n   |\n26 |     logic fn all()->@(forall |n:Nat| Self::p(n));\n   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:30:23\n   |\n30 |     logic fn all()->@(forall |i:Nat| Self::p(i)) {\n   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical generic requirement to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:34:20\n   |\n34 | logic fn use_all<T:Facts>(n:Nat)->@(T::p(n)) { T::all()(n) }\n   |                    ^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:35:31\n   |\n35 | logic fn quantified_prop()->@(forall |p:Prop| p ==> p) { |p,h| h }\n   |                               ^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:36:26\n   |\n36 | logic fn pair_field()->@(forall |p:ModelOf<Pair>| p.a === p.a) { |p:ModelOf<Pair>| _ }\n   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:38:29\n   |\n38 | logic fn parenthesized()->@(forall |n:Nat| n === n) { (|n| _) }\n   |                             ^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n"
+          },
+          {
+            "exit_code": 1,
+            "process_ms": 11.87575003132224,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.137634,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.5855040000000002,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.837812,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.534949,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.917039,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 9.250929999999999
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:2:39\n  |\n2 | logic fn self_eq<A:Logical+Copy>()->@(forall |x:A| x === x) { |x| _ }\n  |                                       ^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:3:37\n  |\n3 | logic fn trans<A:Logical+Copy>()->@(forall |a:A,b:A,c:A| a === b ==> b === c ==> a === c) {\n  |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:6:40\n  |\n6 | logic fn apply<A:Logical+Copy>(x:A,h:@(forall |y:A| y === y))->@(x === x) { h(x) }\n  |                                        ^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:7:38\n  |\n7 | logic fn apply_implication(n:Nat,h:@(forall |x:Nat| x === 0 ==> x <= 0))->@(n === 0 ==> n <= 0) {\n  |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:10:34\n   |\n10 | logic fn models<T:?Discard>()->@(forall |x:ModelOf<T>| x === x) { |x| _ }\n   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:12:33\n   |\n12 | logic fn export_predicates()->@(forall |x:Nat| pred(x)) {\n   |                                 ^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:15:29\n   |\n15 | logic fn use_pred(n:Nat,h:@(forall |x:Nat| pred(x)))->@(pred(n)) { h(n) }\n   |                             ^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:26:23\n   |\n26 |     logic fn all()->@(forall |n:Nat| Self::p(n));\n   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:30:23\n   |\n30 |     logic fn all()->@(forall |i:Nat| Self::p(i)) {\n   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical generic requirement to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:34:20\n   |\n34 | logic fn use_all<T:Facts>(n:Nat)->@(T::p(n)) { T::all()(n) }\n   |                    ^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:35:31\n   |\n35 | logic fn quantified_prop()->@(forall |p:Prop| p ==> p) { |p,h| h }\n   |                               ^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:36:26\n   |\n36 | logic fn pair_field()->@(forall |p:ModelOf<Pair>| p.a === p.a) { |p:ModelOf<Pair>| _ }\n   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:38:29\n   |\n38 | logic fn parenthesized()->@(forall |n:Nat| n === n) { (|n| _) }\n   |                             ^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n"
+          },
+          {
+            "exit_code": 1,
+            "process_ms": 15.038598037790507,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.11820499999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.653835,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8705609999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.418921,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.974094,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 11.29573
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:2:39\n  |\n2 | logic fn self_eq<A:Logical+Copy>()->@(forall |x:A| x === x) { |x| _ }\n  |                                       ^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:3:37\n  |\n3 | logic fn trans<A:Logical+Copy>()->@(forall |a:A,b:A,c:A| a === b ==> b === c ==> a === c) {\n  |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:6:40\n  |\n6 | logic fn apply<A:Logical+Copy>(x:A,h:@(forall |y:A| y === y))->@(x === x) { h(x) }\n  |                                        ^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:7:38\n  |\n7 | logic fn apply_implication(n:Nat,h:@(forall |x:Nat| x === 0 ==> x <= 0))->@(n === 0 ==> n <= 0) {\n  |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:10:34\n   |\n10 | logic fn models<T:?Discard>()->@(forall |x:ModelOf<T>| x === x) { |x| _ }\n   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:12:33\n   |\n12 | logic fn export_predicates()->@(forall |x:Nat| pred(x)) {\n   |                                 ^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:15:29\n   |\n15 | logic fn use_pred(n:Nat,h:@(forall |x:Nat| pred(x)))->@(pred(n)) { h(n) }\n   |                             ^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:26:23\n   |\n26 |     logic fn all()->@(forall |n:Nat| Self::p(n));\n   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:30:23\n   |\n30 |     logic fn all()->@(forall |i:Nat| Self::p(i)) {\n   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical generic requirement to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:34:20\n   |\n34 | logic fn use_all<T:Facts>(n:Nat)->@(T::p(n)) { T::all()(n) }\n   |                    ^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:35:31\n   |\n35 | logic fn quantified_prop()->@(forall |p:Prop| p ==> p) { |p,h| h }\n   |                               ^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:36:26\n   |\n36 | logic fn pair_field()->@(forall |p:ModelOf<Pair>| p.a === p.a) { |p:ModelOf<Pair>| _ }\n   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate this logical expression to the core yet\n  --> /tmp/proverb-logical-forall-perf-final/logical_forall/main.prvb:38:29\n   |\n38 | logic fn parenthesized()->@(forall |n:Nat| n === n) { (|n| _) }\n   |                             ^^^^^^^^^^^^^^^^^^^^^^ written here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n"
+          }
+        ],
+        "logical_forall": [
+          {
+            "exit_code": 0,
+            "process_ms": 96.56126500340179,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.349358,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.741185,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9067940000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.781146,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.938217,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 53.580397000000005,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 15.682892,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.035873,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 89.087609
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_forall\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 81.06868603499606,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.084635,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.589172,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.106941,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.616609,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 9.322987,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 38.535881,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 17.13233,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.023164,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 74.74765699999999
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_forall\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 139.12762800464407,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.385661,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.575994,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.0308680000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.931235,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 10.188298999999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 94.327023,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 17.119837,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.018668,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 132.78901000000002
+            },
+            "diagnostics": "Checked /tmp/proverb-logical-forall-perf-final/logical_forall\n"
+          }
+        ]
+      }
+    }
+  ],
+  "standard_package": {
+    "files": 7240,
+    "source_tree_sha256": "57c02485e0b9c50282d7a41e13b8017fec38366a9bbdc268306a98e5f8e77a57",
+    "samples": {
+      "before_d8b6cdd": [
+        {
+          "accepted": true,
+          "check_ms": 232.246112,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110364
+        },
+        {
+          "accepted": true,
+          "check_ms": 189.058813,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110272
+        },
+        {
+          "accepted": true,
+          "check_ms": 381.490881,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110192
+        }
+      ],
+      "logical_forall": [
+        {
+          "accepted": true,
+          "check_ms": 163.659132,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 111084
+        },
+        {
+          "accepted": true,
+          "check_ms": 267.407964,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 111176
+        },
+        {
+          "accepted": true,
+          "check_ms": 269.037485,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110852
+        }
+      ]
+    },
+    "instructions": {
+      "before_d8b6cdd": 444822744,
+      "logical_forall": 445130329
+    }
+  },
+  "initial_binaries": {
+    "xtask": "1360d88f8ada6577280d24a98e276d5bc9818069672cbb222f61468f2c23e500",
+    "proverb": "66cdc7ee064160e4e6206648edc131f1cd55c5174991474a92b7b9c74756de45"
+  },
+  "initial_checkpoint_note": "The initial head preceded expected-type propagation through parentheses and the final reporting-only context index correction; the initial core benchmark hash is retained here.",
+  "small_core_benchmarks": [
+    {
+      "commit": "d8b6cdd+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Logical-forall baseline: frozen d8b6cdd pipeline; hashes in generic-proof-logical-forall.json",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 2.219,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13913013,
+          "output_bytes": null,
+          "parse_ms": 5.104,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9640,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 3393152.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.985,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 3.18,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10096,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 7649024.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.31,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.05,
+          "prepare_ms": 1.701222,
+          "program": "small",
+          "rss_kb": 11560,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 5749768.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.909,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.067,
+          "prepare_ms": 1.5391020000000002,
+          "program": "small",
+          "rss_kb": 12764,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 8284136.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.16,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 2.838,
+          "prepare_ms": 1.514025,
+          "program": "small",
+          "rss_kb": 11804,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 47196475.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.34,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.384,
+          "prepare_ms": 1.537619,
+          "program": "small",
+          "rss_kb": 11656,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 22140623.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.235,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.16,
+          "prepare_ms": 1.558951,
+          "program": "small",
+          "rss_kb": 12292,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 6100297.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.984,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 8.541,
+          "prepare_ms": 1.560854,
+          "program": "small",
+          "rss_kb": 12560,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 7654093.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    },
+    {
+      "commit": "d8b6cdd+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Logical-forall head: frozen checked binary; hashes in generic-proof-logical-forall.json",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.765,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13912291,
+          "output_bytes": null,
+          "parse_ms": 3.922,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10240,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 4265944.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.251,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 4.649,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10428,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 6020542.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.779,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.331,
+          "prepare_ms": 1.67287,
+          "program": "small",
+          "rss_kb": 12728,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 4232354.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.91,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.335,
+          "prepare_ms": 1.691147,
+          "program": "small",
+          "rss_kb": 13612,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 8271825.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.167,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 2.889,
+          "prepare_ms": 1.34919,
+          "program": "small",
+          "rss_kb": 12500,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 44999343.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.313,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 2.949,
+          "prepare_ms": 1.625009,
+          "program": "small",
+          "rss_kb": 12596,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 24081245.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.192,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 2.766,
+          "prepare_ms": 1.346285,
+          "program": "small",
+          "rss_kb": 13048,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 6316008.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.861,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 2.791,
+          "prepare_ms": 1.370812,
+          "program": "small",
+          "rss_kb": 13196,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 8745516.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    },
+    {
+      "commit": "d8b6cdd+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Logical-forall final head: contextual closure types through parentheses; hashes in generic-proof-logical-forall.json",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.557,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13912720,
+          "output_bytes": null,
+          "parse_ms": 5.337,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9736,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 4836179.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.992,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 2.873,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10440,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 7588039.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.518,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.377,
+          "prepare_ms": 1.907791,
+          "program": "small",
+          "rss_kb": 12520,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 4960146.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.516,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 6.132,
+          "prepare_ms": 1.746161,
+          "program": "small",
+          "rss_kb": 12720,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 14606709.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.16,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.415,
+          "prepare_ms": 1.785659,
+          "program": "small",
+          "rss_kb": 12560,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 46946103.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.26,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.058,
+          "prepare_ms": 1.514317,
+          "program": "small",
+          "rss_kb": 12776,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 28999403.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.231,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.14,
+          "prepare_ms": 1.715746,
+          "program": "small",
+          "rss_kb": 12908,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 6118357.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.7,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 2.968,
+          "prepare_ms": 1.306569,
+          "program": "small",
+          "rss_kb": 13132,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 10762907.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    }
+  ]
+}

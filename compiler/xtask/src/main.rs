@@ -683,13 +683,15 @@ fn context(root: &Path, id: &str) -> bool {
         }
         let model_line = match model.get(&rule.id) {
             Some((status, at)) => format!("{status} ({at})"),
-            None => "not in the model".to_string(),
+            None => "not recorded in the model coverage index".to_string(),
         };
         println!("  model:    {model_line}");
-        let compiler_line = if model.contains_key(&rule.id) && rule.id.starts_with("core.") {
-            "the core checker implements it and is compared with the model (cargo xtask diff-core); no stage reads source yet"
+        let compiler_line = if rule.id == "logic.prop.forall" {
+            "logical source elaboration handles represented carriers, contextual proof closures and explicit applications; proof-domain quantifiers remain unsupported (compiler/crates/core/PROOF_KERNEL.md)"
+        } else if model.contains_key(&rule.id) && rule.id.starts_with("core.") {
+            "the core checker implements it and is compared with the model (cargo xtask diff-core); source-stage coverage is recorded separately"
         } else {
-            "no stage reads source yet"
+            "source-stage coverage is not recorded in this index; consult compiler documentation and tests"
         };
         println!("  compiler: {compiler_line}");
         for (label, outcome) in [
