@@ -26,7 +26,7 @@ impl FeatureDemand {
     }
 }
 
-enum Member {
+pub enum Member {
     Local(String),
     Activate(String),
     Forward {
@@ -41,6 +41,30 @@ fn valid_name(name: &str) -> bool {
 }
 
 impl Member {
+    pub fn local_name<'a>(
+        &'a self,
+        features: &Features,
+        eligible_optional: &BTreeSet<&str>,
+    ) -> Option<&'a str> {
+        match self {
+            Self::Local(name) => Some(name),
+            Self::Forward {
+                key, weak: false, ..
+            } if eligible_optional.contains(key.as_str()) && features.declares(key) => Some(key),
+            _ => None,
+        }
+    }
+
+    pub fn activation(&self) -> Option<&str> {
+        match self {
+            Self::Activate(key)
+            | Self::Forward {
+                key, weak: false, ..
+            } => Some(key),
+            _ => None,
+        }
+    }
+
     fn read(spelling: String, path: &Path) -> Result<Self> {
         if let Some(key) = spelling.strip_prefix("dep:")
             && valid_name(key)
@@ -77,6 +101,10 @@ pub struct FeatureProjection<'a> {
 }
 
 impl Features {
+    pub fn members(&self, group: &str) -> &[Member] {
+        &self.0[group]
+    }
+
     pub fn declares(&self, name: &str) -> bool {
         self.0.contains_key(name)
     }
@@ -178,21 +206,14 @@ impl Features {
                 continue;
             }
             for member in &self.0[name] {
-                match member {
-                    Member::Local(local) => pending.push(local),
-                    Member::Activate(key) => {
-                        projection.activated.insert(key);
-                    }
-                    Member::Forward { key, feature, weak } => {
-                        if !weak {
-                            projection.activated.insert(key);
-                            if eligible_optional.contains(key.as_str()) && self.0.contains_key(key)
-                            {
-                                pending.push(key);
-                            }
-                        }
-                        projection.forwarded.entry(key).or_default().insert(feature);
-                    }
+                if let Some(local) = member.local_name(self, eligible_optional) {
+                    pending.push(local);
+                }
+                if let Some(key) = member.activation() {
+                    projection.activated.insert(key);
+                }
+                if let Member::Forward { key, feature, .. } = member {
+                    projection.forwarded.entry(key).or_default().insert(feature);
                 }
             }
         }
