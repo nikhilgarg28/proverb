@@ -504,7 +504,7 @@ fn check(root: &Path) -> bool {
             };
             let syntax = codes_of(&proverb_syntax::parse(code).diags);
             let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(code));
+                proverb_comptime::resolve(proverb_resolve::PackageSource::from_example(code));
             let checked = proverb_types::check_with_locals(&resolved, 1);
             let mut all: Vec<proverb_syntax::Diagnostic> = resolved
                 .files
@@ -513,8 +513,9 @@ fn check(root: &Path) -> bool {
                 .chain(checked.files.iter().flat_map(|f| f.diags.iter().cloned()))
                 .collect();
             // These examples go through checking and elaboration when all
-            // earlier stages accepted the source.
-            if ((300..400).contains(&number)
+            // earlier stages accepted the source; macros' codes, P0400 to
+            // P0499, include some elaboration reports.
+            if ((300..500).contains(&number)
                 || proverb_elab::codes::ALL
                     .iter()
                     .any(|code| code.to_string() == *page))
@@ -539,7 +540,7 @@ fn check(root: &Path) -> bool {
                     &at,
                     format!("its `reject` example is reported as {syntax:?}, not as {page} alone"),
                 ),
-                Some(_) if (100..400).contains(&number) && all != [page.as_str()] => r.error(
+                Some(_) if (100..500).contains(&number) && all != [page.as_str()] => r.error(
                     &at,
                     format!("its `reject` example is reported as {all:?}, not as {page} alone"),
                 ),
@@ -556,6 +557,7 @@ fn check(root: &Path) -> bool {
         .chain(proverb_resolve::codes::ALL)
         .chain(proverb_types::codes::ALL)
         .chain(proverb_elab::codes::ALL)
+        .chain(proverb_macros::codes::ALL)
         .chain(
             [
                 proverb_syntax::Code(900),
@@ -581,7 +583,7 @@ fn check(root: &Path) -> bool {
         let text =
             fs::read_to_string(root.join(format!("diagnostics/{page}.md"))).unwrap_or_default();
         let planned = text.contains("- **Status:** planned");
-        if n < 400 && !known && !planned && !text.contains("- **Status:** retired") {
+        if n < 500 && !known && !planned && !text.contains("- **Status:** retired") {
             r.error(
                 &format!("diagnostics/{page}.md"),
                 "no stage reports this code, and the page is not marked planned or retired",

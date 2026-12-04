@@ -1,0 +1,15 @@
+{
+  "question": "May a macro take an expression apart?",
+  "spec": [
+    "macro.value.code"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn left(e: Expr<i64>) -> Expr<i64> { e.operands[0] }\n\nfn f() -> i64 { left!(1 + 2) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Expr has no field operands"
+  }
+}

@@ -86,6 +86,10 @@ impl P<'_> {
                 );
                 TuplePat
             }
+            Ident if self.at_macro_call() => {
+                self.macro_call();
+                MacroPat
+            }
             Ident | SelfUpper => {
                 let absolute = self.explicit_modules && self.eat(ColonColon);
                 let single = !absolute && !matches!(self.nth(1), ColonColon | LParen | LBrace);

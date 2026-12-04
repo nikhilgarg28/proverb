@@ -159,6 +159,10 @@ impl P<'_> {
                 self.path_type_here();
                 PathType
             }
+            Ident if self.at_macro_call() => {
+                self.macro_call();
+                MacroType
+            }
             Ident | SelfUpper => {
                 self.path_type_here();
                 PathType

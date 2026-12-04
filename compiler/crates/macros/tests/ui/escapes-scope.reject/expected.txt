@@ -1,0 +1,22 @@
+== expanded app/main.prvb
+
+
+
+
+
+
+
+
+
+fn leakꞏdef(eꞏp0: u32) -> u32 { ({ let tꞏv = (eꞏp0); tꞏv } + tꞏv) }
+== reported
+error[P0100]: nothing named `t` is in scope
+ --> app/main.prvb:6:27
+  |
+5 |     let inner: Expr<u32> = `{ let $t = $e; $t }`;
+  |                            --------------------- a local `t` is declared here, and its scope has ended
+6 |     let kept: Expr<u32> = `$t`;
+  |                           ^^^^ not found
+  |
+  = in the template of `leak`, checked where the macro is declared
+

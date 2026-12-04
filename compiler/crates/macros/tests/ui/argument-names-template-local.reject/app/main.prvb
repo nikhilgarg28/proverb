@@ -1,0 +1,5 @@
+use macros::Expr;
+
+macro fn with_tmp(e: Expr<u32>) -> Expr<u32> { `{ let tmp = 1u32; $e }` }
+
+fn f() -> u32 { with_tmp!(tmp) }

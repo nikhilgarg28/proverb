@@ -1,0 +1,6 @@
+use macros::{Expr, Var};
+
+macro fn odd() -> Expr<u32> {
+    let n: Var<u32> = Var::new("n");
+    `$n + 1u32`
+}

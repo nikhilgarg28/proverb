@@ -29,3 +29,4 @@ import Proverb.EnumModelLitmus
 import Proverb.EnumMatchLitmus
 import Proverb.EnumLoopLitmus
 import Proverb.OrderedMatch
+import Proverb.MacroLitmus

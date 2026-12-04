@@ -76,7 +76,7 @@ impl P<'_> {
         self.at_any(&[
             Ident, Int, Float, Str, Char, Underscore, LParen, LBrace, LBracket, Minus, Bang, Star,
             Amp, Pipe, DotDot, True, False, If, Match, While, Loop, For, Return, Break, Continue,
-            Move, Forall, Exists, Prove, Unfold, Using, SelfLower, SelfUpper, Lt,
+            Move, Forall, Exists, Prove, Unfold, Using, SelfLower, SelfUpper, Lt, Template,
         ]) || (self.explicit_modules
             && (self.at_attribute() || self.at(ColonColon) && self.nth(1) == Ident))
     }
@@ -438,6 +438,14 @@ impl P<'_> {
                 self.bump();
                 return Some(self.path_expr(m));
             }
+            Template => {
+                self.bump();
+                TemplateExpr
+            }
+            Ident if self.at_macro_call() => {
+                self.macro_call();
+                MacroCall
+            }
             Ident | SelfLower | SelfUpper => return Some(self.path_expr(m)),
             Lt => {
                 self.qualified_path();
@@ -578,6 +586,81 @@ impl P<'_> {
             }
         };
         Some(self.close(m, kind))
+    }
+
+    /// Whether `name!(` starts here: a use of a macro (RFC 0006).
+    pub(crate) fn at_macro_call(&self) -> bool {
+        self.at(Ident) && self.nth(1) == Bang && self.nth(2) == LParen && self.joint(0)
+    }
+
+    /// `name!( args )`, inside the node the caller opened. The arguments are
+    /// kept as tokens, one `MacroArg` for each part between commas at the
+    /// top level: what each is, an expression, a pattern, a type or an
+    /// option, depends on the macro, and is read when the use is expanded.
+    pub(crate) fn macro_call(&mut self) {
+        self.bump();
+        self.bump();
+        let args = self.open();
+        let open = self.tok(0);
+        self.bump();
+        let mut depth = 0usize;
+        let mut arg: Option<crate::parser::Open> = None;
+        loop {
+            // an argument that reads as an expression, and is not an option
+            // (`name = value`), is kept as one: a use the macro's summary
+            // speaks for reuses it as it is
+            if arg.is_none()
+                && depth == 0
+                && !self.at_any(&[Comma, RParen, Eof])
+                && !(self.at(Ident) && self.nth(1) == Eq)
+            {
+                let saved = self.save();
+                let m = self.open();
+                self.expr_in_brackets();
+                if !self.errors_since(&saved) && self.at_any(&[Comma, RParen]) {
+                    self.close(m, MacroArg);
+                    if self.at(Comma) {
+                        self.bump();
+                    }
+                    continue;
+                }
+                self.restore(saved);
+            }
+            match self.nth(0) {
+                Eof => {
+                    if let Some(a) = arg.take() {
+                        self.close(a, MacroArg);
+                    }
+                    self.unclosed(open, "the arguments of the macro");
+                    break;
+                }
+                RParen if depth == 0 => {
+                    if let Some(a) = arg.take() {
+                        self.close(a, MacroArg);
+                    }
+                    self.bump();
+                    break;
+                }
+                Comma if depth == 0 => {
+                    match arg.take() {
+                        Some(a) => {
+                            self.close(a, MacroArg);
+                        }
+                        None => self.expected("an argument"),
+                    }
+                    self.bump();
+                    continue;
+                }
+                LParen | LBracket | LBrace => depth += 1,
+                RParen | RBracket | RBrace => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            if arg.is_none() {
+                arg = Some(self.open());
+            }
+            self.bump();
+        }
+        self.close(args, MacroArgs);
     }
 
     /// `using pattern = scope`, up to but not including `;` or the body.

@@ -9,7 +9,12 @@ hand is tedious. In Proverb it is worse than tedious: each of these
 traits has laws, so a hand-written implementation includes proofs (for
 `Ord`, that the lexicographic order on the fields is a total order).
 
-Proverb has no macros. So where do structural implementations come from?
+Where do structural implementations come from?
+
+[RFC 0006](rfcs/0006-macros.md), a draft, proposes to retire the
+`derive impl` form described below in favor of a derive macro whose
+generated implementation goes through the shape. The shape itself, and
+implementations written once for the shape types, are unchanged by it.
 
 ## What other languages do
 
@@ -138,7 +143,7 @@ shape:
 struct Point { x: i32, y: i32 }
 ```
 
-The attribute is not a macro: the names in it are traits with a
+The names in it are traits with a
 `derive impl`, or `Model`. The language already has attributes
 (`#[decreases(e)]`).
 

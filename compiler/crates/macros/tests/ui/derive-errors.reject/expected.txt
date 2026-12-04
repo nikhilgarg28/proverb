@@ -1,0 +1,37 @@
+== expanded app/main.prvb
+
+
+trait Describe { fn describe() -> u32; }
+trait Count { fn count() -> u32; }
+
+// the derive macro of a trait implements that trait
+
+
+
+
+// a trait of another package is derived where it is declared
+
+
+// a trait with no derive macro cannot be derived
+
+struct P { x: u32 }
+== reported
+error[P0414]: `describe` does not give TraitImpl<S, Describe>
+ --> app/main.prvb:9:23
+  |
+9 | derive Describe using describe;
+  |                       ^^^^^^^^ the derive macro of a trait implements it for the item
+
+error[P0414]: `derive Clone` is written in the package that declares `Clone`
+  --> app/main.prvb:12:8
+   |
+12 | derive Clone using describe;
+   |        ^^^^^ not a trait of this package
+
+error[P0414]: `Count` cannot be derived: it has no derive macro
+  --> app/main.prvb:15:10
+   |
+15 | #[derive(Count)]
+   |          ^^^^^ no macro derives it
+help: write `derive Count using m;` beside the trait, with a macro `m` that gives `TraitImpl<S, Count>`
+

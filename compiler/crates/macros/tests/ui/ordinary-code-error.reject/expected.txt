@@ -1,0 +1,21 @@
+== expanded app/main.prvb
+
+
+fn triple(n: u32) -> u32 { n * 3u32 }
+
+
+
+
+
+
+fn f() -> u32 { ꞏfailed }
+== reported
+error[P0200]: expected `u32`, found `bool`
+ --> app/main.prvb:6:20
+  |
+3 | fn triple(n: u32) -> u32 { n * 3u32 }
+  |              --- the parameter `n` is `u32`
+...
+6 |     let f = triple(true);
+  |                    ^^^^ this is `bool`
+

@@ -1,0 +1,7 @@
+use macros::Expr;
+
+fn spin(n: u32) -> u32 { spin(n) }
+
+macro fn forever() -> Expr<u32> { let n = spin(0u32); `$n` }
+
+fn f() -> u32 { forever!() }

@@ -1,0 +1,11 @@
+{
+  "question": "Does a return in an argument return from the function that uses the macro?",
+  "spec": [
+    "macro.use.expansion"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn or_zero(e: Expr<i64>) -> Expr<i64> { `{ let v = $e; v }` }\n\nfn f(o: Option<i64>) -> i64 {\n    or_zero!(match o { Some(n) => n, None => return 0 })\n}\n"
+  }
+}

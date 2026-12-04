@@ -1,0 +1,15 @@
+{
+  "question": "Is a key that is not a field of the options struct rejected?",
+  "spec": [
+    "macro.use.options"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\n#[derive(Default, Literal)]\nstruct Opts { prefix: str }\n\nmacro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S {}` }\n\n#[getters(prefx = \"get_\")]\nstruct P { x: u32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Opts has no field prefx"
+  }
+}

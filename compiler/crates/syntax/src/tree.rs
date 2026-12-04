@@ -200,3 +200,204 @@ impl<'t> Node<'t> {
         self.tree.elems[range].iter().any(|e| e.kind == Kind::Error)
     }
 }
+
+/// A part of a tree to replace, for `Tree::splice`: the elements from
+/// `from` up to `to`, which cover the bytes `span` of the old text, by
+/// `elems`, which `Tree::part` took from another tree. In the new text the
+/// replacement is `len` bytes from `at`.
+pub struct Splice {
+    pub from: u32,
+    pub to: u32,
+    pub span: Span,
+    pub at: u32,
+    pub len: u32,
+    pub elems: Vec<Elem>,
+}
+
+impl Tree {
+    /// The elements of a node and everything inside it, with positions from
+    /// `base` and indices from the node: to be spliced into another tree.
+    pub fn part(&self, index: u32, base: u32) -> Vec<Elem> {
+        let node = &self.elems[index as usize];
+        self.elems[index as usize..node.next as usize]
+            .iter()
+            .map(|e| Elem {
+                kind: e.kind,
+                start: e.start - base,
+                end: e.end - base,
+                next: e.next - index,
+            })
+            .collect()
+    }
+
+    /// The elements of every item of a file, as `part` gives them.
+    pub fn items(&self, base: u32) -> Vec<Elem> {
+        let root = &self.elems[0];
+        self.elems[1..root.next as usize]
+            .iter()
+            .map(|e| Elem {
+                kind: e.kind,
+                start: e.start - base,
+                end: e.end - base,
+                next: e.next - 1,
+            })
+            .collect()
+    }
+
+    /// The tree with each splice made, for a text in which each replaced
+    /// span was replaced in the same way. Splices are in order and do not
+    /// overlap. Positions and indices after a splice move with it; a node
+    /// around a splice grows or shrinks with it.
+    pub fn splice(&self, splices: &[Splice]) -> Tree {
+        // One walk: an element's start moves by what the splices before it
+        // added; a node's end and next are known once the walk has passed
+        // all of it, so open nodes wait on a stack.
+        let n = self.elems.len() as u32;
+        let mut elems: Vec<Elem> = Vec::with_capacity(self.elems.len());
+        let mut open: Vec<(usize, u32, u32)> = Vec::new(); // new index, old next, old end
+        let mut shift: i64 = 0; // bytes added by the splices passed
+        let mut next_splice = 0;
+        let mut i = 0u32;
+        let close = |elems: &mut Vec<Elem>,
+                     open: &mut Vec<(usize, u32, u32)>,
+                     i: u32,
+                     shift: i64,
+                     root: bool| {
+            while let Some(&(at, old_next, old_end)) = open.last() {
+                if old_next > i || (at == 0 && !root) {
+                    break;
+                }
+                open.pop();
+                let len = elems.len() as u32;
+                elems[at].next = len;
+                elems[at].end = (old_end as i64 + shift) as u32;
+            }
+        };
+        loop {
+            close(&mut elems, &mut open, i, shift, false);
+            if next_splice < splices.len() && splices[next_splice].from == i {
+                let s = &splices[next_splice];
+                let base = elems.len() as u32;
+                for e in &s.elems {
+                    elems.push(Elem {
+                        kind: e.kind,
+                        start: s.at + e.start,
+                        end: s.at + e.end,
+                        next: base + e.next,
+                    });
+                }
+                shift += s.len as i64 - (s.span.end - s.span.start) as i64;
+                i = s.to;
+                next_splice += 1;
+                continue;
+            }
+            if i >= n {
+                break;
+            }
+            let e = &self.elems[i as usize];
+            let start = (e.start as i64 + shift) as u32;
+            if e.kind.is_token() {
+                let next = elems.len() as u32 + 1;
+                elems.push(Elem {
+                    kind: e.kind,
+                    start,
+                    end: (e.end as i64 + shift) as u32,
+                    next,
+                });
+            } else {
+                open.push((elems.len(), e.next, e.end));
+                elems.push(Elem {
+                    kind: e.kind,
+                    start,
+                    end: start,
+                    next: 0,
+                });
+            }
+            i += 1;
+        }
+        close(&mut elems, &mut open, u32::MAX, shift, true);
+        Tree { elems }
+    }
+}
+
+impl Tree {
+    /// The elements of `(name((a), (b), ..))`, where each argument is a node
+    /// of this tree, as `part` gives them: the parse of that text, made
+    /// without parsing it. The arguments' text is the text of their nodes.
+    pub fn call_part(&self, name: &str, args: &[u32]) -> Vec<Elem> {
+        struct B {
+            out: Vec<Elem>,
+            open: Vec<usize>,
+            at: u32,
+        }
+        impl B {
+            fn open(&mut self, kind: Kind) {
+                self.open.push(self.out.len());
+                self.out.push(Elem {
+                    kind,
+                    start: self.at,
+                    end: self.at,
+                    next: 0,
+                });
+            }
+            fn close(&mut self) {
+                let i = self.open.pop().expect("open");
+                let len = self.out.len() as u32;
+                self.out[i].end = self.at;
+                self.out[i].next = len;
+            }
+            fn token(&mut self, kind: Kind, len: u32) {
+                let next = self.out.len() as u32 + 1;
+                self.out.push(Elem {
+                    kind,
+                    start: self.at,
+                    end: self.at + len,
+                    next,
+                });
+                self.at += len;
+            }
+        }
+        let mut b = B {
+            out: Vec::new(),
+            open: Vec::new(),
+            at: 0,
+        };
+        b.open(Kind::ParenExpr);
+        b.token(Kind::LParen, 1);
+        b.open(Kind::CallExpr);
+        b.open(Kind::PathExpr);
+        b.open(Kind::PathSeg);
+        b.token(Kind::Ident, name.len() as u32);
+        b.close();
+        b.close();
+        b.open(Kind::Args);
+        b.token(Kind::LParen, 1);
+        for (j, &a) in args.iter().enumerate() {
+            if j > 0 {
+                b.token(Kind::Comma, 1);
+                b.at += 1;
+            }
+            b.open(Kind::ParenExpr);
+            b.token(Kind::LParen, 1);
+            let node = &self.elems[a as usize];
+            let base = b.out.len() as u32;
+            for e in self.part(a, node.start) {
+                b.out.push(Elem {
+                    kind: e.kind,
+                    start: b.at + e.start,
+                    end: b.at + e.end,
+                    next: base + e.next,
+                });
+            }
+            b.at += node.end - node.start;
+            b.token(Kind::RParen, 1);
+            b.close();
+        }
+        b.token(Kind::RParen, 1);
+        b.close();
+        b.close();
+        b.token(Kind::RParen, 1);
+        b.close();
+        b.out
+    }
+}

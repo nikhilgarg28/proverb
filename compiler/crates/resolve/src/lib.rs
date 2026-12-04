@@ -58,6 +58,8 @@ pub struct FileNames {
 }
 
 pub struct Resolved {
+    /// how long expanding macro uses took, inside resolution
+    pub expansion_time: std::time::Duration,
     pub world: World,
     /// one per file of `world.files`
     pub files: Vec<FileNames>,
@@ -145,7 +147,26 @@ pub fn resolve_parsed(
     parsed: Vec<Parsed>,
     threads: usize,
 ) -> Resolved {
-    resolve_world(World::new(sources, parsed), threads)
+    resolve_parsed_with(
+        sources,
+        parsed,
+        threads,
+        &mut proverb_macros::code::NoRunner,
+    )
+}
+
+/// Resolve packages whose files `parse_all` has parsed; `runner` runs the
+/// ordinary code of their macros.
+pub fn resolve_parsed_with(
+    mut sources: Vec<PackageSource>,
+    mut parsed: Vec<Parsed>,
+    threads: usize,
+    runner: &mut dyn proverb_macros::code::Runner,
+) -> Resolved {
+    let started = std::time::Instant::now();
+    let expanded = expand(&mut sources, &mut parsed, runner);
+    let expansion_time = started.elapsed();
+    resolve_world(World::new(sources, parsed), threads, expanded, expansion_time)
 }
 
 /// Direct manifest aliases of a crate. The Boolean carries public exposure
@@ -164,12 +185,60 @@ pub fn resolve_organized(
     edges: Vec<CrateEdges>,
     threads: usize,
 ) -> Resolved {
-    let mut world = World::with_organizations(sources, parsed, organization);
-    world.crate_edges = edges;
-    resolve_world(world, threads)
+    resolve_organized_with(
+        sources,
+        parsed,
+        organization,
+        edges,
+        threads,
+        &mut proverb_macros::code::NoRunner,
+    )
 }
 
-fn resolve_world(mut world: World, threads: usize) -> Resolved {
+/// `resolve_organized`, with `runner` running the ordinary code of macros.
+pub fn resolve_organized_with(
+    mut sources: Vec<PackageSource>,
+    mut parsed: Vec<Parsed>,
+    organization: Vec<Option<organization::ModuleInput>>,
+    edges: Vec<CrateEdges>,
+    threads: usize,
+    runner: &mut dyn proverb_macros::code::Runner,
+) -> Resolved {
+    let started = std::time::Instant::now();
+    let expanded = expand(&mut sources, &mut parsed, runner);
+    let expansion_time = started.elapsed();
+    let mut world = World::with_organizations(sources, parsed, organization);
+    world.crate_edges = edges;
+    resolve_world(world, threads, expanded, expansion_time)
+}
+
+/// What expansion gave a file, and the names of its package's macros.
+type Expanded = Option<(proverb_macros::FileOut, Vec<String>)>;
+
+fn resolve_world(
+    mut world: World,
+    threads: usize,
+    expanded: Vec<Expanded>,
+    expansion_time: std::time::Duration,
+) -> Resolved {
+    let mut failed: Vec<Vec<proverb_syntax::Span>> = Vec::new();
+    let mut expansion_diags: Vec<Vec<Diagnostic>> = Vec::new();
+    let mut macros: Vec<Vec<String>> = Vec::new();
+    for (file, e) in world.files.iter_mut().zip(expanded) {
+        match e {
+            Some((out, names)) => {
+                file.shown = Some(out.shown);
+                failed.push(out.failed);
+                expansion_diags.push(out.diags);
+                macros.push(names);
+            }
+            None => {
+                failed.push(Vec::new());
+                expansion_diags.push(Vec::new());
+                macros.push(Vec::new());
+            }
+        }
+    }
     let import_files = if world.organized_modules.is_empty() {
         Vec::new()
     } else {
@@ -190,11 +259,81 @@ fn resolve_world(mut world: World, threads: usize) -> Resolved {
         files[file.0 as usize].diags.push(d);
     }
     exposure::report(&world, &mut files);
-    for (names, file) in files.iter_mut().zip(&world.files) {
+    for (i, (names, file)) in files.iter_mut().zip(&world.files).enumerate() {
         names.diags.extend(file.parsed.diags.iter().cloned());
+        // what is reported inside a use that failed follows from its error
+        let inside = |d: &Diagnostic| {
+            failed[i]
+                .iter()
+                .any(|s| s.start <= d.primary.span.start && d.primary.span.end <= s.end)
+        };
+        names.diags.retain(|d| !inside(d));
+        // a macro named where a value is expected
+        for d in &mut names.diags {
+            if d.code == codes::UNRESOLVED
+                && let Some(name) = d.message.split('`').nth(1)
+                && d.message.starts_with("nothing named")
+                && macros[i].iter().any(|m| m == name)
+            {
+                let name = name.to_string();
+                *d = Diagnostic::new(
+                    proverb_macros::codes::MACRO_NOT_VALUE,
+                    format!("`{name}` is a macro and is not a value"),
+                    d.primary.span,
+                    "a macro is used, not passed or called as a function",
+                )
+                .note("a macro has no address and is not called at run time")
+                .help(format!("use it as `{name}!( .. )`"));
+            }
+        }
+        names.diags.append(&mut expansion_diags[i]);
         names.diags.sort_by_key(|d| d.primary.span.start);
     }
-    Resolved { world, files }
+    Resolved {
+        expansion_time,
+        world,
+        files,
+    }
+}
+
+/// Expand the uses of macros in every package but the standard library's
+/// (RFC 0006). The sources and parses of the files whose text changed are
+/// replaced by the expanded ones; for each file, what expansion gave and the
+/// names of its package's macros.
+fn expand(
+    sources: &mut [PackageSource],
+    parsed: &mut [Parsed],
+    runner: &mut dyn proverb_macros::code::Runner,
+) -> Vec<Expanded> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for p in sources.iter_mut() {
+        let n = p.files.len();
+        if p.standard {
+            out.extend((0..n).map(|_| None));
+            at += n;
+            continue;
+        }
+        let files: Vec<proverb_macros::FileIn> = p
+            .files
+            .iter()
+            .zip(&parsed[at..at + n])
+            .map(|((path, text), parsed)| proverb_macros::FileIn { path, text, parsed })
+            .collect();
+        let expanded = proverb_macros::expand_package_with(&p.name, &files, runner);
+        for (i, f) in expanded.files.into_iter().enumerate() {
+            match f {
+                Some(mut f) => {
+                    p.files[i].1 = std::mem::take(&mut f.text);
+                    parsed[at + i] = std::mem::replace(&mut f.parsed, proverb_syntax::parse(""));
+                    out.push(Some((f, expanded.macros.clone())));
+                }
+                None => out.push(None),
+            }
+        }
+        at += n;
+    }
+    out
 }
 
 fn legacy_std_files() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
@@ -268,9 +407,18 @@ pub fn with_std_for_target(
 /// Parse and resolve packages, with the standard library, on every thread
 /// the machine has.
 pub fn resolve(sources: Vec<PackageSource>) -> Resolved {
+    resolve_with(sources, &mut proverb_macros::code::NoRunner)
+}
+
+/// Resolve packages, with `runner` running the ordinary code of their
+/// macros.
+pub fn resolve_with(
+    sources: Vec<PackageSource>,
+    runner: &mut dyn proverb_macros::code::Runner,
+) -> Resolved {
     let sources = with_std(sources);
     let parsed = parse_all(&sources, 0);
-    resolve_parsed(sources, parsed, 0)
+    resolve_parsed_with(sources, parsed, 0, runner)
 }
 
 impl Resolved {
@@ -319,7 +467,7 @@ impl Resolved {
     pub fn render(&self) -> String {
         let mut out = String::new();
         for (names, file) in self.files.iter().zip(&self.world.files) {
-            let source = Source::new(&file.path, &file.text);
+            let source = file.source();
             for d in &names.diags {
                 out.push_str(&proverb_syntax::render_text(&source, d));
                 out.push('\n');

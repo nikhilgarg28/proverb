@@ -1,0 +1,11 @@
+// The type of an expression argument is placed only inside the function of
+// the use, where the expression's names are in scope (P0239): a declaration
+// the macro gives outside it cannot use it.
+use macros::{Expr, Items};
+
+macro fn holder(a: Expr) -> Items {
+    let t = a.ty;
+    `struct Holder { x: $t }`
+}
+
+holder!(1u32);

@@ -1,0 +1,13 @@
+use macros::{Expr, Var};
+
+#[derive(!Discard)]
+struct Token { id: u32 }
+
+fn spend(t: Token) -> u32 { let Token { id } = t; id }
+
+macro fn hold(first: Expr<Token>, second: Expr<()>) -> Expr<u32> {
+    let saved: Var<Token> = Var::new("saved");
+    `{ let $saved = $first; $second; spend($saved) }`
+}
+
+fn f(t: Token, u: Token) -> u32 { hold!(t, { spend(u); }) }

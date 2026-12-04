@@ -12,6 +12,10 @@ impl Timings {
             stages: vec![],
         }
     }
+    /// A part of a stage measured inside it.
+    pub fn record(&mut self, stage: &str, elapsed: std::time::Duration) {
+        self.add(stage, elapsed.as_secs_f64() * 1000.0);
+    }
     pub fn measure<T>(&mut self, stage: &str, f: impl FnOnce() -> T) -> T {
         let started = Instant::now();
         let value = f();

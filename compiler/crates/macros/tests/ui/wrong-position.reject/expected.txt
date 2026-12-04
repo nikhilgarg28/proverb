@@ -1,0 +1,17 @@
+== expanded app/main.prvb
+
+
+
+
+fn f(x: ꞏfailed) {}
+
+fn halveꞏdef(eꞏp0: u32) -> u32 { ((eꞏp0) / 2u32) }
+== reported
+error[P0404]: `halve` gives an expression and is used as a type
+ --> app/main.prvb:5:9
+  |
+5 | fn f(x: halve!(2u32)) {}
+  |         ^^^^^^^^^^^^ a type belongs here
+  |
+  = the result of `halve` is an expression
+

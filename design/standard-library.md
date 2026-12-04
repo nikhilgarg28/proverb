@@ -99,8 +99,8 @@ adds methods, laws and lemmas to them.
 **The integer methods are generated.** `ops.int.variants`,
 `ops.int.bit-methods`, `ops.int.convert` and `ops.int.bytes` give each of
 the ten integer types about thirty methods that differ only in the type,
-its width and its sign. Proverb has no macros and no blanket
-implementations (`gen.impl.no-blanket`), so `cargo xtask std` writes
+its width and its sign. Without blanket implementations
+(`gen.impl.no-blanket`) or macros, `cargo xtask std` writes
 `std/prim/u8.prvb` to `std/prim/usize.prvb` from one template,
 `std/prim/int.template`. The files are checked in, so that a reader and a
 diff see the declarations, and `cargo xtask check` fails when one is out

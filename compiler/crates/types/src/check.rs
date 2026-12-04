@@ -702,7 +702,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn source_of(&self, file: FileId) -> Source<'r> {
         let f = self.cx.reader.resolved.world.file(file);
-        Source::new(&f.path, &f.text)
+        f.source()
     }
 
     /// Point at a place that bears on an error, in this file or another.
@@ -1152,7 +1152,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 } else {
                     format!("{name}<{}>", args.join(", "))
                 };
-                (format!("`{ty}` does not satisfy `{bound}` required by `{}`",callee.name),
+                // a check that a macro generated has no name to show
+                let by = if callee.name.starts_with('ꞏ') {
+                    String::new()
+                } else {
+                    format!(" required by `{}`", callee.name)
+                };
+                (format!("`{ty}` does not satisfy `{bound}`{by}"),
                     format!("missing `{ty}: {bound}`"), format!("the signature requires `{ty}: {bound}`"),
                     "provide an applicable implementation, or declare the required bound on the caller's type parameter".into(),
                     callee.name_span)
@@ -1177,7 +1183,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         };
         let d = Diagnostic::new(codes::GENERIC_REQUIREMENT, message, span, label);
-        let d = self.point(d, callee.file, declaration, note).help(help);
+        // a check a macro generated has no signature to point at: its use
+        // says what it requires
+        let d = if callee.name.starts_with('ꞏ') {
+            d
+        } else {
+            self.point(d, callee.file, declaration, note)
+        };
+        let d = d.help(help);
         self.report(d);
     }
 
@@ -1517,7 +1530,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn lower(&mut self, t: Node<'r>) -> Ty {
-        self.type_lowerer().ty(t)
+        // `ꞏtypeof(e)`: the type of `e` alone, here, unevaluated
+        let text = self.cx.reader.text(self.file);
+        let mut operands = Vec::new();
+        fn each<'t>(n: Node<'t>, text: &str, out: &mut Vec<(u32, Node<'t>)>) {
+            if let Some(e) = proverb_syntax::typeof_operand(n, text) {
+                out.push((n.index(), e));
+                return;
+            }
+            for c in n.children() {
+                each(c, text, out);
+            }
+        }
+        each(t, text, &mut operands);
+        let mut typeofs: FastMap<u32, Ty> = FastMap::default();
+        for (at, e) in operands {
+            let ty = self.check(e, None);
+            let ty = self.default_literals(ty);
+            typeofs.insert(at, ty);
+        }
+        let mut lower = self.type_lowerer();
+        lower.typeofs = Some(typeofs);
+        lower.ty(t)
     }
 
     fn type_lowerer(&mut self) -> Lower<'_, 'r, Types<'r>> {
@@ -1544,6 +1578,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
             aliases: &self.cx.sigs.aliases,
             expanding: Vec::new(),
             short_queries: vec![],
+            typeofs: None,
+        }
+    }
+
+    /// The type with each number whose type nothing fixed yet given its
+    /// default, as `finish` gives it: the type of `ꞏtypeof(e)` is `e`'s
+    /// alone.
+    fn default_literals(&mut self, t: Ty) -> Ty {
+        let t = self.zonk(t);
+        self.bind_defaults(t);
+        self.zonk(t)
+    }
+
+    fn bind_defaults(&mut self, t: Ty) {
+        match self.tys.kind(t) {
+            Kind::Var(i) if self.vars[i as usize].bound.is_none() => {
+                let default = match self.vars[i as usize].kind {
+                    VarKind::Int => Kind::Int(IntTy::I32),
+                    VarKind::Float => Kind::Float(64),
+                    _ => return,
+                };
+                let d = self.mk(default);
+                self.vars[i as usize].bound = Some(d);
+            }
+            Kind::Tuple(l) => {
+                for p in self.tys.list(l).to_vec() {
+                    self.bind_defaults(p);
+                }
+            }
+            Kind::Array(e, _) | Kind::Slice(e) => self.bind_defaults(e),
+            _ => {}
         }
     }
 
@@ -4327,7 +4392,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.check(r, Some(&exp));
         let (defined, what) = match base {
             "+" | "-" | "*" | "/" | "%" => (
-                self.numeric(lt, false),
+                self.numeric(lt, false)
+                    // `+` joins two `str`s, in code evaluated as the program
+                    // is compiled (`macro.fn.code`); elaboration of code that
+                    // runs rejects it
+                    || (base == "+" && matches!(self.kind(lt), Kind::Str)),
                 "the arithmetic operators are defined on integers and floats of one type",
             ),
             "&" | "|" | "^" => (

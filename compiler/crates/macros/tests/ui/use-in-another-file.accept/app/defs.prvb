@@ -1,0 +1,7 @@
+use macros::Expr;
+
+pub(mod) struct Meters { pub(mod) v: u32 }
+
+fn read(m: Meters) -> u32 { let Meters { v } = m; v }
+
+macro fn value(e: Expr<Meters>) -> Expr<u32> { `read($e)` }

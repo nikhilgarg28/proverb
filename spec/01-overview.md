@@ -10,7 +10,7 @@ compiles to C.
 
 r[overview.non-goals]
 The first version has no interior mutability, no dynamic dispatch, no
-escaping closures, no threads, and no macros. Chapter 12 lists these and
+escaping closures and no threads. Chapter 12 lists these and
 says what each is waiting for.
 
 ## Two design rules

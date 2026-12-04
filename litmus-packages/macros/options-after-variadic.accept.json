@@ -1,0 +1,12 @@
+{
+  "question": "May options follow variadic arguments?",
+  "spec": [
+    "macro.use.options",
+    "macro.use.variadic"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\n#[derive(Default, Literal)]\nstruct VecOpts { cap: usize }\n\nmacro fn vec_with<T>(..elems: ConstArray<Expr<T>>, o: VecOpts) -> Expr<Vec<T>> {\n    let v: Var<Vec<T>> = Var::new(\"v\");\n    let mut pushes: Stmts = ``;\n    for e in elems { pushes += `$v.push($e);`; }\n    `{ let mut $v = Vec::with_capacity($(o.cap)); $pushes $v }`\n}\n\nfn f() -> Vec<u8> { vec_with!(1, 2, 3, cap = 16) }\n"
+  }
+}

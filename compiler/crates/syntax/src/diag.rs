@@ -123,6 +123,10 @@ impl Diagnostic {
     /// A place in another file, or far off in this one, shown with its own
     /// line of source.
     pub fn related(mut self, src: &Source, span: Span, label: impl Into<String>) -> Self {
+        if let Some(shown) = src.shown {
+            let written = Source::new(src.name, &shown.text);
+            return self.related(&written, shown.span(span).0, label);
+        }
         let (line, column) = src.line_col(span.start);
         let text = src.line(line);
         let from = column - 1;
@@ -177,6 +181,8 @@ impl Diagnostic {
 pub struct Source<'a> {
     pub name: &'a str,
     pub text: &'a str,
+    /// the text as written, when `text` is it after macros are expanded
+    pub shown: Option<&'a crate::Shown>,
     line_starts: Vec<u32>,
 }
 
@@ -192,8 +198,18 @@ impl<'a> Source<'a> {
         Source {
             name,
             text,
+            shown: None,
             line_starts,
         }
+    }
+
+    /// A file whose text is `text` after its macro uses are expanded, and
+    /// is `shown` as written. Diagnostics are rendered against the text as
+    /// written.
+    pub fn expanded(name: &'a str, text: &'a str, shown: Option<&'a crate::Shown>) -> Source<'a> {
+        let mut s = Source::new(name, text);
+        s.shown = shown;
+        s
     }
 
     /// The line and column of a position, both from 1. A column counts
@@ -255,6 +271,11 @@ fn mark<'d>(src: &Source, label: &'d Label, primary: bool) -> Mark<'d> {
 
 /// The diagnostic as a person reads it.
 pub fn render_text(src: &Source, d: &Diagnostic) -> String {
+    if let Some(shown) = src.shown {
+        let written = Source::new(src.name, &shown.text);
+        return render_text(&written, &shown.diagnostic(d));
+    }
+    let d = &*crate::shown::with_shown_names(d);
     let mut out = String::new();
     let _ = writeln!(out, "error[{}]: {}", d.code, d.message);
 
@@ -410,6 +431,11 @@ fn json_label(out: &mut String, src: &Source, l: &Label) {
 /// `render_text` shows. Positions are bytes from 0; lines and columns are
 /// from 1 and columns count characters.
 pub fn render_json(src: &Source, d: &Diagnostic) -> String {
+    if let Some(shown) = src.shown {
+        let written = Source::new(src.name, &shown.text);
+        return render_json(&written, &shown.diagnostic(d));
+    }
+    let d = &*crate::shown::with_shown_names(d);
     let mut out = String::from("{\"code\":");
     json_str(&mut out, &d.code.to_string());
     out.push_str(",\"message\":");

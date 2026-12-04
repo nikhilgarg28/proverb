@@ -360,6 +360,9 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     pub aliases: &'a FastMap<ItemId, (FileId, u32)>,
     /// aliases being expanded, against a cycle
     pub expanding: Vec<ItemId>,
+    /// the type of each `ꞏtypeof(e)` of a function body, by its node; a
+    /// type outside one has none
+    pub typeofs: Option<FastMap<u32, Ty>>,
 }
 
 impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
@@ -378,6 +381,21 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
 
     pub fn ty(&mut self, n: Node<'r>) -> Ty {
         let text = self.reader.text(self.file);
+        if proverb_syntax::typeof_operand(n, text).is_some() {
+            return match self.typeofs.as_ref().and_then(|m| m.get(&n.index())) {
+                Some(t) => *t,
+                None => {
+                    let d = Diagnostic::new(
+                        codes::TYPEOF_OUTSIDE,
+                        "the type of an expression is placed outside the function it is written in",
+                        n.span(),
+                        "here",
+                    )
+                    .note("a macro places `$(e.ty)` only in code inside the function of its use, where the expression's names are in scope");
+                    self.error(d)
+                }
+            };
+        }
         match n.kind() {
             K::NeverType => self.mk(Kind::Never),
             K::PathType => self.path(n),
@@ -985,6 +1003,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             expanding: std::mem::take(&mut self.expanding),
             trait_context: None,
             short_queries: vec![],
+            typeofs: None,
         };
         let ty = inner.ty(target);
         self.expanding = inner.expanding;
@@ -1326,6 +1345,7 @@ pub(crate) fn collect_with_cache(
             expanding: Vec::new(),
             trait_context: None,
             short_queries: vec![],
+            typeofs: None,
         };
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
@@ -1415,6 +1435,7 @@ fn collect_file(
             expanding: Vec::new(),
             trait_context: None,
             short_queries: vec![],
+            typeofs: None,
         };
         let mut fields = Vec::new();
         let mut variants = Vec::new();
@@ -1572,6 +1593,7 @@ fn collect_file(
             expanding: vec![],
             trait_context: None,
             short_queries: vec![],
+            typeofs: None,
         };
         let app = TraitApplication {
             interface: id,
@@ -1625,6 +1647,7 @@ fn collect_file(
             expanding: Vec::new(),
             trait_context: None,
             short_queries: vec![],
+            typeofs: None,
         };
         let ty = lower.ty(tnode);
         sigs.values.insert(id, ty);
@@ -1847,6 +1870,7 @@ fn implementation(
         expanding: Vec::new(),
         trait_context: None,
         short_queries: vec![],
+        typeofs: None,
     };
     let self_ty = match ty_node {
         Some(t) => lower.ty(t),
@@ -2032,6 +2056,7 @@ fn function(
         expanding: Vec::new(),
         trait_context,
         short_queries: vec![],
+        typeofs: None,
     };
     let mut receiver = None;
     let mut written_receiver = None;

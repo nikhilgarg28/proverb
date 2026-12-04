@@ -1,0 +1,16 @@
+{
+  "question": "Is a generated postcondition that the generated body does not establish rejected?",
+  "spec": [
+    "macro.value.code",
+    "macro.use.expansion"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\nmacro fn promise<S>(s: Struct<S>, p: Prop) -> Impl<S> {\n    let r: Var<u32> = Var::exposed(\"r\");\n    `impl S { fn zero() -> ($r: u32) gives(@($p)) { 0u32 } }`\n}\n\n#[promise(r > 0u32)]\nstruct Buf { len: u32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the postcondition r > 0u32 of zero is not established"
+  }
+}

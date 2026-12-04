@@ -1,0 +1,5 @@
+use macros::Expr;
+
+macro fn halve(e: Expr<u32>) -> Expr<u32> { `$e / 2u32` }
+
+fn pick() -> fn(u32) -> u32 { halve }

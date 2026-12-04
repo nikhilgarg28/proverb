@@ -1,0 +1,12 @@
+{
+  "question": "Is a struct of strings, enums and arrays Literal?",
+  "spec": [
+    "macro.literal",
+    "macro.use.options"
+  ],
+  "rfc": "0006",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\n#[derive(Literal)]\nenum Case { Snake, Camel }\n\n#[derive(Default, Literal)]\nstruct Opts { prefixes: ConstArray<str>, case: Option<Case> }\n\nmacro fn named<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S { fn count() -> usize { $(o.prefixes.len()) } }` }\n\n#[named(prefixes = [\"get_\", \"set_\"])]\nstruct P { x: u32 }\n"
+  }
+}

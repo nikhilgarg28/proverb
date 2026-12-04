@@ -1,0 +1,18 @@
+== expanded app/main.prvb
+
+
+#[derive(!Discard)]
+struct Token { id: u32 }
+
+fn spend(t: Token) -> u32 { let Token { id } = t; id }
+
+
+
+
+
+
+fn f(t: Token, u: Token) -> u32 { (holdꞏdef((t), ({ spend(u); }))) }
+
+fn holdꞏdef(firstꞏp0: Token, secondꞏp1: ()) -> u32 { ({ let savedꞏv = (firstꞏp0); (secondꞏp1); spend(savedꞏv) }) }
+== reported
+the core checker accepts the program

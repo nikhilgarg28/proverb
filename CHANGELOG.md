@@ -30,6 +30,28 @@ only the current rules; the history lives here.
 - The owner accepted the RFC on PR #57 for implementation on PR #72.
   Portable package and build-task protocols remain separate decisions.
 
+### Macros are no longer ruled out ([RFC 0006](design/rfcs/0006-macros.md), a draft)
+
+The owner asked for the statements that the language has no macros to be
+removed while a design for them is tested. Proposed rules for macros
+are chapter 19, not yet accepted.
+
+- `gen.derive` said a derive "is not a macro and runs no code when the
+  program is compiled". The sentence is removed.
+- `logic.forms` ended "Proverb has no macros." The sentence is removed.
+- `overview.non-goals` listed "no macros" among the first version's
+  omissions; chapter 12 gave macros as "Not planned". The first no longer
+  lists them, and the second names the draft and what it waits for.
+- `DECISIONS.md` had the row "No macros: compile time, and everything
+  stays typed". It is removed.
+- The design records for derivation, printing, the compiler, the standard
+  library and compile time no longer state the absence of macros as a
+  premise. Their designs are unchanged.
+- `gen.derive` and `gen.derive.impl` are revised as proposed: `derive impl`
+  is retired in favor of a derive macro (`derive X using m;`).
+  `types.class.derive.compiler` says no derive macro, not no `derive impl`,
+  gives a class.
+
 ### 128-bit runtime integers (RFC 0009)
 
 - Add `i128` and `u128` with the existing fixed-width literal, arithmetic,

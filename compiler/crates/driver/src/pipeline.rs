@@ -38,6 +38,8 @@ pub type Result<T> = std::result::Result<T, Failure>;
 pub struct SourceFile {
     pub path: String,
     pub text: String,
+    /// the text as written, when macros were expanded in it
+    pub shown: Option<proverb_syntax::Shown>,
     tree: proverb_syntax::Tree,
 }
 pub struct Location {
@@ -84,7 +86,7 @@ impl Loaded {
 }
 
 pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
-    let source = Source::new(&file.path, &file.text);
+    let source = Source::expanded(&file.path, &file.text, file.shown.as_ref());
     if json {
         println!("{}", proverb_syntax::render_json(&source, d));
     } else {
@@ -98,7 +100,7 @@ pub(crate) fn report_source(
     json: bool,
 ) {
     let f = &resolved.world.files[file];
-    let source = Source::new(&f.path, &f.text);
+    let source = f.source();
     if json {
         println!("{}", proverb_syntax::render_json(&source, d));
     } else {
@@ -289,7 +291,7 @@ pub fn resolve_manifest(
         &mut Vec::new(),
     )?;
     add_manifest_std(options, &mut sources, &mut parsed, &mut organization);
-    Ok(proverb_resolve::resolve_organized(
+    Ok(proverb_comptime::resolve_organized(
         sources,
         parsed,
         organization,
@@ -388,6 +390,8 @@ pub fn load(
                     .map(|((path, text), parsed)| SourceFile {
                         path,
                         text,
+                        // a kept frontend is one no macro expanded
+                        shown: None,
                         tree: parsed.tree,
                     })
                     .collect();
@@ -405,7 +409,7 @@ pub fn load(
             timings.reuse("frontend", 0, 1);
         }
         let resolved = timings.measure("resolve", || {
-            proverb_resolve::resolve_organized(
+            proverb_comptime::resolve_organized(
                 sources,
                 parsed,
                 organization,
@@ -413,6 +417,7 @@ pub fn load(
                 options.threads,
             )
         });
+        timings.record("expand-macros (in resolve)", resolved.expansion_time);
         (resolved, inputs)
     } else {
         let sources = timings.measure("read-input", || -> Result<_> {
@@ -454,8 +459,9 @@ pub fn load(
             proverb_resolve::parse_all(&sources, options.threads)
         });
         let resolved = timings.measure("resolve", || {
-            proverb_resolve::resolve_parsed(sources, parsed, options.threads)
+            proverb_comptime::resolve_parsed(sources, parsed, options.threads)
         });
+        timings.record("expand-macros (in resolve)", resolved.expansion_time);
         (resolved, inputs)
     };
     for (i, f) in resolved.files.iter().enumerate() {
@@ -558,6 +564,8 @@ pub fn load(
     }
     let locations: Vec<_> = elaborated
         .source_declarations()
+        // a macro's definition check is no declaration of the source
+        .filter(|(name, _, _)| !proverb_macros::is_definition(name))
         .filter_map(|(name, file, node)| {
             let decl = resolved.world.file(file).parsed.tree.node(node);
             Some(Location {
@@ -568,7 +576,10 @@ pub fn load(
             })
         })
         .collect();
-    if let (Some(key), Some(cache)) = (frontend_key, &cache) {
+    // a frontend whose files macros expanded is not kept: its locations are
+    // in the expanded text, which a reuse would not have (RFC 0006)
+    let expanded = resolved.world.files.iter().any(|f| f.shown.is_some());
+    if let (Some(key), Some(cache), false) = (frontend_key, &cache, expanded) {
         timings.measure("source-artifacts-write", || {
             cache.publish_source_artifacts()
         });
@@ -591,6 +602,7 @@ pub fn load(
         .map(|f| SourceFile {
             path: f.path,
             text: f.text,
+            shown: f.shown,
             tree: f.parsed.tree,
         })
         .collect();

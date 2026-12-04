@@ -1,0 +1,12 @@
+== expanded app/main.prvb
+
+== reported
+error[P0409]: this template needs a type: write `let t: Type`, or the type it is
+ --> app/main.prvb:4:13
+  |
+4 |     let t = `u32`;
+  |             ^^^^^ nothing says what this template is
+help: say what it is: `Expr<T>`, `Pat<T>`, `Type` or `Prop`
+  |
+4 |     let t: Type = `u32`;
+

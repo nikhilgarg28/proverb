@@ -1,0 +1,11 @@
+use macros::Expr;
+
+fn base() -> u32 { 10u32 }
+
+macro fn under_base(e: Expr<u32>) -> Expr<bool> { `$e < base()` }
+
+// the template's `base` is the function, not this local
+fn f() -> bool {
+    let base = 3u32;
+    under_base!(base)
+}
