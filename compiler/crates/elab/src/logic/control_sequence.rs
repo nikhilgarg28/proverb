@@ -175,6 +175,9 @@ impl Replay<'_, '_> {
             .facts
             .iter()
             .rev()
+            // Named bindings are already candidates through local_values.
+            // Searching them here too repeats normalization of large proofs.
+            .filter(|f| !matches!(f.origin, FactOrigin::Named(_)))
             .map(|f| f.proof.clone())
             .chain((0..self.initial).rev().map(|i| Term::Bound {
                 index: (depth - 1 - i) as u32,
@@ -421,7 +424,7 @@ impl Replay<'_, '_> {
                 .take_while(|(a, b)| a == b)
                 .count()
         });
-        let joined = join::merge_conditional(&mut cx.environment, &points).map_err(|_| {
+        let joined = join::merge_named(&mut cx.environment, &points).map_err(|_| {
             unsupported(
                 self.block,
                 "proof code at a join with differing captured values",
@@ -706,6 +709,24 @@ impl Replay<'_, '_> {
                 .enumerate()
                 .map(|(i, d)| (initial_names.get(i).copied().unwrap_or(u32::MAX), d.clone()))
                 .collect();
+            // Branch restoration recovers lexical binding order. The joined
+            // context supplies their current, checked proof values; the saved
+            // pre-fork values are only the old versions of mutable bindings.
+            if matches!(event, ProofEvent::Arm(..) | ProofEvent::Join(_)) {
+                for (token, value, at_depth) in &mut cx.local_values {
+                    if let Some(fact) = current
+                        .joined
+                        .point
+                        .source
+                        .facts
+                        .iter()
+                        .find(|f| f.origin == FactOrigin::Named(*token))
+                    {
+                        *value = fact.proof.clone();
+                        *at_depth = depth;
+                    }
+                }
+            }
             self.runtime(cx, &current.joined.point.state);
             self.visible(cx, &current.joined.point.source);
             match sites[0].event {
@@ -793,6 +814,36 @@ impl Replay<'_, '_> {
                     cx.join_rewrites.clear();
                     cx.join_conditions = None;
                     let (goal, proof) = checked?;
+                    if let ProofEvent::Statement(node) = event {
+                        let statement = cx.resolved.world.file(cx.file).parsed.tree.node(*node);
+                        if let Some((token, _, _)) =
+                            kept::assignment(cx.resolved, cx.file, statement)
+                        {
+                            join::replace_named(
+                                &mut cx.environment,
+                                &mut current.joined.point,
+                                token,
+                                goal.clone(),
+                                proof.clone(),
+                            )
+                            .map_err(|e| Box::new(codes::core_rejected(statement.span(), &e)))?;
+                        } else if let Some(token) =
+                            statement.child(K::IdentPat).and_then(|p| p.child(K::Ident))
+                        {
+                            current
+                                .event(
+                                    &mut cx.environment,
+                                    &EventKind::BoundProof {
+                                        id: token.index(),
+                                        ty: goal.clone(),
+                                        proof: proof.clone(),
+                                    },
+                                )
+                                .map_err(|e| {
+                                    Box::new(codes::core_rejected(statement.span(), &e))
+                                })?;
+                        }
+                    }
                     let lemma = join::SourceLemma {
                         domains: current.joined.point.state.domains.clone(),
                         goal: goal.clone(),

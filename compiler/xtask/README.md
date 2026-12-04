@@ -92,3 +92,11 @@ labeled control, moved/unavailable carried places and malformed targets. This
 entry derives obligations from actual core; it does not admit arbitrary callee
 contracts or establish source-loop scope preservation. Whole-program kernel/
 ownership checks and kept-template/source-exit tests run separately.
+
+
+Named kept-proof joins have fixed independent Rust/Lean tests for changing
+captured propositions and checked replacement. `diff-proof` rechecks their
+actual source certificates in Lean, and `diff-source-fact-scope` admits the
+whole source-produced generic program before its ordinary main overlay. The
+randomized control adapter does not yet serialize these named join transitions;
+its green result alone does not cover them or prove source-map preservation.
