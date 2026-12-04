@@ -125,7 +125,6 @@ def rval : RVal → String
   | .emptyArray t => con "EmptyArray" [ty t]
   | .arrayRepeat o n => con "ArrayRepeat" [operand o, toString n]
   | .len p => con "Len" [place p]
-  | .lenUsize p bits => con "LenUsize" [place p, toString bits]
   | .callPtr o args => con "CallPtr" [operand o, jarr (args.map arg)]
 
 mutual
@@ -258,6 +257,9 @@ def program (p : Program) : String := jobj ([
     (if d.linkage == .internal then [] else [("linkage", linkage d.linkage)])))),
   ("perms", jarr (p.perms.map fun (k, l) => jarr [jstr k, jbool l])),
   ("fns", jarr (p.fns.map fnDecl))] ++
+  (match p.pointerBits with
+    | some bits => [("target", jobj [("pointer_width", jstr (if bits == 32 then "W32" else "W64")), ("endian", jstr "Little")])]
+    | none => []) ++
   (if p.logicalDefinitions.isEmpty then [] else
     [("logical_definitions", (Lean.toJson p.logicalDefinitions).compress)]) ++
   (if p.genericFns.isEmpty && p.genericStructs.isEmpty && p.genericEnums.isEmpty &&

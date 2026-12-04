@@ -120,30 +120,50 @@ pub const TY_U32: TyId = TyId(0);
 pub const TY_BOOL: TyId = TyId(1);
 pub const TY_UNIT: TyId = TyId(2);
 
+// Use distinct discriminants for the packed interning key.
+enum TyTag {
+    Int,
+    SInt,
+    Bool,
+    Unit,
+    Ptr,
+    Named,
+    Indexed,
+    Perm,
+    Ref,
+    Array,
+    Slice,
+    FnPtr,
+    ExternFn,
+    Param,
+    Generic,
+    TargetInt,
+}
+
 impl TyNode {
     /// The type as one number, to be hashed and compared cheaply: a tag and
     /// up to three words.
     #[inline]
     fn key(self) -> u128 {
-        let (tag, a, b, c): (u128, u32, u32, u32) = match self {
-            TyNode::Param(n) => (13, n.0, 0, 0),
-            TyNode::Generic(n) => (14, n, 0, 0),
-            TyNode::Int(w) => (0, w, 0, 0),
-            TyNode::SInt(w) => (1, w, 0, 0),
-            TyNode::TargetInt(w, signed) => (15, w, u32::from(signed), 0),
-            TyNode::Bool => (2, 0, 0, 0),
-            TyNode::Unit => (3, 0, 0, 0),
-            TyNode::Ptr(u) => (4, u.0, 0, 0),
-            TyNode::Named(n) => (5, n.0, 0, 0),
-            TyNode::Indexed(n, l) => (6, n.0, l.0, 0),
-            TyNode::Perm(k, i) => (7, k.0, i.0, 0),
-            TyNode::Ref(k, e, u) => (8, k.0, u32::from(e), u.0),
-            TyNode::Array(u, n) => (9, u.0, n.0, 0),
-            TyNode::Slice(u) => (10, u.0, 0, 0),
-            TyNode::FnPtr(l, r) => (11, l.0, r.0, 0),
-            TyNode::ExternFn(l, r) => (12, l.0, r.0, 0),
+        let (tag, a, b, c): (TyTag, u32, u32, u32) = match self {
+            TyNode::Param(n) => (TyTag::Param, n.0, 0, 0),
+            TyNode::Generic(n) => (TyTag::Generic, n, 0, 0),
+            TyNode::Int(w) => (TyTag::Int, w, 0, 0),
+            TyNode::SInt(w) => (TyTag::SInt, w, 0, 0),
+            TyNode::TargetInt(w, signed) => (TyTag::TargetInt, w, u32::from(signed), 0),
+            TyNode::Bool => (TyTag::Bool, 0, 0, 0),
+            TyNode::Unit => (TyTag::Unit, 0, 0, 0),
+            TyNode::Ptr(u) => (TyTag::Ptr, u.0, 0, 0),
+            TyNode::Named(n) => (TyTag::Named, n.0, 0, 0),
+            TyNode::Indexed(n, l) => (TyTag::Indexed, n.0, l.0, 0),
+            TyNode::Perm(k, i) => (TyTag::Perm, k.0, i.0, 0),
+            TyNode::Ref(k, e, u) => (TyTag::Ref, k.0, u32::from(e), u.0),
+            TyNode::Array(u, n) => (TyTag::Array, u.0, n.0, 0),
+            TyNode::Slice(u) => (TyTag::Slice, u.0, 0, 0),
+            TyNode::FnPtr(l, r) => (TyTag::FnPtr, l.0, r.0, 0),
+            TyNode::ExternFn(l, r) => (TyTag::ExternFn, l.0, r.0, 0),
         };
-        tag << 96 | u128::from(a) << 64 | u128::from(b) << 32 | u128::from(c)
+        (tag as u128) << 96 | u128::from(a) << 64 | u128::from(b) << 32 | u128::from(c)
     }
 }
 

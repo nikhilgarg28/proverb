@@ -770,6 +770,7 @@ impl<'a, 'p> Cx<'a, 'p> {
         match p {
             IPlace::Loc(x) => {
                 let local = self.local(s, x)?;
+                // A mutable borrow keeps its extent (core.ctx.unsized).
                 if self.st.is_unsized(local.ty)
                     && let Some(old) = local.c.whole()
                 {
@@ -1612,14 +1613,13 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let term = self.st.mk2(crate::intern::ARR_REPEAT, v, n);
                 Ok((term, self.st.ty(TyNode::Array(ty, n))))
             }
-            IRVal::Len(p) | IRVal::LenUsize(p, _) => {
-                // core.check.len
-                let result = match r {
-                    IRVal::LenUsize(_, bits @ (32 | 64)) => {
-                        self.st.ty(TyNode::TargetInt(*bits, false))
-                    }
-                    IRVal::LenUsize(..) => return Err("invalid target width for len".into()),
-                    _ => TY_U32,
+            IRVal::Len(p) => {
+                // core.check.len: targetless core fixtures use the original u32 result.
+                let result = match self.d.target {
+                    Some(target) => self
+                        .st
+                        .ty(TyNode::TargetInt(target.pointer_width.bits(), false)),
+                    None => TY_U32,
                 };
                 let ty = self.place_ty(s, *p)?;
                 self.hold_check(s, *p, true)?;

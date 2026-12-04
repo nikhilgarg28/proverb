@@ -120,7 +120,7 @@ fn roots_rval(r: &c::RVal, out: &mut Vec<String>) {
                 roots_operand(o, out);
             }
         }
-        c::RVal::Len(p) | c::RVal::LenUsize(p, _) => roots_place(p, out),
+        c::RVal::Len(p) => roots_place(p, out),
         c::RVal::Deref(n, _) => {
             if !out.contains(n) {
                 out.push(n.clone());
@@ -259,7 +259,6 @@ fn canonical(body: &c::Stmt, names: &[String]) -> Result<(c::Stmt, Vec<c::Mode>)
                 c::RVal::EmptyArray(t) => c::RVal::EmptyArray(t.clone()),
                 c::RVal::ArrayRepeat(o, n) => c::RVal::ArrayRepeat(operand(o, &rename)?, *n),
                 c::RVal::Len(p) => c::RVal::Len(place(p, &rename)?),
-                c::RVal::LenUsize(p, bits) => c::RVal::LenUsize(place(p, &rename)?, *bits),
                 c::RVal::Deref(n, k) => c::RVal::Deref(rename(n)?, k.clone()),
             };
             c::Stmt::Assign(place(p, &rename)?, r)

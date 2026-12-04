@@ -1174,7 +1174,7 @@ impl<'a> Lw<'a> {
                 let saved = self.temp(CTy::TargetInt(bits, false));
                 self.emit(Stmt::Assign(
                     Place::Loc(saved.clone()),
-                    RVal::LenUsize(Place::Loc(name.clone()), bits),
+                    RVal::Len(Place::Loc(name.clone())),
                 ));
                 Ix::Loc(saved)
             }
@@ -1901,8 +1901,7 @@ impl<'a> Lw<'a> {
             if let Place::Loc(x) = &place {
                 self.whole(x, recv.span())?;
             }
-            let bits = IntTy::Usize.bits(self.checked.sigs.target);
-            return Ok(RVal::LenUsize(place, bits));
+            return Ok(RVal::Len(place));
         }
         let sigs = &self.checked.sigs;
         let found = self
@@ -2657,8 +2656,7 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
-    /// `let S { f, g: y, .. } = e;`: the value's place opened, and each
-    /// field named moved or copied into a local of its own
+    /// Replace the element selected before evaluating the new value (elab.element).
     fn assign_element(&mut self, e: Node<'a>, left: Node<'a>, right: Node<'a>) -> R<()> {
         let ty = self.ty_of(left)?;
         if self.operator(e) != "=" || !self.tys.plain(ty) {
@@ -2694,7 +2692,8 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
-    /// (`values.open.move`). A field not named stays in the place.
+    /// `let S { f, g: y, .. } = e;`: open the value and move or copy each
+    /// named field into a local (`values.open.move`).
     fn let_struct(&mut self, pat: Node<'a>, init: Node<'a>) -> R<()> {
         if self.is_place(init) && !self.aliases.is_empty() {
             let p = self.place(init)?;

@@ -911,8 +911,7 @@ pub fn index_obligation_function(error: &str) -> Option<&str> {
     (detail.starts_with("index ") || detail.starts_with("range ")).then_some(name)
 }
 
-/// Attribute a missing bounds proof to the source occurrences that can
-/// require it. Core statement provenance is not retained yet.
+/// Highlight an access only when it is the sole candidate in the function.
 pub fn index_obligation(
     decl: proverb_syntax::Node<'_>,
     text: &str,
@@ -940,18 +939,12 @@ pub fn index_obligation(
             site.span(),
             "a bounds proof is needed here",
         ),
-        _ => {
-            let mut d = Diagnostic::new(
-                codes::PROOF_NOT_FOUND,
-                "cannot prove all index and range bounds",
-                decl.span(),
-                "a bounds proof is missing in this function",
-            );
-            for site in sites {
-                d = d.also(site.span(), "this access requires a proof");
-            }
-            d
-        }
+        _ => Diagnostic::new(
+            codes::PROOF_NOT_FOUND,
+            "cannot prove an index or range is in bounds",
+            decl.span(),
+            "a bounds proof is missing in this function",
+        ),
     };
     Some(diagnostic.help("establish the bounds with a branch, `needs` contract or `assert`"))
 }

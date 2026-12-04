@@ -694,7 +694,6 @@ inductive RVal where
   | emptyArray (elem : Ty)
   | arrayRepeat (elem : Operand) (count : Nat)
   | len (p : Place)
-  | lenUsize (p : Place) (bits : Nat)
   /-- `call o(args)`: a call through a function pointer -/
   | callPtr (o : Operand) (args : List Arg)
   deriving Repr, Inhabited
@@ -902,6 +901,7 @@ structure StaticDecl where
   deriving Repr, Inhabited
 
 structure Program where
+  pointerBits : Option Nat := none
   /-- Independently checked pure logical definitions; never runtime entries. -/
   logicalDefinitions : List ProofKernel.Definition := []
   genericFns : List GenericFnDecl := []

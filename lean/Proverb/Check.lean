@@ -707,10 +707,9 @@ def evalR (env : Env) (s : Sym) (a : Aux) : RVal → Chk (Term × Ty × Sym × A
       let (v, t, s') ← evalOp env s elem
       if count > 1 && !(← Generics.classes env.prog env.genericScope [] t).copy then err "a repeated element is not Copy"
       pure (Term.mk2 "arrRepeat" v (.nat count), .array t count, s', a)
-  | .len p => evalLen env s a p (.int 32)
-  | .lenUsize p bits =>
-      if bits == 32 || bits == 64 then evalLen env s a p (.targetInt bits false)
-      else err "invalid target width for len"
+  | .len p =>
+      let result := env.prog.pointerBits.map (Ty.targetInt · false) |>.getD (.int 32)
+      evalLen env s a p result
   | .callPtr o args => do
       -- core.check.call-pointer
       let (_, ty, s1) ← evalOp env s o

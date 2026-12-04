@@ -196,7 +196,6 @@ pub enum IRVal {
     EmptyArray(TyId),
     ArrayRepeat(IOperand, u64),
     Len(IPlace),
-    LenUsize(IPlace, u32),
     CallPtr(IOperand, Run),
     /// read through a reference; the second name is the lifetime's token
     Deref(Name, Name),
@@ -458,7 +457,6 @@ impl<'p> Lower<'_, 'p> {
             }
             RVal::ArrayRepeat(o, n) => IRVal::ArrayRepeat(self.operand(o), *n),
             RVal::Len(p) => IRVal::Len(self.place(p)),
-            RVal::LenUsize(p, bits) => IRVal::LenUsize(self.place(p), *bits),
             RVal::CallPtr(o, args) => {
                 let o = self.operand(o);
                 IRVal::CallPtr(o, self.args(args))

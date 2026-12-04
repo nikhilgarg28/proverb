@@ -38,11 +38,13 @@ pub type Result<T> = std::result::Result<T, Failure>;
 pub struct SourceFile {
     pub path: String,
     pub text: String,
+    tree: proverb_syntax::Tree,
 }
 pub struct Location {
     pub name: String,
     pub file: usize,
     pub span: Span,
+    declaration: u32,
 }
 pub struct Loaded {
     pub program: proverb_core::Program,
@@ -52,21 +54,13 @@ pub struct Loaded {
 }
 impl Loaded {
     pub fn report_index_obligation(&self, error: &str, json: bool) -> Option<Failure> {
-        use proverb_syntax::Kind;
-
         let name = proverb_elab::index_obligation_function(error)?;
         let location = self
             .locations
             .iter()
             .find(|location| location.name == name)?;
         let file = &self.files[location.file];
-        let parsed = proverb_syntax::parse(&file.text);
-        let declaration = parsed.tree.all().find(|node| {
-            node.kind() == Kind::FnItem
-                && node
-                    .child(Kind::Ident)
-                    .is_some_and(|name| name.span() == location.span)
-        })?;
+        let declaration = file.tree.node(location.declaration);
         diagnostic(
             file,
             &proverb_elab::index_obligation(declaration, &file.text)?,
@@ -271,6 +265,7 @@ pub fn load(
                 name: name.into(),
                 file: file.0 as usize,
                 span: decl.child(proverb_syntax::Kind::Ident)?.span(),
+                declaration: node,
             })
         })
         .collect();
@@ -281,6 +276,7 @@ pub fn load(
         .map(|f| SourceFile {
             path: f.path,
             text: f.text,
+            tree: f.parsed.tree,
         })
         .collect();
     Ok(Loaded {
