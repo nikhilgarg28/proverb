@@ -1,0 +1,55 @@
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }
+fn learn<T: Copy>(x: T) -> T gives(@(same<ModelOf<T>>(x, x))) {
+    rewrite same<ModelOf<T>>(x, x) => x === x using unfold!(same<ModelOf<T>>(x, x));
+    x
+}
+fn carry<T: Copy>(x: T, first: bool, second: bool) -> (r: T)
+    gives(@(same<ModelOf<T>>(x, r))) {
+    let h = if first {
+        let y = learn<T>(x);
+        prove(same<ModelOf<T>>(x, x))
+    } else if second {
+        let z = learn<T>(x);
+        { prove(same<ModelOf<T>>(x, x)) }
+    } else { let direct = learn<T>(x); return x; };
+    prove(same<ModelOf<T>>(x, x)) by h;
+    let mut kept: @(same<ModelOf<T>>(x, x)) = h;
+    kept = if second {
+        let copied = learn<T>(x);
+        prove(same<ModelOf<T>>(x, x))
+    } else {
+        let copied = learn<T>(x);
+        prove(same<ModelOf<T>>(x, x))
+    };
+    let mut again = first;
+    loop {
+        kept = if again {
+            let copied = learn<T>(x);
+            prove(same<ModelOf<T>>(x, x))
+        } else {
+            let copied = learn<T>(x);
+            prove(same<ModelOf<T>>(x, x))
+        };
+        if again { again = false; continue; }
+        break;
+    }
+    prove(same<ModelOf<T>>(x, x)) by kept;
+    x
+}
+fn mutate(flag: bool) -> u32 {
+    let mut value = 0u32;
+    let h = if flag {
+        value = learn<u32>(42);
+        prove(value === value)
+    } else {
+        value = learn<u32>(42);
+        prove(value === value)
+    };
+    value
+}
+fn main() -> u32 {
+    let a = carry<u32>(mutate(true), true, false);
+    let b = carry<u32>(mutate(false), false, true);
+    carry<u32>(if a == b { a } else { 0 }, false, false)
+}

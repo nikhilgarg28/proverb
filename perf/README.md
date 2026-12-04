@@ -370,3 +370,12 @@ artifact on the same machine, with exact source and binary hashes verified.
 inferred models. The added source regression accepts on both revisions; new
 captures with different expression shapes are covered by fixed Lean/Rust helper
 tests. These measurements concern compiler work, not generated runtime speed.
+
+
+`generic-proof-conditional.json` measures conditional proof values against frozen
+d8d6c9f. Twelve identical accepted workloads change -0.124% to +0.475% elaboration
+instructions, including -0.006% on the seven-loop case. The new conditional/loop
+fixture costs 465,230,079 instructions and 106.8 ms median; the baseline rejects
+it, so its shorter failure is not equivalent work. All repeats, exact sources,
+whole-source verdicts and frozen binary hashes are retained. This measures
+compiler work, not generated runtime performance.

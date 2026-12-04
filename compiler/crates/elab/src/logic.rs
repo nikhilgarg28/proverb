@@ -86,7 +86,8 @@ pub(super) fn entry_proof_statement(n: Node<'_>) -> bool {
     if matches!(n.kind(), K::LetStmt | K::ExprStmt) {
         fn proof_expression(n: Node<'_>) -> bool {
             matches!(n.kind(), K::UnfoldExpr | K::ProveExpr)
-                || (n.kind() == K::ParenExpr && children(n).into_iter().any(proof_expression))
+                || (matches!(n.kind(), K::ParenExpr | K::IfExpr)
+                    && children(n).into_iter().any(proof_expression))
                 || (n.kind() == K::Block
                     && children(n).last().is_some_and(|tail| {
                         tail.kind() == K::ExprStmt

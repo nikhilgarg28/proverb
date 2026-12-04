@@ -2605,7 +2605,13 @@ impl<'a> Lw<'a> {
                     proof_exports::initializer(self.resolved, self.checked, self.body, self.file, s)
                 {
                     let target = *self.proof_scopes.last().unwrap();
-                    return self.proof_block(s, block, target);
+                    let values = self.proof_export_values(block)?;
+                    self.proof_markers
+                        .begin_exports(s.index(), target, values)
+                        .map_err(|message| {
+                            Box::new(crate::codes::core_rejected(s.span(), &message))
+                        })?;
+                    return self.proof_value(s, block, target);
                 }
                 let marker = self
                     .proof_markers

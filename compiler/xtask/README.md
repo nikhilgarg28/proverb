@@ -128,3 +128,12 @@ additional integration coverage; it also accepts at the preceding baseline and
 does not by itself test the new different-shape boundary. Native inferred types
 round-trip through the represented vocabulary in `ProofContextTests.lean`,
 including an opaque definition with dots in its name and invalid unused inputs.
+
+
+Conditional proof exports compose the independent runtime trace/export helper
+with the checked all-predecessor join in `ProofConditionalExportTests.lean`.
+Missing and forged branch witnesses reject. Rust's source coverage separately
+requires every explicit result leaf exactly once, and verifies lexical ownership
+and early-return/loop composition. Actual source certificates are in `diff-proof`
+and the source-scope corpus. The adapter does not itself establish preservation
+of the source AST-to-boundary mapping.

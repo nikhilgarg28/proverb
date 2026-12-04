@@ -948,19 +948,7 @@ impl Replay<'_, '_> {
                     | ProofEvent::LoopHead(_)
                     | ProofEvent::LoopExit(_)
             ) {
-                for (token, value, at_depth) in &mut cx.local_values {
-                    if let Some(fact) = current
-                        .joined
-                        .point
-                        .source
-                        .facts
-                        .iter()
-                        .find(|f| f.origin == FactOrigin::Named(*token))
-                    {
-                        *value = fact.proof.clone();
-                        *at_depth = depth;
-                    }
-                }
+                exports::restore_joined(cx, &mut scopes, &current.joined.point)?;
             }
             self.runtime(cx, &current.joined.point.state);
             self.visible(cx, &current.joined.point.source);
