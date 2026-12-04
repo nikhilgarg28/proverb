@@ -230,6 +230,20 @@ def main : IO Unit := do
   assertThat "an explicit exported proof is available to the final source hole"
     (visibleReturn.source.facts.length == 1 && factChecks env visibleReturn visibleReturn.source.facts[0]!)
 
+  let changedReturn := {returning with body := some (blk [
+    .var "answer" (.int 32),
+    .seq (.assign (.loc "answer") (.call "seven" [] [] [])) .skip,
+    .assign (.loc "answer") (.use (.nat 9)),.ret (.copy (.loc "answer")) []])}
+  let changedReturnEvents := explicitReturnEvents.map fun e =>
+    if e.kind == .proofSite 500 then {e with boundary := before [.seqRight,.seqRight,.seqRight]} else e
+  let changedExportPlan ← checked (derive env [seven,changedReturn] changedReturn sevenPost changedReturnEvents)
+  let changedExport ← point changedExportPlan 500
+  assertThat "an exported call proof remains valid after the place is overwritten"
+    (changedExport.source.facts.length == 1 && factChecks env changedExport changedExport.source.facts[0]!)
+  let changedValue := (changedExport.kernel.capture "answer").toOption.get!
+  assertThat "an exported call proof cannot be retargeted to the overwritten value"
+    (!factChecks env changedExport {changedExport.source.facts[0]! with type := eq changedValue (.nat "7")})
+
   for transitive in [false,true] do
     let innerCode := blk ([
       Stmt.var "unrelated" .bool,.assign (.loc "unrelated") (.prim "eq" (.copy (.loc "n")) (.copy (.loc "n"))),

@@ -1,0 +1,40 @@
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }
+fn learn<T: Copy>(x: T) -> T gives(@(same<ModelOf<T>>(x, x))) {
+    rewrite same<ModelOf<T>>(x, x) => x === x using unfold!(same<ModelOf<T>>(x, x));
+    x
+}
+fn carry<T: Copy>(x: T, flag: bool) -> (r: T)
+    gives(@(same<ModelOf<T>>(x, r))) {
+    let h = {
+        let count = if flag { 3u32 } else { 7u32 };
+        let inner = {
+            let copied = learn<T>(x);
+            prove(same<ModelOf<T>>(x, x))
+        };
+        prove(same<ModelOf<T>>(x, x)) by inner
+    };
+    prove(same<ModelOf<T>>(x, x)) by h;
+    let mut kept: @(same<ModelOf<T>>(x, x)) = h;
+    let mut running = flag;
+    loop {
+        kept = {
+            let copied = learn<T>(x);
+            prove(same<ModelOf<T>>(x, x))
+        };
+        if running { running = false; continue; }
+        break;
+    }
+    prove(same<ModelOf<T>>(x, x)) by kept;
+    x
+}
+fn mutate(flag: bool) -> u32 {
+    let mut value = 0u32;
+    let h = {
+        let n = if flag { 42u32 } else { 42u32 };
+        value = learn<u32>(n);
+        prove(value === value)
+    };
+    value
+}
+fn main() -> u32 { carry<u32>(carry<u32>(mutate(true), true), false) }

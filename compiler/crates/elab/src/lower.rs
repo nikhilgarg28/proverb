@@ -28,6 +28,7 @@ fn operand_effects(n: Node<'_>) -> bool {
 }
 
 type R<T> = Result<T, Box<Diagnostic>>;
+mod proof_exports;
 mod proof_sites;
 pub(crate) use proof_sites::Markers as SourceMarkers;
 
@@ -36,16 +37,30 @@ pub(crate) use proof_sites::Markers as SourceMarkers;
 #[derive(Clone, Debug)]
 pub(crate) enum ProofEvent {
     Statement(u32),
-    Enter { parent: u32, scope: u32 },
+    Export {
+        statement: u32,
+        value: u32,
+        target: u32,
+    },
+    Enter {
+        parent: u32,
+        scope: u32,
+    },
     Leave(u32),
     Return,
     Fork(u32),
     Arm(u32, bool),
     Join(u32),
-    LoopEntry { node: u32, owner: u32 },
+    LoopEntry {
+        node: u32,
+        owner: u32,
+    },
     LoopHead(u32),
     LoopExit(u32),
-    LoopJump { node: u32, backedge: bool },
+    LoopJump {
+        node: u32,
+        backedge: bool,
+    },
     Locate(u32),
     EndLocation(u32),
 }
@@ -581,6 +596,13 @@ pub(crate) fn function(
                 }
                 if crate::logic::runtime_proof_statement(resolved, checked, Some(body), file, n) {
                     selected.insert(n.index());
+                    if let Some(block) =
+                        proof_exports::initializer(resolved, checked, body, file, n)
+                    {
+                        for child in proof_exports::prefixes(block) {
+                            collect(resolved, checked, body, file, child, selected);
+                        }
+                    }
                 } else {
                     for child in n.children().filter(|c| !c.is_token()) {
                         collect(resolved, checked, body, file, child, selected);
@@ -2579,6 +2601,12 @@ impl<'a> Lw<'a> {
     fn statement(&mut self, s: Node<'a>) -> R<bool> {
         match s.kind() {
             _ if self.logical_rewrites.contains(&s.index()) => {
+                if let Some(block) =
+                    proof_exports::initializer(self.resolved, self.checked, self.body, self.file, s)
+                {
+                    let target = *self.proof_scopes.last().unwrap();
+                    return self.proof_block(s, block, target);
+                }
                 let marker = self
                     .proof_markers
                     .insert(ProofEvent::Statement(s.index()), &mut self.taken)

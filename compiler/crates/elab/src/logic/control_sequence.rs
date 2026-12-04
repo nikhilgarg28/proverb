@@ -7,6 +7,7 @@ use proverb_core::typed_postcondition::control::{
 };
 use proverb_core::typed_postcondition::join;
 use std::collections::BTreeMap;
+mod exports;
 mod loops;
 mod steps;
 use steps::{Step, Steps};
@@ -350,7 +351,10 @@ impl Replay<'_, '_> {
                                 cx.local_values.truncate(values);
                                 cx.rewrites.truncate(rewrites);
                             }
-                            ProofEvent::Statement(node) => {
+                            ProofEvent::Statement(node)
+                            | ProofEvent::Export {
+                                statement: node, ..
+                            } => {
                                 if let Some(hole) = shared {
                                     frames.push(Frame::SharedCheck(hole));
                                     continue;
@@ -358,7 +362,37 @@ impl Replay<'_, '_> {
                                 self.visible(cx, &view);
                                 let statement =
                                     cx.resolved.world.file(cx.file).parsed.tree.node(*node);
-                                let (ty, value) = cx.logical_statement(statement)?;
+                                let (ty, value) = if let ProofEvent::Export {
+                                    value, target, ..
+                                } = event
+                                {
+                                    let expression =
+                                        cx.resolved.world.file(cx.file).parsed.tree.node(*value);
+                                    let checked = cx.exported_proof(statement, expression)?;
+                                    if statement.kind() == K::LetStmt {
+                                        // Raw replay carries bindings in local_values; initial_join
+                                        // later derives their owners from the lexical stack.
+                                        let mut validation = view.clone();
+                                        validation
+                                            .event(
+                                                &mut cx.environment,
+                                                state,
+                                                &exports::event(
+                                                    statement,
+                                                    *target,
+                                                    checked.0.clone(),
+                                                    checked.1.clone(),
+                                                )?,
+                                            )
+                                            .map_err(|e| {
+                                                Box::new(codes::core_rejected(statement.span(), &e))
+                                            })?;
+                                    }
+                                    exports::retain_binding(cx, &mut scopes, *target, statement)?;
+                                    checked
+                                } else {
+                                    cx.logical_statement(statement)?
+                                };
                                 if !cx.check(ty.clone(), Term::Sort { level: 0 }) {
                                     return Err(unsupported(
                                         statement,
@@ -974,14 +1008,28 @@ impl Replay<'_, '_> {
                     cx.local_values.truncate(values);
                     cx.rewrites.truncate(rewrites);
                 }
-                ProofEvent::Statement(_) | ProofEvent::Return => {
+                ProofEvent::Statement(_) | ProofEvent::Export { .. } | ProofEvent::Return => {
                     let (equations, conditions) = self.join_equations(&current.joined)?;
                     cx.join_rewrites = equations;
                     cx.join_conditions = Some((depth, conditions));
                     let checked = match sites[0].event {
-                        ProofEvent::Statement(node) => {
+                        ProofEvent::Statement(node)
+                        | ProofEvent::Export {
+                            statement: node, ..
+                        } => {
                             let statement = cx.resolved.world.file(cx.file).parsed.tree.node(*node);
-                            cx.logical_statement(statement).and_then(|(ty, proof)| {
+                            let checked = if let ProofEvent::Export { value, target, .. } = event {
+                                let expression =
+                                    cx.resolved.world.file(cx.file).parsed.tree.node(*value);
+                                let checked = cx.exported_proof(statement, expression);
+                                if checked.is_ok() {
+                                    exports::retain_binding(cx, &mut scopes, *target, statement)?;
+                                }
+                                checked
+                            } else {
+                                cx.logical_statement(statement)
+                            };
+                            checked.and_then(|(ty, proof)| {
                                 if cx.check(ty.clone(), Term::Sort { level: 0 }) {
                                     Ok((ty, proof))
                                 } else {
@@ -1024,7 +1072,11 @@ impl Replay<'_, '_> {
                     cx.join_rewrites.clear();
                     cx.join_conditions = None;
                     let (goal, proof) = checked?;
-                    if let ProofEvent::Statement(node) = event {
+                    if let ProofEvent::Statement(node)
+                    | ProofEvent::Export {
+                        statement: node, ..
+                    } = event
+                    {
                         let statement = cx.resolved.world.file(cx.file).parsed.tree.node(*node);
                         if let Some((token, _, _)) =
                             kept::assignment(cx.resolved, cx.file, statement)
@@ -1037,6 +1089,22 @@ impl Replay<'_, '_> {
                                 proof.clone(),
                             )
                             .map_err(|e| Box::new(codes::core_rejected(statement.span(), &e)))?;
+                        } else if let ProofEvent::Export { target, .. } = event {
+                            if statement.kind() == K::LetStmt {
+                                current
+                                    .event(
+                                        &mut cx.environment,
+                                        &exports::event(
+                                            statement,
+                                            *target,
+                                            goal.clone(),
+                                            proof.clone(),
+                                        )?,
+                                    )
+                                    .map_err(|e| {
+                                        Box::new(codes::core_rejected(statement.span(), &e))
+                                    })?;
+                            }
                         } else if let Some(token) =
                             statement.child(K::IdentPat).and_then(|p| p.child(K::Ident))
                         {

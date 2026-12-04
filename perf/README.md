@@ -347,3 +347,16 @@ The seven-loop case decreases 55.7%, from 45.7 to 20.2 billion instructions;
 its three-sample median falls from 7,452 to 3,051 ms. Small-core checking changes
 +0.074%. Final certificates remain closed-kernel checked. These are compiler
 measurements, not generated runtime timings.
+
+
+`generic-proof-exports.json` compares the final mixed-block implementation with
+frozen 1f569f2. Eleven identical accepted workloads change -0.215% to +0.099%
+in elaboration instructions; the seven-loop workload changes +0.001%.
+Small-core instructions change -0.095%. The new mixed-export fixture costs
+226,072,320 instructions (41.9 ms median); baseline source checking rejects, so
+its shorter rejection time is not equivalent work. Whole-source exit codes are
+retained because the elaboration benchmark's `accepted` flag alone does not
+account for omitted functions with errors. The earlier implementation checkpoint
+is in `generic-proof-exports-initial.json`; retaining the existing evaluator for
+pure logical blocks removes its 5.6% overhead on the join workload. These measure
+compiler work, not generated runtime performance.

@@ -2,6 +2,46 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn mixed_proof_blocks_export_only_their_checked_value() {
+    let prelude = format!(
+        "{RUNTIME_POST} fn learn(n:u32)->u32 gives(@(model(n) === n)) {{ rewrite model(n) => n using unfold!(model(n)); n }}"
+    );
+    for body in [
+        "let h: @(0 === 0) = { let k: Nat = 0; prove(k === k) }; prove(0 === 0) by h; n",
+        "{ let y = learn(n); prove(model(n) === n) }; n",
+        "let h = { if b { return n; } let y = learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
+        "let h = { let mut c = b; while c { c = false; } let y = learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
+        "let h = { let y = learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
+        "let h = { let y = learn(n); let z = learn(y); prove((model(y) === y) && (model(n) === n)) }; prove(model(n) === n); n",
+        "let mut old = n; let h = { let y = learn(old); prove(model(old) === old) }; old = 9; prove(model(n) === n) by h; n",
+        "let h: @(model(n) === n) = { let y = keep(n); rewrite model(n) => n using unfold!(model(n)); _ }; prove(model(n) === n) by h; n",
+        "let h = { let y = keep(n); { let z = learn(n); prove(model(n) === n) } }; prove(model(n) === n) by h; n",
+        "let mut x = n; let h = { x = keep(n); prove(x === model(n)) }; prove(x === model(n)) by h; n",
+        "let x = if b { n } else { n }; let h = { let y = learn(x); prove(model(x) === x) }; prove(model(x) === x) by h; n",
+        "let mut h: @(model(n) === n) = { rewrite model(n) => n using unfold!(model(n)); _ }; { h = { let y = keep(n); rewrite model(n) => n using unfold!(model(n)); _ }; }; prove(model(n) === n) by h; n",
+        "let h: @(model(n) === n) = { let y = if b { n } else { n }; rewrite model(n) => n using unfold!(model(n)); _ }; prove(model(n) === n) by h; n",
+    ] {
+        let source = format!("{prelude} fn f(n:u32,b:bool)->u32 {{ {body} }}");
+        let (core, diagnostics) = elaborate(&source);
+        assert!(diagnostics.is_empty(), "{body}\n{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+    for body in [
+        "{ let y = learn(n); prove(model(n) === n) }; prove(model(n) === n); n",
+        "let h = { let invalid: @(false) = _; let y = learn(n); prove(model(n) === n) }; n",
+        "let h = { let y = learn(n); prove(model(n) === model(n)) }; prove(model(n) === n); n",
+        "let mut x = n; let h = { x = keep(n); prove(x === model(n)) }; x = 9; prove(x === model(n)) by h; n",
+        "{ let h = { let y = keep(n); rewrite model(n) => n using unfold!(model(n)); prove(model(n) === n) }; }; prove(model(n) === n); n",
+        "let h = { let y = keep(n); prove(false) }; n",
+        "let h: @(model(n) === n) = { if b { let y = keep(n); rewrite model(n) => n using unfold!(model(n)); prove(model(n) === n); } else {} _ }; n",
+    ] {
+        let (_, diagnostics) =
+            elaborate(&format!("{prelude} fn f(n:u32,b:bool)->u32 {{ {body} }}"));
+        assert!(!diagnostics.is_empty(), "unexpectedly accepted {body}");
+    }
+}
+
+#[test]
 fn arithmetic_facts_respect_source_blocks_and_return_boundaries() {
     let prelude = "fn keep(n:u32)->(r:u32) gives(@(r === n)) { n } ";
     for (body, accepted) in [
@@ -2690,5 +2730,12 @@ fn generic_while_condition_fixture_reaches_checked_core() {
     let source = include_str!("generic-while-conditions.prvb");
     let (core, diagnostics) = elaborate(source);
     assert!(core.diags.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn generic_proof_exports_reach_checked_core() {
+    let (core, diagnostics) = elaborate(include_str!("generic-proof-exports.prvb"));
+    assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 }

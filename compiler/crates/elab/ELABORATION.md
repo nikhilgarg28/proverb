@@ -387,8 +387,17 @@ The core trace and ordinary obligation traverse straight-line statements without
 one host-stack frame per statement. Explicit template projection reduces its
 own lambdas without opening named source definitions.
 
-Richer runtime models, mutable-call/projected effects and mixed runtime/proof
-exports remain incomplete. The typed shared-exit bridge exports checked failed
+Proof-valued block initializers and kept-proof assignments lower their runtime
+prefix before checking the explicit final proof value. Nested blocks, branch
+joins, early returns and represented loops retain lexical scopes. Only the
+explicit named value survives the initializer; other learned facts and rewrite
+directives end with their block. Exported proofs can retain captures of runtime
+locals that have left scope, without retargeting after a write. Discarded proof
+blocks check their value and export no fact. These paths use the existing checked
+proof-export event and ordinary final kernel certificates. Conditional proof
+values whose branches themselves mix runtime code still require extension.
+
+Richer runtime models and mutable-call/projected effects remain incomplete. The typed shared-exit bridge exports checked failed
 conditions for represented Boolean tests, negation, scalar equality/inequality
 and natural order. An explicit break belonging to the loop suppresses the
 export; a break in a nested loop does not. The fact names current exit values,
