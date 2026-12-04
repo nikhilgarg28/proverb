@@ -30,6 +30,29 @@ def Visibility.covers (outer inner : Visibility) : Bool :=
 def restrict (declaring ancestor : ModuleId) : Option Visibility :=
   if ancestor.contains declaring then some (.within ancestor) else none
 
+inductive VisibilitySyntax where
+  | moduleOnly
+  | crateWide
+  | exported
+  | restricted (parents : Option Nat) (suffix : List String)
+  deriving BEq, Repr
+
+/-- For a restricted spelling, none starts at crate and some n starts n
+parents above self. The suffix must name a lexical ancestor, without aliases. -/
+def visibilityAt (owner : ModuleId) : VisibilitySyntax → Option Visibility
+  | .moduleOnly => some (.within owner)
+  | .crateWide => some (.within { owner with path := [] })
+  | .exported => some .everywhere
+  | .restricted parents suffix => do
+    let base ← match parents with
+      | none => some []
+      | some n => if n <= owner.path.length then some (owner.path.take (owner.path.length - n))
+                  else none
+    restrict owner { owner with path := base ++ suffix }
+
+def Visibility.intersect (a b : Visibility) : Option Visibility :=
+  if a.covers b then some b else if b.covers a then some a else none
+
 inductive Namespace where
   | type | value
   deriving BEq, Repr
@@ -68,9 +91,7 @@ def globStep (named : List Binding) (rules : List Glob) (known : List Binding) :
       none
     else
       let vis ←
-        if b.visibility.covers rule.visibility then some rule.visibility
-        else if rule.visibility.covers b.visibility then some b.visibility
-        else none
+        b.visibility.intersect rule.visibility
       some { b with scope := rule.target, visibility := vis }
   (known ++ additions).eraseDups
 
