@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 pub struct Resolution {
     pub inputs: BTreeSet<PathBuf>,
+    pub cache_root: PathBuf,
     entry: PathBuf,
     members: BTreeMap<PathBuf, Member>,
     defaults: BTreeSet<PathBuf>,
@@ -286,6 +287,10 @@ impl Resolution {
         let workspace_root = workspace_path == Some(entry.as_path());
         Ok(Some(Self {
             inputs,
+            cache_root: workspace_path
+                .unwrap_or(&entry)
+                .with_file_name("target")
+                .join("proverb-cache"),
             entry,
             members,
             defaults,

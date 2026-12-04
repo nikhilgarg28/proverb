@@ -172,10 +172,11 @@ ownership uses crate identities and normalized ordinary type heads. Exposure
 includes foreign traits implemented for reachable local nominal types. Associated
 outputs, other client-selectable impls and C layouts require subsequent work.
 
-`proverb test` checks production targets independently, then compiles unit and
-integration targets with cfg(test). The C runner builds one executable per target,
-runs selected tests in fresh children, and requires an outcome and a successful
-exit. It runs the remaining tests in a failing target. Use `--no-fail-fast` to
+`proverb test` checks production targets independently, then checks unit and
+integration targets with cfg(test), including when listing or filtering tests.
+The runner builds one executable per target and invokes selected tests in
+fresh children. A passing test needs a successful outcome and exit. The
+runner finishes the selected tests in a failing target. Use `--no-fail-fast` to
 continue to later targets. Failed tests display up to 8 KiB each from their
 separately spooled stdout and stderr. Output from passing tests stays hidden.
 
@@ -192,9 +193,22 @@ result. Unit, custom reports, and `Result<T, E>` with the designated conversions
 are supported. The current `TestFailure` carries a numeric error code.
 Tests currently need an empty caller interface. Owned text diagnostics,
 test assertion helpers, remaining bang forms, remote candidate selection,
-Git and lock protocols, host tasks, and cross-invocation caches remain
-implementation work. Unsupported
+Git and lock protocols, and host tasks remain implementation work. Unsupported
 manifest behavior is diagnosed. Build progress is reviewed in PR #72.
+
+Manifest commands keep local artifacts in `target/proverb-cache` at the
+workspace or standalone package root. They reuse successful file parses,
+the frontend result when selected declaration text agrees, test registration
+when selected headers agree, and checks of unchanged core bodies against the
+same declarations. Production and test contexts have separate keys.
+
+On Linux x86-64, development tests compile the target with Cranelift and link
+a small C launcher. A changed body can reuse other functions' native code.
+A filter change can reuse the same native object. The linker and fresh test
+children still run. Use `proverb test --timings` to see phase times and reuse
+counts. Source signature, type and elaboration work still rerun when active
+declarations change. Core replay currently compares the full declaration
+environment, including logical definitions and implementation dependencies.
 
 `abort!()` is available in source builds. It has type `!` and lowers to process
 termination in each backend. The compiler also supports `cfg!(...)` in selected

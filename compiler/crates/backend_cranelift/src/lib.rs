@@ -5,7 +5,9 @@ mod lower;
 
 use abi::Abi;
 use cranelift_codegen::{
-    Context, ir,
+    Context,
+    incremental_cache::CacheKvStore,
+    ir,
     settings::{self, Configurable},
 };
 use cranelift_module::{
@@ -15,7 +17,9 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use layout::Layout;
 use proverb_codegen::{Binding, Options, Prepared, Result};
 use proverb_erase::{Linkage, Program, Type, TypeId, map_items};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Clone, Debug, Default)]
@@ -31,6 +35,27 @@ pub struct Output {
     /// Nonoverlapping wall-clock stages; the per-function work is parallel.
     pub lower_compile_ms: f64,
     pub object_ms: f64,
+    pub reused_functions: usize,
+    pub compiled_functions: usize,
+}
+
+/// A local store shared by parallel native-code jobs. Cranelift validates
+/// the compiled stencil against the current function and reapplies relocations.
+pub trait FunctionCache: Sync {
+    fn read(&self, key: &[u8]) -> Option<Vec<u8>>;
+    fn write(&self, key: &[u8], bytes: &[u8]);
+}
+
+struct Stencils<'a>(&'a dyn FunctionCache);
+
+impl CacheKvStore for Stencils<'_> {
+    fn get(&self, key: &[u8]) -> Option<Cow<'_, [u8]>> {
+        self.0.read(key).map(Cow::Owned)
+    }
+
+    fn insert(&mut self, key: &[u8], val: Vec<u8>) {
+        self.0.write(key, &val);
+    }
 }
 #[derive(Clone)]
 struct Decl {
@@ -85,7 +110,7 @@ pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Ou
     emit_prepared(&Prepared::new(p, options)?, native)
 }
 pub fn emit_prepared(prepared: &Prepared<'_>, native: &NativeOptions) -> Result<Output> {
-    emit_impl(prepared, native, None)
+    emit_impl(prepared, native, None, None)
 }
 pub fn emit_executable_prepared(
     prepared: &Prepared<'_>,
@@ -93,12 +118,54 @@ pub fn emit_executable_prepared(
     entry: proverb_codegen::Entry<'_>,
 ) -> Result<Output> {
     entry.check_program(prepared.program())?;
-    emit_impl(prepared, native, Some(entry.function()))
+    emit_impl(prepared, native, Some(entry.function()), None)
 }
+
+pub fn emit_cached(
+    prepared: &Prepared<'_>,
+    native: &NativeOptions,
+    entry: Option<proverb_codegen::Entry<'_>>,
+    cache: &dyn FunctionCache,
+) -> Result<Output> {
+    if let Some(entry) = entry {
+        entry.check_program(prepared.program())?;
+    }
+    emit_impl(prepared, native, entry.map(|e| e.function()), Some(cache))
+}
+/// Code bytes are reusable only when the effective ISA and settings agree.
+pub fn object_context(native: &NativeOptions) -> Result<String> {
+    let isa = native_isa(native)?;
+    use std::fmt::Write;
+    let mut identity = format!("{}\n{}\n", isa.triple(), isa.flags());
+    for flag in isa.isa_flags() {
+        writeln!(identity, "{flag}").unwrap();
+    }
+    Ok(identity)
+}
+
+fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::TargetIsa>> {
+    let mut flags = settings::builder();
+    for (name, value) in [
+        ("opt_level", if native.optimize { "speed" } else { "none" }),
+        ("is_pic", "true"),
+        ("enable_verifier", "true"),
+        ("enable_llvm_abi_extensions", "true"),
+        ("preserve_frame_pointers", "true"),
+        ("unwind_info", "false"),
+    ] {
+        flags.set(name, value).map_err(|e| e.to_string())?;
+    }
+    cranelift_native::builder()
+        .map_err(str::to_string)?
+        .finish(settings::Flags::new(flags))
+        .map_err(|e| e.to_string())
+}
+
 fn emit_impl(
     prepared: &Prepared<'_>,
     native: &NativeOptions,
     entry: Option<usize>,
+    cache: Option<&dyn FunctionCache>,
 ) -> Result<Output> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
@@ -111,21 +178,7 @@ fn emit_impl(
         return Err("core target assumptions do not match the native backend; use C emission with a matching target toolchain".into());
     }
     let layouts = layout::layouts(p)?;
-    let mut flags = settings::builder();
-    for (name, value) in [
-        ("opt_level", if native.optimize { "speed" } else { "none" }),
-        ("is_pic", "true"),
-        ("enable_verifier", "true"),
-        ("enable_llvm_abi_extensions", "true"),
-        ("preserve_frame_pointers", "true"),
-        ("unwind_info", "false"),
-    ] {
-        flags.set(name, value).map_err(|e| e.to_string())?;
-    }
-    let isa = cranelift_native::builder()
-        .map_err(str::to_string)?
-        .finish(settings::Flags::new(flags))
-        .map_err(|e| e.to_string())?;
+    let isa = native_isa(native)?;
     let target = isa.triple().to_string();
     let mut module = ObjectModule::new(
         ObjectBuilder::new(isa, "proverb", cranelift_module::default_libcall_names())
@@ -325,9 +378,16 @@ fn emit_impl(
             );
             lower::function(&mut context.func, &shared, job)?;
             let text = native.retain_ir.then(|| context.func.display().to_string());
-            context
-                .compile(module.isa(), &mut Default::default())
-                .map_err(|e| format!("Cranelift compilation failed: {e:?}"))?;
+            let reused = if let Some(cache) = cache {
+                context
+                    .compile_with_cache(module.isa(), &mut Stencils(cache), &mut Default::default())
+                    .map(|(_, reused)| reused)
+            } else {
+                context
+                    .compile(module.isa(), &mut Default::default())
+                    .map(|_| false)
+            }
+            .map_err(|e| format!("Cranelift compilation failed: {e:?}"))?;
             let code = context.compiled_code().unwrap();
             let relocations = code
                 .buffer
@@ -340,14 +400,17 @@ fn emit_impl(
                 code.buffer.data().to_vec(),
                 relocations,
                 text,
+                reused,
             ))
         },
     );
     let lower_compile_ms = started.elapsed().as_secs_f64() * 1000.0;
     let started = Instant::now();
     let mut texts = String::new();
+    let mut reused_functions = 0;
     for (job, result) in jobs.iter().zip(results) {
-        let (alignment, bytes, relocs, text) = result?;
+        let (alignment, bytes, relocs, text, reused) = result?;
+        reused_functions += usize::from(reused);
         module
             .define_function_bytes(job.decl.id, alignment, &bytes, &relocs)
             .map_err(|e| e.to_string())?;
@@ -363,5 +426,7 @@ fn emit_impl(
         target,
         lower_compile_ms,
         object_ms: started.elapsed().as_secs_f64() * 1000.0,
+        reused_functions,
+        compiled_functions: jobs.len() - reused_functions,
     })
 }

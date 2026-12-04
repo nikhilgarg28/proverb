@@ -182,11 +182,11 @@ inductive OutcomeFrame where
   | report (result : TestReport)
   deriving BEq, Repr
 
-/-- The checked scalar bridge to the launcher carries an independent failure
+/-- The checked C bridge to the launcher carries an independent failure
 tag. In particular, an error with code zero is still a failure. -/
-def packNumericReport : Option UInt32 → UInt64
-  | none => 0
-  | some code => 4294967296 + code.toUInt64
+def numericReport : Option UInt32 → UInt32 × UInt32
+  | none => (0, 0)
+  | some code => (1, code)
 
 /-- Numeric failures are encoded with one tag and four little-endian bytes. -/
 def decodeTestFrame : List UInt8 → OutcomeFrame

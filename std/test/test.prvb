@@ -39,3 +39,17 @@ impl<T: ?Discard + Termination, E: ?Discard + IntoTestFailure> Termination for R
 }
 
 pub type TestResult = Result<(), TestFailure>;
+
+// ABI between the generated checked test entry and its process launcher.
+#[derive(Copy)]
+pub extern struct NumericReport {
+    pub failed: u32,
+    pub code: u32,
+}
+
+pub fn __encode_report(report: Report) -> NumericReport {
+    match report {
+        Report::Passed => NumericReport { failed: 0u32, code: 0u32 },
+        Report::Failed(failure) => NumericReport { failed: 1u32, code: failure.code },
+    }
+}

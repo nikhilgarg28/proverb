@@ -1597,6 +1597,247 @@ fn binary_target_uses_its_own_library_through_a_direct_alias() {
 }
 
 #[test]
+fn cfg_selects_list_elements_and_validates_the_remaining_form() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"selected\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+#[cfg_attr(all(), cfg_attr(true, derive(Copy)))]
+struct Pair { #[cfg(false)] gone: Missing, kept: u32 }
+enum Shape { Value(#[cfg(false)] Missing, u32), #[cfg(false)] Hidden(Missing) }
+fn pick(#[cfg(false)] gone: Missing, x: u32) -> u32 { x }
+fn main() -> u32 {
+    let p = Pair { #[cfg(false)] gone: missing(), kept: pick(#[cfg(false)] missing(), 7u32) };
+    let shape = Shape::Value(#[cfg(false)] missing(), p.kept);
+    match shape {
+        #[cfg(false)] Shape::Hidden(_) => missing(),
+        Shape::Value(#[cfg(false)] missing, x) => x,
+    }
+}
+"#,
+    );
+    let output = w.run(&["run", "--backend", "c"]);
+    assert_eq!(output.status.code(), Some(7), "{}", text(&output));
+
+    w.write(
+        "src/main.prvb",
+        r#"
+fn main() {
+    let a = [1u32, #[cfg(false)] missing(), 2u32, #[cfg(false)] missing()];
+}
+"#,
+    );
+    let output = w.run(&["check"]);
+    assert!(output.status.success(), "{}", text(&output));
+
+    for (source, expected) in [
+        (
+            "fn main() { let x = #[cfg(false)] 1u32; }",
+            "configuration removed a required form",
+        ),
+        (
+            "fn main() { let x = [0u32, #[cfg(any(true, typo))] 1u32]; }",
+            "unknown configuration option",
+        ),
+        (
+            "#[cfg_attr(false, unimplemented)] fn main() {}",
+            "unsupported conditional attribute",
+        ),
+        (
+            "fn main() #[cfg(false)] needs(@true) {}",
+            "cfg is not allowed on a contract clause",
+        ),
+    ] {
+        w.write("src/main.prvb", source);
+        let output = w.run(&["check"]);
+        assert!(!output.status.success(), "{source}");
+        let diagnostic = text(&output);
+        assert!(
+            diagnostic.contains("P0018") && diagnostic.contains(expected),
+            "{diagnostic}"
+        );
+    }
+}
+
+#[test]
+fn cfg_platform_facts_are_declared_and_follow_selected_layout() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"selected\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+#[cfg(any(target_env = "gnu", target_abi = "", target_vendor = "apple",
+          target_feature = "avx2", target_has_atomic = "ptr"))]
+fn known_values() {}
+#[cfg(not(target_pointer_width = "32"))] fn wrong_width() { missing(); }
+#[cfg(not(target_endian = "big"))] fn wrong_endian() { missing(); }
+#[cfg(all(unix, not(target_family = "unix")))] fn wrong_unix() { missing(); }
+#[cfg(all(windows, not(target_family = "windows")))] fn wrong_windows() { missing(); }
+"#,
+    );
+    let output = w.run(&["check", "--pointer-width", "32", "--endian", "big"]);
+    assert!(output.status.success(), "{}", text(&output));
+}
+
+#[test]
+fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"app\"\n[cfg]\nflags = [\"alternate\"]\n",
+    );
+    w.write(
+        "src/main.prvb",
+        "mod support; fn main() -> u32 { support::value() }",
+    );
+    let support = |value| {
+        format!(
+            "#[cfg(not(alternate))] pub fn value() -> u32 {{ {value}u32 }}\n\
+             #[cfg(alternate)] pub fn value() -> u32 {{ 9u32 }}"
+        )
+    };
+    w.write("src/support.prvb", support(3));
+    let backend = if backends().contains(&"cranelift") {
+        "cranelift"
+    } else {
+        "c"
+    };
+    let args = ["run", "--backend", backend, "--timings"];
+    let cold = w.run(&args);
+    assert_eq!(cold.status.code(), Some(3), "{}", text(&cold));
+    assert!(
+        text(&cold).contains("0 reused, 2 recomputed"),
+        "{}",
+        text(&cold)
+    );
+    let warm = w.run(&args);
+    assert_eq!(warm.status.code(), Some(3), "{}", text(&warm));
+    let log = text(&warm);
+    assert!(
+        log.contains("parse-files                2 reused, 0 recomputed"),
+        "{log}"
+    );
+    assert!(
+        log.contains("frontend                   1 reused, 0 recomputed"),
+        "{log}"
+    );
+    assert!(
+        log.contains("core-check                 2 reused, 0 recomputed"),
+        "{log}"
+    );
+    if backend == "cranelift" {
+        assert!(
+            log.contains("native-object              1 reused, 0 recomputed"),
+            "{log}"
+        );
+    }
+
+    w.write("src/support.prvb", support(7));
+    let changed = w.run(&args);
+    assert_eq!(changed.status.code(), Some(7), "{}", text(&changed));
+    assert!(
+        text(&changed).contains("core-check                 1 reused, 1 recomputed"),
+        "{}",
+        text(&changed)
+    );
+    if backend == "cranelift" {
+        assert!(
+            text(&changed).contains("native-functions           2 reused, 1 recomputed"),
+            "{}",
+            text(&changed)
+        );
+    }
+    let alternate = w.run(&["run", "--backend", backend, "--cfg", "alternate"]);
+    assert_eq!(alternate.status.code(), Some(9), "{}", text(&alternate));
+    let restored = w.run(&args);
+    assert_eq!(restored.status.code(), Some(7), "{}", text(&restored));
+
+    for context in fs::read_dir(w.0.join("target/proverb-cache/v1")).unwrap() {
+        let frontend = context.unwrap().path().join("frontend.json");
+        fs::write(frontend, "corrupt").unwrap();
+    }
+    let rebuilt = w.run(&args);
+    assert_eq!(rebuilt.status.code(), Some(7), "{}", text(&rebuilt));
+    assert!(
+        text(&rebuilt).contains("frontend                   0 reused, 1 recomputed"),
+        "{}",
+        text(&rebuilt)
+    );
+}
+
+#[test]
+fn test_only_edits_preserve_production_and_list_still_checks_proofs() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"harness\"\n");
+    let source = |body: &str| {
+        format!("fn ordinary() {{}}\n#[test] fn a() {{ {body} }}\n#[test] fn b() {{}}")
+    };
+    w.write("src/lib.prvb", source("ordinary();"));
+    let args = ["test", "--timings", "b", "--", "--list", "--exact"];
+    let cold = success(w.run(&args));
+    assert_eq!(cold.stdout, b"b: test\n");
+
+    w.write("src/lib.prvb", source("let x = 7u32; ordinary();"));
+    let changed = success(w.run(&args));
+    let log = text(&changed);
+    assert!(
+        log.contains("frontend                   1 reused, 0 recomputed"),
+        "{log}"
+    );
+    assert!(
+        log.contains("frontend                   0 reused, 1 recomputed"),
+        "{log}"
+    );
+    assert!(
+        log.contains("discover-tests             1 reused, 0 recomputed"),
+        "{log}"
+    );
+    assert!(
+        log.lines()
+            .any(|line| line.contains("core-check") && line.ends_with("reused, 1 recomputed")),
+        "{log}"
+    );
+
+    w.write(
+        "src/lib.prvb",
+        source("let values = [0u32]; let n = values[5usize];"),
+    );
+    let rejected = w.run(&args);
+    assert!(!rejected.status.success());
+    assert!(text(&rejected).contains("P0312"), "{}", text(&rejected));
+    assert!(rejected.stdout.is_empty());
+}
+
+#[test]
+fn changing_test_filter_reuses_the_native_target_but_executes_again() {
+    if !backends().contains(&"cranelift") {
+        return;
+    }
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"filter\"\n");
+    w.write(
+        "src/lib.prvb",
+        "#[test] fn a() {}\n#[test] fn b() -> Result<(), u32> { Err(21u32) }",
+    );
+    let first = success(w.run(&["test", "--timings", "a", "--", "--exact"]));
+    assert_eq!(first.stdout, b"test a ... ok\n");
+    let second = w.run(&["test", "--timings", "b", "--", "--exact"]);
+    assert!(!second.status.success());
+    assert_eq!(second.stdout, b"test b ... FAILED (error code 21)\n");
+    assert!(
+        text(&second).contains("native-object              1 reused, 0 recomputed"),
+        "{}",
+        text(&second)
+    );
+}
+
+#[test]
 fn unit_tests_use_cfg_and_require_a_normal_exit_and_report() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -1741,7 +1982,7 @@ impl Termination for Aborts {
 }
 
 // The generated identifier cannot replace or call a user declaration.
-fn __proverb_test_report_0() -> u32 { 42u32 }
+fn proverb_test_bridge_0() -> u32 { 42u32 }
 
 #[test] fn a_aborts() -> Aborts { Aborts {} }
 #[test] fn b_unit() {}
@@ -1789,7 +2030,7 @@ impl Termination for Lookalike { fn report(self) -> u32 { 0u32 } }
         "{diagnostics}"
     );
     assert!(
-        !diagnostics.contains("__proverb_test_report"),
+        !diagnostics.contains("proverb_test_bridge_"),
         "{diagnostics}"
     );
 }

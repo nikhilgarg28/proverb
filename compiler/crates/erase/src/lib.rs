@@ -69,7 +69,22 @@ impl<'p> Checked<'p> {
     }
 
     pub fn new(source: &'p core::Program) -> Result<Self> {
-        core::check_program(source).map_err(|e| Error {
+        Self::after_check(source, core::check_program(source))
+    }
+
+    pub fn with_memo(
+        source: &'p core::Program,
+        threads: usize,
+        memo: &mut core::check_memo::CheckMemo,
+    ) -> Result<Self> {
+        Self::after_check(
+            source,
+            core::check::check_program_with_memo(source, threads, memo),
+        )
+    }
+
+    fn after_check(source: &'p core::Program, result: core::check::Chk<()>) -> Result<Self> {
+        result.map_err(|e| Error {
             kind: ErrorKind::Rejected,
             function: None,
             message: format!("core rejected the program: {e}"),
