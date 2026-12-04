@@ -808,3 +808,43 @@ optimization continues in this PR. No runtime overhead is introduced.
 
 P2 remains open for mixed runtime/proof exports, compound historical captures
 and unrepresented/effectful condition expressions. P3–P9 remain open.
+
+
+### 2026-12-04, validated proof-context performance
+
+Open proof judgements now check directly under a fully validated dependent
+context, instead of repeatedly allocating and interning equivalent outer
+lambda/Pi trees. Every domain, including unused domains, and the claimed and
+inferred types are checked. Context-sensitive kernel caches retain their exact
+context keys; internal tables use the compiler's existing Fx hash with exact
+key equality. Shared-value matching avoids cloning an expression just to shift
+it by zero. Final source certificates still undergo ordinary closed checking.
+No new trust, acceptance boundary or runtime state was introduced.
+
+Independent Lean tests check equivalent closed judgements before the Rust
+helper. Direct checks reject malformed unused domains, forward/escaped binders,
+wrong value types and malformed claimed types. Mutation controls detect removing
+domain validation or inferred/claimed equality; originals are restored. Kernel
+comparison checks 6,481 terms, including 2,191 Rust-accepted terms rechecked by
+Lean, with zero disagreements. Another 190 matching lambda/Pi prefixes also
+compare direct context checking with the closed judgement.
+
+All workspace unit/integration tests pass at the initial optimization checkpoint.
+Its documentation run hit an artifact lookup error; a subsequent complete
+workspace documentation run passes. On the final optimization, all 32 core unit,
+156 logical and 21 generic execution tests pass. Formatting, workspace clippy,
+the full Lean litmus/random suite and the independent context tests pass.
+Core comparison covers 665 litmus programs, 20,000 random programs, six
+1,000-case certificate families and 20,000 search questions with zero
+disagreements. Loop comparison retains 1,200 requests/944 exact traces;
+source-scope comparison retains 4,014 requests/2,009 accepted, both with zero
+disagreements. Repository checks retain zero errors and two existing warnings.
+
+`perf/generic-proof-contexts.json` compares eleven identical accepted source
+workloads with frozen f858832 on the same machine. It reuses that artifact's
+retained before samples, verifying exact source and frozen binary hashes.
+Elaboration instruction counts decrease 37.6%–61.7%. The seven-loop stress case
+falls from 45,705,291,526 to 20,245,613,778 instructions (-55.7%); its three-sample
+median falls from 7,452 to 3,051 ms. Small-core checking changes from 13,898,205
+to 13,908,424 instructions (+0.074%). These measure compiler work, not generated
+runtime speed. P2 and P3–P9 remain open; mixed runtime/proof exports are next.

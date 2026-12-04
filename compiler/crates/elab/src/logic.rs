@@ -314,7 +314,11 @@ impl<'a> Context<'a> {
     }
     fn check(&mut self, expression: Term, expected: Term) -> bool {
         self.environment
-            .check(self.close(expression, true), self.close(expected, false))
+            .check_in_context(
+                self.parameters.iter().map(|(_, ty)| ty),
+                &expression,
+                &expected,
+            )
             .is_ok()
     }
     fn infer(&mut self, expression: Term, at: Node<'_>) -> Result<Term> {

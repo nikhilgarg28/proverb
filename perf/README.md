@@ -336,3 +336,14 @@ in the optimized compiler. Its baseline rejects, so that is not equivalent
 checking work. This stress case exposes repeated context processing and kernel
 hashing that require optimization. Exact sources, hashes and all samples remain;
 these numbers do not measure generated runtime speed.
+
+
+`generic-proof-contexts.json` compares eleven identical accepted proof workloads
+against frozen f858832 on the same machine. The before samples are retained
+from the preceding while-condition artifact with exact sources and binary
+hashes verified. Direct fully validated context checking, the existing compiler
+hash and zero-shift comparison reduce elaboration instructions by 37.6%–61.7%.
+The seven-loop case decreases 55.7%, from 45.7 to 20.2 billion instructions;
+its three-sample median falls from 7,452 to 3,051 ms. Small-core checking changes
++0.074%. Final certificates remain closed-kernel checked. These are compiler
+measurements, not generated runtime timings.

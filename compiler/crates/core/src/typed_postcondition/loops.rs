@@ -38,8 +38,7 @@ fn closed(ds: &[Term], body: Term, lambda: bool) -> Term {
     })
 }
 fn check_at(env: &mut CheckedLogicEnv, ds: &[Term], term: Term, ty: Term) -> Result<()> {
-    env.check(closed(ds, term, true), closed(ds, ty, false))
-        .map(|_| ())
+    env.check_in_context(ds, &term, &ty)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
