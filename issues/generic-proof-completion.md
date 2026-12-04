@@ -1497,3 +1497,56 @@ mutable/resource contracts, requirements and the broader P4-P9 tasks remain
 open. There is no separate Lean source-parser comparison for this classifier
 or model-field provenance. Actual emitted certificates are independently checked;
 that is not a source-to-core preservation theorem.
+
+
+### 2026-12-04, P3 logical Boolean expressions and branch proofs
+
+Logical `if` and else-if expressions now check generic values, inferred locals,
+proof holes under a declared result, and explicitly exported proof values.
+Each arm receives only its own Boolean equation. Its anonymous facts and rewrite
+directives end at the block; wrong branch facts and leaked opaque predicates
+reject with P0312. Both arms must have the common result type (P0200 otherwise).
+A conditional can retain common declared struct-model provenance for later field
+observation. Trait defaults check with these same terms. Source `unfold!` still
+returns a normal equality; runtime generic callers explicitly rewrite their
+branch condition to establish the chosen result.
+
+The independent native model first checked generic selection, concrete branch
+computation, dependent proof results and invalid evidence export. Elaboration
+uses existing Bool elimination, equality and reflexivity, not an added primitive
+or assumption. Deliberately assigning the true condition to the false arm makes
+both the Rust source acceptance regression and the native kernel regression fail;
+both mutations are restored. Tests also reject non-Boolean proposition conditions
+and missing-result arms as explicitly unimplemented P0300 cases. General logical
+match expressions, proposition-valued conditions, branch-dependent result types
+and updates of outer logical proof bindings remain work, alongside the previous
+model/associated/indexed/resource and totality gaps. No source opacity or runtime
+representation policy changes.
+
+Validation: the full Rust workspace, docs, formatting and clippy pass, including
+182 logical tests and 39 generic execution tests. The new source executes with
+sanitized C, Cranelift and both LLVM optimization levels in both profiles; it
+covers nested selectors, generic and struct values, trait defaults and proof
+exports. Focused boundary cases pass with their specific diagnostic codes.
+The full native Lean suite passes. Core comparison retains 890 fixed programs,
+20,000 random programs, eleven 1,000-case certificate families and 20,000 search
+questions. Actual-kernel comparison checks 6,718 terms/2,341 accepted and 311
+direct contexts; source scope checks 4,040 requests/2,022 accepted. All report
+zero disagreements. Plan/control/loop algorithms and their corpora are unchanged
+from the preceding validated increment and were not re-compared here. Repository
+checks report 547 rules, 362 examples and 109 issues, zero errors and the same
+two warnings. No decided litmus verdict or program changes. There is no independent
+Lean source parser for these expressions, and no source-preservation theorem is
+claimed.
+
+`perf/generic-proof-logical-if.json` contains fresh same-machine paired samples
+against frozen dbf89f3, exact source and binary hashes, verdicts and small-core
+benchmark records. Four existing accepted sources change -0.022% to -0.002%
+elaboration instructions; the paired 20-copy package changes 443,367,613 to
+443,338,612 (-0.007%), with the same 7,481 expected errors. Small-core checking
+changes 13,913,096 to 13,912,863 (-0.002%). These tiny differences support no
+speedup claim. Package wall medians are 241.2/182.3 ms and noisy. The new logical
+conditional fixture costs 95,132,408 instructions and 19.7 ms median; its baseline
+rejects, so the cheaper failure is not equivalent checking. Long-loop stress was
+not repeated. Runtime proof storage and borrow counters remain absent. The parent
+completion task remains open.

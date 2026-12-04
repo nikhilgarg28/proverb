@@ -7,6 +7,7 @@ use proverb_resolve::{Def, FileId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
 use proverb_types::{Checked, FnId};
 use std::collections::{BTreeMap, BTreeSet};
+mod conditional;
 mod control_sequence;
 mod equality;
 mod kept;
@@ -587,6 +588,7 @@ impl<'a> Context<'a> {
                 .ok_or_else(|| unsupported(n, "this qualified logical member")),
             K::ParenExpr | K::ExprStmt => self.expr(one(n)?),
             K::FieldExpr => self.model_field(n),
+            K::IfExpr => self.logical_conditional(n, None),
             K::UnfoldExpr => self.unfold(one(n)?),
             K::Block => self.inferred_block(n),
             K::ClosureExpr => self.logical_closure(n),
@@ -703,6 +705,9 @@ impl<'a> Context<'a> {
         proof
     }
     fn logical_value(&mut self, body: Node<'_>, ty: &Term, result: Node<'_>) -> Result<Term> {
+        if body.kind() == K::IfExpr {
+            return self.logical_conditional(body, Some(ty));
+        }
         if body.kind() == K::Block {
             return self.logical_block(body, ty, result);
         }

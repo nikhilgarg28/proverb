@@ -116,6 +116,14 @@ impl Context<'_> {
                 (tail.kind() == K::ExprStmt && tail.child(K::Semi).is_none())
                     .then(|| self.model_value_receiver(tail))?
             }
+            K::IfExpr => {
+                let nodes = children(expression);
+                let [_, yes, no] = nodes.as_slice() else {
+                    return None;
+                };
+                let receiver = self.model_value_receiver(*yes)?;
+                (self.model_value_receiver(*no)? == receiver).then_some(receiver)
+            }
             K::CallExpr => self.call_model_receiver(expression),
             _ => self.runtime_receiver(expression),
         }

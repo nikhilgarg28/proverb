@@ -186,3 +186,12 @@ contracts mentioning only calculated/projected aggregate values remain gaps.
 `RuntimeModelTests.lean` and `RuntimeModelCoreTests.lean` cover nested/phantom
 arguments, physical renaming, unused malformed metadata and checked source-point
 type inference. Export/decode round-trip tests retain origin metadata.
+
+`LogicalIfTests.lean` independently checks Boolean logical value selection and
+the scoped equations used by proof-valued branches. Its wrong-tag and evidence
+export controls reject. The source corpus also includes nested logical `if`,
+generic/struct model values, explicit proof exports, trait defaults and runtime
+result contracts. Actual source certificates reach the kernel and scope
+comparisons and execute through the backend/profile matrix; this does not add
+an independent Lean source parser for logical expressions. Proposition-valued
+conditions and logical matches retain their explicit implementation gaps.
