@@ -766,19 +766,27 @@ impl ImportIndex {
             let Some(names) = self.scopes.get(&module) else {
                 continue;
             };
-            for (name, buckets) in names.iter().filter(|(name, _)| *name != "_") {
+            for (name, buckets) in names {
                 for (ty, bucket) in buckets.iter().enumerate() {
-                    let entries = if bucket.named.is_empty()
-                        && direct(world, module, name, ty == 1).is_empty()
-                    {
-                        &bucket.globs
-                    } else {
-                        &bucket.named
-                    };
-                    for (origin, binding) in entries
+                    let shadows = name != "_"
+                        && (!bucket.named.is_empty()
+                            || !direct(world, module, name, ty == 1).is_empty());
+                    for (origin, binding) in bucket
+                        .named
                         .iter()
-                        .filter(|(_, b)| b.audience == Audience::Public)
+                        .chain(bucket.globs.iter().filter(|_| !shadows))
+                        .filter(|(_, binding)| binding.audience == Audience::Public)
                     {
+                        // A public anonymous trait import still enables method
+                        // lookup for a downstream glob importer.
+                        let export = if name == "_" {
+                            let Some(trait_id) = trait_id(world, binding.def) else {
+                                continue;
+                            };
+                            &world.item(trait_id).name
+                        } else {
+                            name
+                        };
                         let (owned_by, item) = match binding.def {
                             Def::Item(id) | Def::Variant(id, _) => {
                                 (world.item(id).module, Some(id))
@@ -802,7 +810,7 @@ impl ImportIndex {
                                     from,
                                     to,
                                     leaf.span(),
-                                    format!("re-export of `{name}` exposes a private dependency"),
+                                    format!("re-export of `{export}` exposes a private dependency"),
                                 ),
                             );
                         }

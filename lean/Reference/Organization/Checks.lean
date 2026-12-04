@@ -223,6 +223,12 @@ def globs : List Glob := [⟨a, b, .everywhere⟩, ⟨b, a, .everywhere⟩, ⟨b
   (⟨app, b, .everywhere⟩ :: globs)) == ["other", "real-x"] ||
   lookup b "x" .value (globClosure [x, { x with scope := app, identity := "other" }]
   (⟨app, b, .everywhere⟩ :: globs)) == ["real-x", "other"]
+def anonymousLocal : Binding := ⟨app, "_", .type, "local-trait", .everywhere⟩
+def anonymousForwarded : Binding := ⟨b, "_", .type, "foreign-trait", .everywhere⟩
+def anonymousValue : Binding := ⟨b, "_", .value, "hidden-value", .everywhere⟩
+#guard exportedBindings app ["local-trait", "foreign-trait"]
+  (globClosure [anonymousLocal, anonymousForwarded, anonymousValue] [⟨b, app, .everywhere⟩])
+  == ["local-trait", "foreign-trait"]
 #guard chooseFile false [] [] "x" none [] [] [] matches .ok none
 #guard chooseFile true [] [] "x" none [["x.prvb"], ["x", "mod.prvb"]] [] []
   matches .error .ambiguous

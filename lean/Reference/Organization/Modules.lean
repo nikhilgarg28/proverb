@@ -151,7 +151,8 @@ def globStep (named : List Binding) (rules : List Glob) (known : List Binding) :
     List Binding :=
   let additions := rules.flatMap fun rule => known.filterMap fun b => do
     if b.scope != rule.source || !b.visibility.permits rule.target ||
-        named.any (fun n => n.scope == rule.target && n.name == b.name && n.space == b.space) then
+        (b.name != "_" &&
+          named.any (fun n => n.scope == rule.target && n.name == b.name && n.space == b.space)) then
       none
     else
       let vis ←
@@ -185,6 +186,15 @@ def selectMethods (scope evidence : List String) (candidates : List MethodCandid
     c.accessible && c.traitId.all (fun t => scope.contains t || evidence.contains t)
   let inherent := visible.filter (fun c => c.traitId.isNone)
   if inherent.isEmpty then visible.eraseDups else inherent.eraseDups
+
+/-- Anonymous bindings lack a name. Exported traits among them remain
+visible for method selection through a downstream glob. -/
+def exportedBindings (scope : ModuleId) (traits : List String) (bindings : List Binding) :
+    List String :=
+  (bindings.filterMap fun binding =>
+    if binding.scope == scope && binding.visibility == .everywhere &&
+       (binding.name != "_" || traits.contains binding.identity)
+    then some binding.identity else none).eraseDups
 
 structure SignatureRef where
   declaring : String

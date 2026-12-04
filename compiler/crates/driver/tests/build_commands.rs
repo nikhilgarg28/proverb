@@ -1590,6 +1590,13 @@ fn local_dependency_aliases_compose_cfg_and_public_authorization() {
 
     w.write(
         "app/Proverb.toml",
+        manifest.replace("cfg(unix)", "cfg(not(unix))"),
+    );
+    let inactive = w.run(&["check", "app"]);
+    assert!(!inactive.status.success() && text(&inactive).contains("private dependency"));
+
+    w.write(
+        "app/Proverb.toml",
         manifest.replace("cfg=[\"trace\"], public=true", "cfg=[], public=true"),
     );
     let disagreement = w.run(&["check", "app"]);
@@ -2189,7 +2196,10 @@ fn public_reexports_keep_private_paths_and_dependencies_private() {
         "[package]\nname = \"provider\"\n[dependencies]\nwire = {path = \"../wire\"}\n",
     );
     w.write("wire/Proverb.toml", "[package]\nname = \"wire\"\n");
-    w.write("wire/src/lib.prvb", "pub struct Data {}");
+    w.write(
+        "wire/src/lib.prvb",
+        "pub struct Data {} pub trait Read { fn read(&self) -> u32; }",
+    );
     let public = "
         mod detail {
             pub struct Number { pub value: u32 }
@@ -2222,6 +2232,17 @@ fn public_reexports_keep_private_paths_and_dependencies_private() {
     w.write("provider/src/lib.prvb", "pub use wire::Data;");
     let direct = w.run(&["check", "provider"]);
     assert!(!direct.status.success() && text(&direct).contains("exposes a private dependency"));
+
+    w.write("provider/src/lib.prvb", "pub use wire::Data as _;");
+    success(w.run(&["check", "provider"]));
+    w.write("provider/src/lib.prvb", "pub use wire::Read as _;");
+    let anonymous = w.run(&["check", "provider"]);
+    assert!(
+        !anonymous.status.success()
+            && text(&anonymous).contains("re-export of `Read` exposes a private dependency"),
+        "{}",
+        text(&anonymous)
+    );
 
     w.write(
         "provider/src/lib.prvb",
