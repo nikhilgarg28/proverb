@@ -160,7 +160,7 @@ impl Selection<'_> {
         options.bin = None;
         options.integration = None;
         options.cfg = cfg.into();
-        let unit = manifest::select(&options)?
+        let unit = manifest::select_library(&options)?
             .ok_or_else(|| Failure::io(path, "dependency did not select a library"))?;
         Ok(self.add_unit(unit))
     }
@@ -175,7 +175,7 @@ impl Selection<'_> {
             .filter(|entry| entry.optional)
             .map(|entry| entry.key.as_str())
             .collect();
-        let projection = catalogue.project(&package.demand, &eligible_optional, path)?;
+        let projection = catalogue.project(&package.demand, &eligible_optional, false, path)?;
 
         let mut active = Vec::new();
         for id in units {

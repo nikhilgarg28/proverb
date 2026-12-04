@@ -149,6 +149,11 @@ with `dep:alias` and forward requests with `alias/feature` or `alias?/feature`.
 Weak forwarding only adds a request through an active edge of that consumer.
 The feature catalogue includes keys from unselected crates. Crate, platform and
 development selection still determine which edges the build can activate.
+Local resolution validates the declared requirements of all workspace members,
+including members enrolled through unselected path dependencies. It retains
+off-platform edges and all root feature groups for metadata validation. Outside
+the workspace it follows normal library requirements and their requested
+features. Only active crates proceed to source and proof checking.
 Library exposure checks follow public aliases and signature references into
 public fields and inherent methods of inferred types. Trait implementation
 ownership uses crate identities and normalized ordinary type heads. Exposure
@@ -168,8 +173,8 @@ proverb test --no-fail-fast -- --test-threads 2 --timeout 10s
 ```
 
 The current runner supports unit-returning tests without contracts. Termination
-and structured Result reports, remaining bang forms, workspace-wide selection
-and automatic membership, candidate availability in the full resolution closure,
+and structured Result reports, remaining bang forms, workspace package selectors
+and virtual-root commands, remote candidate selection,
 Git and lock protocols, host tasks, and cross-invocation caches remain
 implementation work. Unsupported
 manifest behavior is diagnosed. Build progress is reviewed in PR #72.

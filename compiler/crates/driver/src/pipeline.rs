@@ -213,13 +213,16 @@ pub fn load(
                 "Use the compiler's standard library or select loose source inputs.",
             ));
         }
+        let metadata = timings.measure("package-resolution", || {
+            crate::manifest::Resolution::load(&selected, options)
+        })?;
         let graph = timings.measure("package-graph", || {
             crate::package_graph::PackageGraph::load(selected, options)
         })?;
         let mut organization = Vec::new();
         let mut parsed = Vec::new();
         let mut sources = Vec::new();
-        let mut inputs = Vec::new();
+        let mut inputs: Vec<_> = metadata.inputs.into_iter().collect();
         for (index, selected) in graph.units.into_iter().enumerate() {
             let dir = selected
                 .manifest
