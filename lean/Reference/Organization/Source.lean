@@ -67,6 +67,7 @@ inductive Position where
 structure FunctionShape where
   genericParameters : Nat := 0
   ordinaryParameters : Nat := 0
+  needsHarnessInput : Bool := false
   terminates : Bool := false
   deriving Repr
 
@@ -104,7 +105,7 @@ def discoverTest (pos : Position) (shape : FunctionShape) (selected : Selection)
     Except SelectionError Bool :=
   if !selected.included || !selected.attrs.contains .test then .ok false
   else if pos == .function && shape.genericParameters == 0 &&
-      shape.ordinaryParameters == 0 && shape.terminates then .ok true
+      shape.ordinaryParameters == 0 && !shape.needsHarnessInput && shape.terminates then .ok true
   else .error .invalidTest
 
 inductive SourceForm where
@@ -151,6 +152,42 @@ def matchesTest (id : TestId) (ignored : Bool) (mode : IgnoreMode)
   (mode == .all || (mode == .ignored) == ignored) &&
     filter.all (fun f => let name := String.intercalate "::" id.path
                          if exact then name == f else (name.splitOn f).length > 1 || f == "")
+
+inductive TestReport where
+  | passed
+  | failed (diagnostic : String)
+  deriving BEq, Repr
+
+inductive ChildExit where
+  | success
+  | failed
+  | signaled
+  | timedOut
+  | spawnFailed
+  deriving BEq, Repr
+
+inductive OutcomeFrame where
+  | absent
+  | malformed
+  | report (result : TestReport)
+  deriving BEq, Repr
+
+inductive TestOutcome where
+  | passed
+  | failed (diagnostic : String)
+  | infrastructureFailure
+  deriving BEq, Repr
+
+/-- A typed frame is emitted only after the report is consumed and cleanup has
+finished. The transport parses bytes as absent, malformed or one exact report. -/
+def childOutcome (exit : ChildExit) (frame : OutcomeFrame) : TestOutcome :=
+  match exit, frame with
+  | .success, .report .passed => .passed
+  | .success, .report (.failed message) => .failed message
+  | .success, _ => .failed "missing or malformed test outcome"
+  | .timedOut, _ => .failed "timeout"
+  | .spawnFailed, _ => .infrastructureFailure
+  | _, _ => .failed "abnormal child exit"
 
 /-- Given reported target outcomes, which target launches are permitted?
 Individual children are finished by each target before reporting its outcome. -/
