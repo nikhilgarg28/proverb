@@ -91,6 +91,20 @@ impl Tree {
         Tree { elems }
     }
 
+    /// Append separately parsed declarations to a module. Original indices
+    /// and source spans stay stable. The suffix is placed at `offset` in text.
+    pub fn append_items(&mut self, suffix: &Tree, offset: u32) {
+        let base = self.elems.len() as u32 - 1;
+        self.elems.extend(suffix.elems[1..].iter().map(|elem| Elem {
+            start: elem.start + offset,
+            end: elem.end + offset,
+            next: elem.next + base,
+            ..*elem
+        }));
+        self.elems[0].end = suffix.elems[0].end + offset;
+        self.elems[0].next = self.elems.len() as u32;
+    }
+
     /// The tree printed one element to a line, indented by depth, with the
     /// text of each token.
     pub fn dump(&self, text: &str) -> String {

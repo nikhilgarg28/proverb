@@ -1644,6 +1644,89 @@ fn unit_tests_use_cfg_and_require_a_normal_exit_and_report() {
 }
 
 #[test]
+fn tests_call_the_nominal_consuming_report_protocol() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"harness\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+use std::test::{IntoTestFailure, Report, Termination, TestResult};
+
+#[derive(!Discard)]
+struct Verdict { passed: bool }
+
+impl Termination for Verdict {
+    fn report(self) -> Report {
+        let Verdict { passed } = self;
+        if passed {
+            Report::Passed
+        } else {
+            Report::Failed(IntoTestFailure::into_test_failure(258u32))
+        }
+    }
+}
+
+struct Aborts {}
+impl Termination for Aborts {
+    fn report(self) -> Report { abort!(); }
+}
+
+// The generated identifier cannot replace or call a user declaration.
+fn __proverb_test_report_0() -> u32 { 42u32 }
+
+#[test] fn a_aborts() -> Aborts { Aborts {} }
+#[test] fn b_unit() {}
+#[test] fn c_code() -> Result<(), u32> { Err(4294967295u32) }
+#[test] fn d_custom() -> Verdict { Verdict { passed: false } }
+#[test] fn e_nested() -> Result<Verdict, u32> { Ok(Verdict { passed: true }) }
+#[test] fn f_identity() -> TestResult { Err(IntoTestFailure::into_test_failure(0u32)) }
+#[cfg(test)]
+mod nested { #[test] fn private() -> Result<(), u32> { Ok(()) } }
+"#,
+    );
+    success(w.run(&["check"]));
+    for profile in ["dev", "release"] {
+        let output = w.run(&["test", "--profile", profile, "--", "--test-threads", "1"]);
+        assert!(!output.status.success(), "{}", text(&output));
+        let log = String::from_utf8_lossy(&output.stdout);
+        for line in [
+            "a_aborts ... FAILED",
+            "b_unit ... ok",
+            "c_code ... FAILED (error code 4294967295)",
+            "d_custom ... FAILED (error code 258)",
+            "e_nested ... ok",
+            "f_identity ... FAILED (error code 0)",
+            "nested::private ... ok",
+        ] {
+            assert!(log.contains(line), "{log}\n{}", text(&output));
+        }
+    }
+
+    w.write(
+        "src/lib.prvb",
+        r#"
+trait Termination { fn report(self) -> u32; }
+struct Lookalike {}
+impl Termination for Lookalike { fn report(self) -> u32 { 0u32 } }
+#[test] fn bad() -> Lookalike { Lookalike {} }
+"#,
+    );
+    let output = w.run(&["test", "--", "--list"]);
+    assert!(!output.status.success());
+    let diagnostics = text(&output);
+    assert!(diagnostics.contains("error[P0904]"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("std::test::Termination"),
+        "{diagnostics}"
+    );
+    assert!(
+        !diagnostics.contains("__proverb_test_report"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn test_targets_validate_production_and_stop_between_targets() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

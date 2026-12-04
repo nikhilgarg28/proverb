@@ -361,7 +361,8 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     Ok(namespace_types(p, &out))
 }
 
-pub(crate) fn field_name(p: &Program, id: usize, field: usize) -> String {
+/// Field spelling in an emitted struct, for host code using the internal ABI.
+pub fn field_name(p: &Program, id: usize, field: usize) -> String {
     let d = &p.structs[id];
     if d.linkage.is_internal() {
         format!("f{field}")

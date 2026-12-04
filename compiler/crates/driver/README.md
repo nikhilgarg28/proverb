@@ -184,8 +184,11 @@ proverb test --lib parsing::empty -- --exact --require-match
 proverb test --no-fail-fast -- --test-threads 2 --timeout 10s
 ```
 
-The current runner supports unit-returning tests without contracts. Termination
-and structured Result reports, remaining bang forms, remote candidate selection,
+The runner invokes a checked `std::test::Termination` conversion on each test
+result. Unit, custom reports, and `Result<T, E>` with the designated conversions
+are supported. The current `TestFailure` carries a numeric error code.
+Tests currently need an empty caller interface. Owned text diagnostics,
+test assertion helpers, remaining bang forms, remote candidate selection,
 Git and lock protocols, host tasks, and cross-invocation caches remain
 implementation work. Unsupported
 manifest behavior is diagnosed. Build progress is reviewed in PR #72.
