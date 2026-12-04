@@ -24,6 +24,13 @@ def main : IO UInt32 := do
   IO.println s!"generated member certificates: 1000; expectations agree: {members}"
   let comparisons := TypedPostconditionLitmus.generatedComparisonChecks env 1000
   IO.println s!"generated comparison certificates: 1000; expectations agree: {comparisons}"
+  let macroCases := MacroLitmus.cases.map MacroLitmus.runCase
+  for (_, line) in macroCases do IO.println line
+  let macrosOk := macroCases.all (·.1)
+  let m := MacroLitmus.fuzz 5000
+  IO.println s!"random macro uses: {m.accepted} accepted and {m.rejected} rejected by the cheap check, {m.expanded} expanded"
+  IO.println s!"  accepted by the cheap check and rejected by expansion: {m.unsound.length} {m.unsound.take 5}"
+  IO.println s!"  rejected by the cheap check and accepted by expansion: {m.imprecise.length}"
   let integers := IntegerModel.edgeTests && IntegerModel.matrixTests
   IO.println s!"integer contract edge/width matrix: {integers}"
-  pure (if bad.isEmpty && t.unsound.isEmpty && integers && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)
+  pure (if bad.isEmpty && t.unsound.isEmpty && macrosOk && m.unsound.isEmpty && integers && witnesses && genericWitnesses && certificates && evidence && members && comparisons then 0 else 1)
