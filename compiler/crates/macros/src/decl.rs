@@ -17,6 +17,20 @@ pub struct Decl {
     /// `pub`, `pub(mod)` .., or empty
     pub vis: String,
     pub span: Span,
+    /// a function's: its signature as written from its name to its body,
+    /// its parameters as the arguments of a call, and its body
+    pub sig: Option<Sig>,
+}
+
+/// A function's signature (`macro.value.sig`), as written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sig {
+    /// what follows the name: generics, parameters, result, clauses
+    pub rest: String,
+    /// each parameter as an argument of a call, with its mode
+    pub args: String,
+    /// the body, a block; `None` for a function declared without one
+    pub body: Option<Span>,
 }
 
 /// A field or a variant.
@@ -30,6 +44,8 @@ pub struct Part {
     pub attrs: Vec<Attr>,
     /// a variant's fields, named `"0"`, `"1"`, ..
     pub parts: Vec<Part>,
+    /// a parameter's `&` or `&mut`, or empty
+    pub mode: String,
     pub span: Span,
 }
 
@@ -47,6 +63,7 @@ pub fn of_item(item: Node, text: &str) -> Option<Decl> {
     let kind = match item.kind() {
         Kind::StructItem => "Struct",
         Kind::EnumItem => "Enum",
+        Kind::FnItem => return function(item, text),
         _ => return None,
     };
     let name = item.child(Kind::Ident)?.text(text).to_string();
@@ -70,6 +87,7 @@ pub fn of_item(item: Node, text: &str) -> Option<Decl> {
                         ty_span: ty.span(),
                         attrs: Vec::new(),
                         parts: Vec::new(),
+                        mode: String::new(),
                         span: ty.span(),
                     });
                 }
@@ -80,6 +98,7 @@ pub fn of_item(item: Node, text: &str) -> Option<Decl> {
                 ty_span: v.span(),
                 attrs: attrs(v, text),
                 parts: fields,
+                mode: String::new(),
                 span: v.span(),
             });
         }
@@ -91,6 +110,71 @@ pub fn of_item(item: Node, text: &str) -> Option<Decl> {
         attrs: attrs(item, text),
         vis,
         span: item.span(),
+        sig: None,
+    })
+}
+
+/// A function's declaration value: its parameters are its parts.
+fn function(item: Node, text: &str) -> Option<Decl> {
+    let id = item.child(Kind::Ident)?;
+    let vis = item
+        .child(Kind::Vis)
+        .map_or(String::new(), |v| v.text(text).to_string());
+    let body = item.child(Kind::Block);
+    let end = body.map_or(item.span().end, |b| b.span().start);
+    let rest = text[id.span().end as usize..end as usize]
+        .trim_end()
+        .trim_end_matches(';');
+    let mut parts = Vec::new();
+    let mut args = Vec::new();
+    if let Some(list) = item.child(Kind::Params) {
+        for p in list.children().filter(|c| c.kind() == Kind::Param) {
+            let name = p.child(Kind::Ident)?.text(text).to_string();
+            let written = p
+                .children()
+                .skip_while(|c| c.kind() != Kind::Colon)
+                .find(|c| !c.is_token())?;
+            // the mode is the parameter's, and the type is the rest
+            let (mode, ty) = match written.kind() {
+                Kind::RefType => {
+                    let inner = written.children().find(|c| !c.is_token())?;
+                    let mode = if written.child(Kind::Mut).is_some() {
+                        "&mut"
+                    } else {
+                        "&"
+                    };
+                    (mode, inner)
+                }
+                _ => ("", written),
+            };
+            args.push(if mode.is_empty() {
+                name.clone()
+            } else {
+                format!("{mode} {name}")
+            });
+            parts.push(Part {
+                name,
+                ty: ty.text(text).to_string(),
+                ty_span: ty.span(),
+                attrs: attrs(p, text),
+                parts: Vec::new(),
+                mode: mode.into(),
+                span: p.span(),
+            });
+        }
+    }
+    Some(Decl {
+        kind: "Fn".into(),
+        name: id.text(text).to_string(),
+        parts,
+        attrs: attrs(item, text),
+        vis,
+        span: item.span(),
+        sig: Some(Sig {
+            rest: rest.to_string(),
+            args: args.join(", "),
+            body: body.map(|b| b.span()),
+        }),
     })
 }
 
@@ -105,6 +189,7 @@ fn field(f: Node, text: &str) -> Option<Part> {
         ty_span: ty.span(),
         attrs: attrs(f, text),
         parts: Vec::new(),
+        mode: String::new(),
         span: f.span(),
     })
 }

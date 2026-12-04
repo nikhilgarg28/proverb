@@ -164,3 +164,42 @@ Package cases: 41 pass, 41 not yet, 39 fail, 7 await syntax. Not done:
 - `requirement-message` needs `Expr.ty`, the type of an argument expression, which expansion does not know: an open question for the owner.
 - `requirement-met`, `macro-on-generated` and `shared-var` pass a `&P` parameter as `a.same(b)`, which the language's argument modes reject (P0202): the cases, not macros.
 - A field whose type lacks the trait also gets the error from the generated method body (P0203) beside the requirement's.
+
+### 2026-12-04, function subjects, `Literal` and options
+
+The owner, on `Expr.ty`: a `typeof`-like construct, at least for expressions. Its questions are in `macro-expression-types`.
+
+Functions (`macro.value.sig`, `macro.use.subject-mut`):
+- A macro may now be used on a function. Its declaration value is an `Fn` with its name, its parameters (each `Param` with a name, the type alone and attributes), its attributes, its signature (`sig`) and its body (`body`).
+- A macro that takes the function by `&mut` runs on a copy, through a function the code package adds for it, and gives back the copy. Its body replaces the function's, and the old body, placed in the new one, is the use's argument.
+- A macro that takes the function by value adds what it gives beside it. If it places the body anywhere, it is rejected: "the body of `f` is placed outside `f`".
+- `f.sig.named(n)` is the signature under another name. `s.args()` passes its parameters on, each with its mode (`&mut p, by`). A signature placed anywhere but after `fn` is rejected.
+
+Not done for functions:
+- `f.body.source`, and the rule that what is generated cannot depend on a body (`names-from-body`).
+- `Mode` (`param-mode`): the spec names no such type.
+- `Result` results.
+
+Literals and options (`macro.literal`, `macro.use.params`, `macro.use.options`):
+- Expansion reads the package's `#[derive(Literal)]` types. A type whose field is not a member is rejected where the field is written (P0418, new page). Then `Literal` is taken out of the list, as the compiler derives it.
+- A macro parameter of another named type is a literal of that type. It must be a member (P0418: "`Opts` is not `Literal`", or "a macro parameter cannot have type `Vec<u32>`").
+- A use writes such a value as a literal: integers, `bool`, `str` with no escapes, `()`, arrays for `ConstArray`, `Some`/`None`, and struct literals and variants of `Literal` types. Macro code gets the value as a struct or enum of the code package.
+- A macro's last parameter of a `Literal` struct is its options. A use gives each option by name, after a variadic parameter too. A field not given takes its default when the struct derives `Default`; otherwise it is rejected ("the option `schema` of `table` must be given"). Also rejected: an unknown key, a key given twice, and options given by position.
+- A value of a `Literal` struct or enum placed in a template is the literal that builds it (`Limits { lo: 1u32, .. }`, `Side::Right`, `Some(..)`), its names meaning what they mean where the macro is declared.
+- Attribute uses now take arguments: they are read where they are written, as the arguments of a call. A code argument in an attribute is not built yet.
+- `str` parameters now run in macros with ordinary code. A macro with a declaration result and a body of templates alone runs as ordinary code (`plain-fn-in-template`).
+
+The language does not have:
+- `Default` (`derive(Default)` is "nothing named `Default`"). That decides `options`, `literal-struct`, `same-package` and `options-after-variadic`, whose macros run.
+- `ConstArray` and `Option` fields in ordinary code.
+
+The core, to run these (it now agrees with `Check.lean`):
+- **Copy and plain:** a generic type is Copy and plain as its declaration and its arguments make it (`isCopy` of `.apply`). It was never Copy.
+- **Shapes:** the private preparation of generic checking now also gives the types in the program's own structs, enums and statics their shapes, as it already did for functions. Before, a field of type `H<u32>` and a local of that type were two types, so `let x = f.a` was rejected. `diff-core`: 20000 random questions, 0 disagreements; its Lean certificates need `lean`, which is not installed here.
+
+Also:
+- The runner names macros as they are written.
+- Misuse of a value in macro code is the macro's error, not "went wrong in the compiler".
+- `lean-compare types` disagrees on `derive.accept` (and the same program in P0414's page): the Lean reference does not find `P::count`, which a derive generates. That program's macros did not run in the driver before.
+
+Package cases: 53 pass, 26 not yet, 42 fail, 7 await syntax.

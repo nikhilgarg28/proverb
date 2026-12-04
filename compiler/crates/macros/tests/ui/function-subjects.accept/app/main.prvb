@@ -1,0 +1,23 @@
+// A macro used on a function (`macro.value.sig`, `macro.use.subject-mut`).
+// Taking it by `&mut`, the macro assigns its body, placing the old one
+// inside the new; taking it by value, the macro gives a new function with
+// the same signature under another name, whose parameters are passed on
+// with their modes.
+use macros::Fn;
+
+fn seen(n: u32) -> u32 { n }
+
+macro fn traced(f: &mut Fn) { f.body = `{ let t: u32 = seen(1u32); $(f.body) }`; }
+
+#[traced]
+fn add(a: u32, b: u32) -> u32 { a + b }
+
+macro fn forwarded(f: Fn) -> Fn {
+    let s = f.sig.named("fwd_" + f.name);
+    `fn $s { $f($(s.args())) }`
+}
+
+#[forwarded]
+fn first(n: u32, m: &u32) -> u32 { n }
+
+fn g() -> u32 { let k: u32 = 2u32; fwd_first(add(1u32, 2u32), &k) }

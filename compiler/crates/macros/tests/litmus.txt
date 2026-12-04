@@ -1,4 +1,4 @@
-# 39 fails, 41 not yet, 41 passes, 7 unparsed
+# 42 fails, 26 not yet, 53 passes, 7 unparsed
 passes    argument-names-template-local.reject
 not yet   argument-returns.accept
 passes    argument-type.reject
@@ -12,7 +12,7 @@ passes    attribute-twice.reject
 passes    attribute-unknown-type.reject
 fails     attribute-value.accept
 fails     bind-variant.accept
-not yet   body-in-other-fn.reject
+passes    body-in-other-fn.reject
 not yet   bound-missing.reject
 passes    bound-once.accept
 not yet   bound-written.accept
@@ -54,10 +54,10 @@ not yet   helper-error-handled.accept
 passes    hidden-var.reject
 fails     impl-for-other-type.reject
 passes    later-macro-collides.reject
-not yet   literal-placed.accept
-not yet   literal-struct.accept
-fails     literal-with-float.reject
-fails     literal-with-vec.reject
+passes    literal-placed.accept
+fails     literal-struct.accept
+passes    literal-with-float.reject
+passes    literal-with-vec.reject
 passes    local-does-not-capture.accept
 passes    macro-as-value.reject
 unparsed  macro-in-template.reject
@@ -67,24 +67,24 @@ passes    members-collide.reject
 not yet   mixed-element-types.reject
 fails     name-not-identifier.reject
 fails     names-from-attributes.accept
-not yet   names-from-body.reject
+fails     names-from-body.reject
 passes    needs-each-other.reject
 fails     needs-generated-name.accept
 unparsed  needs-missing.reject
 passes    needs-own-output.reject
-not yet   new-body-type.reject
+passes    new-body-type.reject
 not yet   no-variadic-arguments.accept
 passes    no-way-to-derive.reject
-not yet   option-required.reject
+passes    option-required.reject
 not yet   options-after-variadic.accept
-not yet   options-with-code.reject
-not yet   options.accept
+passes    options-with-code.reject
+fails     options.accept
 fails     order-of-items.accept
-not yet   param-mode.accept
+fails     param-mode.accept
 not yet   pattern-argument.accept
 fails     placed-twice.reject
-not yet   plain-fn-in-template.accept
-not yet   positional-options.reject
+passes    plain-fn-in-template.accept
+passes    positional-options.reject
 fails     prop-argument.accept
 not yet   prop-postcondition-unproved.reject
 fails     prop-precondition-unmet.reject
@@ -94,11 +94,11 @@ fails     requirement-message.reject
 fails     requirement-met.accept
 passes    requirement-unmet.reject
 passes    result-type-unnamed.reject
-not yet   same-package.accept
+fails     same-package.accept
 fails     sequence-in-wrong-position.reject
 fails     shared-var.accept
 not yet   shorthand-is-identifier-only.accept
-not yet   signature-as-expression.reject
+passes    signature-as-expression.reject
 fails     size-in-body.accept
 fails     size-of-open-type.reject
 passes    skipped-member-absent.reject
@@ -115,13 +115,13 @@ fails     type-as-expression.reject
 fails     type-decides-member.reject
 not yet   typed-check.accept
 passes    unbounded.reject
-not yet   unknown-option.reject
+passes    unknown-option.reject
 fails     unshared-name.reject
 passes    used-in-scope.accept
 fails     var-never-declared.reject
 fails     var-wrong-type.reject
 passes    variadic-not-last.reject
-not yet   vec-parameter.reject
+passes    vec-parameter.reject
 unparsed  wrap-body.accept
 fails     write-declaration.reject
 passes    wrong-position.reject

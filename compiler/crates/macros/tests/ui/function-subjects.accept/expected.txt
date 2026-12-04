@@ -1,0 +1,31 @@
+== expanded app/main.prvb
+// A macro used on a function (`macro.value.sig`, `macro.use.subject-mut`).
+// Taking it by `&mut`, the macro assigns its body, placing the old one
+// inside the new; taking it by value, the macro gives a new function with
+// the same signature under another name, whose parameters are passed on
+// with their modes.
+
+
+fn seen(n: u32) -> u32 { n }
+
+
+
+
+fn add(a: u32, b: u32) -> u32 { { let tꞏ1: u32 = seenꞏd259135(1u32); ({ a + b }) } }
+
+
+
+
+
+
+
+
+fn first(n: u32, m: &u32) -> u32 { n }
+fn fwd_first(n: u32, m: &u32) -> u32 { firstꞏd966806(n, & m) }
+
+fn g() -> u32 { let k: u32 = 2u32; fwd_first(add(1u32, 2u32), &k) }
+
+use app::seen as seenꞏd259135;
+use app::first as firstꞏd966806;
+== reported
+the core checker accepts the program

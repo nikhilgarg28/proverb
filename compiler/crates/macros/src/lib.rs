@@ -20,6 +20,7 @@ pub mod code;
 pub mod codes;
 pub mod decl;
 pub mod def;
+pub mod literal;
 mod names;
 
 use def::{Category, Def, Init, Lit, Macro, ParamKind, Seg, Source, Tail, Template};
@@ -109,7 +110,7 @@ fn has_macro_syntax(parsed: &Parsed, text: &str) -> bool {
         .tree
         .root()
         .children()
-        .any(|i| is_macros_import(i, text))
+        .any(|i| is_macros_import(i, text) || literal::derives(i, text, "Literal"))
 }
 
 pub(crate) fn is_macros_import(item: Node, text: &str) -> bool {
@@ -303,6 +304,68 @@ pub fn expand_package_with(
             {
                 traits.insert(n.to_string());
             }
+        }
+    }
+    // the types declared `Literal` (`macro.literal`), and what is wrong
+    // with them
+    let mut literals = literal::Literals::default();
+    for f in files {
+        literals.read(f.parsed.tree.root(), f.text);
+    }
+    for (i, f) in files.iter().enumerate() {
+        for item in f.parsed.tree.root().children() {
+            if !literal::derives(item, f.text, "Literal") {
+                continue;
+            }
+            let Some(d) = decl::of_item(item, f.text) else {
+                continue;
+            };
+            let parts: Vec<&decl::Part> = if d.kind == "Enum" {
+                d.parts.iter().flat_map(|v| &v.parts).collect()
+            } else {
+                d.parts.iter().collect()
+            };
+            for p in parts {
+                if let Some(t) = literals.not_member(&p.ty) {
+                    diags[i].push(
+                        Diagnostic::new(
+                            codes::LITERAL,
+                            format!("`{t}` is not `Literal`, so `{}` cannot be", d.name),
+                            p.ty_span,
+                            "not a member of `Literal`",
+                        )
+                        .note("`Literal` holds `bool`, the integer types, `str`, `()`, tuples, `Option` and `ConstArray` of members, and structs and enums that declare it with members as fields"),
+                    );
+                }
+            }
+        }
+    }
+    // a parameter given as a literal is of a `Literal` type
+    for (def, file, _) in macros.values_mut() {
+        let Def::Code(m) = def else {
+            continue;
+        };
+        let bad = m.params.iter().find_map(|p| match &p.kind {
+            ParamKind::Lit(Lit::Named(t)) => literals
+                .not_member(t)
+                .map(|n| (p.name.clone(), t.clone(), n)),
+            _ => None,
+        });
+        if let Some((p, whole, t)) = bad {
+            // a struct of the package is meant as options or a literal; any
+            // other type is not a parameter type at all
+            let message = if names::is_identifier(whole.trim()) {
+                format!("`{t}` is not `Literal`, so `{}` cannot take `{p}`", m.name)
+            } else {
+                format!(
+                    "a macro parameter cannot have type `{whole}`: it is neither code nor `Literal`"
+                )
+            };
+            diags[*file].push(
+                Diagnostic::new(codes::LITERAL, message, m.name_span, "this macro")
+                .note("a macro's parameter after its subject is code, a `Literal` type, or a `ConstArray` of either; its options are a `Literal` struct"),
+            );
+            *def = Def::Reported;
         }
     }
     let mut derives: HashMap<String, (String, Span)> = HashMap::new();
@@ -505,7 +568,7 @@ pub fn expand_package_with(
                         &defs,
                         Vec::new(),
                         Some(ctx),
-                        (&derives, &traits),
+                        (&derives, &traits, &literals),
                         written.get(&names::module_path(package, f.path)),
                     );
                     let made = code::generated_items(f.text, &out.text);
@@ -658,7 +721,7 @@ pub fn expand_package_with(
             &defs,
             std::mem::take(&mut diags[i]),
             code,
-            (&derives, &traits),
+            (&derives, &traits, &literals),
             written.get(&names::module_path(package, f.path)),
         )));
     }
@@ -759,6 +822,8 @@ struct State<'a> {
     uses: usize,
     /// each macro's summary, from its definition check
     summaries: HashMap<String, Option<Vec<(String, bool)>>>,
+    /// the package's `Literal` types
+    literals: &'a literal::Literals,
 }
 
 fn expand_file<'a>(
@@ -767,9 +832,10 @@ fn expand_file<'a>(
     defs: &[&Macro],
     mut diags: Vec<Diagnostic>,
     code: Option<CodeCtx<'a>>,
-    (derives, traits): (
+    (derives, traits, literals): (
         &HashMap<String, (String, Span)>,
         &std::collections::HashSet<String>,
+        &'a literal::Literals,
     ),
     written: Option<&'a Written>,
 ) -> FileOut {
@@ -784,6 +850,7 @@ fn expand_file<'a>(
         made: HashMap::new(),
         uses: 0,
         summaries: HashMap::new(),
+        literals,
     };
     let mut text = f.text.to_string();
     let mut parsed = f.parsed.clone();
@@ -896,6 +963,27 @@ fn expand_file<'a>(
                         break;
                     }
                 }
+            }
+            // `Literal` is the compiler's to derive: it is checked above
+            // and means nothing past expansion
+            if first.is_none()
+                && let Some((_, _, remove)) = decl::derive_entries(item, &text)
+                    .into_iter()
+                    .find(|(n, _, _)| n == "Literal")
+            {
+                edits.push(Edit {
+                    span: remove,
+                    text: blank(&text[remove.start as usize..remove.end as usize]),
+                    copies: vec![(0, remove)],
+                    by: None,
+                    failed: false,
+                    blanked: true,
+                    items: Vec::new(),
+                    marks: Vec::new(),
+                    notes: Vec::new(),
+                    call: None,
+                });
+                continue;
             }
             let Some((name, attr, remove)) = first else {
                 continue;
@@ -1491,9 +1579,18 @@ impl State<'_> {
             })
             .unwrap_or_default();
         // `key = value` at the top level is always an option
+        let has_options = self.options_of(params).is_some();
+        let given_options = args
+            .iter()
+            .filter(|a| option_parts(**a, text).is_some())
+            .count();
         for a in &args {
             let toks = tokens(*a);
-            if toks.len() >= 2 && toks[0].kind() == Kind::Ident && toks[1].kind() == Kind::Eq {
+            if !has_options
+                && toks.len() >= 2
+                && toks[0].kind() == Kind::Ident
+                && toks[1].kind() == Kind::Eq
+            {
                 let key = toks[0].text(text);
                 return Err(Some(
                     Diagnostic::new(
@@ -1511,16 +1608,20 @@ impl State<'_> {
             }
         }
         let variadic = params.iter().any(|p| p.variadic);
-        if (variadic && args.len() + 1 < params.len()) || (!variadic && args.len() != params.len())
-        {
-            let n = params.len() - usize::from(variadic);
+        // the options are given by name, so they count apart
+        let (given, wanted) = (
+            args.len() - given_options,
+            params.len() - usize::from(has_options),
+        );
+        if (variadic && given + 1 < wanted) || (!variadic && given != wanted) {
+            let n = wanted - usize::from(variadic);
             return Err(Some(Diagnostic::new(
                 codes::BAD_ARGUMENTS,
                 format!(
                     "`{name}` takes {n} argument{}, and {} {} given",
                     if n == 1 { "" } else { "s" },
-                    args.len(),
-                    if args.len() == 1 { "is" } else { "are" }
+                    given,
+                    if given == 1 { "is" } else { "are" }
                 ),
                 span,
                 format!("{n} expected"),
@@ -1633,7 +1734,7 @@ impl State<'_> {
                                     match l {
                                         Lit::Str => "string".to_string(),
                                         Lit::Bool => "`true` or `false`".to_string(),
-                                        Lit::Int(t) => format!("of type `{t}`"),
+                                        Lit::Int(t) | Lit::Named(t) => format!("of type `{t}`"),
                                     }
                                 ),
                                 a.span(),
@@ -1788,18 +1889,63 @@ impl State<'_> {
                 .also(m.name_span, "the macro"),
             ));
         }
-        if !m.params.is_empty() {
+        // the arguments written in the attribute, read where they are
+        let call = attribute_call(item, attr, text);
+        let parsed_call = call.as_ref().map(|c| proverb_syntax::parse(c));
+        let arg_nodes: Vec<Node> = parsed_call
+            .as_ref()
+            .and_then(|p| {
+                p.tree
+                    .all()
+                    .find(|n| n.kind() == Kind::CallExpr)
+                    .and_then(|c| c.child(Kind::Args))
+            })
+            .map(|a| a.children().filter(|c| !c.is_token()).collect())
+            .unwrap_or_default();
+        if !m.params.is_empty() && call.is_none() {
             return Err(Some(not_built(
                 attr,
                 name,
-                "it is used as an attribute and takes arguments",
+                "its arguments are written where this compiler cannot read them",
             )));
         }
-        let made = self.run_code(m, Some(d), &[], text, attr)?;
+        if m.params
+            .iter()
+            .any(|p| matches!(p.kind, ParamKind::Code(..)))
+        {
+            return Err(Some(not_built(
+                attr,
+                name,
+                "it is used as an attribute and takes code",
+            )));
+        }
+        let args_text = call.as_deref().unwrap_or(text);
+        let body = d.sig.as_ref().and_then(|s| s.body);
+        if d.sig.is_some() && body.is_none() {
+            return Err(Some(Diagnostic::new(
+                codes::WRONG_POSITION,
+                format!("`{name}` is used on a function with no body"),
+                attr,
+                "on a function declared without a body",
+            )));
+        }
+        let mutable = subject.mutable;
+        let made = self.run_code(m, Some(d), &arg_nodes, args_text, attr)?;
         self.uses += 1;
         let n = self.uses;
         let mut generated = Built::default();
         let mut env: HashMap<String, Value> = HashMap::new();
+        if let Some(b) = body {
+            env.insert(
+                code::BODY.into(),
+                Value::Arg {
+                    name: code::BODY.into(),
+                    kind: ParamKind::Code(Category::Expr, None),
+                    span: b,
+                    text: text[b.start as usize..b.end as usize].to_string(),
+                },
+            );
+        }
         for l in &made.lets {
             if let Init::NewVar(Source::Written(base)) = &l.init {
                 env.insert(l.name.clone(), Value::Var(format!("{base}{GENERATED}{n}")));
@@ -1872,12 +2018,32 @@ impl State<'_> {
             Span::new(span.start, remove.start),
         );
         b.push(&blank(&text[remove.start as usize..remove.end as usize]));
-        b.copy(
-            &text[remove.end as usize..span.end as usize],
-            Span::new(remove.end, span.end),
-        );
-        b.push("\n");
-        b.append(&generated);
+        match body {
+            // a function taken by `&mut` keeps all but its body, which is
+            // what the macro gave (`macro.use.subject-mut`)
+            Some(at) if mutable => {
+                b.copy(
+                    &text[remove.end as usize..at.start as usize],
+                    Span::new(remove.end, at.start),
+                );
+                b.push("{ ");
+                b.append(&generated);
+                b.push(" }");
+                b.copy(
+                    &text[at.end as usize..span.end as usize],
+                    Span::new(at.end, span.end),
+                );
+                b.push("\n");
+            }
+            _ => {
+                b.copy(
+                    &text[remove.end as usize..span.end as usize],
+                    Span::new(remove.end, span.end),
+                );
+                b.push("\n");
+                b.append(&generated);
+            }
+        }
         let base = b.text.len();
         b.append(&checks);
         let notes = std::mem::take(&mut self.marks)
@@ -1909,6 +2075,31 @@ impl State<'_> {
         text: &str,
         span: Span,
     ) -> Result<Macro, Option<Diagnostic>> {
+        // the options, given by name after the others (`macro.use.options`)
+        let options = self.options_of(&m.params);
+        let (named, args): (Vec<Node>, Vec<Node>) = args
+            .iter()
+            .partition(|a| options.is_some() && option_parts(**a, text).is_some());
+        let args = args.as_slice();
+        let positional = m.params.len() - usize::from(options.is_some());
+        if options.is_some()
+            && args.len() > positional
+            && !m.params[..positional].iter().any(|p| p.variadic)
+        {
+            return Err(Some(
+                Diagnostic::new(
+                    codes::BAD_ARGUMENTS,
+                    format!("the options of `{}` are given by name", m.name),
+                    args[positional].span(),
+                    "given by position",
+                )
+                .note("options are written `key = value`, after the other arguments"),
+            ));
+        }
+        let options_value = match options {
+            Some(o) => Some(self.options_value(m, o, &named, text, span)?),
+            None => None,
+        };
         let Some(code) = &mut self.code else {
             return Err(None);
         };
@@ -1927,25 +2118,51 @@ impl State<'_> {
         }
         // each parameter's arguments: a variadic one takes those the others
         // leave; the use's template has a parameter for each argument
-        let rest = (args.len() + 1).saturating_sub(m.params.len());
+        let rest = (args.len() + 1).saturating_sub(positional);
         let mut values = Vec::new();
+        let mut params: Vec<def::Param> = Vec::new();
+        // a function's body is placed as an argument of the use is
+        let function = subject.as_ref().is_some_and(|d| d.sig.is_some());
+        let subject_name = subject.as_ref().map(|d| d.name.clone());
+        if function {
+            params.push(def::Param {
+                name: code::BODY.into(),
+                kind: ParamKind::Code(Category::Expr, None),
+                ty: None,
+                variadic: false,
+            });
+        }
         if let Some(d) = subject {
             values.push(code::Arg::Decl(d));
         }
-        let mut params: Vec<def::Param> = Vec::new();
         let mut at = 0;
-        for p in &m.params {
+        for p in &m.params[..positional] {
             let take = if p.variadic { rest } else { 1 };
             let mut one = Vec::new();
             for (k, a) in args[at..at + take].iter().enumerate() {
                 let i = at + k;
                 one.push(match &p.kind {
                     ParamKind::Code(..) => code::Arg::Code(i),
+                    ParamKind::Lit(Lit::Named(t)) => self
+                        .literals
+                        .value(t, expression_of(*a), text)
+                        .map_err(|(why, at)| {
+                            Some(Diagnostic::new(
+                                codes::BAD_ARGUMENTS,
+                                why,
+                                at,
+                                "not a literal of the parameter's type",
+                            ))
+                        })?,
                     ParamKind::Lit(l) => {
                         let lit = literal(l, *a, text).and_then(|t| match l {
                             Lit::Bool => Some(code::Arg::Bool(t == "true")),
                             Lit::Int(ty) => int_value(&t, ty).map(code::Arg::Int),
-                            Lit::Str => None,
+                            Lit::Named(_) => None,
+                            Lit::Str => t
+                                .strip_prefix('"')
+                                .and_then(|t| t.strip_suffix('"'))
+                                .map(|t| code::Arg::Str(t.to_string())),
                         });
                         lit.ok_or_else(|| {
                             Some(Diagnostic::new(
@@ -1974,13 +2191,23 @@ impl State<'_> {
                 one.pop().expect("one argument")
             });
         }
+        if let (Some(o), Some(v)) = (options, options_value) {
+            params.push(o.clone());
+            values.push(v);
+        }
         let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+        let mutable = m.subject.as_ref().is_some_and(|s| s.mutable);
+        let entry = if mutable {
+            code::mut_entry(&m.name)
+        } else {
+            m.name.clone()
+        };
         let code::Ran {
             code: made,
             requires,
         } = code
             .runner
-            .call(&m.name, m.generics.len(), &values)
+            .call(&entry, m.generics.len(), &values)
             .map_err(|f| {
                 let mut d = Diagnostic::new(codes::EVALUATION, f.message, span, f.label)
                     .also(m.name_span, "the macro");
@@ -1989,7 +2216,10 @@ impl State<'_> {
                 }
                 Some(d)
             })?;
-        let (body, vars) = code::flatten(&made, &names, code.package, m.result).map_err(|why| {
+        // what a macro gives for a function it takes by `&mut` is the
+        // function's body
+        let category = if mutable { Category::Expr } else { m.result };
+        let (body, vars) = code::flatten(&made, &names, code.package, category).map_err(|why| {
             Some(Diagnostic::new(
                 codes::EVALUATION,
                 format!(
@@ -2004,11 +2234,37 @@ impl State<'_> {
             &code::Code::Template { id, .. } => code.package.templates[id].span,
             _ => m.name_span,
         };
+        // a body mentions its function's parameters, so it is placed only
+        // in its function (`macro.value.sig`)
+        if function && !mutable && body.contains(&format!("${}", code::BODY)) {
+            let of = subject_name.unwrap_or_default();
+            return Err(Some(
+                Diagnostic::new(
+                    codes::EVALUATION,
+                    format!("the body of `{of}` is placed outside `{of}`"),
+                    span,
+                    "used here",
+                )
+                .also(m.name_span, "the macro")
+                .note("a function's body mentions its parameters, so a macro places it only as the body of the same function, taking the function by `&mut`"),
+            ));
+        }
         self.requires = requires;
         let key = (m.name.clone(), body);
         if let Some(t) = self.made.get(&key) {
             return Ok(t.clone());
         }
+        let shaped;
+        let m = if mutable {
+            shaped = def::CodeMacro {
+                result: Category::Expr,
+                result_ty: None,
+                ..m.clone()
+            };
+            &shaped
+        } else {
+            m
+        };
         let t = def::code_template(m, &params, &key.1, &vars, at).map_err(|mut ds| {
             let mut d = ds.remove(0);
             d = d.also(span, "the use evaluated");
@@ -2016,6 +2272,105 @@ impl State<'_> {
         })?;
         self.made.insert(key, t.clone());
         Ok(t)
+    }
+
+    /// A macro's options parameter: its last, of a `Literal` struct type.
+    fn options_of<'m>(&self, params: &'m [def::Param]) -> Option<&'m def::Param> {
+        let p = params.last()?;
+        match &p.kind {
+            ParamKind::Lit(Lit::Named(t))
+                if matches!(
+                    self.literals.types.get(t.trim()),
+                    Some(literal::Declared::Struct(_))
+                ) =>
+            {
+                Some(p)
+            }
+            _ => None,
+        }
+    }
+
+    /// The options a use gives, each field given or its default.
+    #[allow(clippy::result_large_err)]
+    fn options_value(
+        &self,
+        m: &def::CodeMacro,
+        o: &def::Param,
+        given: &[Node],
+        text: &str,
+        span: Span,
+    ) -> Result<code::Arg, Option<Diagnostic>> {
+        let ParamKind::Lit(Lit::Named(ty)) = &o.kind else {
+            return Err(None);
+        };
+        let ty = ty.trim();
+        let Some(literal::Declared::Struct(fields)) = self.literals.types.get(ty) else {
+            return Err(None);
+        };
+        let bad = |why: String, at: Span, label: &str| {
+            Some(Diagnostic::new(
+                codes::BAD_ARGUMENTS,
+                why,
+                at,
+                label.to_string(),
+            ))
+        };
+        let mut by_key: HashMap<String, Node> = HashMap::new();
+        for g in given {
+            let Some((key, value)) = option_parts(*g, text) else {
+                continue;
+            };
+            if !fields.iter().any(|(n, _)| *n == key) {
+                return Err(bad(
+                    format!("`{ty}` has no field `{key}`"),
+                    g.span(),
+                    "not an option of the macro",
+                ));
+            }
+            if by_key.insert(key.clone(), value).is_some() {
+                return Err(bad(
+                    format!("the option `{key}` is given twice"),
+                    g.span(),
+                    "given again",
+                ));
+            }
+        }
+        let mut out = Vec::new();
+        for (n, t) in fields {
+            let v = match by_key.get(n) {
+                Some(v) => self
+                    .literals
+                    .value(t, *v, text)
+                    .map_err(|(why, at)| bad(why, at, "not a literal of the option's type"))?,
+                None if self.literals.default.contains(ty) => {
+                    self.literals.default_of(t).ok_or_else(|| {
+                        bad(
+                            format!(
+                                "the option `{n}` of `{}` has no default this compiler knows",
+                                m.name
+                            ),
+                            span,
+                            "not given",
+                        )
+                    })?
+                }
+                None => {
+                    return Err(Some(
+                        Diagnostic::new(
+                            codes::BAD_ARGUMENTS,
+                            format!("the option `{n}` of `{}` must be given", m.name),
+                            span,
+                            "not given",
+                        )
+                        .note(format!(
+                            "`{ty}` has no `Default`, so each of its fields is given"
+                        )),
+                    ));
+                }
+            };
+            out.push((n.clone(), v));
+        }
+        Ok(code::Arg::Fields(out))
     }
 
     fn var_name(&self, s: &Source, env: &HashMap<String, Value>) -> Option<String> {
@@ -2161,7 +2516,7 @@ impl Definition<'_> {
                     // a literal is a value of its type, given at the use
                     let ty = match l {
                         Lit::Bool => "bool".to_string(),
-                        Lit::Int(t) => t.clone(),
+                        Lit::Int(t) | Lit::Named(t) => t.clone(),
                         Lit::Str => "str".to_string(),
                     };
                     let name = format!("{}{GENERATED}p{}", p.name, self.params.len());
@@ -2465,7 +2820,7 @@ pub(crate) fn replace_word(text: &str, word: &str, by: &str) -> String {
 
 /// The decimal value of an integer literal of type `ty`, as `literal`
 /// gives it.
-fn int_value(t: &str, ty: &str) -> Option<String> {
+pub(crate) fn int_value(t: &str, ty: &str) -> Option<String> {
     let t = t.strip_suffix(ty).unwrap_or(t).replace('_', "");
     let (minus, t) = match t.strip_prefix('-') {
         Some(rest) => (true, rest.to_string()),
@@ -2485,6 +2840,59 @@ fn int_value(t: &str, ty: &str) -> Option<String> {
     } else {
         n.to_string()
     })
+}
+
+/// The arguments of an attribute `#[name(args)]` as a call that parses,
+/// each argument where it is written: the file's text with all else
+/// blank. `None` when there is no room before the arguments for the call.
+fn attribute_call(item: Node, attr: Span, text: &str) -> Option<String> {
+    let a = item
+        .children()
+        .find(|c| c.kind() == Kind::Attr && c.span() == attr)?;
+    let toks: Vec<Node> = a.children().collect();
+    let open = toks.iter().position(|t| t.kind() == Kind::LParen)?;
+    let close = toks.iter().rposition(|t| t.kind() == Kind::RParen)?;
+    let (from, to) = (
+        toks[open].span().end as usize,
+        toks[close].span().start as usize,
+    );
+    const BEFORE: &str = "fn a(){b(";
+    const AFTER: &str = ");}";
+    if from < BEFORE.len() || to + AFTER.len() > text.len() {
+        return None;
+    }
+    let mut out: Vec<u8> = text
+        .bytes()
+        .map(|b| if b == b'\n' { b'\n' } else { b' ' })
+        .collect();
+    out[from - BEFORE.len()..from].copy_from_slice(BEFORE.as_bytes());
+    out[from..to].copy_from_slice(&text.as_bytes()[from..to]);
+    out[to..to + AFTER.len()].copy_from_slice(AFTER.as_bytes());
+    String::from_utf8(out).ok()
+}
+
+/// An argument as the expression it is: a use's argument wraps it.
+fn expression_of(a: Node) -> Node {
+    let kids: Vec<Node> = a.children().filter(|c| !c.is_token()).collect();
+    match kids.as_slice() {
+        [e] if a.kind() == Kind::MacroArg => *e,
+        _ => a,
+    }
+}
+
+/// `key = value` written at the top level of an argument: the key and
+/// the value.
+fn option_parts<'t>(a: Node<'t>, text: &str) -> Option<(String, Node<'t>)> {
+    let e = expression_of(a);
+    if e.kind() != Kind::AssignExpr {
+        return None;
+    }
+    let parts: Vec<Node> = e.children().filter(|c| !c.is_token()).collect();
+    let [lhs, rhs] = parts.as_slice() else {
+        return None;
+    };
+    let key = lhs.text(text).trim();
+    names::is_identifier(key).then(|| (key.to_string(), *rhs))
 }
 
 /// The text a literal argument is placed as, if it is a literal of the

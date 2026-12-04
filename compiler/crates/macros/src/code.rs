@@ -31,6 +31,8 @@ pub enum Code {
     Named(String),
     /// pieces of a fragment, one after another
     Seq(Vec<Code>),
+    /// the body of the function a macro is used on (`macro.value.sig`)
+    Body,
     /// a template, by its index, of a category, with a value for each splice
     Template {
         id: usize,
@@ -57,6 +59,13 @@ pub enum Arg {
     /// an integer of the parameter's type, in decimal
     Int(String),
     Bool(bool),
+    /// a string, its text
+    Str(String),
+    Unit,
+    /// a value of a `Literal` struct: each field's
+    Fields(Vec<(String, Arg)>),
+    /// a value of a `Literal` enum: the variant and its fields
+    Variant(String, Vec<Arg>),
     /// the arguments of a variadic parameter
     Array(Vec<Arg>),
     /// the item a macro is used on
@@ -132,6 +141,16 @@ impl Runner for NoRunner {
 
 /// The name of the `macros` declarations' file in the code package.
 pub const PRELUDE: &str = "\u{A78F}macros.prvb";
+
+/// The parameter of a use's template that is the body of the function the
+/// macro is used on.
+pub const BODY: &str = "\u{A78F}body";
+
+/// The function of the code package that runs a macro taking its function
+/// by `&mut` on a copy, and gives the copy back.
+pub fn mut_entry(name: &str) -> String {
+    format!("{GENERATED}mut{name}")
+}
 
 /// A template of a macro with ordinary code.
 #[derive(Clone, Debug)]
@@ -400,6 +419,7 @@ pub fn package(
     }
     for (i, f) in files.iter().enumerate() {
         let mut edits: Vec<(u32, u32, String)> = Vec::new();
+        let mut extra = String::new();
         for (k, item) in f.parsed.tree.root().children().enumerate() {
             let span = item.span();
             let code = match item.kind() {
@@ -416,6 +436,14 @@ pub fn package(
                 };
                 dirs.insert(dir, ());
                 rewrite(item, f.text, m, &mut out, &mut edits, &mut most);
+                // a macro that takes its function by `&mut` runs on a copy
+                if m.subject.as_ref().is_some_and(|s| s.mutable) {
+                    extra.push_str(&format!(
+                        "\nfn {}(f: Fn) -> Fn {{ let mut g: Fn = f; {}(&mut g); g }}\n",
+                        mut_entry(&m.name),
+                        m.name
+                    ));
+                }
                 for d in std::mem::take(&mut out.found) {
                     out.diags.push((i, d));
                 }
@@ -424,12 +452,42 @@ pub fn package(
             } else {
                 // attributes are what macros read, and mean nothing to the
                 // code that runs them
+                let mut attrs: Vec<(u32, u32)> = Vec::new();
                 def::walk(item, &mut |n: Node| {
                     if n.kind() == Kind::Attr {
                         edits.push((n.span().start, n.span().end, crate::blank(n.text(f.text))));
+                        attrs.push((n.span().start, n.span().end));
                     }
                 });
+                // nor do the classes a macro value's type derives that the
+                // compiler derives (`Literal`), or whose derivation the
+                // language does not build yet (`Default`)
+                let mut gone: Vec<(u32, u32)> = Vec::new();
+                for (n, _, remove) in crate::decl::derive_entries(item, f.text) {
+                    let blanked = attrs
+                        .iter()
+                        .any(|&(a, z)| a <= remove.start && remove.end <= z);
+                    if (n == "Literal" || n == "Default") && !blanked {
+                        gone.push((remove.start, remove.end));
+                    }
+                }
+                // two entries removed side by side share the comma between
+                gone.sort();
+                let mut merged: Vec<(u32, u32)> = Vec::new();
+                for (a, z) in gone {
+                    match merged.last_mut() {
+                        Some(last) if a <= last.1 => last.1 = last.1.max(z),
+                        _ => merged.push((a, z)),
+                    }
+                }
+                for (a, z) in merged {
+                    edits.push((a, z, crate::blank(&f.text[a as usize..z as usize])));
+                }
             }
+        }
+        if !extra.is_empty() {
+            let end = f.text.len() as u32;
+            edits.push((end, end, std::mem::take(&mut extra)));
         }
         edits.sort_by_key(|e| (e.0, e.1));
         let mut text = String::new();
@@ -599,8 +657,15 @@ fn rewrite(
             // not moved twice: a place as it is, anything else held first
             let mut lets = String::new();
             let mut call = format!("{GENERATED}t{}({id}u32", args.len());
+            // a part of a function taken by `&mut` is read first: the core
+            // has no `&` of a place through the `&mut` beside its assignment
+            let through_mut = |a: &str| {
+                m.subject.as_ref().is_some_and(|s| {
+                    s.mutable && a.trim().split('.').next().map(str::trim) == Some(s.name.as_str())
+                })
+            };
             for (k, a) in args.iter().enumerate() {
-                if is_place(a) {
+                if is_place(a) && !through_mut(a) {
                     call.push_str(&format!(", &{a}"));
                 } else {
                     let v = format!("{GENERATED}s{id}x{k}");
@@ -930,6 +995,10 @@ fn prelude(most: usize) -> String {
          #[derive(Copy)] pub(mod) struct Variant<S> { pub(mod) name: str, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs }\n\
          #[derive(Copy)] pub(mod) struct Struct<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) fields: ConstArray<Field<S>>, pub(mod) attrs: Attrs, pub(mod) \u{A78F}h: u64 }\n\
          #[derive(Copy)] pub(mod) struct Enum<S> { pub(mod) name: str, pub(mod) ty: Type, pub(mod) variants: ConstArray<Variant<S>>, pub(mod) attrs: Attrs, pub(mod) \u{A78F}h: u64 }\n\
+         #[derive(Copy)] pub(mod) struct Param { pub(mod) name: str, pub(mod) ty: Type, pub(mod) attrs: Attrs }\n\
+         #[derive(Copy)] pub(mod) struct Sig { pub(mod) \u{A78F}h: u64 }\n\
+         impl Sig { pub(mod) fn named(&self, name: str) -> Sig { loop {} } pub(mod) fn args(&self) -> Args { loop {} } }\n\
+         #[derive(Copy)] pub(mod) struct Fn { pub(mod) name: str, pub(mod) params: ConstArray<Param>, pub(mod) attrs: Attrs, pub(mod) sig: Sig, pub(mod) body: Expr<\u{A78F}Any>, pub(mod) \u{A78F}h: u64 }\n\
          impl<S> Struct<S> { pub(mod) fn add_impl(&mut self, i: Impl<S>) { loop {} } }\n\
          impl<S> Enum<S> { pub(mod) fn add_impl(&mut self, i: Impl<S>) { loop {} } }\n",
     );
@@ -1065,6 +1134,10 @@ fn write(
             }
         }
         Code::Named(name) => text.push_str(name),
+        Code::Body => {
+            text.push('$');
+            text.push_str(BODY);
+        }
         Code::Var(k) => {
             let v = format!("{GENERATED}v{k}");
             if !vars.iter().any(|(x, _)| *x == v) {

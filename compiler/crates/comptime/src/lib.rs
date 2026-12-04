@@ -61,7 +61,18 @@ pub struct Comptime {
     package: Option<std::rc::Rc<CodePackage>>,
     /// the text of each literal of the code package, by its static
     texts: std::collections::HashMap<String, String>,
+    /// the code package's structs and enums, by name, for placing their
+    /// values as literals (`macro.literal`)
+    shapes: std::rc::Rc<Shapes>,
     limits: Limits,
+}
+
+/// The fields of each struct and the variants of each enum and generic
+/// enum, by name.
+#[derive(Default)]
+struct Shapes {
+    structs: std::collections::HashMap<String, Vec<(String, Ty)>>,
+    enums: std::collections::HashMap<String, Vec<(String, Vec<Ty>)>>,
 }
 
 impl Comptime {
@@ -70,6 +81,7 @@ impl Comptime {
             checked: None,
             package: None,
             texts: Default::default(),
+            shapes: Default::default(),
             limits: Limits::default(),
         }
     }
@@ -124,6 +136,33 @@ impl Runner for Comptime {
             }
             return found;
         }
+        let program = &elaborated.program;
+        self.shapes = std::rc::Rc::new(Shapes {
+            structs: program
+                .structs
+                .iter()
+                .map(|d| (d.name.clone(), d.fields.clone()))
+                .chain(
+                    program
+                        .generics
+                        .structs
+                        .iter()
+                        .map(|d| (d.definition.name.clone(), d.definition.fields.clone())),
+                )
+                .collect(),
+            enums: program
+                .enums
+                .iter()
+                .map(|d| (d.name.clone(), d.variants.clone()))
+                .chain(
+                    program
+                        .generics
+                        .enums
+                        .iter()
+                        .map(|d| (d.definition.name.clone(), d.definition.variants.clone())),
+                )
+                .collect(),
+        });
         self.texts = elaborated
             .program
             .statics
@@ -164,6 +203,7 @@ impl Runner for Comptime {
         };
         let mut host = Values {
             texts: self.texts.clone(),
+            shapes: self.shapes.clone(),
             package: self.package.clone(),
             ..Values::default()
         };
@@ -182,6 +222,7 @@ impl Runner for Comptime {
             .filter(|n| *n == function || n.ends_with(&tail))
             .collect();
         matching.dedup();
+        let shown = function;
         let function: &str = match matching.as_slice() {
             [one] => one.as_str(),
             [] => function,
@@ -205,13 +246,25 @@ impl Runner for Comptime {
             let types = vec![any; generics];
             prepared.call_generic(program, function, types, vals, limits, &mut host)
         };
+        // messages name the macro as it is written
+        let function = shown
+            .strip_prefix(GENERATED)
+            .map_or(shown, |m| m.strip_prefix("mut").unwrap_or(m));
         let chain = || {
             let mut calls = run.calls.clone();
             calls.dedup();
             format!("the calls when it stopped: {}", calls.join(" → "))
         };
         match &run.outcome {
-            Outcome::Returned(v) => match host.code(v) {
+            // a function a macro took by `&mut` comes back whole: what it
+            // gives is the body
+            Outcome::Returned(v) => match host.code(v).or_else(|| match v {
+                Val::Struct(fs) => fs
+                    .iter()
+                    .find(|(f, _)| f == "body")
+                    .and_then(|(_, b)| host.code(b)),
+                _ => None,
+            }) {
                 Some(code) => Ok(Ran {
                     code,
                     requires: std::mem::take(&mut host.requires),
@@ -246,6 +299,10 @@ impl Runner for Comptime {
                 fail.notes.push(chain());
                 Err(fail)
             }
+            // what the macro asked of a value that it cannot do
+            Outcome::Stuck(why) if why.starts_with(MISUSE) => {
+                Err(failure(format!("`{function}`: {}", &why[MISUSE.len()..])))
+            }
             Outcome::Stuck(why) => Err(failure(format!(
                 "evaluating `{function}` went wrong in the compiler: {why}"
             ))),
@@ -270,6 +327,7 @@ struct Values {
     package: Option<std::rc::Rc<CodePackage>>,
     /// what the run required (`macro.require`)
     requires: Vec<Requirement>,
+    shapes: std::rc::Rc<Shapes>,
 }
 
 enum Entry {
@@ -286,10 +344,17 @@ enum Entry {
     /// a declaration a template made, with the implementations attached
     /// to it (`macro.value.generated`)
     Generated(Code, Vec<Code>),
+    /// a function's signature: its name, what follows it, and its
+    /// parameters as arguments (`macro.value.sig`)
+    Sig(String, String, String),
 }
 
 const HANDLE: &str = "\u{A78F}h";
+/// How the host says that macro code used a value as the rule for it does
+/// not allow, as opposed to the compiler failing.
+const MISUSE: &str = "\u{A78F}misuse ";
 const ANY: &str = "\u{A78F}Any";
+const STR: &str = "\u{A78F}Str";
 
 impl Values {
     fn push(&mut self, e: Entry) -> Val {
@@ -307,6 +372,12 @@ impl Values {
             Arg::Code(i) => self.handle(Code::Arg(*i)),
             Arg::Int(n) => Val::Int(Int::parse(n).unwrap_or(Int::S(0))),
             Arg::Bool(b) => Val::Bool(*b),
+            Arg::Str(t) => self.push(Entry::Name(t.clone())),
+            Arg::Unit => Val::Unit,
+            Arg::Fields(fs) => {
+                Val::Struct(fs.iter().map(|(n, a)| (n.clone(), self.arg(a))).collect())
+            }
+            Arg::Variant(v, xs) => Val::Enum(v.clone(), xs.iter().map(|x| self.arg(x)).collect()),
             Arg::Array(xs) => {
                 let vs = xs.iter().map(|x| self.arg(x)).collect();
                 self.push(Entry::Array(vs))
@@ -318,6 +389,9 @@ impl Values {
     /// A declaration value, as the code package's `macros` declares it:
     /// a struct of names, types, attributes and arrays of parts.
     fn decl(&mut self, d: &Decl) -> Val {
+        if let Some(sig) = &d.sig {
+            return self.function(d, sig);
+        }
         let name = self.push(Entry::Name(d.name.clone()));
         let ty = self.push(Entry::Text(d.name.clone()));
         let attrs = self.attrs(&d.attrs);
@@ -373,6 +447,28 @@ impl Values {
             }
         }
         Ok(Val::Struct(fs))
+    }
+
+    /// A function's declaration value: its parameters, signature and body.
+    fn function(&mut self, d: &Decl, sig: &proverb_macros::decl::Sig) -> Val {
+        let name = self.push(Entry::Name(d.name.clone()));
+        let attrs = self.attrs(&d.attrs);
+        let params: Vec<Val> = d.parts.iter().map(|p| self.part(p, false)).collect();
+        let params = self.push(Entry::Array(params));
+        let s = self.push(Entry::Sig(
+            d.name.clone(),
+            sig.rest.clone(),
+            sig.args.clone(),
+        ));
+        let body = self.handle(Code::Body);
+        Val::Struct(vec![
+            ("name".into(), name),
+            ("params".into(), params),
+            ("attrs".into(), attrs),
+            ("sig".into(), s),
+            ("body".into(), body),
+            (HANDLE.into(), Val::Int(Int::S(i128::from(u64::MAX)))),
+        ])
     }
 
     fn part(&mut self, p: &Part, variant: bool) -> Val {
@@ -431,6 +527,7 @@ impl Values {
     fn code(&self, v: &Val) -> Option<Code> {
         match self.entry(v)? {
             Entry::Code(c) => Some(c.clone()),
+            Entry::Sig(name, rest, _) => Some(Code::Named(format!("{name}{rest}"))),
             Entry::Generated(c, impls) => {
                 let mut all = vec![c.clone()];
                 all.extend(impls.iter().cloned());
@@ -464,7 +561,54 @@ fn category(ty: &Ty) -> Option<Category> {
     })
 }
 
-/// A constant as the literal that builds it.
+impl Values {
+    /// A value of a `Literal` type as the literal that builds it.
+    fn literal(&self, ty: &Ty, v: &Val) -> Option<String> {
+        if let Some(t) = literal(ty, v) {
+            return Some(t);
+        }
+        match (ty, v) {
+            (Ty::Unit, Val::Unit) => Some("()".into()),
+            // a `str` of macro code is held by the host
+            (Ty::Named(n), _) if last(n) == STR => Some(format!("{:?}", self.text(v)?)),
+            (Ty::Named(n), Val::Struct(fs)) => {
+                let fields = self.shapes.structs.get(n)?;
+                let mut parts = Vec::new();
+                for (f, t) in fields {
+                    let (_, x) = fs.iter().find(|(g, _)| g == f)?;
+                    parts.push(format!("{f}: {}", self.literal(t, x)?));
+                }
+                Some(format!("{} {{ {} }}", last(n), parts.join(", ")))
+            }
+            (Ty::Named(n), Val::Enum(v, xs)) => {
+                let (_, ts) = self.shapes.enums.get(n)?.iter().find(|(w, _)| w == v)?;
+                self.variant(&format!("{}::{v}", last(n)), ts, xs)
+            }
+            // `Option<T>`, whose variants are named alone and whose one
+            // field is its argument
+            (Ty::Apply(n, args, _), Val::Enum(v, xs))
+                if last(n) == "Option" && self.shapes.enums.contains_key(n) =>
+            {
+                let [t] = args.as_slice() else {
+                    return None;
+                };
+                self.variant(v, &vec![t.clone(); xs.len()], xs)
+            }
+            _ => None,
+        }
+    }
+
+    fn variant(&self, head: &str, ts: &[Ty], xs: &[Val]) -> Option<String> {
+        if xs.is_empty() {
+            return Some(head.to_string());
+        }
+        let parts: Option<Vec<String>> =
+            ts.iter().zip(xs).map(|(t, x)| self.literal(t, x)).collect();
+        Some(format!("{head}({})", parts?.join(", ")))
+    }
+}
+
+/// A constant of a type with no fields as the literal that builds it.
 fn literal(ty: &Ty, v: &Val) -> Option<String> {
     Some(match (ty, v) {
         (Ty::Bool, Val::Bool(b)) => b.to_string(),
@@ -587,7 +731,25 @@ impl Host for Values {
             .and_then(category)
             .ok_or_else(|| "a template whose type is not code".to_string())?;
         let mut holes = Vec::new();
-        for (ty, v) in types.iter().skip(1).zip(&args[1..]) {
+        for (k, (ty, v)) in types.iter().skip(1).zip(&args[1..]).enumerate() {
+            // a signature declares a function: it is placed after `fn`
+            // (`macro.value.sig`)
+            if let Some(Entry::Sig(..)) = self.entry(v) {
+                let after_fn = self
+                    .package
+                    .as_ref()
+                    .and_then(|p| p.templates.get(id))
+                    .and_then(|t| t.pieces.get(k))
+                    .is_some_and(|piece| {
+                        piece.trim_end().strip_suffix("fn").is_some_and(|before| {
+                            before.is_empty()
+                                || before.ends_with(|c: char| !c.is_alphanumeric() && c != '_')
+                        })
+                    });
+                if !after_fn {
+                    return Err(format!("{MISUSE}a Signature can be placed only after fn"));
+                }
+            }
             holes.push(if let Some(c) = self.code(v) {
                 Hole::Code(c)
             } else if let Some(Entry::Name(n)) = self.entry(v) {
@@ -597,7 +759,7 @@ impl Host for Values {
             } else if category_of_value(ty) {
                 return Err("a code value without a handle".into());
             } else {
-                Hole::Lit(literal(ty, v).ok_or_else(|| {
+                Hole::Lit(self.literal(ty, v).ok_or_else(|| {
                     format!("a value of type {ty:?} cannot be placed in a template")
                 })?)
             });
@@ -625,6 +787,8 @@ const METHODS: &[&str] = &[
     "ConstArray::is_empty",
     "Struct::add_impl",
     "Enum::add_impl",
+    "Sig::named",
+    "Sig::args",
 ];
 
 fn method(f: &str) -> Option<&'static str> {
@@ -657,6 +821,18 @@ impl Values {
                     }
                     _ => Err("`add_impl` on a declaration the macro did not generate".into()),
                 }
+            }
+            ("Sig::named", Some(Entry::Sig(_, rest, args_))) => {
+                let (rest, args_) = (rest.clone(), args_.clone());
+                let name = args
+                    .get(1)
+                    .and_then(|n| self.text(n))
+                    .ok_or("a signature named by what is not text")?;
+                Ok(self.push(Entry::Sig(name, rest, args_)))
+            }
+            ("Sig::args", Some(Entry::Sig(_, _, a))) => {
+                let a = a.clone();
+                Ok(self.handle(Code::Named(a)))
             }
             ("ConstArray::len", Some(Entry::Array(vs))) => Ok(Val::Int(Int::S(vs.len() as i128))),
             ("ConstArray::is_empty", Some(Entry::Array(vs))) => Ok(Val::Bool(vs.is_empty())),

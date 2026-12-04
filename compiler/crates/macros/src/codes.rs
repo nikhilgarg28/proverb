@@ -29,6 +29,8 @@ pub const COLLISION: Code = Code(415);
 pub const NOT_READY: Code = Code(416);
 /// An attribute of a part that is not as `macro.attr` says.
 pub const ATTR: Code = Code(417);
+/// A type declared or used as `Literal` that is not one.
+pub const LITERAL: Code = Code(418);
 
 /// Every code of this crate's range that it reports.
 pub const ALL: &[Code] = &[
@@ -49,6 +51,7 @@ pub const ALL: &[Code] = &[
     COLLISION,
     NOT_READY,
     ATTR,
+    LITERAL,
     // INELIGIBLE needs a static or a `trusted` function in the macro's
     // code, which elaboration does not translate yet: no case reaches it
 ];

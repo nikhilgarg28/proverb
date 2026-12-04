@@ -41,6 +41,9 @@ pub enum Lit {
     Str,
     Bool,
     Int(String),
+    /// another type, as written: a member of `Literal` at a use, or the
+    /// options (`macro.use.options`)
+    Named(String),
 }
 
 #[derive(Clone, Debug)]
@@ -327,8 +330,12 @@ impl Reader<'_> {
                 }
             }
         }
+        // options, of a named type, may follow the variadic parameter
+        let options_last = params
+            .last()
+            .is_some_and(|p| matches!(p.kind, ParamKind::Lit(Lit::Named(_))));
         if let Some(k) = params.iter().position(|p| p.variadic)
-            && k + 1 < params.len()
+            && k + 1 + usize::from(options_last) < params.len()
         {
             let at = node
                 .child(Kind::Params)
@@ -362,7 +369,10 @@ impl Reader<'_> {
             return None;
         };
         self.before_body = Some(self.diags.len());
-        if self.subject.is_some() || result == Some(Category::Item) {
+        let named = params
+            .iter()
+            .any(|p| matches!(p.kind, ParamKind::Lit(Lit::Named(_))));
+        if self.subject.is_some() || result == Some(Category::Item) || named {
             // only ordinary code reads a declaration or gives one
             self.diags.push(not_yet(
                 name_span,
@@ -426,12 +436,6 @@ impl Reader<'_> {
             }
             params.push(self.param(p)?);
         }
-        if params
-            .iter()
-            .any(|p| matches!(p.kind, ParamKind::Lit(Lit::Str)))
-        {
-            return None;
-        }
         let result = self.result(node, name_span)?;
         let result_ty = node
             .child(Kind::Ret)
@@ -476,11 +480,17 @@ impl Reader<'_> {
 
     /// A parameter of a declaration type: the item a macro is used on.
     fn subject(&mut self, p: Node) -> Option<Subject> {
-        let ty = type_after_colon(p)?;
+        let written = type_after_colon(p)?;
+        // `&mut Fn`: the mode is the subject's, the type the rest
+        let ty = if written.kind() == Kind::RefType {
+            written.children().find(|c| !c.is_token())?
+        } else {
+            written
+        };
         let (head, arg) = head(ty, self.text)?;
         let kind = DECLS.iter().find(|d| **d == head)?;
         let mutable = p.children().any(|c| c.kind() == Kind::Mut)
-            || ty.text(self.text).trim_start().starts_with("&mut");
+            || written.text(self.text).trim_start().starts_with("&mut");
         Some(Subject {
             name: p.child(Kind::Ident)?.text(self.text).to_string(),
             kind: kind.to_string(),
@@ -528,6 +538,10 @@ impl Reader<'_> {
                 ("str", None) => ParamKind::Lit(Lit::Str),
                 ("bool", None) => ParamKind::Lit(Lit::Bool),
                 (int, None) if INT_TYPES.contains(&int) => ParamKind::Lit(Lit::Int(int.into())),
+                // whether it is `Literal` is known from the package
+                (n, _) if !crate::MACRO_TYPES.contains(&n) && !self.generics.contains(n) => {
+                    ParamKind::Lit(Lit::Named(ty.text(self.text).trim().to_string()))
+                }
                 _ => {
                     self.diags.push(not_yet(
                         ty.span(),
@@ -600,6 +614,11 @@ impl Reader<'_> {
 
     fn result(&mut self, node: Node, name_span: Span) -> Option<Category> {
         let name = self.name.clone();
+        // a macro that takes its function by `&mut` gives its body
+        // (`macro.use.subject-mut`)
+        if node.child(Kind::Ret).is_none() && self.subject.as_ref().is_some_and(|s| s.mutable) {
+            return Some(Category::Expr);
+        }
         let Some(ret) = node.child(Kind::Ret) else {
             self.diags.push(
                 Diagnostic::new(
