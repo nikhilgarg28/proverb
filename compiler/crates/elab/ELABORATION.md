@@ -457,3 +457,14 @@ labelled together until core retains statement-level source provenance.
 Existing source-to-core proof/certificate limitations still apply; this does
 not implement general logical bit functions or typed arithmetic certificates,
 nor the draft RFC 0003 assurance migration.
+
+### Diverging binding initializers
+
+When both branches of a binding initializer return, its empty type reaches the
+enclosing block even if the binding has a different annotated type. Such a
+function needs no unreachable tail expression. Nested bindings and proof-valued
+bindings preserve this control fact; returning from only one branch is not
+enough. Statements after the initializer still undergo type checking. Generic
+move-only returns are checked and executed in both compilation profiles through
+C, Cranelift and LLVM, with the corresponding source typing covered independently
+by the Lean frontend reference.

@@ -202,3 +202,10 @@ separately distinguish Copy, Discard and plain values, RHS-before-drop ordering
 and stale equations. Dictionary and specialized backend executions check the
 same fixture. General mutable/resource contracts, associated/projected replacement
 and changing carried availability remain outside this increment.
+
+
+Initializer-divergence source coverage enters the actual-kernel and source-scope
+corpora. The independent frontend checks all functions of the new UI case at
+both target widths, supplemented by native source-tree tests and mutation
+controls. This adds represented frontend type coverage, not a general
+control-flow inference algorithm or a source-to-core preservation theorem.

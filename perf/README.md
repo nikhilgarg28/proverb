@@ -408,3 +408,13 @@ and small-core checking changes -0.002%. The new diagnostic source changes from
 a panic to explicit unsupported status; it is not accepted proof construction.
 Sources, frozen hashes, verdicts and samples remain, with no wall-time or runtime
 speed claim.
+
+
+`generic-proof-let-divergence.json` pairs frozen 3ced80a with initializer control
+propagation. Existing accepted sources change less than +0.005% type-checking
+and +0.009% elaboration instructions; the unchanged mixed package changes
++0.0023% / +0.0320% with identical diagnostics. Small-core instructions change
++0.0017%. The new source changes from rejection to acceptance, so its baseline
+cost is not equivalent work. Exact sources, hashes, verdicts and raw samples
+remain; no precise wall-time or runtime-speed claim is made. Long-loop stress
+was not repeated.

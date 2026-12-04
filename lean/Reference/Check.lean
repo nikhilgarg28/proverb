@@ -487,7 +487,8 @@ partial def block (n : Nat) (exp : Option Ty) (res : Bool := false) : B Ty := do
     let s := stmts[i]!
     let last := i + 1 == stmts.size
     match f.kind s with
-    | "LetStmt" => letStmt s
+    | "LetStmt" =>
+      if ← letStmt s then diverges := true
     | "ExprStmt" =>
       let some e := (f.nodes s)[0]? | continue
       let semi := f.has s "Semi"
@@ -507,7 +508,9 @@ partial def block (n : Nat) (exp : Option Ty) (res : Bool := false) : B Ty := do
   expect (f.elems[n]!.next - 1) t exp
   return t
 
-partial def letStmt (n : Nat) : B Unit := do
+/-- Whether evaluating this binding prevents the following statement from
+running. The annotation classifies the bound value, not initializer control. -/
+partial def letStmt (n : Nat) : B Bool := do
   let f ← file
   let cx ← read
   let parts := f.nodes n
@@ -519,6 +522,7 @@ partial def letStmt (n : Nat) : B Unit := do
     for tok in notTypes cx.w cx.fi a do report "P0209" tok
   let mut t := Ty.unknown
   let mut mode := Mode.val
+  let mut diverges := false
   match init with
   | some e =>
     if f.kind e == "RefExpr" then
@@ -530,6 +534,7 @@ partial def letStmt (n : Nat) : B Unit := do
       else if mode == .mut then changeable (f.nodes e)[0]! e
     else
       let found ← expr e annTy
+      diverges := (← shallow found) == .never
       t := annTy.getD found
   | none =>
     t ← match annTy with
@@ -541,6 +546,7 @@ partial def letStmt (n : Nat) : B Unit := do
     if init.isNone then
       if let some tok := f.child p "Ident" then
         modify fun s => { s with locals := s.locals.modify tok fun l => { l with later := true } }
+  return diverges
 
 partial def ifExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   let f ← file

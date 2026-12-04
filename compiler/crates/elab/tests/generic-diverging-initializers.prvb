@@ -1,0 +1,28 @@
+fn select<T: ?Discard>(value: T, first: bool) -> (r: T) gives(@(r === value)) {
+    let proof: @(0 === 0) = if first { return value; } else { return value; };
+}
+
+fn nested<T: ?Discard>(value: T, first: bool) -> (r: T) gives(@(r === value)) {
+    let outer: @(0 === 0) = {
+        let inner: @(0 === 0) = if first { return value; } else { return value; };
+    };
+}
+
+fn unannotated(first: bool) -> u32 {
+    let value = if first { return 3; } else { return 4; };
+}
+
+fn annotated(first: bool) -> u32 {
+    let value: bool = if first { return 5; } else { return 6; };
+}
+
+struct Value { value: u32 }
+fn main() -> u32 {
+    let a = select<Value>(Value { value: 1 }, true);
+    let b = select<Value>(Value { value: 2 }, false);
+    let c = nested<Value>(Value { value: 7 }, true);
+    let d = nested<Value>(Value { value: 8 }, false);
+    if a.value == 1 && b.value == 2 && c.value == 7 && d.value == 8
+        && unannotated(true) == 3 && unannotated(false) == 4
+        && annotated(true) == 5 && annotated(false) == 6 { 42 } else { 0 }
+}

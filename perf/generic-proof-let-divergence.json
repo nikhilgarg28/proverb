@@ -1,0 +1,1309 @@
+{
+  "machine": "b038eec645a2",
+  "base_revision": "3ced80aee8b70289a93f5d619b530f77f125b77c",
+  "scope": "Paired type-checking and elaboration costs for preservation of initializer divergence. Existing accepted sources and unchanged mixed package are compared. New source is rejected by baseline, so its previous rejection is not equivalent accepted work. Exact binary hashes, inputs, verdicts and all samples are retained. No runtime speed claim; long-loop stress not repeated.",
+  "binaries": {
+    "before": {
+      "xtask": "9d54450bed49dde3a125562e7ac4094d5ab01190169da3737001608bd8cb159b",
+      "proverb": "86e8269790657593400d8cec7d79c4635336e0d5fe661e939f36e5faa47b42a1"
+    },
+    "divergence": {
+      "xtask": "6c7a1d04c8c7daf942a501d4738043cbd6ee65a2cee0e47cea7a86a66eaf87d3",
+      "proverb": "9e52fadf2fdac8cba6ceb0a909a6da3e301cfecc5fb063b0b46cb3738790e73c"
+    }
+  },
+  "cases": [
+    {
+      "name": "sparse_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let y8 = identity(x); let y9 = identity(x); let y10 = identity(x); let y11 = identity(x); let y12 = identity(x); let y13 = identity(x); let y14 = identity(x); let y15 = identity(x); let y16 = identity(x); let y17 = identity(x); let y18 = identity(x); let y19 = identity(x); let y20 = identity(x); let y21 = identity(x); let y22 = identity(x); let y23 = identity(x); let y24 = identity(x); let y25 = identity(x); let y26 = identity(x); let y27 = identity(x); let y28 = identity(x); let y29 = identity(x); let y30 = identity(x); let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "types": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 3.5637429999999997,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9560
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.551974,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9596
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.75785,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9564
+            }
+          ],
+          "instructions": 30549645
+        },
+        "divergence": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 3.9131799999999997,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9744
+            },
+            {
+              "accepted": true,
+              "check_ms": 4.642091,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9604
+            },
+            {
+              "accepted": true,
+              "check_ms": 4.326552,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9692
+            }
+          ],
+          "instructions": 30551064
+        }
+      },
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 4.9695160000000005,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13260
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.9868289999999997,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13236
+            },
+            {
+              "accepted": true,
+              "check_ms": 4.752063,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13324
+            }
+          ],
+          "instructions": 25328027
+        },
+        "divergence": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 5.502446,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13252
+            },
+            {
+              "accepted": true,
+              "check_ms": 4.042722,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13636
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.7287470000000003,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13256
+            }
+          ],
+          "instructions": 25330090
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-let-divergence-perf/sparse_32.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.097404,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.594189,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.911011,
+                "stage": "resolve"
+              },
+              {
+                "ms": 5.171325,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 5.6086540000000005,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.662234,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.043414999999999995,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.018177,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 18.303819999999998
+          }
+        },
+        "divergence": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-let-divergence-perf/sparse_32.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.231463,
+                "stage": "read-input"
+              },
+              {
+                "ms": 7.7273000000000005,
+                "stage": "parse"
+              },
+              {
+                "ms": 2.119791,
+                "stage": "resolve"
+              },
+              {
+                "ms": 8.543558999999998,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 58.418037,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 4.213423,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.056574,
+                "stage": "erase"
+              },
+              {
+                "ms": 0.050776,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 87.787867
+          }
+        }
+      }
+    },
+    {
+      "name": "generic_join",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn choose<T: Copy>(x: T, y: T, branch: bool) -> T {\n    let result = if branch { x } else { y };\n    let old = result;\n    let h: @(same<ModelOf<T>>(old,old)) = {\n        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));\n        _\n    };\n    let result = identity<T>(result);\n    prove(same<ModelOf<T>>(old,result));\n    { prove(same<ModelOf<T>>(old,old)) by h; };\n    prove(same<ModelOf<T>>(old,old)) by h;\n    result\n}\nfn main() -> u32 {\n    let flag = choose<bool>(false,true,true);\n    if flag { 0 } else { choose<u32>(7,42,false) }\n}\n",
+      "types": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 12.346124,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9752
+            },
+            {
+              "accepted": true,
+              "check_ms": 6.706908,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9660
+            },
+            {
+              "accepted": true,
+              "check_ms": 6.649312999999999,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9724
+            }
+          ],
+          "instructions": 30520833
+        },
+        "divergence": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 3.54215,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 10056
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.815295,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9848
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.3026549999999997,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9780
+            }
+          ],
+          "instructions": 30521065
+        }
+      },
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 16.016583,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14028
+            },
+            {
+              "accepted": true,
+              "check_ms": 7.716655,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 13952
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.136797,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14040
+            }
+          ],
+          "instructions": 56055494
+        },
+        "divergence": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 14.030897000000001,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14288
+            },
+            {
+              "accepted": true,
+              "check_ms": 10.777394,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14296
+            },
+            {
+              "accepted": true,
+              "check_ms": 9.186076,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 14224
+            }
+          ],
+          "instructions": 56056380
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-let-divergence-perf/generic_join.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.344882,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.461923,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.891121,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.855977,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 11.275542,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 3.387812,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 2.470221,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 1.458402,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.034241,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 29.761552000000002
+          }
+        },
+        "divergence": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-let-divergence-perf/generic_join.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.066048,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.247313,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.863529,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.730848,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 8.602578,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 2.848822,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 1.90277,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 1.0138930000000002,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.024156,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 23.59891
+          }
+        }
+      }
+    },
+    {
+      "name": "logical_forall",
+      "source": "use std::logical::ModelOf;\nlogic fn self_eq<A:Logical+Copy>()->@(forall |x:A| x === x) { |x| _ }\nlogic fn trans<A:Logical+Copy>()->@(forall |a:A,b:A,c:A| a === b ==> b === c ==> a === c) {\n    |a,b,c,ab,bc| { rewrite a => b using ab; rewrite b => c using bc; _ }\n}\nlogic fn apply<A:Logical+Copy>(x:A,h:@(forall |y:A| y === y))->@(x === x) { h(x) }\nlogic fn apply_implication(n:Nat,h:@(forall |x:Nat| x === 0 ==> x <= 0))->@(n === 0 ==> n <= 0) {\n    |zero| h(n,zero)\n}\nlogic fn models<T:?Discard>()->@(forall |x:ModelOf<T>| x === x) { |x| _ }\nlogic fn pred(n:Nat)->Prop { n === n }\nlogic fn export_predicates()->@(forall |x:Nat| pred(x)) {\n    |x| { rewrite pred(x) => (x === x) using unfold!(pred(x)); _ }\n}\nlogic fn use_pred(n:Nat,h:@(forall |x:Nat| pred(x)))->@(pred(n)) { h(n) }\n#[derive(Copy)] struct Pair { a:u32,b:u32 }\nfn same<T:Copy>(x:T)->(r:T) gives(@(x === r)) {\n    let all=models<T>();\n    prove(x === x) by all(x);\n    x\n}\nfn main()->u32 { let p=same<Pair>(Pair { a:42,b:17 }); p.a }\n\ntrait Facts {\n    logic fn p(n:Nat)->Prop;\n    logic fn all()->@(forall |n:Nat| Self::p(n));\n}\nimpl Facts for u32 {\n    logic fn p(n:Nat)->Prop { n === n }\n    logic fn all()->@(forall |i:Nat| Self::p(i)) {\n        |n| { rewrite Self::p(n) => (n === n) using unfold!(Self::p(n)); _ }\n    }\n}\nlogic fn use_all<T:Facts>(n:Nat)->@(T::p(n)) { T::all()(n) }\nlogic fn quantified_prop()->@(forall |p:Prop| p ==> p) { |p,h| h }\nlogic fn pair_field()->@(forall |p:ModelOf<Pair>| p.a === p.a) { |p:ModelOf<Pair>| _ }\n\nlogic fn parenthesized()->@(forall |n:Nat| n === n) { (|n| _) }\n",
+      "types": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 4.53473,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9916
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.311307,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9684
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.678541,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9728
+            }
+          ],
+          "instructions": 30690854
+        },
+        "divergence": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 4.026848,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9948
+            },
+            {
+              "accepted": true,
+              "check_ms": 5.769459,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 10104
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.371176,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 10052
+            }
+          ],
+          "instructions": 30690941
+        }
+      },
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 10.238622,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15744
+            },
+            {
+              "accepted": true,
+              "check_ms": 9.921672,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15728
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.878237,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15960
+            }
+          ],
+          "instructions": 46999909
+        },
+        "divergence": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 8.01496,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 16048
+            },
+            {
+              "accepted": true,
+              "check_ms": 9.650114,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 16112
+            },
+            {
+              "accepted": true,
+              "check_ms": 8.276486,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 15908
+            }
+          ],
+          "instructions": 46999909
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-let-divergence-perf/logical_forall.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.104144,
+                "stage": "read-input"
+              },
+              {
+                "ms": 7.022516,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.441065,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.967081,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 57.944726,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 37.338471999999996,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 18.954257,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.17862499999999998,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 128.387785
+          }
+        },
+        "divergence": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-let-divergence-perf/logical_forall.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.14829,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.246944,
+                "stage": "parse"
+              },
+              {
+                "ms": 0.8362200000000001,
+                "stage": "resolve"
+              },
+              {
+                "ms": 3.825961,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 9.727027,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 35.417904,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 18.326503000000002,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.017336,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 72.871055
+          }
+        }
+      }
+    },
+    {
+      "name": "diverging_initializers",
+      "source": "fn select<T: ?Discard>(value: T, first: bool) -> (r: T) gives(@(r === value)) {\n    let proof: @(0 === 0) = if first { return value; } else { return value; };\n}\n\nfn nested<T: ?Discard>(value: T, first: bool) -> (r: T) gives(@(r === value)) {\n    let outer: @(0 === 0) = {\n        let inner: @(0 === 0) = if first { return value; } else { return value; };\n    };\n}\n\nfn unannotated(first: bool) -> u32 {\n    let value = if first { return 3; } else { return 4; };\n}\n\nfn annotated(first: bool) -> u32 {\n    let value: bool = if first { return 5; } else { return 6; };\n}\n\nstruct Value { value: u32 }\nfn main() -> u32 {\n    let a = select<Value>(Value { value: 1 }, true);\n    let b = select<Value>(Value { value: 2 }, false);\n    let c = nested<Value>(Value { value: 7 }, true);\n    let d = nested<Value>(Value { value: 8 }, false);\n    if a.value == 1 && b.value == 2 && c.value == 7 && d.value == 8\n        && unannotated(true) == 3 && unannotated(false) == 4\n        && annotated(true) == 5 && annotated(false) == 6 { 42 } else { 0 }\n}\n",
+      "types": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 4.262168,
+              "errors": 4,
+              "parse_ms": 0.0,
+              "rss_kb": 9656
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.815595,
+              "errors": 4,
+              "parse_ms": 0.0,
+              "rss_kb": 9760
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.9783960000000005,
+              "errors": 4,
+              "parse_ms": 0.0,
+              "rss_kb": 9688
+            }
+          ],
+          "instructions": 30893750
+        },
+        "divergence": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 5.611667,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9868
+            },
+            {
+              "accepted": true,
+              "check_ms": 3.576309,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 10100
+            },
+            {
+              "accepted": true,
+              "check_ms": 4.109801,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 9940
+            }
+          ],
+          "instructions": 30879675
+        }
+      },
+      "elab": {
+        "before": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 2.524531,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12044
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.5946630000000002,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12092
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.562936,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12220
+            }
+          ],
+          "instructions": 7170159
+        },
+        "divergence": {
+          "samples": [
+            {
+              "accepted": true,
+              "check_ms": 1.521465,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12356
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.318364,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12388
+            },
+            {
+              "accepted": true,
+              "check_ms": 1.315841,
+              "errors": 0,
+              "parse_ms": 0.0,
+              "rss_kb": 12356
+            }
+          ],
+          "instructions": 7168091
+        }
+      },
+      "source_check": {
+        "before": {
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "error[P0200]: the function returns `T`, and its body ends without a value\n --> /tmp/proverb-let-divergence-perf/diverging_initializers.prvb:3:1\n  |\n1 | fn select<T: ?Discard>(value: T, first: bool) -> (r: T) gives(@(r === value)) {\n  |                                                  ------ the function returns `T`\n...\n3 | }\n  | ^ the block ends here\n\nerror[P0200]: the function returns `T`, and its body ends without a value\n --> /tmp/proverb-let-divergence-perf/diverging_initializers.prvb:9:1\n  |\n5 | fn nested<T: ?Discard>(value: T, first: bool) -> (r: T) gives(@(r === value)) {\n  |                                                  ------ the function returns `T`\n...\n9 | }\n  | ^ the block ends here\n\nerror[P0200]: the function returns `u32`, and its body ends without a value\n  --> /tmp/proverb-let-divergence-perf/diverging_initializers.prvb:13:1\n   |\n11 | fn unannotated(first: bool) -> u32 {\n   |                                --- the function returns `u32`\n...\n13 | }\n   | ^ the block ends here\n\nerror[P0200]: the function returns `u32`, and its body ends without a value\n  --> /tmp/proverb-let-divergence-perf/diverging_initializers.prvb:17:1\n   |\n15 | fn annotated(first: bool) -> u32 {\n   |                              --- the function returns `u32`\n...\n17 | }\n   | ^ the block ends here\n\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.14327299999999998,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.793144,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.116895,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.2310799999999995,
+                "stage": "typecheck"
+              }
+            ],
+            "success": false,
+            "threads": 1,
+            "total_ms": 10.484869000000002
+          }
+        },
+        "divergence": {
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Checked /tmp/proverb-let-divergence-perf/diverging_initializers.prvb\n",
+          "timings": {
+            "artifact": null,
+            "backend": "cranelift",
+            "command": "check",
+            "compiler": "0.0.0",
+            "emit": null,
+            "host": "x86_64-linux",
+            "profile": "dev",
+            "schema": 1,
+            "stages": [
+              {
+                "ms": 0.143813,
+                "stage": "read-input"
+              },
+              {
+                "ms": 4.981442,
+                "stage": "parse"
+              },
+              {
+                "ms": 1.416249,
+                "stage": "resolve"
+              },
+              {
+                "ms": 4.392109,
+                "stage": "typecheck"
+              },
+              {
+                "ms": 1.83588,
+                "stage": "elaborate"
+              },
+              {
+                "ms": 1.682413,
+                "stage": "source-proof-scopes"
+              },
+              {
+                "ms": 0.9323009999999999,
+                "stage": "core-check+erase-prepare"
+              },
+              {
+                "ms": 0.611165,
+                "stage": "generic-dictionary+erase"
+              },
+              {
+                "ms": 0.026028,
+                "stage": "backend-prepare"
+              }
+            ],
+            "success": true,
+            "threads": 1,
+            "total_ms": 16.256863
+          }
+        }
+      }
+    }
+  ],
+  "standard_package": {
+    "files": 7240,
+    "source_tree_sha256": "57c02485e0b9c50282d7a41e13b8017fec38366a9bbdc268306a98e5f8e77a57",
+    "types": {
+      "before": {
+        "samples": [
+          {
+            "accepted": true,
+            "check_ms": 132.467292,
+            "errors": 1620,
+            "parse_ms": 0.0,
+            "rss_kb": 58908
+          },
+          {
+            "accepted": true,
+            "check_ms": 196.958033,
+            "errors": 1620,
+            "parse_ms": 0.0,
+            "rss_kb": 59228
+          },
+          {
+            "accepted": true,
+            "check_ms": 126.483603,
+            "errors": 1620,
+            "parse_ms": 0.0,
+            "rss_kb": 59128
+          }
+        ],
+        "instructions": 661099827
+      },
+      "divergence": {
+        "samples": [
+          {
+            "accepted": true,
+            "check_ms": 104.923107,
+            "errors": 1620,
+            "parse_ms": 0.0,
+            "rss_kb": 59332
+          },
+          {
+            "accepted": true,
+            "check_ms": 114.521553,
+            "errors": 1620,
+            "parse_ms": 0.0,
+            "rss_kb": 59240
+          },
+          {
+            "accepted": true,
+            "check_ms": 94.66512900000001,
+            "errors": 1620,
+            "parse_ms": 0.0,
+            "rss_kb": 59440
+          }
+        ],
+        "instructions": 661114900
+      }
+    },
+    "elab": {
+      "before": {
+        "samples": [
+          {
+            "accepted": true,
+            "check_ms": 197.42580800000002,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 110792
+          },
+          {
+            "accepted": true,
+            "check_ms": 148.92618099999999,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 110748
+          },
+          {
+            "accepted": true,
+            "check_ms": 259.164949,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 111044
+          }
+        ],
+        "instructions": 445372947
+      },
+      "divergence": {
+        "samples": [
+          {
+            "accepted": true,
+            "check_ms": 122.873728,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 111200
+          },
+          {
+            "accepted": true,
+            "check_ms": 198.425171,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 111084
+          },
+          {
+            "accepted": true,
+            "check_ms": 134.631184,
+            "errors": 7481,
+            "parse_ms": 0.0,
+            "rss_kb": 111212
+          }
+        ],
+        "instructions": 445515476
+      }
+    }
+  },
+  "small_core_benchmarks": [
+    {
+      "commit": "3ced80a+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Let-divergence baseline 3ced80a frozen executable",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 2.502,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13913142,
+          "output_bytes": null,
+          "parse_ms": 14.141,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9864,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 3009874.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.255,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 3.054,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9844,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 6002806.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.659,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.549,
+          "prepare_ms": 2.4157200000000003,
+          "program": "small",
+          "rss_kb": 12064,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 4539183.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.601,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.213,
+          "prepare_ms": 2.07764,
+          "program": "small",
+          "rss_kb": 12548,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 12527843.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.159,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.666,
+          "prepare_ms": 1.790784,
+          "program": "small",
+          "rss_kb": 12132,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 47273503.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.406,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.422,
+          "prepare_ms": 2.86717,
+          "program": "small",
+          "rss_kb": 12100,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 18568424.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.938,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 4.474,
+          "prepare_ms": 2.406327,
+          "program": "small",
+          "rss_kb": 12444,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 3885558.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.779,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 4.228,
+          "prepare_ms": 2.088095,
+          "program": "small",
+          "rss_kb": 12788,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 9666046.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    },
+    {
+      "commit": "3ced80a+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Let-divergence head frozen executable",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.686,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13913383,
+          "output_bytes": null,
+          "parse_ms": 3.269,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10156,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 4466391.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.14,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 3.87,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10448,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 6605213.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.724,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.361,
+          "prepare_ms": 2.2300850000000003,
+          "program": "small",
+          "rss_kb": 12728,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 4368900.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.977,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.078,
+          "prepare_ms": 1.696886,
+          "program": "small",
+          "rss_kb": 13612,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 7709490.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.164,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.558,
+          "prepare_ms": 2.104008,
+          "program": "small",
+          "rss_kb": 12552,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 45992806.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.617,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.316,
+          "prepare_ms": 2.402451,
+          "program": "small",
+          "rss_kb": 12544,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 12205953.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.268,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.598,
+          "prepare_ms": 1.61259,
+          "program": "small",
+          "rss_kb": 13044,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 5938717.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.637,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.362,
+          "prepare_ms": 1.886827,
+          "program": "small",
+          "rss_kb": 13116,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 11829217.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    }
+  ]
+}
