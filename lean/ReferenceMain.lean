@@ -15,6 +15,7 @@ not be total.
 import Reference.Resolve
 import Reference.Check
 import Reference.Unfolding
+import Reference.Organization.Checks
 open Lean Reference
 
 def jstr (s : String) : Json := Json.str s
@@ -127,9 +128,17 @@ def main (args : List String) : IO UInt32 := do
   match args with
   | ["resolve", inp, out] => run resolve inp out
   | ["types", inp, out] => run types inp out
+  | ["configuration", inp, out] => run (fun input => do
+      let requests ← input.getArr?
+      return toJson (← requests.mapM fun request => do
+        let c ← fromJson? (← request.getObjVal? "configuration") (α := Organization.Configuration)
+        let p ← fromJson? (← request.getObjVal? "predicate") (α := Organization.Predicate)
+        return match Organization.evaluate c p with
+          | .ok b => Json.mkObj [("selected", toJson b)]
+          | .error e => Json.mkObj [("error", toJson e)])) inp out
   | ["unfolding", inp, out] => run (fun input => do
       let requests ← fromJson? input (α := Array Unfolding.Request)
       return toJson (requests.map Unfolding.permits)) inp out
   | _ =>
-    IO.eprintln "usage: reference resolve|types <in> <out>"
+    IO.eprintln "usage: reference resolve|types|unfolding|configuration <in> <out>"
     return 2
