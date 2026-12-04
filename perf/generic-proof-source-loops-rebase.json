@@ -1,0 +1,3902 @@
+{
+  "machine": "b038eec645a2",
+  "base_revision": "74822ef",
+  "main_revision": "98f26b2c564db00f2fd6c1f7bafd61b543dc80b6",
+  "scope": "Paired identical accepted proof workloads before and after rebasing source-loop support onto main 98f26b2 (arrays, text and characters). Includes upstream costs. Compiler measurements, not generated runtime speed.",
+  "binaries": {
+    "source_loops": {
+      "xtask": "35eaaaae813a9e9e2888bd59f438d12b75242e6f63b49e6a03f94707632115bf",
+      "proverb": "f87c5dc853fddf1b9f2fb22b887585aca302ffa3c3bf602a4ac0c12b3b019302"
+    },
+    "rebased": {
+      "xtask": "2ef6a8ede16c8d0c400cd26095b2710cdc143d988c468f0e3db1e8ea0229fc79",
+      "proverb": "5cf44259355882d54cecdde46ae712d75d56dc81064c7865c8899cda0810c551"
+    }
+  },
+  "cases": [
+    {
+      "name": "sparse_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let y8 = identity(x); let y9 = identity(x); let y10 = identity(x); let y11 = identity(x); let y12 = identity(x); let y13 = identity(x); let y14 = identity(x); let y15 = identity(x); let y16 = identity(x); let y17 = identity(x); let y18 = identity(x); let y19 = identity(x); let y20 = identity(x); let y21 = identity(x); let y22 = identity(x); let y23 = identity(x); let y24 = identity(x); let y25 = identity(x); let y26 = identity(x); let y27 = identity(x); let y28 = identity(x); let y29 = identity(x); let y30 = identity(x); let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "elab": {
+        "source_loops": [
+          {
+            "accepted": true,
+            "check_ms": 7.170255,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12448
+          },
+          {
+            "accepted": true,
+            "check_ms": 15.712373000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12648
+          },
+          {
+            "accepted": true,
+            "check_ms": 6.988505,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12752
+          }
+        ],
+        "rebased": [
+          {
+            "accepted": true,
+            "check_ms": 4.926461,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12928
+          },
+          {
+            "accepted": true,
+            "check_ms": 6.076835,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12436
+          },
+          {
+            "accepted": true,
+            "check_ms": 6.179728,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12884
+          }
+        ]
+      },
+      "instructions": {
+        "source_loops": 43507440,
+        "rebased": 43517035
+      },
+      "source_check": {
+        "source_loops": [
+          {
+            "exit_code": 0,
+            "process_ms": 44.76076702121645,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.131525,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.502243,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.310281,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 22.949777,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.218817,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.0677339999999997,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.048432,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.027972,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 39.497588
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 58.94752801395953,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.143082,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 9.05655,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.847946,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 27.283669,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 11.355948,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.0708789999999997,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.044906,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.025067,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 51.087562000000005
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 26.712592982221395,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.123223,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.483285,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.305885,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.219184,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.035745,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.960649,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.048332,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.023735,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 23.438412
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/sparse_32\n"
+          }
+        ],
+        "rebased": [
+          {
+            "exit_code": 0,
+            "process_ms": 24.48955998988822,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.09112500000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.774497,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.770952,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.208705,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.202851,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 5.300335,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.037075,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012238,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 21.540779999999998
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 23.615124984644353,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.10011800000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.990714,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.886003,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.3831549999999995,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.755902,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.0154259999999997,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.040040000000000006,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.01366,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 18.385396
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 88.05027999915183,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.089993,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.770938,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.057677,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 7.93655,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 54.523808,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.0716419999999998,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.042283,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.07392900000000001,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 73.32095199999999
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/sparse_32\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "dense_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let h0: @(same(x,y0)) = _; let y1 = identity(x); let h1: @(same(x,y1)) = _; let y2 = identity(x); let h2: @(same(x,y2)) = _; let y3 = identity(x); let h3: @(same(x,y3)) = _; let y4 = identity(x); let h4: @(same(x,y4)) = _; let y5 = identity(x); let h5: @(same(x,y5)) = _; let y6 = identity(x); let h6: @(same(x,y6)) = _; let y7 = identity(x); let h7: @(same(x,y7)) = _; let y8 = identity(x); let h8: @(same(x,y8)) = _; let y9 = identity(x); let h9: @(same(x,y9)) = _; let y10 = identity(x); let h10: @(same(x,y10)) = _; let y11 = identity(x); let h11: @(same(x,y11)) = _; let y12 = identity(x); let h12: @(same(x,y12)) = _; let y13 = identity(x); let h13: @(same(x,y13)) = _; let y14 = identity(x); let h14: @(same(x,y14)) = _; let y15 = identity(x); let h15: @(same(x,y15)) = _; let y16 = identity(x); let h16: @(same(x,y16)) = _; let y17 = identity(x); let h17: @(same(x,y17)) = _; let y18 = identity(x); let h18: @(same(x,y18)) = _; let y19 = identity(x); let h19: @(same(x,y19)) = _; let y20 = identity(x); let h20: @(same(x,y20)) = _; let y21 = identity(x); let h21: @(same(x,y21)) = _; let y22 = identity(x); let h22: @(same(x,y22)) = _; let y23 = identity(x); let h23: @(same(x,y23)) = _; let y24 = identity(x); let h24: @(same(x,y24)) = _; let y25 = identity(x); let h25: @(same(x,y25)) = _; let y26 = identity(x); let h26: @(same(x,y26)) = _; let y27 = identity(x); let h27: @(same(x,y27)) = _; let y28 = identity(x); let h28: @(same(x,y28)) = _; let y29 = identity(x); let h29: @(same(x,y29)) = _; let y30 = identity(x); let h30: @(same(x,y30)) = _; let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "elab": {
+        "source_loops": [
+          {
+            "accepted": true,
+            "check_ms": 35.680163,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18896
+          },
+          {
+            "accepted": true,
+            "check_ms": 39.626552000000004,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18800
+          },
+          {
+            "accepted": true,
+            "check_ms": 37.650062999999996,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 18960
+          }
+        ],
+        "rebased": [
+          {
+            "accepted": true,
+            "check_ms": 33.315419,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19316
+          },
+          {
+            "accepted": true,
+            "check_ms": 50.015567,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19384
+          },
+          {
+            "accepted": true,
+            "check_ms": 36.468301000000004,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 19244
+          }
+        ]
+      },
+      "instructions": {
+        "source_loops": 281517290,
+        "rebased": 281435343
+      },
+      "source_check": {
+        "source_loops": [
+          {
+            "exit_code": 0,
+            "process_ms": 50.04449503030628,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.33891299999999996,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.458277,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.954775,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.118493,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 31.91244,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.4683100000000002,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.15626099999999998,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.016665,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 45.656327
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/dense_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 56.9869369501248,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.113037,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.7106589999999997,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.851722,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.815264,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 41.705142,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.995219,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.052057,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.022002999999999998,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 53.554031
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/dense_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 74.99624602496624,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.147288,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.002121,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.821778,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.9378260000000003,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 54.396809,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 5.077594,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.05432,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.01988,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 68.754556
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/dense_32\n"
+          }
+        ],
+        "rebased": [
+          {
+            "exit_code": 0,
+            "process_ms": 68.3545540086925,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.336208,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.704011,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.831322,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.126407,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 49.63957,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 4.167185,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.043525,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012448,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 65.095454
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/dense_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 61.59600301180035,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.119738,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.511447,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.3156590000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.116202,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 43.729292,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.7394390000000004,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.042613,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.014031,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 58.82368
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/dense_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 49.91923400666565,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.093849,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.211841,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.848217,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.802996,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 34.910633000000004,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.937603,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.036794,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012639000000000001,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 47.121497999999995
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/dense_32\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "generic_join",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn choose<T: Copy>(x: T, y: T, branch: bool) -> T {\n    let result = if branch { x } else { y };\n    let old = result;\n    let h: @(same<ModelOf<T>>(old,old)) = {\n        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));\n        _\n    };\n    let result = identity<T>(result);\n    prove(same<ModelOf<T>>(old,result));\n    { prove(same<ModelOf<T>>(old,old)) by h; };\n    prove(same<ModelOf<T>>(old,old)) by h;\n    result\n}\nfn main() -> u32 {\n    let flag = choose<bool>(false,true,true);\n    if flag { 0 } else { choose<u32>(7,42,false) }\n}\n",
+      "elab": {
+        "source_loops": [
+          {
+            "accepted": true,
+            "check_ms": 12.498930999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13296
+          },
+          {
+            "accepted": true,
+            "check_ms": 12.391361,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13332
+          },
+          {
+            "accepted": true,
+            "check_ms": 14.985995,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13348
+          }
+        ],
+        "rebased": [
+          {
+            "accepted": true,
+            "check_ms": 13.313638,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13740
+          },
+          {
+            "accepted": true,
+            "check_ms": 18.81496,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13680
+          },
+          {
+            "accepted": true,
+            "check_ms": 11.748899,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13532
+          }
+        ]
+      },
+      "instructions": {
+        "source_loops": 104959979,
+        "rebased": 104943220
+      },
+      "source_check": {
+        "source_loops": [
+          {
+            "exit_code": 0,
+            "process_ms": 44.27269200095907,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.142641,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 6.027742,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.319025,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.187737,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 18.135412,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 4.358708,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 3.604431,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.631017,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.042684,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 40.681349999999995
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 32.14511595433578,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.10175000000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.816926,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.007873,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.641366,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 13.728552,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.029649,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.4931039999999998,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.078498,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.028262000000000002,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 29.137884999999997
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 30.653120018541813,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.130443,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.778048,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.812935,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.444614,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 11.737933,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.399347,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.585491,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.562515,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.037706,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 27.662419
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/generic_join\n"
+          }
+        ],
+        "rebased": [
+          {
+            "exit_code": 0,
+            "process_ms": 33.013768028467894,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.093739,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.646171,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.380245,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.9183359999999996,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 12.17479,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.067846,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.589527,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.083596,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.029124,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 30.17096
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 29.496636998374015,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.096383,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.857776,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.829199,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.818728,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 12.025859,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.812367,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.3882489999999996,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.065478,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.025128,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 27.126245
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 29.821278003510088,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.091877,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.9076099999999996,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.317853,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.34783,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 11.967493,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.120995,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.499113,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.0643070000000001,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.029134,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 27.535852
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/generic_join\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "max_shared",
+      "source": "fn max(a:u32,b:u32)->u32 { let r=if a<b{b}else{a}; let h:@(a<=r)=_; let j:@(b<=r)=_; prove(a<=r) by h; prove(b<=r) by j; r }",
+      "elab": {
+        "source_loops": [
+          {
+            "accepted": true,
+            "check_ms": 62.286183,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 14536
+          },
+          {
+            "accepted": true,
+            "check_ms": 57.332714,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 14856
+          },
+          {
+            "accepted": true,
+            "check_ms": 64.86380199999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 14864
+          }
+        ],
+        "rebased": [
+          {
+            "accepted": true,
+            "check_ms": 63.106815999999995,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15184
+          },
+          {
+            "accepted": true,
+            "check_ms": 50.592147,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15224
+          },
+          {
+            "accepted": true,
+            "check_ms": 52.177454999999995,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15060
+          }
+        ]
+      },
+      "instructions": {
+        "source_loops": 469163549,
+        "rebased": 469125346
+      },
+      "source_check": {
+        "source_loops": [
+          {
+            "exit_code": 0,
+            "process_ms": 84.69844202045351,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.291653,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.525776,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9379,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.246382,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 67.109541,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.9021820000000003,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.04026,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.015833,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 81.31216500000001
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/max_shared\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 71.44281500950456,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.121901,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.9427220000000003,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.872532,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.691199,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 55.120073999999995,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 4.277058,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.040039,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.01988,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 68.31047899999999
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/max_shared\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 76.18625403847545,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.12125000000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.701705,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.80328,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.4131169999999997,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 61.186755000000005,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.815494,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.049724,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.019449,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 73.339702
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/max_shared\n"
+          }
+        ],
+        "rebased": [
+          {
+            "exit_code": 0,
+            "process_ms": 92.94108196627349,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.19597,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.455061,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.820896,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.405266,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 72.546189,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 4.6455519999999995,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.225774,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012188,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 88.665008
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/max_shared\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 74.48293804191053,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.0949,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.860499,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8086979999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.352797,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 57.56808,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 4.924636,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.035232,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.01366,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 70.908893
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/max_shared\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 90.90936899883673,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.090935,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.2170369999999995,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8298300000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.797095,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 64.09652200000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 8.998484,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.210792,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.018448,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 83.058565
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/max_shared\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "generic_forks",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a:A,b:A)->Prop { a === b }\nfn identity<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn nested<T: Copy>(x:T,y:T,a:bool,b:bool)->T {\n    let first = if a { x } else { y };\n    let old = first;\n    let h: @(same<ModelOf<T>>(old,old)) = {\n        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));\n        _\n    };\n    let second = if b {\n        let inside = if a { identity<T>(first) } else { identity<T>(y) };\n        prove(same<ModelOf<T>>(old,old)) by h;\n        inside\n    } else { identity<T>(x) };\n    prove(same<ModelOf<T>>(old,old)) by h;\n    let last = identity<T>(second);\n    prove(same<ModelOf<T>>(second,last));\n    last\n}\nfn main()->u32 {\n    let flag = nested<bool>(false,true,true,true);\n    if flag { 0 } else { nested<u32>(7,42,false,true) }\n}\n",
+      "elab": {
+        "source_loops": [
+          {
+            "accepted": true,
+            "check_ms": 67.957405,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 20392
+          },
+          {
+            "accepted": true,
+            "check_ms": 382.897443,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 20348
+          },
+          {
+            "accepted": true,
+            "check_ms": 62.262749,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 20428
+          }
+        ],
+        "rebased": [
+          {
+            "accepted": true,
+            "check_ms": 68.47972,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 21024
+          },
+          {
+            "accepted": true,
+            "check_ms": 60.215164,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 20972
+          },
+          {
+            "accepted": true,
+            "check_ms": 61.444134999999996,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 21036
+          }
+        ]
+      },
+      "instructions": {
+        "source_loops": 474385161,
+        "rebased": 474096479
+      },
+      "source_check": {
+        "source_loops": [
+          {
+            "exit_code": 0,
+            "process_ms": 85.94509999966249,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.392051,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.3029660000000005,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.881737,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.345599,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 56.182158,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 6.980273,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 5.344037999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.461007,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.042422,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 81.37787200000001
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/generic_forks\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 137.32570194406435,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 1.686459,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 11.550806,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.826676,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 7.485772,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 79.857989,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 8.90808,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 8.654214,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 4.434861,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.045698,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 125.081229
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/generic_forks\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 110.24765897309408,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.131304,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.601978,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.867285,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.453157,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 74.78967,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 9.450013,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 8.765127,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 4.289356000000001,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.057245,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 105.729155
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/generic_forks\n"
+          }
+        ],
+        "rebased": [
+          {
+            "exit_code": 0,
+            "process_ms": 97.14550001081079,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.186436,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.9904629999999996,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.846263,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.067597,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 67.61591,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 7.020693,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 6.5402510000000005,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 3.1734020000000003,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.053149,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 93.79859499999999
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/generic_forks\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 100.7886630250141,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.350799,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 7.358063,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.838593,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.5160199999999997,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 69.205801,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 6.398,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 6.22908,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.501576,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.092527,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 96.78319400000001
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/generic_forks\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 101.52512998320162,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.096623,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.839369,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.818864,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.559284,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 71.838386,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 8.239058,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 6.507723,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 3.144099,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.064695,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 98.371352
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/generic_forks\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "surviving_guard",
+      "source": "fn f(a:bool,b:bool)->u32{let x=if a{7u32}else{9u32};let h:@(x===x)=_;{if b||a{return x;}};prove(b===false);prove(a===false);x}",
+      "elab": {
+        "source_loops": [
+          {
+            "accepted": true,
+            "check_ms": 111.290745,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 21752
+          },
+          {
+            "accepted": true,
+            "check_ms": 118.532646,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 21636
+          },
+          {
+            "accepted": true,
+            "check_ms": 114.861206,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 21736
+          }
+        ],
+        "rebased": [
+          {
+            "accepted": true,
+            "check_ms": 103.702709,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22428
+          },
+          {
+            "accepted": true,
+            "check_ms": 99.612749,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22364
+          },
+          {
+            "accepted": true,
+            "check_ms": 100.506214,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 22368
+          }
+        ]
+      },
+      "instructions": {
+        "source_loops": 834405390,
+        "rebased": 834315334
+      },
+      "source_check": {
+        "source_loops": [
+          {
+            "exit_code": 0,
+            "process_ms": 526.9956199917942,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.435646,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.3490660000000005,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9709490000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.120045999999999,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 478.939352,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 18.639589,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.373464,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.058266,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 513.7270990000001
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/surviving_guard\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 125.28486200608313,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.346524,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.989962,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.829529,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.139865,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 99.821131,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 10.353771,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.058075999999999996,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.016054,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 119.81706
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/surviving_guard\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 120.66350399982184,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.11571200000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.694535,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.798213,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.357075,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 98.398031,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 9.902263,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.026629,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.050455,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 116.741202
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/surviving_guard\n"
+          }
+        ],
+        "rebased": [
+          {
+            "exit_code": 0,
+            "process_ms": 128.80613299785182,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.934485,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.926982,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.81003,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.558854999999999,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 99.909779,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 9.95571,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.08098,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.022904,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 122.91313199999999
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/surviving_guard\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 132.46737298322842,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.19386699999999998,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.955602,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.873304,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.204099,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 106.865375,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 9.659642,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.059088,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012126999999999999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 127.04990099999999
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/surviving_guard\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 120.11611700290814,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.10071899999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.87376,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.817171,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.350354,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 95.727763,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 10.425336,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.027129999999999998,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.04754,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 114.745451
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/surviving_guard\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "kept_generic",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a:A,b:A)->Prop { a === b }\nfn identity<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn kept<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    let mut flag = false;\n    let mut evidence: @(flag === flag) = _;\n    {\n        flag = true;\n        evidence = _;\n    };\n    prove(flag === flag) by evidence;\n    identity<T>(x)\n}\nfn main()->u32 {\n    if kept<bool>(true) { kept<u32>(42) } else { 0 }\n}\n",
+      "elab": {
+        "source_loops": [
+          {
+            "accepted": true,
+            "check_ms": 2.26116,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11700
+          },
+          {
+            "accepted": true,
+            "check_ms": 1.644256,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11288
+          },
+          {
+            "accepted": true,
+            "check_ms": 1.575214,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11584
+          }
+        ],
+        "rebased": [
+          {
+            "accepted": true,
+            "check_ms": 2.8303830000000003,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11912
+          },
+          {
+            "accepted": true,
+            "check_ms": 2.511241,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11888
+          },
+          {
+            "accepted": true,
+            "check_ms": 1.763733,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11904
+          }
+        ]
+      },
+      "instructions": {
+        "source_loops": 9036413,
+        "rebased": 9040689
+      },
+      "source_check": {
+        "source_loops": [
+          {
+            "exit_code": 0,
+            "process_ms": 24.00183997815475,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.507001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.62282,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.022796,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.923795,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 2.034234,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.82117,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 1.334808,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.017477,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.113237,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 19.81007
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/kept_generic\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 20.715021004434675,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.10807,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.359431,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9386909999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.650028,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 2.2648960000000002,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.9704499999999998,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 1.391682,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.6819999999999999,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.026819,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 16.56308
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/kept_generic\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 17.651301983278245,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.102882,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.540466,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.79615,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.3651480000000005,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.508595,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.0212440000000003,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 1.253697,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.6371439999999999,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.032047,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.464770999999999
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/kept_generic\n"
+          }
+        ],
+        "rebased": [
+          {
+            "exit_code": 0,
+            "process_ms": 19.81557800900191,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.23099199999999998,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.704619,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.24908,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.224469,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.770373,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.027524,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 1.406263,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.861566,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.036134000000000006,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 15.94329
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/kept_generic\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 18.389285018201917,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.088641,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.319411,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.829779,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.356112,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.4101700000000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.702132,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 1.264023,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.865973,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.021431,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.990851
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/kept_generic\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 16.25379198230803,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.07663299999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.589388,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.78279,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.372206,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.42375,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.644897,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 1.24832,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.778213,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.021091,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 13.191094
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/kept_generic\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "kept_join_generic",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T)\n    gives(@(same<ModelOf<T>>(x, r))) {\n    rewrite same<ModelOf<T>>(x, x) => x === x using unfold!(same<ModelOf<T>>(x, x));\n    x\n}\nfn known(b: bool) -> (r: bool) gives(@(same<ModelOf<bool>>(r, r))) {\n    rewrite same<ModelOf<bool>>(b, b) => b === b using unfold!(same<ModelOf<bool>>(b, b));\n    b\n}\nfn kept<T: ?Discard>(x: T, a: bool, b: bool) -> (r: T)\n    gives(@(same<ModelOf<T>>(x, r))) {\n    let mut flag = known(false);\n    let mut evidence: @(same<ModelOf<bool>>(flag, flag)) = _;\n    if a {\n        if b { flag = known(true); evidence = _; }\n        else { flag = known(false); evidence = _; }\n    } else { flag = known(true); evidence = _; }\n    prove(same<ModelOf<bool>>(flag, flag)) by evidence;\n    if b { flag = known(false); evidence = _; }\n    else { flag = known(true); evidence = _; }\n    prove(same<ModelOf<bool>>(flag, flag)) by evidence;\n    identity<T>(x)\n}\nfn main() -> u32 {\n    if kept<bool>(true, true, false) { kept<u32>(42, false, true) }\n    else { 0 }\n}\n",
+      "elab": {
+        "source_loops": [
+          {
+            "accepted": true,
+            "check_ms": 433.508959,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 20784
+          },
+          {
+            "accepted": true,
+            "check_ms": 78.67062800000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 20844
+          },
+          {
+            "accepted": true,
+            "check_ms": 74.597053,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 20912
+          }
+        ],
+        "rebased": [
+          {
+            "accepted": true,
+            "check_ms": 83.712851,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 21324
+          },
+          {
+            "accepted": true,
+            "check_ms": 74.83822099999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 21260
+          },
+          {
+            "accepted": true,
+            "check_ms": 78.560407,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 21272
+          }
+        ]
+      },
+      "instructions": {
+        "source_loops": 522533245,
+        "rebased": 522656483
+      },
+      "source_check": {
+        "source_loops": [
+          {
+            "exit_code": 0,
+            "process_ms": 126.48273102240637,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 1.0559740000000002,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.557022,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.43071,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.98573,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 86.05172499999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 6.1728060000000005,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 5.144914,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.909521,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.09243699999999999,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 114.044082
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/kept_join_generic\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 116.96939601097256,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.339613,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 8.696365,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.013221,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.825621000000001,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 83.405784,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 5.028622,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 4.855695,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.255822,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.08758,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 111.628583
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/kept_join_generic\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 96.55464702518657,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.153828,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.562861,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9947039999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.434559999999999,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 70.92828700000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 4.644773,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 4.395754,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.954056,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.046729,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 92.467591
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/kept_join_generic\n"
+          }
+        ],
+        "rebased": [
+          {
+            "exit_code": 0,
+            "process_ms": 102.91183897061273,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.441164,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.904409,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9818439999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.340231,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 73.36560899999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 4.823848000000001,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 4.554709,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.917461,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.039288000000000003,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 96.812812
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/kept_join_generic\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 96.85844997875392,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.118245,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.9711240000000005,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.919893,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.382321,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 70.96761599999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 6.007472,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 4.4548499999999995,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.162985,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.048942,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 92.30377
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/kept_join_generic\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 152.78883400605991,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.10811000000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.369825,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.7993869999999998,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.507449,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 113.59691099999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 11.275828,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 5.843048,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 3.384295,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.042693,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 145.464481
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/kept_join_generic\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "historical_proofs",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T)\n    gives(@(same<ModelOf<T>>(x, r))) {\n    rewrite same<ModelOf<T>>(x, x) => x === x using unfold!(same<ModelOf<T>>(x, x));\n    x\n}\nfn known(b: bool, n: u32) -> (r: bool)\n    gives(@(same<ModelOf<bool>>(r, r) && same<Nat>(n, n))) {\n    rewrite same<ModelOf<bool>>(b, b) => b === b using unfold!(same<ModelOf<bool>>(b, b));\n    rewrite same<Nat>(n, n) => n === n using unfold!(same<Nat>(n, n));\n    b\n}\nfn kept<T: ?Discard>(x: T, a: bool, b: bool) -> (r: T)\n    gives(@(same<ModelOf<T>>(x, r))) {\n    let mut version = 0u32;\n    let mut flag = known(false, version);\n    let mut evidence: @(same<ModelOf<bool>>(flag, flag) && same<Nat>(version, version)) = _;\n    if a {\n        version = 1;\n        flag = known(true, version);\n        evidence = _;\n        flag = false;\n    } else {\n        version = 1;\n        flag = known(false, version);\n        evidence = _;\n        flag = false;\n    }\n    prove(same<Nat>(version, version));\n    if b {\n        version = 2;\n        flag = known(false, version);\n        evidence = _;\n        flag = true;\n    } else {\n        version = 2;\n        flag = known(true, version);\n        evidence = _;\n        flag = true;\n    }\n    prove(same<Nat>(version, version));\n    identity<T>(x)\n}\nfn main() -> u32 {\n    if kept<bool>(true, true, false) { kept<u32>(42, false, true) }\n    else { 0 }\n}\n",
+      "elab": {
+        "source_loops": [
+          {
+            "accepted": true,
+            "check_ms": 42.484718,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 17168
+          },
+          {
+            "accepted": true,
+            "check_ms": 39.288532000000004,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 17332
+          },
+          {
+            "accepted": true,
+            "check_ms": 48.368387999999996,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 17164
+          }
+        ],
+        "rebased": [
+          {
+            "accepted": true,
+            "check_ms": 40.623199,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 17612
+          },
+          {
+            "accepted": true,
+            "check_ms": 47.92487,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 17580
+          },
+          {
+            "accepted": true,
+            "check_ms": 51.563446,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 17500
+          }
+        ]
+      },
+      "instructions": {
+        "source_loops": 331089888,
+        "rebased": 330996637
+      },
+      "source_check": {
+        "source_loops": [
+          {
+            "exit_code": 0,
+            "process_ms": 84.25331604667008,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.33228199999999997,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 7.125364,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.129924,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.222371,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 50.057475999999994,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 5.975004,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 4.945398999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.586513,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.046468999999999996,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 78.851369
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/historical_proofs\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 71.92835002206266,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.120328,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.19064,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.1602590000000002,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.003493000000001,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 45.268864,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 6.16494,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 4.633577,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.1278740000000003,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.048732,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 67.94342999999999
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/historical_proofs\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 75.02169499639422,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.11615199999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.534490000000001,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.042465,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.179964,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 47.629482,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 5.845833,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 4.903937,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.19343,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.044516,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 70.79458
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/historical_proofs\n"
+          }
+        ],
+        "rebased": [
+          {
+            "exit_code": 0,
+            "process_ms": 78.82089400663972,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.605607,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 7.192499,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9443,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.327473,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 46.650332000000006,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 5.203701,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 4.681658,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.014255,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.04031,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 72.02399199999999
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/historical_proofs\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 68.42921499628574,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.09571199999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.7734520000000003,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.822559,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.43497,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 45.427769,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 5.107589,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 4.476433999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.102586,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.09448000000000001,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 65.540574
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/historical_proofs\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 68.20183800300583,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.132987,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.761253,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.87747,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.726953,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 43.967535000000005,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 5.257822,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 4.58873,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.1157049999999997,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.059027,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 64.71352900000001
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/historical_proofs\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "typed_source_loops",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T)\n    gives(@(same<ModelOf<T>>(x, r))) {\n    rewrite same<ModelOf<T>>(x, x) => x === x using unfold!(same<ModelOf<T>>(x, x));\n    x\n}\nfn known(b: bool, n: u32) -> (r: bool)\n    gives(@(same<ModelOf<bool>>(r, r) && same<Nat>(n, n))) {\n    rewrite same<ModelOf<bool>>(b, b) => b === b using unfold!(same<ModelOf<bool>>(b, b));\n    rewrite same<Nat>(n, n) => n === n using unfold!(same<Nat>(n, n));\n    b\n}\nfn kept<T: ?Discard>(x: T, choice: bool) -> (r: T)\n    gives(@(same<ModelOf<T>>(x, r))) {\n    let mut version = 0u32;\n    let mut flag = known(false, version);\n    let mut evidence: @(same<ModelOf<bool>>(flag, flag) && same<Nat>(version, version)) = _;\n    let mut repeat = true;\n    loop {\n        prove(same<Nat>(version, version));\n        version = 1;\n        flag = known(true, version);\n        evidence = _;\n        if choice { break; } else { if repeat { repeat=false; continue; } else { break; } }\n    }\n    prove(same<Nat>(version, version));\n    identity<T>(x)\n}\nfn early_copy<T: Copy>(x: T, choice: bool) -> (r: T)\n    gives(@(same<ModelOf<T>>(x, r))) {\n    loop { if choice { return identity<T>(x); } else { break; } }\n    identity<T>(x)\n}\nfn early_linear<T: ?Discard>(x: T, choice: bool) -> (r: T)\n    gives(@(same<ModelOf<T>>(x, r))) {\n    loop { if choice { return identity<T>(x); } else { break; } }\n    identity<T>(x)\n}\nfn while_kept<T: ?Discard>(x: T, flag: bool) -> (r: T)\n    gives(@(same<ModelOf<T>>(x, r))) {\n    let mut repeat = flag;\n    while repeat { loop { repeat = false; break; } }\n    loop { break; }\n    identity<T>(x)\n}\nfn main() -> u32 {\n    if kept<bool>(true, true) && early_copy<bool>(true, true) {\n        let value = kept<u32>(42, false);\n        let next = early_linear<u32>(value, true);\n        let result = while_kept<u32>(next, true);\n        while_kept<u32>(result, false)\n    } else { 0 }\n}\n",
+      "elab": {
+        "source_loops": [
+          {
+            "accepted": true,
+            "check_ms": 60.67787,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 17016
+          },
+          {
+            "accepted": true,
+            "check_ms": 56.53517,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 17160
+          },
+          {
+            "accepted": true,
+            "check_ms": 60.900279000000005,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 16984
+          }
+        ],
+        "rebased": [
+          {
+            "accepted": true,
+            "check_ms": 62.285613,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 17788
+          },
+          {
+            "accepted": true,
+            "check_ms": 61.697671,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 17224
+          },
+          {
+            "accepted": true,
+            "check_ms": 65.014246,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 17612
+          }
+        ]
+      },
+      "instructions": {
+        "source_loops": 436420528,
+        "rebased": 436259568
+      },
+      "source_check": {
+        "source_loops": [
+          {
+            "exit_code": 0,
+            "process_ms": 103.76763599924743,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.122592,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.512127,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.981925,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.706152,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 68.520772,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 9.864569,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 8.631319999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 3.047737,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.051126,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 99.794287
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/typed_source_loops\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 102.11500601144508,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.16755799999999998,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.505337,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.1705750000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.262586,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 57.772253,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 8.691119,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 13.662607,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 7.32794,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.048681999999999996,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 97.85153700000001
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/typed_source_loops\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 99.95130897732452,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.122282,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.997924,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.492411,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.043571999999999,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 61.992207,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 10.444287,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 10.428044,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 3.276045,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.049923999999999996,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 96.080043
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/typed_source_loops\n"
+          }
+        ],
+        "rebased": [
+          {
+            "exit_code": 0,
+            "process_ms": 92.55253104493022,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.269279,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.231872,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.921135,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.778468,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 57.163233,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 9.464554,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 7.375088,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.745068,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.045708,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 87.396761
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/typed_source_loops\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 85.59363998938352,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.09666300000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.6329029999999998,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.821567,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.377755,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 54.066844,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 8.761031000000001,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 7.902571000000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.770265,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.046549,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 81.761051
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/typed_source_loops\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 90.42771300300956,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.099027,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.678731,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.799455,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.840541,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 55.25839,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 9.449361999999999,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 9.612643,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 3.253471,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.041631999999999995,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 86.499061
+            },
+            "diagnostics": "Checked /tmp/proverb-source-loops-rebase-perf/typed_source_loops\n"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -733,3 +733,32 @@ changes from 13,871,821 to 13,858,669 (-0.095%). The expanded loop input execute
 436,380,941 elaboration instructions; the baseline rejects it, so its shorter
 rejection time is not equivalent work. These measurements precede the subsequent
 main array/text/character integration and do not measure generated runtime speed.
+
+
+### 2026-12-04, source loops integrated with array/text/character main
+
+Rebased the completion commits onto main 98f26b2. Conflict resolution preserves
+text literal statics alongside proof/source-scope metadata, source-declaration
+accessors, array/character proof diagnostics and all append-only performance
+records. The independent plan/loop adapters now serialize the new char/str/byte
+constructors exhaustively; this does not add their logical models to the proof
+fragment or claim previously omitted source comparisons.
+
+The full Rust workspace, formatting and clippy pass on the combined tree,
+including new array/text/character tests and all 20 generic execution tests.
+The full Lean suite passes (665 litmus programs, 20,000 random programs and six
+1,000-case generated certificate families). Core comparison has zero
+disagreements over 665 litmus programs, 20,000 random programs, six 1,000-case
+families and 20,000 search questions. Actual-kernel comparison checks 6,467 terms
+with 2,185 accepted terms rechecked; loop comparison checks 1,200 requests/944
+exact traces; source-scope comparison checks 4,012 requests/2,008 accepted. All
+report zero disagreements. Focused independent head/exit tests execute and pass.
+Repository checking reports 547 rules, 362 examples and 108 issues, zero errors
+and two existing warnings. No decided expectation changed.
+
+`perf/generic-proof-source-loops-rebase.json` compares frozen binaries before
+and after the integration on the same ten accepted source workloads. Elaboration
+instructions range from -0.061% to +0.048%; the loop fixture changes -0.037%.
+Small-core checking changes from 13,858,669 to 13,899,171 (+0.292%). These include
+upstream implementation costs, retain raw samples and hashes, and do not measure
+generated runtime speed. P2 and P3–P9 remain open.

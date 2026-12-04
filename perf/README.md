@@ -317,3 +317,11 @@ breaks, generic early returns and nested/zero-iteration while loops. Its baselin
 rejects, so the rejected path is not equivalent checking work. Binary hashes,
 exact sources and all wall/stage samples are retained. Measurements precede the
 subsequent main array/text/character integration; no runtime-speed claim is made.
+
+
+`generic-proof-source-loops-rebase.json` measures ten identical accepted proof
+workloads before and after integrating main 98f26b2 (arrays, text and characters).
+Elaboration instructions range from -0.061% to +0.048%; the typed loop workload
+changes -0.037%. Small-core checking changes +0.292%. Frozen binary hashes, exact
+sources and all samples remain. These measurements include upstream costs and
+are separate from generated runtime performance.
