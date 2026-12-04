@@ -1,4 +1,4 @@
-import Reference.Organization.Packages
+import Reference.Organization.Manifest
 
 namespace Reference.Organization.Checks
 open Reference.Organization
@@ -113,5 +113,25 @@ def devCodec : Request := {codec with kind := .development, features := ["mock"]
 #guard launchedTargets true [("unit", false), ("integration", true)] == ["unit", "integration"]
 #guard matchesTest ⟨"app", "lib", "app", ["unit", "filter"]⟩ false .ordinary (some "filter") false
 #guard !(matchesTest ⟨"app", "lib", "app", ["unit", "filter"]⟩ false .ordinary (some "filter") true)
+
+#guard selectTargets "foo-bar" {} [["src", "lib.prvb"], ["src", "main.prvb"]] [] matches
+  .ok [⟨.library, "foo_bar", _⟩, ⟨.binary, "foo-bar", _⟩]
+#guard selectTargets "app" {autolib := false} [["src", "lib.prvb"]] [] matches .ok []
+#guard selectTargets "app" {} [["src", "bin", "tool.prvb"], ["src", "bin", "tool", "main.prvb"]] []
+  matches .error .duplicateTarget
+#guard selectTargets "app" {} [["src", "lib.prvb"], ["src", "alt.prvb"]]
+  [⟨.library, "renamed", ["src", "alt.prvb"]⟩] matches .ok [⟨.library, "renamed", _⟩]
+#guard workspaceMembers ["app"] [⟨"app", "a", true, false⟩, ⟨"a", "b", true, false⟩,
+  ⟨"app", "excluded", true, true⟩, ⟨"app", "external", false, false⟩] == ["app", "a", "b"]
+#guard defaultMembers ["a", "b"] none none matches .ok ["a", "b"]
+#guard defaultMembers ["a", "b"] (some "a") none matches .ok ["a"]
+#guard defaultMembers ["a", "b"] none (some ["missing"]) matches .error .unknownMember
+#guard metadataClosure ["root"] [⟨"root", "optional", false, false⟩,
+  ⟨"optional", "required", true, true⟩, ⟨"optional", "dev", true, false⟩,
+  ⟨"optional", "binary", false, true⟩] == ["root", "optional", "required"]
+#guard checkUnifiedReleases [⟨"io", ⟨1, 0, 0⟩, "a", true⟩, ⟨"io", ⟨1, 1, 0⟩, "b", true⟩]
+  matches .error .releaseConflict
+#guard checkUnifiedReleases [⟨"io", ⟨1, 0, 0⟩, "a", true⟩, ⟨"io", ⟨1, 0, 0⟩, "b", false⟩]
+  matches .ok ()
 
 end Reference.Organization.Checks
