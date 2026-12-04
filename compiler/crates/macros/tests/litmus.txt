@@ -1,4 +1,4 @@
-# 48 fails, 36 not yet, 24 passes, 20 unparsed
+# 48 fails, 44 not yet, 29 passes, 7 unparsed
 passes    argument-names-template-local.reject
 not yet   argument-returns.accept
 passes    argument-type.reject
@@ -13,24 +13,24 @@ fails     attribute-unknown-type.reject
 fails     attribute-value.accept
 fails     bind-variant.accept
 fails     body-in-other-fn.reject
-unparsed  bound-missing.reject
+not yet   bound-missing.reject
 passes    bound-once.accept
-unparsed  bound-written.accept
+not yet   bound-written.accept
 fails     builder.accept
 fails     collides-with-written.reject
 not yet   composed-error-propagated.reject
-unparsed  composed-requirement-unmet.reject
+not yet   composed-requirement-unmet.reject
 not yet   conditional-member.accept
 passes    constant-as-literal.accept
 passes    definition-site-name.accept
-unparsed  derive-by-macro.accept
+not yet   derive-by-macro.accept
 fails     derive-impl-retired.reject
 passes    derive-list.accept
 not yet   derive-macro-by-name.accept
-unparsed  derive-macro-elsewhere.reject
-unparsed  derive-macro-wrong-result.reject
-unparsed  derive-through-shape.accept
-unparsed  derive-wrong-subject.reject
+passes    derive-macro-elsewhere.reject
+passes    derive-macro-wrong-result.reject
+fails     derive-through-shape.accept
+passes    derive-wrong-subject.reject
 fails     empty-sequence.accept
 fails     err-without-result.reject
 not yet   error-at-field.reject
@@ -62,7 +62,7 @@ passes    local-does-not-capture.accept
 passes    macro-as-value.reject
 unparsed  macro-in-template.reject
 fails     macro-on-field.reject
-unparsed  macro-on-generated.accept
+not yet   macro-on-generated.accept
 fails     members-collide.reject
 not yet   mixed-element-types.reject
 fails     name-not-identifier.reject
@@ -74,7 +74,7 @@ unparsed  needs-missing.reject
 fails     needs-own-output.reject
 not yet   new-body-type.reject
 not yet   no-variadic-arguments.accept
-fails     no-way-to-derive.reject
+passes    no-way-to-derive.reject
 not yet   option-required.reject
 not yet   options-after-variadic.accept
 not yet   options-with-code.reject
@@ -91,12 +91,12 @@ not yet   prop-precondition-unmet.reject
 not yet   read-declaration.accept
 not yet   requirement-as-test.reject
 not yet   requirement-message.reject
-unparsed  requirement-met.accept
-unparsed  requirement-unmet.reject
+not yet   requirement-met.accept
+not yet   requirement-unmet.reject
 passes    result-type-unnamed.reject
 not yet   same-package.accept
 fails     sequence-in-wrong-position.reject
-unparsed  shared-var.accept
+not yet   shared-var.accept
 fails     shorthand-is-identifier-only.accept
 fails     signature-as-expression.reject
 fails     size-in-body.accept
@@ -109,7 +109,7 @@ not yet   template-ok-result.accept
 passes    template-with-type.accept
 passes    template-without-type.reject
 unparsed  trusted-call.reject
-unparsed  two-derive-macros.reject
+passes    two-derive-macros.reject
 fails     two-macros-one-name.reject
 fails     type-as-expression.reject
 fails     type-decides-member.reject

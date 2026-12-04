@@ -9,9 +9,6 @@
   "files": {
     "app/main.prvb": "use macros::{Decl, Struct, Enum, Fn, Field, Trait, TraitImpl, Impl, Expr, Pat, Type, Prop, Var, Error, ConstArray, Literal, Stmts, Items, Fields, Inits, Params, Arms};\ntrait Same { fn same(&self, other: &Self) -> bool; }\nimpl Same for u32 { fn same(&self, other: &Self) -> bool { *self == *other } }\n\nmacro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {\n    let me: Var<S> = Var::receiver();\n    let other: Var<S> = Var::new(\"other\");\n    let mut body: Stmts = ``;\n    for f in s.fields {\n        f.ty.require(Same);\n        body += `if !$me.$f.same(&$other.$f) { return false; }`;\n    }\n    `impl Same for S { fn same(&$me, $other: &Self) -> bool { $body true } }`\n}\n\nderive Same using same;\n\nstruct Opaque { raw: u64 }\n\nmacro fn mirror<S>(s: Struct<S>) -> Struct {\n    let mut fields: Fields = ``;\n    for f in s.fields { fields += `$(f.name): $(f.ty),`; }\n    let mut b: Struct = `struct $(s.name + \"Mirror\") { $fields }`;\n    b.add_impl(same(b));\n    b\n}\n\n#[mirror]\nstruct P { x: u32, tag: Opaque }\n"
   },
-  "unparsed": {
-    "app/main.prvb": "RFC 0006 macro grammar is not implemented; this is paper source."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "Opaque does not implement Same"

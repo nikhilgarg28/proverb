@@ -156,6 +156,8 @@ pub struct CodeMacro {
     pub name_span: Span,
     /// the item it is used on, for a macro used as an attribute
     pub subject: Option<Subject>,
+    /// `X` of a result `TraitImpl<S, X>`: the trait it implements
+    pub gives_trait: Option<String>,
     /// its type parameters, in order
     pub generics: Vec<String>,
     pub result_ty: Option<Template>,
@@ -284,7 +286,8 @@ fn head<'t>(ty: Node<'t>, text: &str) -> Option<(String, Option<Node<'t>>)> {
     let arg = match seg.child(Kind::GenericArgs) {
         Some(args) => {
             let inner: Vec<Node> = args.children().filter(|c| !c.is_token()).collect();
-            if inner.len() != 1 {
+            // `TraitImpl<S, X>` is read by its subject's type
+            if inner.len() != 1 && !(name == "TraitImpl" && inner.len() == 2) {
                 return None;
             }
             Some(inner[0])
@@ -467,6 +470,15 @@ impl Reader<'_> {
             name: self.name.clone(),
             name_span,
             subject: self.subject.clone(),
+            gives_trait: node
+                .child(Kind::Ret)
+                .and_then(|r| r.children().find(|c| !c.is_token()))
+                .map(|ty| ty.text(self.text).to_string())
+                .and_then(|t| {
+                    let inner = t.trim().strip_prefix("TraitImpl")?.trim();
+                    let inner = inner.strip_prefix('<')?.strip_suffix('>')?;
+                    Some(inner.split_once(',')?.1.trim().to_string())
+                }),
             generics,
             result_ty,
             result,

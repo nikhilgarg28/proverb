@@ -1,0 +1,22 @@
+== expanded app/main.prvb
+
+
+trait Count { fn count() -> usize; }
+
+
+
+
+
+
+
+
+#[derive(Copy       )]
+struct P { x: u32, y: u32 }
+impl Countꞏd405255 for Pꞏd221032 { fn count() -> usize { 2usize } }
+
+fn f() -> usize { P::count() }
+
+use app::Count as Countꞏd405255;
+use app::P as Pꞏd221032;
+== reported
+the core checker accepts the program

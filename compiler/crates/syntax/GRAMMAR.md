@@ -25,7 +25,7 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   `import`, `interface`.
 - Words that are names everywhere except in one position: `needs`, `gives`
   (before `(` after a signature), `by` (after `prove(..)`), `take` (before
-  a name, at the start of an operand), `derive` (before `impl`), `perm`
+  a name, at the start of an operand), `derive` (before `impl`, or a type where a declaration starts), `perm`
   (before a name, where a declaration starts), `macro` (before `fn`, where
   a declaration starts), `mod`, `pkg` (inside `pub(..)`).
 - Numbers: decimal, `0x`, `0o`, `0b`, with `_` between digits; a fraction
@@ -48,9 +48,10 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
 file        = item*
 item        = attr* vis? ( use | function | struct | enum | union
                          | trait | impl | type | const | static
-                         | prop | perm | macro-fn | macro-use `;` )
+                         | prop | perm | macro-fn | macro-use `;` | derive-item )
 macro-fn    = `macro` function                 -- its last param may be `..` name `:` type
 macro-use   = name `!` `(` macro-args `)`      -- no space between name and `!`
+derive-item = `derive` type `using` name `;`  -- the derive macro of a trait
 macro-args  = list(tokens)                     -- split at commas outside brackets
 attr        = `#` `[` `derive` `(` list( `!`? type ) `)` `]`   -- at most one
             | `#` `[` tokens `]`

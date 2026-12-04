@@ -216,6 +216,94 @@ pub fn expand_package_with(
             ));
         }
     }
+    // the derive macros of the package's traits (`macro.derive`)
+    let mut traits: std::collections::HashSet<String> = Default::default();
+    for f in files {
+        for item in f.parsed.tree.root().children() {
+            if item.kind() == Kind::TraitItem
+                && let Some(n) = names::item_name(item, f.text)
+            {
+                traits.insert(n.to_string());
+            }
+        }
+    }
+    let mut derives: HashMap<String, (String, Span)> = HashMap::new();
+    let mut derive_file: HashMap<String, usize> = HashMap::new();
+    for (i, f) in files.iter().enumerate() {
+        for item in f.parsed.tree.root().children() {
+            if item.kind() != Kind::DeriveItem || item.has_error() {
+                continue;
+            }
+            let Some(tr) = item.children().find(|c| c.kind() == Kind::PathType) else {
+                continue;
+            };
+            let Some(m) = item.children().filter(|c| c.kind() == Kind::Ident).nth(1) else {
+                continue;
+            };
+            let (tr_name, m_name) = (
+                tr.text(f.text).trim().to_string(),
+                m.text(f.text).to_string(),
+            );
+            let mut error = |msg: String, at: Span, label: &str| {
+                diags[i].push(Diagnostic::new(codes::DERIVE, msg, at, label.to_string()));
+            };
+            if !traits.contains(&tr_name) {
+                error(
+                    format!(
+                        "`derive {tr_name}` is written in the package that declares `{tr_name}`"
+                    ),
+                    tr.span(),
+                    "not a trait of this package",
+                );
+                continue;
+            }
+            if let Some((other, at)) = derives.get(&tr_name) {
+                let d = Diagnostic::new(
+                    codes::DERIVE,
+                    format!(
+                        "`{tr_name}` already has a derive macro, `{other}`; `{m_name}` is a second"
+                    ),
+                    item.span(),
+                    "a second derive macro",
+                )
+                .note("a trait has at most one derive macro");
+                let d = if derive_file.get(&tr_name) == Some(&i) {
+                    d.also(*at, "the first")
+                } else {
+                    d
+                };
+                diags[i].push(d);
+                continue;
+            }
+            match macros.get(&m_name) {
+                Some((Def::Code(cm), _, _)) => {
+                    if cm.subject.is_none() || cm.gives_trait.as_deref() != Some(tr_name.as_str()) {
+                        let s = cm.subject.as_ref().and_then(|s| s.ty_param.clone());
+                        error(
+                            format!(
+                                "`{m_name}` does not give TraitImpl<{}, {tr_name}>",
+                                s.unwrap_or_else(|| "S".into())
+                            ),
+                            m.span(),
+                            "the derive macro of a trait implements it for the item",
+                        );
+                        continue;
+                    }
+                }
+                Some((Def::Reported, _, _)) => continue,
+                _ => {
+                    error(
+                        format!("`{m_name}` is not a macro of this package that runs on an item"),
+                        m.span(),
+                        "not a derive macro",
+                    );
+                    continue;
+                }
+            }
+            derive_file.insert(tr_name.clone(), i);
+            derives.insert(tr_name, (m_name, item.span()));
+        }
+    }
     // macros with ordinary code: the code package, checked once
     let mut package_code: Option<code::CodePackage> = None;
     let mut ready = false;
@@ -311,6 +399,7 @@ pub fn expand_package_with(
             &defs,
             std::mem::take(&mut diags[i]),
             code,
+            (&derives, &traits),
         )));
     }
     PackageOut {
@@ -398,6 +487,10 @@ fn expand_file<'a>(
     defs: &[&Macro],
     mut diags: Vec<Diagnostic>,
     code: Option<CodeCtx<'a>>,
+    (derives, traits): (
+        &HashMap<String, (String, Span)>,
+        &std::collections::HashSet<String>,
+    ),
 ) -> FileOut {
     let mut state = State {
         macros,
@@ -415,7 +508,11 @@ fn expand_file<'a>(
         let mut import_from: Vec<Span> = Vec::new();
         let mut edits: Vec<Edit> = Vec::new();
         for n in parsed.tree.root().children() {
-            if round_no == 0 && (n.kind() == Kind::MacroFnItem || is_macros_import(n, &text)) {
+            if round_no == 0
+                && (n.kind() == Kind::MacroFnItem
+                    || n.kind() == Kind::DeriveItem
+                    || is_macros_import(n, &text))
+            {
                 if n.kind() == Kind::UseItem {
                     check_import(n, &text, &mut diags);
                 }
@@ -479,9 +576,38 @@ fn expand_file<'a>(
                 continue;
             }
             let attrs = decl::macro_attrs(item, &text, &is_attribute_macro);
-            let Some((name, attr)) = attrs.first() else {
+            // a macro attribute, else a derived trait with a derive macro;
+            // what goes is the attribute, or the trait's entry in the list
+            let mut first = attrs.first().map(|(n, a)| (n.clone(), *a, *a));
+            let mut derived = None;
+            if first.is_none() {
+                for (tr, at, remove) in decl::derive_entries(item, &text) {
+                    if let Some((m, _)) = derives.get(&tr) {
+                        first = Some((m.clone(), at, remove));
+                        derived = Some(tr);
+                        break;
+                    }
+                    if traits.contains(&tr) {
+                        diags.push(
+                            Diagnostic::new(
+                                codes::DERIVE,
+                                format!("`{tr}` cannot be derived: it has no derive macro"),
+                                at,
+                                "no macro derives it",
+                            )
+                            .help(format!(
+                                "write `derive {tr} using m;` beside the trait, with a macro `m` that gives `TraitImpl<S, {tr}>`"
+                            )),
+                        );
+                        first = Some((String::new(), at, remove));
+                        break;
+                    }
+                }
+            }
+            let Some((name, attr, remove)) = first else {
                 continue;
             };
+            let (name, attr) = (&name, &attr);
             let span = item.span();
             if uses
                 .iter()
@@ -489,7 +615,7 @@ fn expand_file<'a>(
             {
                 continue;
             }
-            match state.expand_attribute(item, name, *attr, &text) {
+            match state.expand_attribute(item, name, *attr, remove, derived.as_deref(), &text) {
                 Ok(e) => edits.push(e),
                 Err(d) => {
                     // a use that fails has no effect but its error
@@ -497,9 +623,9 @@ fn expand_file<'a>(
                         diags.push(d);
                     }
                     edits.push(Edit {
-                        span: *attr,
-                        text: blank(&text[attr.start as usize..attr.end as usize]),
-                        copies: vec![(0, *attr)],
+                        span: remove,
+                        text: blank(&text[remove.start as usize..remove.end as usize]),
+                        copies: vec![(0, remove)],
                         by: None,
                         failed: false,
                         blanked: true,
@@ -1300,6 +1426,8 @@ impl State<'_> {
         item: Node,
         name: &str,
         attr: Span,
+        remove: Span,
+        derived: Option<&str>,
         text: &str,
     ) -> Result<Edit, Option<Diagnostic>> {
         let Some((Def::Code(m), _, _)) = self.macros.get(name) else {
@@ -1317,6 +1445,26 @@ impl State<'_> {
                 .note("this step reads structs and enums"),
             ));
         };
+        if subject.kind != d.kind
+            && subject.kind != "Decl"
+            && let Some(tr) = derived
+        {
+            return Err(Some(
+                Diagnostic::new(
+                    codes::DERIVE,
+                    format!(
+                        "`{tr}` is derived for {} `{}`: its derive macro `{name}` takes {} `{}`",
+                        article(&subject.kind),
+                        subject.kind.to_lowercase(),
+                        article(&d.kind),
+                        d.kind.to_lowercase()
+                    ),
+                    attr,
+                    format!("on {} `{}`", article(&d.kind), d.kind.to_lowercase()),
+                )
+                .also(m.name_span, "the derive macro"),
+            ));
+        }
         if subject.kind != d.kind && subject.kind != "Decl" {
             return Err(Some(
                 Diagnostic::new(
@@ -1357,13 +1505,13 @@ impl State<'_> {
         let span = item.span();
         let mut b = Built::default();
         b.copy(
-            &text[span.start as usize..attr.start as usize],
-            Span::new(span.start, attr.start),
+            &text[span.start as usize..remove.start as usize],
+            Span::new(span.start, remove.start),
         );
-        b.push(&blank(&text[attr.start as usize..attr.end as usize]));
+        b.push(&blank(&text[remove.start as usize..remove.end as usize]));
         b.copy(
-            &text[attr.end as usize..span.end as usize],
-            Span::new(attr.end, span.end),
+            &text[remove.end as usize..span.end as usize],
+            Span::new(remove.end, span.end),
         );
         b.push("\n");
         b.append(&generated);

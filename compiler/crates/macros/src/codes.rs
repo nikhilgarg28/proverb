@@ -20,6 +20,9 @@ pub const NOT_IN_MACROS: Code = Code(411);
 pub const EVALUATION: Code = Code(412);
 /// A macro's code calls what may not run while a program is compiled.
 pub const INELIGIBLE: Code = Code(413);
+/// A derive macro, or a derive of a trait, that is not as `macro.derive`
+/// says.
+pub const DERIVE: Code = Code(414);
 
 /// Every code of this crate's range that it reports.
 pub const ALL: &[Code] = &[
@@ -36,6 +39,7 @@ pub const ALL: &[Code] = &[
     DECLARED_TWICE,
     NOT_IN_MACROS,
     EVALUATION,
+    DERIVE,
     // INELIGIBLE needs a static or a `trusted` function in the macro's
     // code, which elaboration does not translate yet: no case reaches it
 ];

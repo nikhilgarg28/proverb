@@ -283,6 +283,8 @@ kinds! {
 
         // macros (RFC 0006)
         MacroFnItem,
+        // `derive X using m;` (RFC 0006)
+        DeriveItem,
         MacroItem,
         TemplateExpr,
         MacroCall,

@@ -491,6 +491,20 @@ fn rewrite(
             edits.push((id.span().end, id.span().end, format!("<{GENERATED}Any>")));
             continue;
         }
+        // `TraitImpl<S, X>`: a trait is no type argument in the language,
+        // so the code package keeps the subject's alone
+        if n.kind() == Kind::PathSeg
+            && n.child(Kind::Ident)
+                .is_some_and(|id| id.text(text) == "TraitImpl")
+            && let Some(args) = n.child(Kind::GenericArgs)
+        {
+            let parts: Vec<Node> = args.children().filter(|c| !c.is_token()).collect();
+            if let [first, _, ..] = parts.as_slice() {
+                edits.push((first.span().end, args.span().end - 1, String::new()));
+                skip_until = n.end_index();
+                continue;
+            }
+        }
         if n.kind() == Kind::Template {
             skip_until = n.end_index();
             let all = n.text(text);
@@ -762,7 +776,7 @@ fn prelude(most: usize) -> String {
          pub(mod) fn is_empty(&self) -> bool { loop {} }\n\
          }\n",
     );
-    for t in ["Impl<S>", "TraitImpl<S, X>", "Decl<S>"] {
+    for t in ["Impl<S>", "TraitImpl<S>", "Decl<S>"] {
         s.push_str(&format!(
             "#[derive(Copy)]\npub(mod) struct {t} {{ {GENERATED}h: u64 }}\n"
         ));

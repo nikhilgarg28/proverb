@@ -45,6 +45,7 @@ impl P<'_> {
             || self.at_any(&[Type, Const, Extern, OldInterface, OldImport])
             || (self.at(Hash) && self.nth(1) == LBracket)
             || (self.at_word(0, "derive") && self.nth(1) == Impl)
+            || (self.at_word(0, "derive") && self.nth(1) == Ident && self.nth(2) != Bang)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
             || (self.at_word(0, "macro") && self.nth(1) == Fn)
             || self.at_macro_call()
@@ -217,6 +218,15 @@ impl P<'_> {
                 self.implementation()
             }
             Ident if self.at_word(0, "perm") && self.nth(1) == Ident => self.proposition(),
+            // `derive X using m;` (`macro.derive`)
+            Ident if self.at_word(0, "derive") && self.nth(1) == Ident => {
+                self.bump();
+                self.ty();
+                self.expect(Using, "`using` and the macro that derives the trait");
+                self.expect(Ident, "the name of the derive macro");
+                self.expect(Semi, "`;` after the derive macro");
+                DeriveItem
+            }
             Ident if self.at_word(0, "macro") && self.nth(1) == Fn => {
                 self.bump();
                 let in_macro = std::mem::replace(&mut self.in_macro, true);

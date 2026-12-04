@@ -1,0 +1,15 @@
+use macros::{Struct, TraitImpl};
+
+trait Count { fn count() -> usize; }
+
+macro fn count<S>(s: Struct<S>) -> TraitImpl<S, Count> {
+    let n = s.fields.len();
+    `impl Count for S { fn count() -> usize { $n } }`
+}
+
+derive Count using count;
+
+#[derive(Copy, Count)]
+struct P { x: u32, y: u32 }
+
+fn f() -> usize { P::count() }

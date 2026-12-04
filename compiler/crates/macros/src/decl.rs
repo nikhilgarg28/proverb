@@ -154,3 +154,37 @@ pub fn macro_attrs(item: Node, text: &str, macros: &dyn Fn(&str) -> bool) -> Vec
     }
     out
 }
+
+/// The entries of an item's `#[derive(..)]` list: each name as written,
+/// where it is, and what to blank to remove it (with a comma beside it, or
+/// the whole attribute for the last one).
+pub fn derive_entries(item: Node, text: &str) -> Vec<(String, Span, Span)> {
+    let mut out = Vec::new();
+    for b in item.children().filter(|c| c.kind() == Kind::Bounds) {
+        let toks: Vec<Node> = b.children().collect();
+        if !toks
+            .iter()
+            .find(|t| t.kind() == Kind::Ident)
+            .is_some_and(|t| t.text(text) == "derive")
+        {
+            continue;
+        }
+        let entries: Vec<usize> = (0..toks.len())
+            .filter(|&i| toks[i].kind() == Kind::Bound)
+            .collect();
+        for &i in &entries {
+            let e = toks[i];
+            let remove = if entries.len() == 1 {
+                b.span()
+            } else if toks.get(i + 1).is_some_and(|t| t.kind() == Kind::Comma) {
+                Span::new(e.span().start, toks[i + 1].span().end)
+            } else if i > 0 && toks[i - 1].kind() == Kind::Comma {
+                Span::new(toks[i - 1].span().start, e.span().end)
+            } else {
+                e.span()
+            };
+            out.push((e.text(text).trim().to_string(), e.span(), remove));
+        }
+    }
+    out
+}
