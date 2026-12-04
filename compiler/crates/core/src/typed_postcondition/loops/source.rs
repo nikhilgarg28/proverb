@@ -10,12 +10,12 @@ use crate::typed_postcondition::join;
 
 fn check_point(env: &mut CheckedLogicEnv, point: &Point) -> Result<()> {
     let state = &point.state;
-    if state.domains
-        != state
-            .binders
+    if state.domains.len() != state.binders.len()
+        || state
+            .domains
             .iter()
-            .map(|b| b.domain.clone())
-            .collect::<Vec<_>>()
+            .zip(&state.binders)
+            .any(|(domain, binder)| domain != &binder.domain)
     {
         return Err("loop source: point domains disagree with its telescope".into());
     }

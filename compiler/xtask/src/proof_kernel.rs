@@ -78,12 +78,48 @@ pub fn compare(root: &Path, generated: usize) -> bool {
     }
     let mut disagreements = 0;
     let mut accepted = 0;
+    let mut contextual = 0;
     for (i, ((name, request, expected), answer)) in cases.iter().zip(answers).enumerate() {
         let rust = check(request);
         let lean = serde_json::from_str::<serde_json::Value>(answer)
             .ok()
             .and_then(|j| j.get("accept").and_then(|a| a.as_bool()));
         accepted += usize::from(rust.is_ok());
+        // Check the identical judgement without allocating its outer lambda/Pi
+        // wrappers. Lean still receives and checks the original closed request.
+        let (mut term, mut ty) = (&request.term, &request.r#type);
+        let mut domains = vec![];
+        while let (
+            Term::Lam {
+                domain: td,
+                body: tb,
+            },
+            Term::Pi {
+                domain: yd,
+                body: yb,
+            },
+        ) = (term, ty)
+        {
+            if td != yd {
+                break;
+            }
+            domains.push((**td).clone());
+            (term, ty) = (tb, yb);
+        }
+        if !domains.is_empty() {
+            contextual += 1;
+            let scoped =
+                proverb_core::proof_kernel::CheckedLogicEnv::new(request.definitions.clone())
+                    .and_then(|mut env| env.check_in_context(&domains, term, ty));
+            if scoped.is_ok() != rust.is_ok() {
+                disagreements += 1;
+                eprintln!(
+                    "kernel context case {} {name}: closed {rust:?}, context {scoped:?}",
+                    i + 1
+                );
+            }
+        }
+
         if lean != Some(rust.is_ok()) || expected.is_some_and(|e| rust.is_ok() != e) {
             disagreements += 1;
             eprintln!(
@@ -95,6 +131,9 @@ pub fn compare(root: &Path, generated: usize) -> bool {
     println!(
         "proof kernel: {} terms, {accepted} Rust-accepted terms rechecked by Lean, {disagreements} disagreements",
         cases.len()
+    );
+    println!(
+        "proof kernel contexts: {contextual} matching lambda/Pi prefixes also checked directly"
     );
     disagreements == 0
 }

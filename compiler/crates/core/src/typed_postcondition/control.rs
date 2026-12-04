@@ -401,20 +401,7 @@ pub(super) fn check_at(
     value: Term,
     ty: Term,
 ) -> Result<()> {
-    let (value, ty) = state
-        .domains
-        .iter()
-        .rev()
-        .fold((value, ty), |(value, ty), d| {
-            (
-                Term::Lam {
-                    domain: Box::new(d.clone()),
-                    body: Box::new(value),
-                },
-                pi(d.clone(), ty),
-            )
-        });
-    environment.check(value, ty).map(|_| ())
+    environment.check_in_context(&state.domains, &value, &ty)
 }
 fn contains(term: &Term, needle: &Term) -> Result<bool> {
     if term == needle {

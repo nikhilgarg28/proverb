@@ -11,10 +11,10 @@ mod prelude;
 pub mod seal;
 pub mod unfold;
 
+use crate::intern::FxMap as HashMap;
 use num_bigint::BigUint;
 use num_traits::{One, Zero};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -850,6 +850,34 @@ impl CheckedLogicEnv {
         let reduced = go(&mut self.kernel, &mut vec![], ty)?;
         Ok(self.kernel.output(reduced))
     }
+    /// Check an open judgement under a fully validated dependent telescope.
+    /// This is the same judgement as closing the term with lambdas and its
+    /// type with Pis, without constructing and interning those wrapper trees.
+    /// Every domain is checked, including unused domains. This returns no
+    /// reusable certificate; final source/core certificates still check closed.
+    pub fn check_in_context<'a>(
+        &mut self,
+        domains: impl IntoIterator<Item = &'a Term>,
+        term: &Term,
+        ty: &Term,
+    ) -> Result<()> {
+        let domains = domains.into_iter();
+        let mut context = Vec::with_capacity(domains.size_hint().0);
+        for domain in domains {
+            let domain = self.kernel.input(domain)?;
+            self.kernel.sort_of(&mut context, domain)?;
+            context.push(domain);
+        }
+        let expected = self.kernel.input(ty)?;
+        self.kernel.sort_of(&mut context, expected)?;
+        let value = self.kernel.input(term)?;
+        let inferred = self.kernel.infer(&mut context, value)?;
+        if !self.kernel.equal(&mut context, inferred, expected)? {
+            return Err("inferred and claimed types differ".into());
+        }
+        Ok(())
+    }
+
     pub fn check_proof(&mut self, term: Term, proposition: Term) -> Result<CheckedProof> {
         let ty = self.kernel.input(&proposition)?;
         if self.kernel.sort_of(&mut vec![], ty)? != 0 {
@@ -875,4 +903,44 @@ pub fn check(request: &Request) -> Result<()> {
     let mut env = CheckedLogicEnv::new(request.definitions.clone())?;
     env.check(request.term.clone(), request.r#type.clone())
         .map(|_| ())
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+    fn c(name: &str) -> Term {
+        Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        }
+    }
+    fn b(index: u32) -> Term {
+        Term::Bound { index }
+    }
+    fn n(value: &str) -> Term {
+        Term::Nat {
+            value: value.into(),
+        }
+    }
+    #[test]
+    fn open_contexts_check_dependent_and_unused_domains() {
+        let cases = [
+            (vec![c("Nat")], b(0), c("Nat"), true),
+            (vec![Term::Sort { level: 1 }, b(0)], b(0), b(1), true),
+            (vec![Term::Sort { level: 0 }, b(0)], b(0), b(1), true),
+            (vec![n("7")], n("0"), c("Nat"), false),
+            (vec![b(0)], n("0"), c("Nat"), false),
+            (vec![c("Nat"), c("Bool")], b(0), c("Nat"), false),
+            (vec![c("Nat")], b(1), c("Nat"), false),
+            (vec![c("Nat")], n("0"), n("1"), false),
+        ];
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        for (domains, term, ty, expected) in cases {
+            assert_eq!(
+                env.check_in_context(&domains, &term, &ty).is_ok(),
+                expected,
+                "{domains:?} |- {term:?} : {ty:?}"
+            );
+        }
+    }
 }

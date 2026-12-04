@@ -78,19 +78,7 @@ pub fn lower(term: &Term, removed: usize) -> Result<Term> {
     go(term, removed, 0)
 }
 fn check_at(env: &mut CheckedLogicEnv, domains: &[Term], proof: Term, ty: Term) -> Result<()> {
-    let (proof, ty) = domains
-        .iter()
-        .rev()
-        .fold((proof, ty), |(proof, ty), domain| {
-            (
-                Term::Lam {
-                    domain: Box::new(domain.clone()),
-                    body: Box::new(proof),
-                },
-                pi(domain.clone(), ty),
-            )
-        });
-    env.check(proof, ty).map(|_| ())
+    env.check_in_context(domains, &proof, &ty)
 }
 #[derive(Clone, Debug)]
 pub struct SourceLemma {
@@ -945,7 +933,11 @@ pub fn abstract_images(edges: &[Edge], terms: &[Term]) -> Result<Term> {
         let arity = edges[0].arguments.len();
         for i in (0..arity).rev() {
             if edges.iter().zip(values).all(|(edge, value)| {
-                shifted(&edge.arguments[i], depth as usize).as_ref() == Ok(*value)
+                if depth == 0 {
+                    &edge.arguments[i] == *value
+                } else {
+                    shifted(&edge.arguments[i], depth as usize).as_ref() == Ok(*value)
+                }
             }) {
                 return Ok(b(depth + (arity - 1 - i) as u32));
             }

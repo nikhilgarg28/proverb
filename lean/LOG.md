@@ -769,3 +769,12 @@ nonpropositions and an omitted predecessor reject; an explicit break suppresses
 condition export. The helper shares no frontend syntax classifier and is not a
 proof that source conditions are preserved. Its independently checked witnesses
 are ordinary arguments in the completed loop certificate.
+
+
+`ProofContextTests.lean` checks dependent open judgements through their ordinary
+closed lambda/Pi form in Lean's actual kernel. Unused malformed domains, forward
+and escaped binders, a wrong innermost type and malformed claimed types reject.
+The Rust performance helper validates every context domain directly; the kernel
+adapter additionally compares direct and closed checking for matching prefixes
+of existing generated/source requests. It adds no assumption or certificate
+form, and final source certificates retain their closed checks.

@@ -72,6 +72,55 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         false,
     );
     add("unbound variable", r(b(0), c("Nat")), false);
+    for (name, domains, term, ty, expected) in [
+        (
+            "context unused malformed domain",
+            vec![n(7)],
+            n(0),
+            c("Nat"),
+            false,
+        ),
+        ("context forward domain", vec![b(0)], n(0), c("Nat"), false),
+        (
+            "context different innermost type",
+            vec![c("Nat"), c("Bool")],
+            b(0),
+            c("Nat"),
+            false,
+        ),
+        (
+            "context escaped binder",
+            vec![c("Nat")],
+            b(1),
+            c("Nat"),
+            false,
+        ),
+        (
+            "context expected type malformed",
+            vec![c("Nat")],
+            n(0),
+            n(1),
+            false,
+        ),
+        (
+            "context dependent model",
+            vec![s(1), b(0)],
+            b(0),
+            b(1),
+            true,
+        ),
+    ] {
+        let term = domains
+            .iter()
+            .rev()
+            .fold(term, |term, domain| lam(domain.clone(), term));
+        let ty = domains
+            .iter()
+            .rev()
+            .fold(ty, |ty, domain| pi(domain.clone(), ty));
+        add(name, r(term, ty), expected);
+    }
+
     for u in [0, 1, 2] {
         let unit = cu("PUnit", vec![u]);
         let value = cu("PUnit.unit", vec![u]);
