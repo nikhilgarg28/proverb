@@ -2,9 +2,10 @@
 //! These checks validate the design artifacts, not the proposed semantics.
 
 use crate::{Report, repo};
+use proverb_testkit::package_fixture::{SyntaxExpectation, observe_syntax, safe_path};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Component, Path};
+use std::path::Path;
 
 pub const BASELINE: &str = "design/rfcs/legacy-rules.txt";
 const TEMPLATE: &str = "design/rfcs/0000-template.md";
@@ -214,18 +215,6 @@ struct Example {
     outcome: Option<repo::Outcome>,
 }
 
-fn safe_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains('\\')
-        && !path.contains(':')
-        && Path::new(path)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
-        && path
-            .split('/')
-            .all(|p| !p.is_empty() && p != "." && p != "..")
-}
-
 /// Cases describe a virtual multi-package tree. No files are materialized,
 /// dependencies resolved, or acceptance verdicts run by this checker.
 fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
@@ -337,7 +326,6 @@ fn packages(root: &Path, report: &mut Report) -> Vec<Example> {
             }
             if file.ends_with(".prvb") {
                 let text = contents.as_str().unwrap();
-                use proverb_testkit::package_fixture::{SyntaxExpectation, observe_syntax};
                 let expectation = if syntax_file == Some(file.as_str()) {
                     SyntaxExpectation::Rejects(expected)
                 } else if unparsed.is_some_and(|o| o.contains_key(file)) {
