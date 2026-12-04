@@ -21,6 +21,10 @@ impl Timings {
     pub fn add(&mut self, stage: &str, ms: f64) {
         self.stages.push(json!({"stage":stage, "ms":ms}));
     }
+    pub fn reuse(&mut self, stage: &str, reused: usize, recomputed: usize) {
+        self.stages
+            .push(json!({"stage":stage, "ms":0.0, "reused":reused, "recomputed":recomputed}));
+    }
     pub fn report(
         &self,
         options: &crate::build_options::Options,
@@ -40,11 +44,15 @@ impl Timings {
             report["profile"].as_str().unwrap()
         );
         for stage in report["stages"].as_array().unwrap() {
-            eprintln!(
-                "  {:<26} {:>10.3} ms",
-                stage["stage"].as_str().unwrap(),
-                stage["ms"].as_f64().unwrap()
-            );
+            let name = stage["stage"].as_str().unwrap();
+            if let Some(reused) = stage["reused"].as_u64() {
+                eprintln!(
+                    "  {name:<26} {reused} reused, {} recomputed",
+                    stage["recomputed"]
+                );
+            } else {
+                eprintln!("  {name:<26} {:>10.3} ms", stage["ms"].as_f64().unwrap());
+            }
         }
         eprintln!(
             "  {:<26} {:>10.3} ms",

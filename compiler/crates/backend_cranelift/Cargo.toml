@@ -8,7 +8,7 @@ publish.workspace = true
 proverb-target = { path = "../target_config" }
 proverb-erase = { path = "../erase" }
 proverb-codegen = { path = "../codegen" }
-cranelift-codegen = "=0.138.0"
+cranelift-codegen = { version = "=0.138.0", features = ["incremental-cache"] }
 cranelift-frontend = "=0.138.0"
 cranelift-module = "=0.138.0"
 cranelift-object = "=0.138.0"

@@ -1,7 +1,7 @@
 //! Checked unit test discovery and a process-per-test C harness.
 
-use crate::build::{Scratch, backend_error, tool};
-use crate::build_options::{Mode, Options};
+use crate::build::{Scratch, backend_error, cranelift, tool};
+use crate::build_options::{Backend, Mode, Options};
 use crate::manifest::Resolution;
 use crate::package_graph::PackageGraph;
 use crate::pipeline::{self, Failure, Loaded, PackageInput, Result};
@@ -16,9 +16,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fmt::Write, fs, thread};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Test {
     pub name: String,
-    core_name: String,
+    bridge: String,
     ignored: bool,
 }
 
@@ -36,7 +37,7 @@ pub type ReportWrappers = Vec<Vec<ReportWrapper>>;
 pub fn add_report_wrappers(
     input: &mut proverb_resolve::organization::OrganizedCrate,
 ) -> Result<ReportWrappers> {
-    let prefix = "__proverb_test_report_";
+    let prefix = "proverb_test_bridge_";
     let mut used = std::collections::HashSet::new();
     for ((_, text), parsed) in input.source.files.iter().zip(&input.parsed) {
         for token in parsed.tree.all().filter(|node| node.kind() == Kind::Ident) {
@@ -75,7 +76,7 @@ pub fn add_report_wrappers(
             let start = text.len() + suffix.len();
             writeln!(
                 suffix,
-                "\nfn {name}() -> ::std::test::Report {{ ::std::test::Termination::report(self::{test_name}()) }}"
+                "\npub extern fn {name}() -> ::std::test::NumericReport {{ ::std::test::__encode_report(::std::test::Termination::report(self::{test_name}())) }}"
             ).unwrap();
             let end = text.len() + suffix.len();
             module_wrappers.push(ReportWrapper {
@@ -137,13 +138,49 @@ fn has_attr(item: Node<'_>, text: &str, name: &str) -> bool {
     })
 }
 
+/// Registration reads the selected headers. Wrapper checking separately
+/// establishes the nominal return conversion on every changed program.
+pub fn discovery_key(resolved: &Resolved, wrappers: &ReportWrappers) -> [u8; 32] {
+    use crate::cache::encode;
+    let mut key = blake3::Hasher::new();
+    let world = &resolved.world;
+    for (i, file) in world.files.iter().enumerate() {
+        if world.module(file.module).package != PackageId(0) {
+            continue;
+        }
+        for item in file
+            .parsed
+            .tree
+            .root()
+            .children()
+            .filter(|item| has_attr(*item, &file.text, "test"))
+        {
+            let bridge = wrappers[i]
+                .iter()
+                .find(|wrapper| wrapper.declaration == item.index());
+            encode(
+                &mut key,
+                &(
+                    &world.module(file.module).path,
+                    item.kind().name(),
+                    item.child(Kind::Block).is_some(),
+                    bridge.map(|w| &w.name),
+                ),
+            );
+            for child in item.children().filter(|child| child.kind() != Kind::Block) {
+                encode(&mut key, &(child.kind().name(), child.text(&file.text)));
+            }
+        }
+    }
+    *key.finalize().as_bytes()
+}
+
 pub fn discover(
     resolved: &Resolved,
     checked: &Checked,
     wrappers: &ReportWrappers,
 ) -> Result<Vec<Test>> {
     let world = &resolved.world;
-    let root = world.packages[0].root;
     let mut tests = Vec::new();
     for (file_id, file) in world
         .files
@@ -204,14 +241,9 @@ pub fn discover(
             } else {
                 format!("{prefix}::{}", signature.name)
             };
-            let core_name = if file.module == root {
-                report.name.clone()
-            } else {
-                format!("{}::{prefix}::{}", world.packages[0].name, report.name)
-            };
             tests.push(Test {
                 name,
-                core_name,
+                bridge: report.name.clone(),
                 ignored: has_attr(node, &file.text, "ignore"),
             });
         }
@@ -264,7 +296,9 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--test" => {
                 integration = Some(args.next().ok_or("--test needs a target name")?.clone())
             }
-            "--lib" | "--no-default-features" | "--workspace" => build.push(arg.clone()),
+            "--lib" | "--no-default-features" | "--workspace" | "--timings" => {
+                build.push(arg.clone())
+            }
             "-j" | "--jobs" => {
                 build.push("--threads".into());
                 build.push(args.next().ok_or("--jobs needs a count")?.clone());
@@ -340,7 +374,14 @@ pub fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match run(&options, flags) {
+    let mut timings = Timings::new();
+    let result = run(&options, flags, &mut timings);
+    if options.timings {
+        let mut report = timings.report(&options, matches!(result, Ok(true)), None);
+        report["command"] = "test".into();
+        Timings::print(&report);
+    }
+    match result {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(err) => {
@@ -350,9 +391,8 @@ pub fn command(args: &[String]) -> ExitCode {
     }
 }
 
-fn run(options: &Options, flags: HarnessOptions) -> Result<bool> {
+fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Result<bool> {
     let mut inputs = Vec::new();
-    let mut timings = Timings::new();
     let resolution = Resolution::load(options)?.ok_or_else(|| {
         Failure::new(
             903,
@@ -387,7 +427,8 @@ fn run(options: &Options, flags: HarnessOptions) -> Result<bool> {
                 graph: &graph,
                 root,
             };
-            pipeline::load(config, &mut timings, &mut inputs, Some(package))?;
+            let loaded = pipeline::load(config, timings, &mut inputs, Some(package))?;
+            check(&loaded, config, timings)?;
         }
     }
     let mut plans = Vec::new();
@@ -399,9 +440,13 @@ fn run(options: &Options, flags: HarnessOptions) -> Result<bool> {
                 graph: &graph,
                 root,
             };
-            let loaded = pipeline::load(&config, &mut timings, &mut inputs, Some(package))?;
+            let loaded = pipeline::load(&config, timings, &mut inputs, Some(package))?;
             plans.push((loaded, config, directory));
         }
+    }
+    let mut checked = Vec::with_capacity(plans.len());
+    for (loaded, config, _) in &plans {
+        checked.push(check(loaded, config, timings)?);
     }
     let count = plans
         .iter()
@@ -419,18 +464,23 @@ fn run(options: &Options, flags: HarnessOptions) -> Result<bool> {
         return Ok(true);
     }
     let mut results = true;
-    for (loaded, config, directory) in plans {
-        let tests: Vec<_> = loaded.tests.iter().filter(|t| flags.matches(t)).collect();
+    for ((loaded, config, directory), checked) in plans.iter().zip(checked) {
+        let tests: Vec<_> = loaded
+            .tests
+            .iter()
+            .enumerate()
+            .filter_map(|(i, test)| flags.matches(test).then_some(i))
+            .collect();
         if flags.list {
             for test in &tests {
-                println!("{}: test", test.name);
+                println!("{}: test", loaded.tests[*test].name);
             }
             continue;
         }
         if tests.is_empty() {
             continue;
         }
-        results &= run_target(&loaded, &tests, &directory, &config, &flags)?;
+        results &= run_target(loaded, &checked, &tests, directory, config, &flags, timings)?;
         if !results && !flags.no_fail_fast {
             break;
         }
@@ -438,12 +488,39 @@ fn run(options: &Options, flags: HarnessOptions) -> Result<bool> {
     Ok(results)
 }
 
+fn check<'p>(
+    loaded: &'p Loaded,
+    options: &Options,
+    timings: &mut Timings,
+) -> Result<proverb_erase::Checked<'p>> {
+    loaded
+        .checked(&loaded.program, options.threads, timings)
+        .map_err(|e| {
+            loaded
+                .report_index_obligation(&e.message, options.json)
+                .or_else(|| loaded.report_missing_scalar(&e.message, options.json))
+                .unwrap_or_else(|| {
+                    if e.kind == proverb_erase::ErrorKind::Rejected {
+                        Failure::new(
+                            900,
+                            e.to_string(),
+                            "The checked-core boundary rejected this program.",
+                        )
+                    } else {
+                        backend_error(e.to_string())
+                    }
+                })
+        })
+}
+
 fn run_target(
     loaded: &Loaded,
-    tests: &[&Test],
+    checked: &proverb_erase::Checked<'_>,
+    tests: &[usize],
     directory: &Path,
     options: &Options,
     flags: &HarnessOptions,
+    timings: &mut Timings,
 ) -> Result<bool> {
     let scratch = Scratch::new(&directory.join("target/test/harness"))?;
     struct Cleanup<'a>(&'a Path);
@@ -453,7 +530,7 @@ fn run_target(
         }
     }
     let _cleanup = Cleanup(&scratch.path);
-    let executable = build(loaded, tests, options, &scratch)?;
+    let executable = build(loaded, checked, options, &scratch, timings)?;
     if flags.no_run {
         println!("built test executable for {} selected tests", tests.len());
         return Ok(true);
@@ -464,30 +541,36 @@ fn run_target(
         .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
     let timeout = flags.timeout.unwrap_or(Duration::from_secs(60));
     let next = AtomicUsize::new(0);
-    let mut results = thread::scope(|scope| {
-        let mut workers = vec![];
-        for _ in 0..jobs.min(tests.len()) {
-            workers.push(scope.spawn(|| {
-                let mut out = Vec::new();
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    if i >= tests.len() {
-                        break;
+    let mut results = timings.measure("test-children", || {
+        thread::scope(|scope| {
+            let mut workers = vec![];
+            for _ in 0..jobs.min(tests.len()) {
+                workers.push(scope.spawn(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= tests.len() {
+                            break;
+                        }
+                        let id = tests[i];
+                        out.push((
+                            id,
+                            child(&executable, id, &scratch.path, directory, timeout),
+                        ));
                     }
-                    out.push((i, child(&executable, i, &scratch.path, directory, timeout)));
-                }
-                out
-            }));
-        }
-        workers
-            .into_iter()
-            .flat_map(|w| w.join().expect("test worker panicked"))
-            .collect::<Vec<_>>()
+                    out
+                }));
+            }
+            workers
+                .into_iter()
+                .flat_map(|w| w.join().expect("test worker panicked"))
+                .collect::<Vec<_>>()
+        })
     });
     results.sort_by_key(|(i, _)| *i);
     let mut ok = true;
     for (i, outcome) in results {
-        let name = &tests[i].name;
+        let name = &loaded.tests[i].name;
         match outcome {
             Ok(None) => println!("test {name} ... ok"),
             Ok(Some(reason)) => {
@@ -513,52 +596,73 @@ fn run_target(
 
 fn build(
     loaded: &Loaded,
-    tests: &[&Test],
+    checked: &proverb_erase::Checked<'_>,
     options: &Options,
     scratch: &Scratch,
+    timings: &mut Timings,
 ) -> Result<PathBuf> {
-    let checked =
-        proverb_erase::Checked::new(&loaded.program).map_err(|e| backend_error(e.to_string()))?;
-    let ir = proverb_erase::erase(&checked, options.threads)
-        .map_err(|e| backend_error(e.to_string()))?;
-    let bindings = proverb_codegen::Options::model_memory();
-    let prepared = proverb_codegen::Prepared::new(&ir, &bindings).map_err(backend_error)?;
-    let mut c = proverb_backend_c::emit_prepared(&prepared).map_err(backend_error)?;
-    let calls = tests
-        .iter()
-        .map(|test| {
-            ir.functions
-                .iter()
-                .position(|f| f.name == test.core_name && f.body.is_some() && f.params.is_empty())
-                .ok_or_else(|| {
-                    backend_error(format!("missing checked report for test `{}`", test.name))
-                })
+    let ir = timings
+        .measure("test-erase", || {
+            proverb_erase::erase(checked, options.threads)
         })
-        .collect::<Result<Vec<_>>>()?;
-    let report = ir.functions[calls[0]].result;
-    let layout = ReportLayout::from_ir(&ir, report)
-        .ok_or_else(|| backend_error("compiler bug: invalid std::test::Report layout".into()))?;
-    c.push_str(
-        "\n#include <stdio.h>\n#include <stdlib.h>\n\
-        int main(int argc, char **argv) {\n\
-          if (argc != 3) return 2;\n",
-    );
-    writeln!(c, "  {} outcome;", proverb_backend_c::c_type(report)).unwrap();
-    c.push_str("  switch (strtoul(argv[1], NULL, 10)) {\n");
-    for (which, id) in calls.into_iter().enumerate() {
-        if ir.functions[id].result != report {
-            return Err(backend_error(
-                "compiler bug: test wrapper has another report type".into(),
-            ));
-        }
-        writeln!(
-            c,
-            "  case {which}: outcome = {}(); break;",
-            proverb_backend_c::c_function(id)
-        )
-        .unwrap();
+        .map_err(|e| backend_error(e.to_string()))?;
+    let mut bindings = proverb_codegen::Options::model_memory();
+    bindings.threads = options.threads;
+    let prepared = proverb_codegen::Prepared::new(&ir, &bindings).map_err(backend_error)?;
+    let (mut c, object) = if options.backend == Backend::Cranelift {
+        let native = proverb_backend_cranelift::NativeOptions {
+            optimize: options.release,
+            retain_ir: false,
+        };
+        let bytes = cranelift(&prepared, &native, None, loaded.cache.as_ref(), timings)?;
+        let interface =
+            proverb_codegen::Interface::new(&ir, options.threads).map_err(backend_error)?;
+        let header = proverb_backend_c::header_prepared(interface).map_err(backend_error)?;
+        (header, Some(scratch.write("tests.o", bytes)?))
+    } else {
+        let source = timings
+            .measure("test-codegen-c", || {
+                proverb_backend_c::emit_prepared(&prepared)
+            })
+            .map_err(backend_error)?;
+        (source, None)
+    };
+    c.push_str("\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n");
+    for test in &loaded.tests {
+        writeln!(c, "extern NumericReport {}(void);", test.bridge).unwrap();
     }
-    layout.emit_frame(&mut c);
+    c.push_str(
+        r#"int main(int argc, char **argv) {
+  if (argc != 3) return 2;
+  NumericReport outcome;
+  switch (strtoul(argv[1], NULL, 10)) {
+"#,
+    );
+    for (which, test) in loaded.tests.iter().enumerate() {
+        writeln!(c, "  case {which}: outcome = {}(); break;", test.bridge).unwrap();
+    }
+    c.push_str(
+        r#"  default: return 2;
+  }
+  unsigned char bytes[5];
+  size_t len;
+  if (outcome.failed == 0) {
+    bytes[0] = 'P';
+    bytes[1] = '\n';
+    len = 2;
+  } else if (outcome.failed == 1) {
+    uint32_t code = outcome.code;
+    bytes[0] = 'F';
+    for (size_t i = 0; i < 4; ++i) bytes[i + 1] = (unsigned char)(code >> (8 * i));
+    len = 5;
+  } else return 2;
+  FILE *out = fopen(argv[2], "wb");
+  if (!out) return 2;
+  size_t written = fwrite(bytes, 1, len, out);
+  int closed = fclose(out);
+  return written == len && closed == 0 ? 0 : 2;
+}"#,
+    );
     let source = scratch.write("harness.c", c)?;
     let executable = scratch.path.join(if cfg!(windows) {
         "harness.exe"
@@ -566,99 +670,18 @@ fn build(
         "harness"
     });
     let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
-    tool(
-        Command::new(cc)
-            .arg("-std=c11")
-            .arg(if options.release { "-O2" } else { "-O0" })
-            .arg(&source)
-            .arg("-o")
-            .arg(&executable),
-        "test harness compilation",
-    )?;
+    let mut command = Command::new(cc);
+    command
+        .arg("-std=c11")
+        .arg(if options.release { "-O2" } else { "-O0" })
+        .arg(&source)
+        .args(object)
+        .arg("-o")
+        .arg(&executable);
+    timings.measure("test-compile-link", || {
+        tool(&mut command, "test harness compilation")
+    })?;
     Ok(executable)
-}
-
-struct ReportLayout {
-    passed: usize,
-    failed: usize,
-    code: String,
-}
-
-impl ReportLayout {
-    fn from_ir(ir: &proverb_erase::Program, result: proverb_erase::TypeId) -> Option<Self> {
-        let proverb_erase::Type::Enum(id) = ir.types[result.0] else {
-            return None;
-        };
-        let decl = &ir.enums[id];
-        if decl.name != "std::test::Report" || decl.variants.len() != 2 {
-            return None;
-        }
-        let passed = decl
-            .variants
-            .iter()
-            .position(|v| v.name == "Passed" && v.fields.is_empty())?;
-        let failed = decl.variants.iter().position(|v| v.name == "Failed")?;
-        let [error] = decl.variants[failed].fields.as_slice() else {
-            return None;
-        };
-        let proverb_erase::Type::Struct(id) = ir.types[error.0] else {
-            return None;
-        };
-        let error = &ir.structs[id];
-        let [code] = error.fields.as_slice() else {
-            return None;
-        };
-        if error.name != "std::test::TestFailure"
-            || code.name != "code"
-            || !matches!(
-                ir.types[code.ty.0],
-                proverb_erase::Type::U32
-                    | proverb_erase::Type::Integer {
-                        bits: 32,
-                        signed: false
-                    }
-            )
-        {
-            return None;
-        }
-        Some(Self {
-            passed,
-            failed,
-            code: proverb_backend_c::field_name(ir, id, 0),
-        })
-    }
-
-    fn emit_frame(&self, c: &mut String) {
-        let Self {
-            passed,
-            failed,
-            code,
-        } = self;
-        writeln!(
-            c,
-            r#"  default: return 2;
-  }}
-  unsigned char bytes[5];
-  size_t len;
-  if (outcome.tag == {passed}) {{
-    bytes[0] = 'P';
-    bytes[1] = '\n';
-    len = 2;
-  }} else if (outcome.tag == {failed}) {{
-    uint32_t code = outcome.payload.v{failed}.f0.{code};
-    bytes[0] = 'F';
-    for (size_t i = 0; i < 4; ++i) bytes[i + 1] = (unsigned char)(code >> (8 * i));
-    len = 5;
-  }} else return 2;
-  FILE *out = fopen(argv[2], "wb");
-  if (!out) return 2;
-  size_t written = fwrite(bytes, 1, len, out);
-  int closed = fclose(out);
-  return written == len && closed == 0 ? 0 : 2;
-}}"#
-        )
-        .unwrap();
-    }
 }
 
 fn decode_frame(frame: &[u8]) -> std::result::Result<(), String> {

@@ -60,7 +60,7 @@ impl Parsed {
         let (nodes, comments) = bytes.split_at_checked((count as usize).checked_mul(13)?)?;
         let mut elems = Vec::with_capacity(count as usize);
         let mut ends = vec![count];
-        for (i, node) in nodes.chunks_exact(13).enumerate() {
+        for (i, node) in nodes.as_chunks::<13>().0.iter().enumerate() {
             let i = i as u32;
             while ends.last() == Some(&i) {
                 ends.pop();
@@ -88,11 +88,12 @@ impl Parsed {
                 next,
             });
         }
-        if elems.is_empty() || !comments.len().is_multiple_of(8) {
+        let (comments, rest) = comments.as_chunks::<8>();
+        if elems.is_empty() || !rest.is_empty() {
             return None;
         }
         let comments = comments
-            .chunks_exact(8)
+            .iter()
             .map(|span| {
                 let start = word(span);
                 let end = word(&span[4..]);

@@ -52,6 +52,7 @@ pub struct Loaded {
     pub locations: Vec<Location>,
     pub tests: Vec<crate::testing::Test>,
     pub inputs: Vec<PathBuf>,
+    pub cache: Option<crate::cache::TargetCache>,
 }
 impl Loaded {
     pub fn report_index_obligation(&self, error: &str, json: bool) -> Option<Failure> {
@@ -202,9 +203,12 @@ pub fn load(
             locations: vec![],
             tests: vec![],
             inputs: vec![path.clone()],
+            cache: None,
         });
     }
     let mut report_wrappers = Vec::new();
+    let mut cache = None;
+    let mut frontend_key = None;
     let (resolved, inputs) = if let Some(package) = package {
         if options.standard.is_some() {
             return Err(Failure::new(
@@ -214,10 +218,15 @@ pub fn load(
             ));
         }
         let (units, edges) = package.graph.reachable(package.root);
+        cache = timings.measure("cache-context", || {
+            crate::cache::TargetCache::new(package.resolution, &units, &edges, options)
+        });
         let mut organization = Vec::new();
         let mut parsed = Vec::new();
         let mut sources = Vec::new();
         let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
+        let mut parse_reused = 0;
+        let mut parse_recomputed = 0;
         protected.extend(inputs.iter().cloned());
         for (index, selected) in units.into_iter().enumerate() {
             let dir = selected
@@ -226,11 +235,18 @@ pub fn load(
                 .expect("absolute manifest has a parent");
             let mut crate_input = timings
                 .measure("load-modules", || {
-                    proverb_resolve::organization::read_crate(
+                    proverb_resolve::organization::read_crate_with_parser(
                         dir,
                         &selected.root,
                         &selected.name,
                         &selected.configuration,
+                        |file, text| {
+                            let (parsed, hit) =
+                                crate::cache::parse(&package.resolution.cache_root, file, text);
+                            parse_reused += usize::from(hit);
+                            parse_recomputed += usize::from(!hit);
+                            parsed
+                        },
                     )
                 })
                 .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
@@ -254,7 +270,13 @@ pub fn load(
             parsed.extend(crate_input.parsed);
             sources.push(crate_input.source);
         }
+        timings.reuse("parse-files", parse_reused, parse_recomputed);
         protected.extend(inputs.iter().cloned());
+        if cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty()) {
+            frontend_key = Some(timings.measure("selected-source-key", || {
+                selected_source_key(&sources, &parsed, &organization)
+            }));
+        }
         let crate_count = sources.len();
         let sources = proverb_resolve::with_std_for_target(sources, options.target);
         for std_source in sources.iter().skip(crate_count) {
@@ -264,6 +286,40 @@ pub fn load(
             &sources[crate_count..],
             options.threads,
         ));
+        if let (Some(key), Some(target_cache)) = (frontend_key, &cache) {
+            let remembered: Option<Frontend> =
+                timings.measure("frontend-cache-read", || target_cache.read("frontend.json"));
+            if let Some((stored_key, program, locations, tests)) = remembered
+                && stored_key == key
+                && let Some(locations) = source_locations(&sources, &parsed, locations)
+            {
+                let files = sources
+                    .into_iter()
+                    .flat_map(|source| {
+                        source.files.into_iter().map(move |(path, text)| {
+                            let path = shown_path(&source.shown_under, path);
+                            (path, text)
+                        })
+                    })
+                    .zip(parsed)
+                    .map(|((path, text), parsed)| SourceFile {
+                        path,
+                        text,
+                        tree: parsed.tree,
+                    })
+                    .collect();
+                timings.reuse("frontend", 1, 0);
+                return Ok(Loaded {
+                    program,
+                    files,
+                    locations,
+                    tests,
+                    inputs,
+                    cache,
+                });
+            }
+            timings.reuse("frontend", 0, 1);
+        }
         let resolved = timings.measure("resolve", || {
             proverb_resolve::resolve_organized(
                 sources,
@@ -352,7 +408,13 @@ pub fn load(
     }
     source_entry(&resolved, &checked, options)?;
     let tests = if options.test_build {
-        crate::testing::discover(&resolved, &checked, &report_wrappers)?
+        discover_tests(
+            &resolved,
+            &checked,
+            &report_wrappers,
+            cache.as_ref(),
+            timings,
+        )?
     } else {
         vec![]
     };
@@ -373,7 +435,7 @@ pub fn load(
         report_source(&resolved, file.0 as usize, &diagnostic, options.json);
         return Err(Failure::reported());
     }
-    let locations = elaborated
+    let locations: Vec<_> = elaborated
         .source_declarations()
         .filter_map(|(name, file, node)| {
             let decl = resolved.world.file(file).parsed.tree.node(node);
@@ -385,6 +447,18 @@ pub fn load(
             })
         })
         .collect();
+    if let (Some(key), Some(cache)) = (frontend_key, &cache) {
+        let origins: Vec<_> = locations
+            .iter()
+            .map(|l| (&l.name, l.file, l.declaration))
+            .collect();
+        timings.measure("frontend-cache-write", || {
+            cache.write(
+                "frontend.json",
+                &(key, &elaborated.program, origins, &tests),
+            );
+        });
+    }
     let files = resolved
         .world
         .files
@@ -401,9 +475,132 @@ pub fn load(
         locations,
         tests,
         inputs,
+        cache,
     })
 }
+
+fn discover_tests(
+    resolved: &proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+    wrappers: &crate::testing::ReportWrappers,
+    cache: Option<&crate::cache::TargetCache>,
+    timings: &mut Timings,
+) -> Result<Vec<crate::testing::Test>> {
+    let Some(cache) = cache else {
+        return crate::testing::discover(resolved, checked, wrappers);
+    };
+    let key = crate::testing::discovery_key(resolved, wrappers);
+    let previous: Option<([u8; 32], Vec<crate::testing::Test>)> = cache.read("tests.json");
+    if let Some((previous_key, tests)) = previous
+        && previous_key == key
+    {
+        timings.reuse("discover-tests", 1, 0);
+        return Ok(tests);
+    }
+    let tests = timings.measure("discover-tests", || {
+        crate::testing::discover(resolved, checked, wrappers)
+    })?;
+    cache.write("tests.json", &(key, &tests));
+    timings.reuse("discover-tests", 0, 1);
+    Ok(tests)
+}
+
+type Frontend = (
+    [u8; 32],
+    proverb_core::Program,
+    Vec<(String, usize, u32)>,
+    Vec<crate::testing::Test>,
+);
+
+fn selected_source_key(
+    sources: &[proverb_resolve::PackageSource],
+    parsed: &[proverb_syntax::Parsed],
+    modules: &[Option<proverb_resolve::organization::ModuleInput>],
+) -> [u8; 32] {
+    use crate::cache::encode;
+    let mut hash = blake3::Hasher::new();
+    let mut files = parsed.iter().zip(modules);
+    for source in sources {
+        encode(
+            &mut hash,
+            &(&source.name, &source.shown_under, source.files.len()),
+        );
+        for (path, text) in &source.files {
+            let (parsed, module) = files.next().expect("module input has a selected tree");
+            let module = module
+                .as_ref()
+                .expect("manifest source has a module identity");
+            encode(
+                &mut hash,
+                &(
+                    path,
+                    &module.logical_path,
+                    module.physical_path.as_os_str().as_encoded_bytes(),
+                    format_args!("{:?}", module.visibility).to_string(),
+                ),
+            );
+            for item in parsed.tree.root().children() {
+                // Keep exact text of each selected declaration. Text outside
+                // the projection (including excluded sibling bodies) is irrelevant.
+                encode(&mut hash, &(item.kind().name(), item.text(text)));
+            }
+        }
+    }
+    *hash.finalize().as_bytes()
+}
+
+fn shown_path(under: &str, path: String) -> String {
+    if under.is_empty() {
+        path
+    } else {
+        format!("{under}/{path}")
+    }
+}
+
+fn source_locations(
+    sources: &[proverb_resolve::PackageSource],
+    parsed: &[proverb_syntax::Parsed],
+    origins: Vec<(String, usize, u32)>,
+) -> Option<Vec<Location>> {
+    if sources.iter().map(|s| s.files.len()).sum::<usize>() != parsed.len() {
+        return None;
+    }
+    origins
+        .into_iter()
+        .map(|(name, file, declaration)| {
+            let tree = &parsed.get(file)?.tree;
+            if declaration as usize >= tree.len() {
+                return None;
+            }
+            let span = tree
+                .node(declaration)
+                .child(proverb_syntax::Kind::Ident)?
+                .span();
+            Some(Location {
+                name,
+                file,
+                span,
+                declaration,
+            })
+        })
+        .collect()
+}
+
 impl Loaded {
+    pub fn checked<'a>(
+        &self,
+        program: &'a proverb_core::Program,
+        threads: usize,
+        timings: &mut Timings,
+    ) -> std::result::Result<proverb_erase::Checked<'a>, proverb_erase::Error> {
+        if let Some(cache) = &self.cache {
+            cache.checked(program, threads, timings)
+        } else {
+            timings.measure("core-check+erase-prepare", || {
+                proverb_erase::Checked::new(program)
+            })
+        }
+    }
     pub fn render(&self, failure: &Failure, options: &Options) {
         if failure.reported {
             return;

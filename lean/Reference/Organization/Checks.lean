@@ -51,9 +51,9 @@ def testing : Configuration := { normal with enabled := .flag "test" :: normal.e
 #guard capturePrefix 2 [65, 66] == ([65, 66], false)
 #guard capturePrefix 2 [65, 66, 67] == ([65, 66], true)
 #guard capturePrefix 2 [68] == ([68], false)
-#guard packNumericReport none == 0
-#guard packNumericReport (some 0) == 4294967296
-#guard packNumericReport (some 4294967295) == 8589934591
+#guard numericReport none == (0, 0)
+#guard numericReport (some 0) == (1, 0)
+#guard numericReport (some 4294967295) == (1, 4294967295)
 #guard targetFamilyOptions ["unix", "wasm"] ==
   [.value "target_family" "unix", .flag "unix", .value "target_family" "wasm"]
 #guard targetFamilyOptions ["windows"] == [.value "target_family" "windows", .flag "windows"]

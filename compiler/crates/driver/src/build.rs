@@ -149,7 +149,7 @@ fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Op
     let runtime_source = specialized
         .as_ref()
         .map_or(&loaded.program, |p| p.program());
-    let checked = timings.measure("core-check+erase-prepare",||proverb_erase::Checked::new(runtime_source)).map_err(|e| {
+    let checked = loaded.checked(runtime_source, options.threads, timings).map_err(|e| {
         if e.kind==proverb_erase::ErrorKind::Rejected {
             if let Some(failure) = loaded.report_index_obligation(&e.message, options.json)
                 .or_else(|| loaded.report_missing_scalar(&e.message, options.json)) {
@@ -332,32 +332,14 @@ fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Op
                         optimize: options.release,
                         retain_ir: options.emit == Emit::Clif,
                     };
-                    let started = std::time::Instant::now();
-                    let result = match entry {
-                        Some(entry) => proverb_backend_cranelift::emit_executable_prepared(
-                            &prepared, &native, entry,
-                        ),
-                        None => proverb_backend_cranelift::emit_prepared(&prepared, &native),
-                    }
-                    .map_err(|error| {
-                        timings.add(
-                            "codegen-cranelift",
-                            started.elapsed().as_secs_f64() * 1000.0,
-                        );
-                        backend_error(error)
-                    })?;
-                    timings.add("codegen-cranelift", result.lower_compile_ms);
-                    timings.add("native-object", result.object_ms);
-                    timings.add("c-compile", 0.0);
-                    if options.emit == Emit::Clif {
-                        timings.measure("write-artifact", || {
-                            scratch.write("program.clif", result.ir.unwrap())
-                        })?
+                    let bytes =
+                        cranelift(&prepared, &native, entry, loaded.cache.as_ref(), timings)?;
+                    let name = if native.retain_ir {
+                        "program.clif"
                     } else {
-                        timings.measure("write-artifact", || {
-                            scratch.write("program.o", result.object)
-                        })?
-                    }
+                        "program.o"
+                    };
+                    timings.measure("write-artifact", || scratch.write(name, bytes))?
                 }
             };
             if options.emit == Emit::Exe {
@@ -390,6 +372,65 @@ fn build(loaded: &Loaded, options: &Options, timings: &mut Timings) -> Result<Op
     let _ = fs::remove_dir_all(&scratch.path);
     Ok(Some(output))
 }
+pub(crate) fn cranelift(
+    prepared: &proverb_codegen::Prepared<'_>,
+    native: &proverb_backend_cranelift::NativeOptions,
+    entry: Option<proverb_codegen::Entry<'_>>,
+    cache: Option<&crate::cache::TargetCache>,
+    timings: &mut Timings,
+) -> Result<Vec<u8>> {
+    let cached_object = cache.filter(|_| !native.retain_ir).and_then(|cache| {
+        let context = proverb_backend_cranelift::object_context(native).ok()?;
+        let mut key = blake3::Hasher::new();
+        crate::cache::encode(
+            &mut key,
+            &(context, entry.map(|e| e.function()), prepared.program()),
+        );
+        Some(cache.object(key.finalize()))
+    });
+    let previous = cached_object
+        .as_ref()
+        .and_then(|path| timings.measure("native-object-cache-read", || crate::cache::read(path)));
+    if let Some(bytes) = previous {
+        timings.reuse("native-object", 1, 0);
+        return Ok(bytes);
+    }
+    let started = std::time::Instant::now();
+    let result = match (cache, entry) {
+        (Some(cache), entry) => {
+            proverb_backend_cranelift::emit_cached(prepared, native, entry, cache)
+        }
+        (None, Some(entry)) => {
+            proverb_backend_cranelift::emit_executable_prepared(prepared, native, entry)
+        }
+        (None, None) => proverb_backend_cranelift::emit_prepared(prepared, native),
+    }
+    .map_err(|error| {
+        timings.add(
+            "codegen-cranelift",
+            started.elapsed().as_secs_f64() * 1000.0,
+        );
+        backend_error(error)
+    })?;
+    timings.add("codegen-cranelift", result.lower_compile_ms);
+    timings.reuse(
+        "native-functions",
+        result.reused_functions,
+        result.compiled_functions,
+    );
+    timings.add("native-object", result.object_ms);
+    timings.add("c-compile", 0.0);
+    if let Some(ir) = result.ir {
+        return Ok(ir.into_bytes());
+    }
+    if let Some(path) = cached_object {
+        timings.measure("native-object-cache-write", || {
+            crate::cache::write(&path, &result.object)
+        });
+    }
+    Ok(result.object)
+}
+
 fn save_report(report: &serde_json::Value, path: &Path) -> Result<()> {
     let scratch = Scratch::new(path)?;
     let file = scratch.write(

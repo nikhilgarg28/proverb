@@ -3423,12 +3423,31 @@ fn weight(f: &FnDecl) -> usize {
 /// machine has. The answer does not depend on the number: if functions are
 /// rejected, the error is that of the first in the program's order.
 pub fn check_program_on(prog: &Program, threads: usize) -> Chk<()> {
-    check_program_with_sources(prog, threads, &[])
+    check_program_impl(prog, threads, &[], None)
 }
+
 pub(crate) fn check_program_with_sources(
     prog: &Program,
     threads: usize,
     sources: &[crate::source_fact_scope::ScopedFunction],
+) -> Chk<()> {
+    check_program_impl(prog, threads, sources, None)
+}
+
+/// Revalidate declarations and check bodies whose receipts cannot be replayed.
+pub fn check_program_with_memo(
+    prog: &Program,
+    threads: usize,
+    memo: &mut crate::check_memo::CheckMemo,
+) -> Chk<()> {
+    check_program_impl(prog, threads, &[], Some(memo))
+}
+
+fn check_program_impl(
+    prog: &Program,
+    threads: usize,
+    sources: &[crate::source_fact_scope::ScopedFunction],
+    mut memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
     let mut source_ids = std::collections::BTreeSet::new();
     for source in sources {
@@ -3596,7 +3615,7 @@ pub(crate) fn check_program_with_sources(
                 _ => Err("source fact scope: template in an ordinary program".to_string()),
             })
             .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-        check_prepared(prog, threads, &[], &[], &Default::default(), &scoped)
+        check_prepared(prog, threads, &[], &[], &Default::default(), &scoped, memo)
     } else {
         for prepared in crate::generics::prepare::prepare(prog)? {
             let mut scoped = std::collections::BTreeMap::new();
@@ -3620,6 +3639,7 @@ pub(crate) fn check_program_with_sources(
                 &prepared.discard_types,
                 &prepared.shape_slots,
                 &scoped,
+                memo.as_deref_mut(),
             )?;
         }
         Ok(())
@@ -3633,6 +3653,7 @@ fn check_prepared(
     discard_types: &[(String, bool)],
     shape_slots: &std::collections::BTreeMap<String, Vec<String>>,
     sources: &std::collections::BTreeMap<usize, (String, crate::source_fact_scope::Code)>,
+    memo: Option<&mut crate::check_memo::CheckMemo>,
 ) -> Chk<()> {
     crate::generics::declarations::target_widths(prog)?;
     let d = Decls::with_generic_evidence(prog, abstract_types, discard_types, shape_slots);
@@ -3650,8 +3671,12 @@ fn check_prepared(
         }
     }
     let foreign = crate::foreign::Interface::new(prog);
-    let n = prog.fns.len();
-    let work: usize = prog.fns.iter().map(weight).sum();
+    let pending = memo.map(|memo| memo.plan(prog, abstract_types, discard_types));
+    let n = pending.as_ref().map_or(prog.fns.len(), Vec::len);
+    let work: usize = match &pending {
+        Some(pending) => pending.iter().map(|&i| weight(&prog.fns[i])).sum(),
+        None => prog.fns.iter().map(weight).sum(),
+    };
     let threads = match threads {
         0 => std::thread::available_parallelism().map_or(1, |t| t.get()),
         t => t,
@@ -3673,7 +3698,8 @@ fn check_prepared(
             if start >= n {
                 break;
             }
-            for i in start..(start + batch).min(n) {
+            for slot in start..(start + batch).min(n) {
+                let i = pending.as_ref().map_or(slot, |items| items[slot]);
                 // a function after one already rejected cannot be the first
                 if i > first_bad.load(Ordering::Relaxed) {
                     continue;

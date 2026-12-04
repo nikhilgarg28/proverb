@@ -1,5 +1,6 @@
 mod build;
 mod build_options;
+mod cache;
 mod manifest;
 mod package_graph;
 mod pipeline;
