@@ -1,0 +1,5 @@
+trait Bad {
+    logic fn law(n: Nat) -> @(n === n) {
+        Self::law(n)
+    }
+}

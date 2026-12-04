@@ -20,6 +20,7 @@ mod quantification;
 pub(crate) mod runtime;
 mod search;
 mod sequence;
+mod totality;
 mod traits;
 use traits::{Receiver, Traits};
 
@@ -1376,7 +1377,13 @@ pub(crate) fn elaborate(
     while !dependencies.is_empty() {
         let ready = dependencies
             .iter()
-            .find(|(_, deps)| deps.iter().all(|d| completed.contains(d)))
+            .find(|(_, deps)| {
+                // A failed prerequisite invalidates a dependent even when
+                // another dependency is cyclic. Do not diagnose the same
+                // rejected default again as an implementation-witness cycle.
+                deps.iter().any(|d| failures.contains(d))
+                    || deps.iter().all(|d| completed.contains(d))
+            })
             .map(|(part, _)| *part);
         let Some(part) = ready else {
             // Runtime calls use declarations, but a logical body or law must
@@ -1718,6 +1725,7 @@ fn signature<'s>(
 }
 
 fn function(cx: &mut Context<'_>, decl: Node<'_>, name: String) -> Result<(Definition, u32)> {
+    totality::check_default(cx, decl)?;
     cx.traits.bind_implementation(cx);
     let (result, ty) = signature(cx, decl, true)?;
     let body = decl

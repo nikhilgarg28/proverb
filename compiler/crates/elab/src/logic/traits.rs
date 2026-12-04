@@ -12,6 +12,11 @@ pub(super) enum Receiver {
     Applied(ItemId, Vec<Receiver>),
     Builtin(u16),
 }
+pub(super) struct MethodTarget {
+    pub receiver: Receiver,
+    pub owner: Option<ItemId>,
+    pub function: FnId,
+}
 #[derive(Clone)]
 pub(super) struct Member {
     pub function: FnId,
@@ -1236,7 +1241,7 @@ impl Traits {
                 body: Box::new(body),
             }))
     }
-    pub fn method(&self, cx: &Context<'_>, path: Node<'_>) -> Result<Option<Term>> {
+    pub fn method_target(&self, cx: &Context<'_>, path: Node<'_>) -> Result<Option<MethodTarget>> {
         if path.child(K::ValueArgs).is_some() {
             return Err(unsupported(path, "this indexed logical call"));
         }
@@ -1384,17 +1389,29 @@ impl Traits {
                 .help("write a fully qualified call naming the intended trait application"),
             ));
         }
-        if let [(None, fid)] = candidates.as_slice() {
-            if !cx.checked.sigs.fns[fid.0 as usize].logic {
-                return Err(unsupported(path, "a runtime member in pure logical code"));
-            }
-            return Ok(Some(c(&self.function_name(*fid, cx.names))));
-        }
-        let [(Some(tr), fid)] = candidates.as_slice() else {
+        let [(owner, function)] = candidates.as_slice() else {
             return Err(unsupported(
                 path,
                 "this logical member without one represented trait",
             ));
+        };
+        Ok(Some(MethodTarget {
+            receiver,
+            owner: *owner,
+            function: *function,
+        }))
+    }
+    pub fn method(&self, cx: &Context<'_>, path: Node<'_>) -> Result<Option<Term>> {
+        let Some(target) = self.method_target(cx, path)? else {
+            return Ok(None);
+        };
+        let receiver = target.receiver;
+        let fid = &target.function;
+        let Some(tr) = target.owner.as_ref() else {
+            if !cx.checked.sigs.fns[fid.0 as usize].logic {
+                return Err(unsupported(path, "a runtime member in pure logical code"));
+            }
+            return Ok(Some(c(&self.function_name(*fid, cx.names))));
         };
         let member = self
             .interfaces

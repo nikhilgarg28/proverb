@@ -79,3 +79,19 @@ The existing rejection for selecting a cyclic default remains in place.
 The owner answered “A — reject non-decreasing logical defaults at declaration.”
 Recorded that choice and closed the decision. Implementation remains open in P7;
 the independent cyclic-witness check remains required.
+
+### 2026-12-04, direct-call implementation in the completion branch
+
+The build now detects direct self-calls by resolved member identity while
+checking an unused or overridden logical default. Without a declared measure,
+repeating every source parameter (including the zero-argument case) reports
+P0312 at the call and labels the declaration. Qualified and parenthesized calls
+are covered; other required laws remain callable. Changed arguments, declared
+measures and higher-order self references report the explicit P0300
+implementation gap. Measure obligations need their actual path premises,
+including unreachable paths, and are not decided from argument spelling.
+
+Native and source mutations demonstrate that the direct rejection tests fail
+when weakened. This is partial P7 implementation: helper-mediated and mutual
+source declaration cycles, decreasing recursion and the remaining totality
+obligations stay open in the completion task. The accepted decision is unchanged.

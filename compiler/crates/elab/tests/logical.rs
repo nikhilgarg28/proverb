@@ -2,6 +2,66 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn unused_and_overridden_logical_defaults_require_source_descent() {
+    for (body, suffix) in [
+        ("Self::law(n)", ""),
+        ("<Self as Bad>::law(n)", ""),
+        ("(Self::law)((n))", ""),
+        ("if true { Self::law(n) } else { _ }", ""),
+        (
+            "Self::law(n)",
+            "struct S {} impl Bad for S { logic fn law(n:Nat)->@(n === n) { _ } }",
+        ),
+    ] {
+        let source =
+            format!("trait Bad {{ logic fn law(n:Nat)->@(n === n) {{ {body} }} }} {suffix}");
+        let (core, diagnostics) = elaborate(&source);
+        assert_eq!(core.diags.len(), 1, "{diagnostics}");
+        assert_eq!(
+            core.diags[0].1.code,
+            proverb_elab::codes::PROOF_NOT_FOUND,
+            "{diagnostics}"
+        );
+        assert!(
+            diagnostics.contains("calls itself without smaller arguments"),
+            "{diagnostics}"
+        );
+        assert!(core.program.logical_definitions.is_empty());
+    }
+    let (_, diagnostics) = elaborate("trait Bad { logic fn law()->@(0 === 1) { Self::law() } }");
+    assert!(
+        diagnostics.contains("calls itself without smaller arguments"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn a_changed_default_argument_is_not_assumed_decreasing() {
+    let (_, diagnostics) = elaborate(
+        "trait Bad { #[decreases(n)] logic fn law(n:Nat)->@(n === n) { if false { Self::law(n) } else { _ } } }",
+    );
+    assert!(diagnostics.contains("P0300"), "{diagnostics}");
+
+    for body in ["Self::law(n + 1)", "{ let again=Self::law; again(n) }"] {
+        let (_, diagnostics) = elaborate(&format!(
+            "trait Bad {{ logic fn law(n:Nat)->@(n === n) {{ {body} }} }}"
+        ));
+        assert!(diagnostics.contains("P0300"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn logical_defaults_can_call_other_declared_members() {
+    for body in ["Self::axiom(n)", "<Self as Good>::axiom(n)"] {
+        let (core, diagnostics) = elaborate(&format!(
+            "trait Good {{ logic fn axiom(n:Nat)->@(n === n); logic fn law(n:Nat)->@(n === n) {{ {body} }} }}"
+        ));
+        assert!(diagnostics.is_empty(), "{diagnostics}");
+        proverb_core::check_program(&core.program).unwrap();
+    }
+}
+
+#[test]
 fn quantified_signatures_keep_exact_bodies_and_lexical_facts() {
     let source = include_str!("generic-logical-forall.prvb")
         .replace("forall |i:Nat| Self::p(i)", "forall |i:Nat| Self::p(i + 0)");
@@ -1784,7 +1844,7 @@ fn a_default_cannot_assume_its_own_implementation() {
         "trait Bad { logic fn bad(n: Nat) -> @(n === n + 1) { Self::bad(n) } } struct S {} impl Bad for S {}",
     );
     assert!(
-        diagnostics.contains("logical definition depends on itself"),
+        diagnostics.contains("calls itself without smaller arguments"),
         "{diagnostics}"
     );
 }
@@ -2681,7 +2741,7 @@ fn inherited_logical_cycle_reports_the_original_declaration_file() {
     assert_eq!(core.diags.len(), 1, "{diagnostics}");
     assert!(diagnostics.contains("trait.prvb:2:"), "{diagnostics}");
     assert!(
-        diagnostics.contains("logical definition depends on itself"),
+        diagnostics.contains("calls itself without smaller arguments"),
         "{diagnostics}"
     );
 }

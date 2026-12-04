@@ -979,3 +979,22 @@ The kernel's ability to check proof-domain products does not claim full source
 quantifier support. Source proof-domain quantification and existential
 propositions remain unsupported, and the no-implicit-instantiation source
 policy has no independent Lean frontend parser/reference yet.
+
+### 2026-12-04, direct logical-default recursion is checked before abstraction
+
+The native default-totality regression demonstrates why the kernel's conditional
+law template is insufficient to establish source termination: an identity on an
+assumed impossible law is a valid conditional term. A direct source self-call
+with unchanged arguments and no declared measure is rejected independently of
+whether an implementation chooses the default. Resolved declaration and local
+parameter identities distinguish it from calls to another law. Native generated
+arities, source qualification/parentheses/override cases and weakened-check
+mutations cover this boundary.
+
+Changed inputs, declared measures and higher-order recursive references remain
+unsupported until actual decreasing recursion is elaborated. In particular a
+measure obligation can use an impossible branch premise; the partial checker
+does not decide that obligation merely from argument spelling. Mutual and
+helper-mediated declaration cycles remain follow-up work. This is a source
+policy check, not an extension to the mathematical kernel or a preservation
+proof, and does not close the general totality task.
