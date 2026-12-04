@@ -652,6 +652,7 @@ fn segments(path: Node<'_>) -> Vec<Node<'_>> {
 }
 
 #[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn function(
     resolved: &Resolved,
     checked: &Checked,
@@ -3173,6 +3174,11 @@ impl<'a> Lw<'a> {
                 self.blocks.push(Vec::new());
                 let value = self.operand(a);
                 let stmts = self.blocks.pop().unwrap_or_default();
+                let mut block = Stmt::Block(stmts);
+                self.proof_markers.forget(&mut block);
+                let Stmt::Block(stmts) = block else {
+                    unreachable!("a block stays a block")
+                };
                 captured.push((stmts, value?));
             }
             // a generic macro's definition check, lowered at this use's types
@@ -4078,7 +4084,14 @@ impl<'a> Lw<'a> {
             false,
             Some(args),
         )?;
-        let (decl, uses) = (lowered.definition, lowered.uses);
+        let (mut decl, uses) = (lowered.definition, lowered.uses);
+        // its lexical markers go before it is placed
+        if let (Some(markers), Some(body)) = (lowered.source_scopes, decl.body.take()) {
+            let code = markers
+                .strip_scoped(body)
+                .map_err(|message| Box::new(crate::codes::core_rejected(e.span(), &message)))?;
+            decl.body = Some(code.erase());
+        }
         if !uses.is_empty() {
             return Err(ny(
                 e.span(),

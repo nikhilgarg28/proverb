@@ -959,7 +959,22 @@ fn run(
             match r {
                 Some(Ok(lowered)) => {
                     program.statics.extend(lowered.literals);
-                    defs.insert(core, (lowered.definition, lowered.uses));
+                    let mut decl = lowered.definition;
+                    // a definition check holds no source fact scope: its
+                    // lexical markers go before its uses are placed
+                    if let (Some(markers), Some(body)) = (lowered.source_scopes, decl.body.take()) {
+                        match markers.strip_scoped(body) {
+                            Ok(code) => decl.body = Some(code.erase()),
+                            Err(message) => {
+                                def_failed.insert(
+                                    core,
+                                    (f.file, codes::core_rejected(f.name_span, &message)),
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                    defs.insert(core, (decl, lowered.uses));
                 }
                 Some(Err(d)) => {
                     def_failed.insert(core, (f.file, *d));
@@ -1045,7 +1060,6 @@ fn run(
             None => {}
         }
     }
-    place_macro_uses(&mut program, defs, def_at, def_failed, fn_uses, &mut diags);
     let mut traits: Vec<_> = sigs.traits.iter().collect();
     traits.sort_by_key(|(id, _)| id.0);
     'traits: for (&id, tr) in traits {
@@ -1518,6 +1532,9 @@ fn run(
             }
         }
     }
+    // the uses of macros, placed in the functions as their source fact
+    // scopes left them (RFC 0006)
+    place_macro_uses(&mut program, defs, def_at, def_failed, fn_uses, &mut diags);
     diags.sort_by_key(|(f, d)| (f.0, d.primary.span.start));
     let sources = names
         .fns

@@ -350,6 +350,12 @@ fn expand(dest: &Place, def: &FnDecl, args: &[Captured], n: usize) -> Result<Stm
         Stmt::Block(v) => v,
         s => vec![s],
     };
+    // a block that ends the body is its statements
+    while matches!(stmts.last(), Some(Stmt::Block(_))) {
+        if let Some(Stmt::Block(inner)) = stmts.pop() {
+            stmts.extend(inner);
+        }
+    }
     // the value of the use: the definition check's last statement returns it
     match stmts.pop() {
         Some(Stmt::Ret(o, g)) if g.is_empty() => {
