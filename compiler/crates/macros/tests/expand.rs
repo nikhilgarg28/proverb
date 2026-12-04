@@ -121,3 +121,86 @@ fn macro_uses_expand_and_check_as_recorded() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// The messages, as the package cases word reasons: without code quotes,
+/// and "nothing named x is in scope" as "x is not in scope".
+fn said(out: &str) -> String {
+    let mut text = out.replace('`', "");
+    while let Some(i) = text.find("nothing named ") {
+        let rest = &text[i + "nothing named ".len()..];
+        let Some(j) = rest.find(" is in scope") else {
+            break;
+        };
+        let name = rest[..j].to_string();
+        let end = i + "nothing named ".len() + j + " is in scope".len();
+        text.replace_range(i..end, &format!("{name} is not in scope"));
+    }
+    text
+}
+
+/// The RFC's package cases, `litmus-packages/macros`, run through every
+/// stage. Each case's state is recorded in `tests/litmus.txt`: `passes` (an
+/// accepted case is accepted; a rejected one is rejected with its reason
+/// in the messages, code quotes aside), `not yet` (a stage reports that it does not handle
+/// something yet: P0400, or P0300 from elaboration), `fails`, or
+/// `unparsed` (marked as syntax awaiting implementation). The test fails
+/// when a state changes; run with `BLESS=1` to record a change.
+#[test]
+fn package_cases_as_recorded() {
+    let dir = here().join("../../../litmus-packages/macros");
+    let mut table = String::new();
+    let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+    for path in sorted(&dir) {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let Some(case) = name.strip_suffix(".json") else {
+            continue;
+        };
+        let json: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let entry = json["entry"].as_str().unwrap();
+        let state = if json.get("unparsed").is_some() {
+            "unparsed"
+        } else {
+            let files: Vec<(String, String)> = json["files"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter_map(|(p, t)| {
+                    let p = p.strip_prefix(&format!("{entry}/"))?;
+                    p.ends_with(".prvb")
+                        .then(|| (p.to_string(), t.as_str().unwrap().to_string()))
+                })
+                .collect();
+            let (out, codes) = run(vec![PackageSource {
+                name: entry.into(),
+                standard: false,
+                shown_under: entry.into(),
+                files,
+            }]);
+            let not_yet = codes
+                .iter()
+                .any(|c| *c == proverb_macros::codes::NOT_YET || c.0 == 300);
+            let pass = if case.ends_with(".accept") {
+                codes.is_empty()
+            } else {
+                // the cases' reasons are written without code quotes
+                let want = json["error"]["contains"].as_str().unwrap_or("").replace('`', "");
+                !codes.is_empty() && said(&out).contains(&want)
+            };
+            if pass {
+                "passes"
+            } else if not_yet {
+                "not yet"
+            } else {
+                "fails"
+            }
+        };
+        *counts.entry(state).or_default() += 1;
+        table.push_str(&format!("{state:9} {case}\n"));
+    }
+    let summary: Vec<String> = counts.iter().map(|(s, n)| format!("{n} {s}")).collect();
+    table.insert_str(0, &format!("# {}\n", summary.join(", ")));
+    let mut wrong = Vec::new();
+    recorded(&here().join("tests/litmus.txt"), &table, &mut wrong);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

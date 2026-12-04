@@ -486,6 +486,7 @@ dependencies = [
  "proverb-resolve",
  "proverb-syntax",
  "proverb-types",
+ "serde_json",
 ]
 
 [[package]]

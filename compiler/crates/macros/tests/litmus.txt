@@ -1,0 +1,129 @@
+# 9 fails, 80 not yet, 19 passes, 20 unparsed
+passes    argument-names-template-local.reject
+not yet   argument-returns.accept
+passes    argument-type.reject
+fails     array-at-run-time.reject
+not yet   array-operations.accept
+unparsed  assign-name.reject
+passes    assignment-in-braces.accept
+passes    assignment-needs-braces.reject
+not yet   assume-index.reject
+fails     attribute-twice.reject
+fails     attribute-unknown-type.reject
+not yet   attribute-value.accept
+not yet   bind-variant.accept
+not yet   body-in-other-fn.reject
+unparsed  bound-missing.reject
+passes    bound-once.accept
+unparsed  bound-written.accept
+not yet   builder.accept
+not yet   collides-with-written.reject
+not yet   composed-error-propagated.reject
+unparsed  composed-requirement-unmet.reject
+not yet   conditional-member.accept
+not yet   constant-as-literal.accept
+passes    definition-site-name.accept
+unparsed  derive-by-macro.accept
+fails     derive-impl-retired.reject
+passes    derive-list.accept
+not yet   derive-macro-by-name.accept
+unparsed  derive-macro-elsewhere.reject
+unparsed  derive-macro-wrong-result.reject
+unparsed  derive-through-shape.accept
+unparsed  derive-wrong-subject.reject
+not yet   empty-sequence.accept
+not yet   err-without-result.reject
+not yet   error-at-field.reject
+not yet   error-not-returned.accept
+not yet   error-returned.reject
+fails     escapes-scope.reject
+not yet   expected-type-flows.accept
+not yet   exposed-var.accept
+unparsed  expr-source.accept
+not yet   expr-structure.reject
+not yet   failed-use-adds-nothing.reject
+not yet   field-of-other-type.reject
+not yet   forget-index.accept
+unparsed  forward-signature.accept
+not yet   fragment-from-helper.accept
+not yet   generated-names-distinct.accept
+passes    held-across-argument.reject
+passes    held-then-unrelated.accept
+not yet   helper-call.accept
+not yet   helper-error-handled.accept
+passes    hidden-var.reject
+not yet   impl-for-other-type.reject
+not yet   later-macro-collides.reject
+not yet   literal-placed.accept
+not yet   literal-struct.accept
+fails     literal-with-float.reject
+fails     literal-with-vec.reject
+passes    local-does-not-capture.accept
+passes    macro-as-value.reject
+unparsed  macro-in-template.reject
+not yet   macro-on-field.reject
+unparsed  macro-on-generated.accept
+not yet   members-collide.reject
+not yet   mixed-element-types.reject
+not yet   name-not-identifier.reject
+not yet   names-from-attributes.accept
+not yet   names-from-body.reject
+not yet   needs-each-other.reject
+not yet   needs-generated-name.accept
+unparsed  needs-missing.reject
+not yet   needs-own-output.reject
+not yet   new-body-type.reject
+not yet   no-variadic-arguments.accept
+fails     no-way-to-derive.reject
+not yet   option-required.reject
+not yet   options-after-variadic.accept
+not yet   options-with-code.reject
+not yet   options.accept
+not yet   order-of-items.accept
+not yet   param-mode.accept
+not yet   pattern-argument.accept
+fails     placed-twice.reject
+not yet   plain-fn-in-template.accept
+not yet   positional-options.reject
+not yet   prop-argument.accept
+not yet   prop-postcondition-unproved.reject
+not yet   prop-precondition-unmet.reject
+not yet   read-declaration.accept
+not yet   requirement-as-test.reject
+not yet   requirement-message.reject
+unparsed  requirement-met.accept
+unparsed  requirement-unmet.reject
+passes    result-type-unnamed.reject
+not yet   same-package.accept
+not yet   sequence-in-wrong-position.reject
+unparsed  shared-var.accept
+not yet   shorthand-is-identifier-only.accept
+not yet   signature-as-expression.reject
+not yet   size-in-body.accept
+not yet   size-of-open-type.reject
+not yet   skipped-member-absent.reject
+passes    square.accept
+not yet   successful-use-changes-body.accept
+passes    template-category.reject
+not yet   template-ok-result.accept
+passes    template-with-type.accept
+passes    template-without-type.reject
+unparsed  trusted-call.reject
+unparsed  two-derive-macros.reject
+not yet   two-macros-one-name.reject
+not yet   type-as-expression.reject
+not yet   type-decides-member.reject
+not yet   typed-check.accept
+not yet   unbounded.reject
+not yet   unknown-option.reject
+not yet   unshared-name.reject
+passes    used-in-scope.accept
+not yet   var-never-declared.reject
+not yet   var-wrong-type.reject
+not yet   variadic-not-last.reject
+not yet   vec-parameter.reject
+unparsed  wrap-body.accept
+not yet   write-declaration.reject
+passes    wrong-position.reject
+not yet   wrong-sequence.reject
+not yet   wrong-subject.reject
