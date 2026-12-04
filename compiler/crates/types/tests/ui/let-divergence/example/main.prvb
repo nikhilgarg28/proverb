@@ -1,0 +1,24 @@
+fn selected(first: bool) -> u32 {
+    let unused: bool = if first { return 1; } else { return 2; };
+}
+fn inferred(first: bool) -> u32 {
+    let unused = if first { return 1; } else { return 2; };
+}
+fn proof<T: ?Discard>(x: T, first: bool) -> T {
+    let unused: @(0 === 0) = if first { return x; } else { return x; };
+}
+fn nested(first: bool) -> u32 {
+    let outer: bool = {
+        let inner: bool = if first { return 1; } else { return 2; };
+    };
+}
+fn one_path(first: bool) -> u32 {
+    let unused: bool = if first { return 1; } else { false };
+}
+fn uninitialized() -> u32 {
+    let unused: bool;
+}
+fn still_checked(first: bool) -> u32 {
+    let unused: bool = if first { return 1; } else { return 2; };
+    let wrong: bool = 0u32;
+}

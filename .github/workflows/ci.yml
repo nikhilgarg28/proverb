@@ -94,6 +94,7 @@ jobs:
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
           (cd lean && lake build reference)
+          (cd lean && lake build Reference.TypeDecisionsTests && lake env lean Reference/LetDivergenceTests.lean)
           cd compiler
           cargo xtask lean-compare resolve
           cargo xtask lean-compare types

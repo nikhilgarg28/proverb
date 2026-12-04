@@ -2,6 +2,25 @@ use proverb_core::proof_kernel::{CheckedLogicEnv, Term};
 use proverb_resolve::{PackageSource, resolve};
 
 #[test]
+fn diverging_initializers_preserve_control_independently_of_binding_types() {
+    let source = include_str!("generic-diverging-initializers.prvb");
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    for source in [
+        "fn f(c:bool)->u32 { let h:@(0 === 0) = if c { return 1; } else { _ }; }",
+        "fn f()->u32 { let h:bool; }",
+        "fn f(c:bool)->u32 { let h:@(0 === 0) = if c { return 1; } else { return 2; }; let wrong:bool=0u32; }",
+    ] {
+        let resolved = resolve(PackageSource::from_example(source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let diagnostics = checked.render(&resolved);
+        assert!(diagnostics.contains("P0200"), "{source}\n{diagnostics}");
+    }
+}
+
+#[test]
 fn declared_proposition_constructors_report_the_gap_without_panicking() {
     for (arm, construction) in [
         ("Zero => { n === 0 }", "IsZero::Zero @ _"),
@@ -3577,7 +3596,7 @@ fn conditional_proof_values_check_every_arm_and_export_only_the_result() {
         "let mut old=n; let h=if b { let y=learn(old); prove(model(old) === old) } else { let y=learn(old); prove(model(old) === old) }; old=9; prove(model(n) === n) by h; n",
         "let mut h: @(model(n) === n) = { rewrite model(n) => n using unfold!(model(n)); _ }; h = if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
         "if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; n",
-        // P5 still needs divergence propagation from a let initializer into the enclosing block.
+        // Also retain the explicit unreachable-tail case; bare diverging initializers have their own fixture.
         "let h: @(model(n) === n) = if b { return n; } else { return n; }; n",
     ] {
         let (core, diagnostics) = elaborate(&format!(

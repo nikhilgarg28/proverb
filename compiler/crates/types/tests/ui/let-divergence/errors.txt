@@ -1,0 +1,25 @@
+error[P0200]: the function returns `u32`, and its body ends without a value
+  --> example/main.prvb:17:1
+   |
+15 | fn one_path(first: bool) -> u32 {
+   |                             --- the function returns `u32`
+...
+17 | }
+   | ^ the block ends here
+
+error[P0200]: the function returns `u32`, and its body ends without a value
+  --> example/main.prvb:20:1
+   |
+18 | fn uninitialized() -> u32 {
+   |                       --- the function returns `u32`
+...
+20 | }
+   | ^ the block ends here
+
+error[P0200]: expected `bool`, found `u32`
+  --> example/main.prvb:23:23
+   |
+23 |     let wrong: bool = 0u32;
+   |                ---- annotated as `bool`
+   |                       ^^^^ this is `u32`
+

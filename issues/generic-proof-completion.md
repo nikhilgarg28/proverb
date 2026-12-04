@@ -2064,3 +2064,86 @@ Wall medians vary substantially; no wall-time speedup or precise regression is
 claimed. The new source changes from panic status 101 to unsupported status 1,
 not to acceptance. There is no new runtime behavior, trusted term or Lean model
 coverage for user-declared inductives. Those checklist items remain open.
+
+### 2026-12-04, P5 divergence of binding initializers
+
+The independent Lean frontend now distinguishes a binding's annotated value
+type from whether evaluating its initializer can finish. A `let` whose
+initializer has the empty type carries divergence into a block ending without
+a value, including nested initializers. An annotation does not erase that fact.
+The Rust checker is being reconciled to the same boundary. Later statements
+remain checked; one returning branch, or an uninitialized binding, does not
+establish divergence. This addresses the recorded need for an artificial
+unreachable tail after a terminal conditional initializer, not a new language
+rule or general relaxation of checking unreachable code.
+
+Native tests construct source trees independently: annotated/unannotated and
+nested cases, sixteen nested levels, a returning/nonreturning branch pair,
+uninitialized bindings and a malformed later statement. Building the reference
+executable first is necessary: the initial helper-only Lake build left the old
+ReferenceMain imports in place. After rebuilding `reference`, the native cases
+pass. An initial synthetic NeverType node was outside the parser vocabulary and
+was replaced with a real uninitialized binding; no unsupported case is reported
+as compared. Source fixture annotations use `(0 === 0)` because bare `True` is
+not imported by default.
+
+The represented source fixture passes elaboration and ordinary core admission,
+including proof bindings and move-only generic returns. It executes both paths
+under dictionaries and specialization through sanitized C, Cranelift and LLVM
+O0/O3. Focused source-type comparison includes all seven functions at each
+pointer width: 79 types and three expected errors, zero disagreements and no
+omitted functions. Broader validation and mutation results follow below.
+
+Treating every initializer as divergent makes the native surviving-branch test
+fail; restoration passes. Rust mutations that either lose all initializer
+divergence or mark every initializer divergent each fail the source regression
+and pass after restoration. The full frontend comparison checks represented
+parts of 614 programs at each target width: 8,000 types and 243 errors, zero
+disagreements. Every new let-divergence fixture function is represented.
+
+The existing type-reference exclusions remain explicit per width: RewriteStmt
+(5), UsingExpr (1), UsingStmt (15), WitnessExpr (3), constant/static initializer
+checking (42), unrepresented generic call requirements (9), generic comparison
+bounds (3), unrepresented implementation heads (6), integer conversion methods
+(4), logical type-index identity (12), and universal place signatures (5).
+Comparison of the represented functions neither supplies those missing models
+nor establishes source-to-core preservation.
+
+
+### 2026-12-04, P5 initializer divergence validation
+
+The full Rust workspace and doctests pass, including 204 logical tests and 43
+generic execution tests. Formatting and workspace clippy pass; the existing
+unused workspace-license manifest warning remains. The new source fixture runs
+under actual dictionary and specialized inputs through sanitized C, Cranelift
+and LLVM O0/O3. Native reference cases and the complete frontend comparison at
+both target widths pass as recorded above. Weakening either Rust's control
+propagation or the independent reference is detected, and all mutations are
+restored. Existing diagnostic snapshots are unchanged; the new UI case records
+three P0200 errors for its three negative controls.
+
+Actual proof-kernel comparison checks 6,769 terms, with 2,373 Rust-accepted terms
+rechecked by Lean and 342 direct lambda/Pi contexts. Source fact-scope comparison
+checks 4,048 requests, of which 2,026 accept. Both report zero disagreements.
+These corpora include the new source fixture; source-to-core preservation still
+is not proved. Core algorithms and loop/plan/control adapters are unchanged;
+their preceding broader runs were not repeated for this frontend-only increment.
+Repository checks report 547 rules, 362 examples and 109 issues, zero errors and
+two pre-existing warnings. The encompassing P5 task remains open.
+
+
+Paired frozen measurements against 3ced80a are retained in
+`perf/generic-proof-let-divergence.json`. Existing accepted sources change
++0.0003% to +0.0047% type-checking instructions and 0% to +0.0082% elaboration
+instructions. The unchanged mixed package changes 661,099,827 to 661,114,900
+(+0.0023%) type instructions and 445,372,947 to 445,515,476 (+0.0320%) elaboration
+instructions, retaining 1,620 and 7,481 expected diagnostics respectively.
+Small-core checking changes 13,913,142 to 13,913,383 (+0.0017%). The new source
+passes whole-source checking only at the head, so its baseline rejection is not
+equivalent accepted work. Its head costs 30,879,675 type and 7,168,091 elaboration
+instructions. Exact sources, binary hashes, verdicts and every sample remain in
+the artifact. Wall samples vary; no precise wall-time or generated-runtime-speed
+claim is made. Long-loop stress was not repeated.
+
+PR guards for this increment report 520 changed files, zero errors and zero
+expectation changes. No specification or design file is changed.

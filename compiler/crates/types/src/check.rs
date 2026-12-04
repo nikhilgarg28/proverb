@@ -1204,13 +1204,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// A statement; its type if it is an expression.
+    /// A statement's normal completion type, or `!` if evaluation cannot finish.
     fn statement(&mut self, s: Node<'r>, last: bool) -> Ty {
         match s.kind() {
-            K::LetStmt => {
-                self.let_stmt(s);
-                self.unit()
-            }
+            K::LetStmt => self.let_stmt(s),
             K::UsingStmt => {
                 for e in exprs(s) {
                     self.check(e, None);
@@ -1244,7 +1241,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn let_stmt(&mut self, s: Node<'r>) {
+    fn let_stmt(&mut self, s: Node<'r>) -> Ty {
         let pat = s.children().find(|c| is_pattern(c.kind()));
         let annot = s.children().find(|c| is_type(c.kind()));
         let init = s
@@ -1297,7 +1294,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     local.origin = Origin::Alias;
                 }
             }
-            return;
+            return self.unit();
         }
         let exp = annotated.map(|(ty, span)| Exp {
             ty,
@@ -1310,6 +1307,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map(|e| e.ty)
                 .unwrap_or_else(|| self.fresh(VarKind::Any)),
         };
+        // An annotation fixes the local's type, but cannot make a diverging
+        // initializer finish. Preserve that control fact before coercion.
+        let diverges = init.is_some() && matches!(self.kind(ty), Kind::Never);
         let ty = exp.as_ref().map_or(ty, |e| e.ty);
         if let Some(p) = pat {
             self.pattern(p, ty, Mode::Val);
@@ -1321,6 +1321,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 local.deferred = true;
             }
         }
+        if diverges { self.never() } else { self.unit() }
     }
 
     fn lower(&mut self, t: Node<'r>) -> Ty {

@@ -1052,3 +1052,15 @@ self-assignment, an RHS that consumes its destination, mutable parameters and a
 real loop backedge. Actual emitted certificates, source scopes and typed loop
 traces enter their independent comparison corpora. This does not constitute an
 independent Lean source assignment parser or a dictionary-lowering theorem.
+
+### 2026-12-04 — source initializer divergence
+
+`Reference.Check.letStmt` returns a control fact separately from the type bound
+by the pattern. A divergent initializer cannot be made returning by a type
+annotation; the enclosing block carries the fact when it has no tail value.
+`Reference/LetDivergenceTests.lean` constructs source trees independently of Rust
+and covers terminal branch pairs, a surviving branch, nested bindings, sixteen
+nested levels, missing initialization and type errors after the terminal binding.
+The native helper is built after `lake build reference` so its ReferenceMain
+imports use the changed checker. This is frontend type coverage; it adds no core
+logic rule or source-to-core preservation theorem.
