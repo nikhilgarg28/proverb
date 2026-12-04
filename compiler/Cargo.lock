@@ -473,7 +473,9 @@ name = "proverb-eval"
 version = "0.0.0"
 dependencies = [
  "proverb-core",
- "serde_json",
+ "proverb-elab",
+ "proverb-resolve",
+ "proverb-types",
 ]
 
 [[package]]

@@ -17,7 +17,8 @@ pub mod int;
 use int::{Int, Wrong};
 use proverb_core::generics::{environment::Environment, runtime};
 use proverb_core::syntax::*;
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// A value of the evaluator, as in the model.
@@ -159,6 +160,9 @@ pub struct Run {
     pub outcome: Outcome,
     pub calls: Vec<String>,
     pub steps: u64,
+    /// every function the run called and every static it read: what its
+    /// result depends on besides its arguments
+    pub reads: BTreeSet<String>,
 }
 
 /// Run `main` of a program, as the model's `runMain`.
@@ -323,6 +327,7 @@ struct Machine<'p> {
     /// cells of the values held by frames, the heap and the statics
     live: u64,
     max_cells: u64,
+    reads: RefCell<BTreeSet<String>>,
 }
 
 impl<'p> Machine<'p> {
@@ -349,6 +354,7 @@ impl<'p> Machine<'p> {
             steps: 0,
             live,
             max_cells: limits.memory / std::mem::size_of::<Val>() as u64,
+            reads: RefCell::default(),
         }
     }
 
@@ -362,6 +368,7 @@ impl<'p> Machine<'p> {
             outcome,
             calls,
             steps: self.steps,
+            reads: self.reads.into_inner(),
         }
     }
 
@@ -530,7 +537,10 @@ impl<'p> Machine<'p> {
     fn root_val(&self, fi: usize, r: &Root) -> R<&Val> {
         match r {
             Root::Stat(x) => match self.statics.iter().find(|(y, _)| y == x) {
-                Some((_, v)) => Ok(v),
+                Some((_, v)) => {
+                    self.note(x);
+                    Ok(v)
+                }
                 None => stuck(format!("unknown static {x}")),
             },
             Root::Loc(x) => match self.slot(fi, x)? {
@@ -978,7 +988,15 @@ impl<'p> Machine<'p> {
         }
     }
 
+    fn note(&self, name: &str) {
+        let mut reads = self.reads.borrow_mut();
+        if !reads.contains(name) {
+            reads.insert(name.to_string());
+        }
+    }
+
     fn call_fn(&mut self, f: &str, args: &[Arg]) -> R<Val> {
+        self.note(f);
         let Some(d) = self.fns.get(f).copied() else {
             return stuck(format!("call of unknown function {f}"));
         };
@@ -1006,6 +1024,7 @@ impl<'p> Machine<'p> {
                 d
             }
         };
+        self.note(&d.name);
         let Some(body) = &d.body else {
             return stuck("a generic runtime entry has no body or validated intrinsic binding");
         };
