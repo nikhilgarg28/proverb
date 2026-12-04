@@ -226,13 +226,14 @@ pub fn compare(root: &Path, count: usize) -> bool {
             include_str!("../../crates/elab/tests/generic-enum-matches.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-loops.prvb"),
             include_str!("../../crates/elab/tests/generic-enum-joins.prvb"),
+            include_str!("../../crates/elab/tests/generic-overwrite.prvb"),
         ] {
             let resolved =
                 proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
             let checked = proverb_types::check_with_locals(&resolved, 1);
             let elab = proverb_elab::elaborate(&resolved, &checked, 1);
             if resolved.errors() != 0 || checked.errors() != 0 || !elab.diags.is_empty() {
-                return Err("aggregate source loop fixture did not elaborate".into());
+                return Err("source loop fixture did not elaborate".into());
             }
             for f in &elab.program.fns {
                 if f.body.is_some() && f.typed_postcondition.is_some() {

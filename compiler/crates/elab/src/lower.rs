@@ -2868,11 +2868,7 @@ impl<'a> Lw<'a> {
         }
     }
 
-    fn discard_operand(&mut self, e: Node<'_>, value: Operand) -> R<()> {
-        if matches!(value, Operand::Unit) {
-            return Ok(());
-        }
-        let ty = self.ty_of(e)?;
+    fn can_discard(&mut self, ty: Ty, e: Node<'_>) -> R<bool> {
         let discard = if matches!(
             self.tys.kind(ty),
             Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_)
@@ -2901,6 +2897,15 @@ impl<'a> Lw<'a> {
             self.discard_evidence.insert(ty, discard);
             discard
         };
+        Ok(discard)
+    }
+
+    fn discard_operand(&mut self, e: Node<'_>, value: Operand) -> R<()> {
+        if matches!(value, Operand::Unit) {
+            return Ok(());
+        }
+        let ty = self.ty_of(e)?;
+        let discard = self.can_discard(ty, e)?;
         if !discard {
             return Err(Box::new(Diagnostic::new(crate::codes::DISCARD_REQUIRED,
                 format!("`{}` cannot be discarded", e.text(self.text)), e.span(), "this expression's value is discarded")
@@ -3213,7 +3218,7 @@ impl<'a> Lw<'a> {
             ));
         }
         // the new value, computed before the old one is let go
-        let value = if op == "=" {
+        let mut value = if op == "=" {
             self.operand(r)?
         } else {
             let base = op.trim_end_matches('=');
@@ -3275,7 +3280,11 @@ impl<'a> Lw<'a> {
             self.whole(&x, l.span())?;
             // the core assigns only to a moved-out place: the old value goes
             // first
-            if !self.tys.plain(lty) {
+            let plain = self.tys.plain(lty);
+            let abstract_drop = !plain
+                && matches!(self.tys.kind(lty), Kind::Param(_))
+                && self.can_discard(lty, l)?;
+            if !plain && !abstract_drop {
                 return Err(ny(
                     e.span(),
                     "here",
@@ -3283,16 +3292,30 @@ impl<'a> Lw<'a> {
                 ));
             }
             // what a parameter or an alias holds is not ended, only replaced
-            if self.borrowed.contains(&x) || self.alias_of(&x).is_some() || self.tys.copy(lty) {
+            if self.borrowed.contains(&x)
+                || self.alias_of(&x).is_some()
+                || (!abstract_drop && self.tys.copy(lty))
+            {
+                // The RHS must be read before moving out its old source. This
+                // also repairs ordinary Copy self-assignment (x = x).
+                if matches!(&value, Operand::Copy(place) if place.root() == x) {
+                    let saved = self.temp(core.clone());
+                    self.emit(Stmt::Assign(Place::Loc(saved.clone()), RVal::Use(value)));
+                    value = Operand::Move(Place::Loc(saved));
+                }
                 let d = self.temp(core);
                 self.emit(Stmt::Assign(
-                    Place::Loc(d),
+                    Place::Loc(d.clone()),
                     RVal::Use(Operand::Move(Place::Loc(x.clone()))),
                 ));
+                if abstract_drop {
+                    self.emit(Stmt::Drop(Place::Loc(d)));
+                }
             } else {
-                // A plain local may be unavailable after a join. Ending its
-                // old binding does not read it; its replacement is definite.
-                // Freeze the RHS first, since it may read that binding.
+                // Freeze the RHS before ending the old binding. Cleanup emits
+                // an explicit generic Drop only if the old value is still
+                // whole; the RHS may have consumed it. Discard is not plain.
+                // A plain local may also be unavailable after a join.
                 let tmp = self.temp(core.clone());
                 self.emit(Stmt::Assign(Place::Loc(tmp.clone()), RVal::Use(value)));
                 self.emit(Stmt::End(x.clone()));

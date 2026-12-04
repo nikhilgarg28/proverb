@@ -41,6 +41,11 @@ storage slots; `End` ends their logical lifetime, with no destructor invented
 by this stage. Reusing a slot after `End` is valid because checked core has
 already accounted for every access and drop.
 
+Development dictionary bodies also reuse such slots when their core types are
+exactly equal. Different type parameters or logical indices do not become the
+same type because an instance has equal layouts. Repeated local names with
+different core types remain explicitly unsupported by dictionary lowering.
+
 Bindings use an undo journal across branches and loops. Only changes are
 saved for a control-flow exit; the local table is not copied at branches.
 The output order is the declaration order regardless of thread scheduling.

@@ -37,6 +37,11 @@ Generic execution tests compare LLVM at O0 and O3 for both dictionary and
 specialized inputs, alongside C and Cranelift. Native ABI and visibility tests
 use separate C translation units with each native backend.
 
+Compilation strategy is selected explicitly with `Specialized::new` for the
+release cases; the `optimized` arguments to runtime helpers only control backend
+optimization. `ExecutionProfiles` checks that its release input has no remaining
+generic declarations, so an optimized dictionary run cannot substitute for it.
+
 Wide integer fixtures also run with `PROVERB_FORCE_PORTABLE_INT128` in both
 optimization modes under sanitizers. Source tests exercise carry and borrow,
 wide products and division, signed rounding, and shifts across the two-word

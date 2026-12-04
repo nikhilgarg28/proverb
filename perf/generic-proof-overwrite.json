@@ -1,0 +1,3153 @@
+{
+  "machine": "b038eec645a2",
+  "base_revision": "d071ea5264d3c8eac9835b5b826a20ede2b4fc88",
+  "scope": "Same-machine frozen d071ea5 versus generic replacement and exact-type dictionary slot reuse. Existing accepted inputs and unchanged mixed package retain equivalent work; new accepted replacement/self-assignment inputs reject at baseline. Runtime erasure measurements use identical core JSON and separate admission from erasure. No source preservation or runtime speed claim. Long-loop stress was not repeated.",
+  "binaries": {
+    "before_d071ea5": {
+      "xtask": "9b54034f037979e767e3ffaa6303b175eff197bcb4830e5315850471bd1f7dcf",
+      "proverb": "ae184daf98d7374562595a3f29b4bf20666d666fda97ebffaeaf499e9c7b26ac"
+    },
+    "generic_overwrite": {
+      "xtask": "794d2435a7e72632fc57ef2dadb0b07d440319209bc5be908e3769ab626e4ca8",
+      "proverb": "5892329977afb6db379ab790992878ad31d720bc772d5e22c826765a5835e4e4"
+    }
+  },
+  "cases": [
+    {
+      "name": "sparse_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let y8 = identity(x); let y9 = identity(x); let y10 = identity(x); let y11 = identity(x); let y12 = identity(x); let y13 = identity(x); let y14 = identity(x); let y15 = identity(x); let y16 = identity(x); let y17 = identity(x); let y18 = identity(x); let y19 = identity(x); let y20 = identity(x); let y21 = identity(x); let y22 = identity(x); let y23 = identity(x); let y24 = identity(x); let y25 = identity(x); let y26 = identity(x); let y27 = identity(x); let y28 = identity(x); let y29 = identity(x); let y30 = identity(x); let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "elab": {
+        "before_d071ea5": [
+          {
+            "accepted": true,
+            "check_ms": 3.98102,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13288
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.490967,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13216
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.660798,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13244
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "accepted": true,
+            "check_ms": 4.066007,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13708
+          },
+          {
+            "accepted": true,
+            "check_ms": 3.8223749999999996,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13628
+          },
+          {
+            "accepted": true,
+            "check_ms": 4.529994,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13620
+          }
+        ]
+      },
+      "instructions": {
+        "before_d071ea5": 25341628,
+        "generic_overwrite": 25343509
+      },
+      "source_check": {
+        "before_d071ea5": [
+          {
+            "exit_code": 0,
+            "process_ms": 16.833780973684043,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.17078300000000002,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.566026,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.851882,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.703649,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.196319,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.138127,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.044806,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.023053999999999998,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 13.893272
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 17.912258976139128,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.113798,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.229779000000001,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.933974,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.905058,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.3660820000000005,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.1113169999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.038847,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.02059,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.979202
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 27.893714024685323,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.186397,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 9.942767,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.909548,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.132137999999999,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 5.199186,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.366856,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.043545,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.027791,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 24.101312
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/sparse_32\n"
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "exit_code": 0,
+            "process_ms": 15.0086649809964,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.08753,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.4945890000000004,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8174210000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.588959,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 3.607046,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.056216,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.033429999999999994,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012259,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 12.875463
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 19.65669501805678,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.09901700000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.730534,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9854709999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.035381,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.701729,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.164867,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.036134000000000006,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.013911,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 17.216978
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/sparse_32\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 17.031362978741527,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.097024,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.733133,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.868878,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.443586,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 4.0883899999999995,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 1.148052,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.054982,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.012688,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 14.646148
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/sparse_32\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "generic_join",
+      "source": "use std::logical::ModelOf;\nlogic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }\nfn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn choose<T: Copy>(x: T, y: T, branch: bool) -> T {\n    let result = if branch { x } else { y };\n    let old = result;\n    let h: @(same<ModelOf<T>>(old,old)) = {\n        rewrite same<ModelOf<T>>(old,old) => (old === old) using unfold!(same<ModelOf<T>>(old,old));\n        _\n    };\n    let result = identity<T>(result);\n    prove(same<ModelOf<T>>(old,result));\n    { prove(same<ModelOf<T>>(old,old)) by h; };\n    prove(same<ModelOf<T>>(old,old)) by h;\n    result\n}\nfn main() -> u32 {\n    let flag = choose<bool>(false,true,true);\n    if flag { 0 } else { choose<u32>(7,42,false) }\n}\n",
+      "elab": {
+        "before_d071ea5": [
+          {
+            "accepted": true,
+            "check_ms": 8.779511,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 14028
+          },
+          {
+            "accepted": true,
+            "check_ms": 8.479257,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13800
+          },
+          {
+            "accepted": true,
+            "check_ms": 10.916398000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13912
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "accepted": true,
+            "check_ms": 8.526536,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 14096
+          },
+          {
+            "accepted": true,
+            "check_ms": 15.374586,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 14244
+          },
+          {
+            "accepted": true,
+            "check_ms": 7.739580999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 14212
+          }
+        ]
+      },
+      "instructions": {
+        "before_d071ea5": 56064944,
+        "generic_overwrite": 56062840
+      },
+      "source_check": {
+        "before_d071ea5": [
+          {
+            "exit_code": 0,
+            "process_ms": 25.217263028025627,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.13471,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.530062,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8800439999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.957485,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.893139000000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.442369,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 1.910972,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.115994,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.035262,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 22.087084
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 23.7528330180794,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.086528,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.548539,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8075260000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.5401870000000004,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.796023,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.3717550000000003,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 1.9927030000000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.137455,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.028462,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 21.458993
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 23.76885700505227,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.125135,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.337827,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.803641,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.375382,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.9024920000000005,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.393568,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 1.9489480000000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.221691,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.036153,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 21.342090000000002
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_join\n"
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "exit_code": 0,
+            "process_ms": 80.18143300432712,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.230281,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.17028,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.893234,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.377801,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 16.256703,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 9.160675999999999,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 14.769499999999999,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 2.7748920000000004,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.24002600000000002,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 62.094768
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 32.007872010581195,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.3511,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.064094,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.876939,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.137564,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 9.391429,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.700793,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.068075,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.110465,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.025208,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 26.158238
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_join\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 25.945211993530393,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.073389,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.5342580000000003,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.797442,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.354752,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.975239,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 2.315712,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 1.947987,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.381167,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.025949,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 21.5717
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_join\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "logical_forall",
+      "source": "use std::logical::ModelOf;\nlogic fn self_eq<A:Logical+Copy>()->@(forall |x:A| x === x) { |x| _ }\nlogic fn trans<A:Logical+Copy>()->@(forall |a:A,b:A,c:A| a === b ==> b === c ==> a === c) {\n    |a,b,c,ab,bc| { rewrite a => b using ab; rewrite b => c using bc; _ }\n}\nlogic fn apply<A:Logical+Copy>(x:A,h:@(forall |y:A| y === y))->@(x === x) { h(x) }\nlogic fn apply_implication(n:Nat,h:@(forall |x:Nat| x === 0 ==> x <= 0))->@(n === 0 ==> n <= 0) {\n    |zero| h(n,zero)\n}\nlogic fn models<T:?Discard>()->@(forall |x:ModelOf<T>| x === x) { |x| _ }\nlogic fn pred(n:Nat)->Prop { n === n }\nlogic fn export_predicates()->@(forall |x:Nat| pred(x)) {\n    |x| { rewrite pred(x) => (x === x) using unfold!(pred(x)); _ }\n}\nlogic fn use_pred(n:Nat,h:@(forall |x:Nat| pred(x)))->@(pred(n)) { h(n) }\n#[derive(Copy)] struct Pair { a:u32,b:u32 }\nfn same<T:Copy>(x:T)->(r:T) gives(@(x === r)) {\n    let all=models<T>();\n    prove(x === x) by all(x);\n    x\n}\nfn main()->u32 { let p=same<Pair>(Pair { a:42,b:17 }); p.a }\n\ntrait Facts {\n    logic fn p(n:Nat)->Prop;\n    logic fn all()->@(forall |n:Nat| Self::p(n));\n}\nimpl Facts for u32 {\n    logic fn p(n:Nat)->Prop { n === n }\n    logic fn all()->@(forall |i:Nat| Self::p(i)) {\n        |n| { rewrite Self::p(n) => (n === n) using unfold!(Self::p(n)); _ }\n    }\n}\nlogic fn use_all<T:Facts>(n:Nat)->@(T::p(n)) { T::all()(n) }\nlogic fn quantified_prop()->@(forall |p:Prop| p ==> p) { |p,h| h }\nlogic fn pair_field()->@(forall |p:ModelOf<Pair>| p.a === p.a) { |p:ModelOf<Pair>| _ }\n\nlogic fn parenthesized()->@(forall |n:Nat| n === n) { (|n| _) }\n",
+      "elab": {
+        "before_d071ea5": [
+          {
+            "accepted": true,
+            "check_ms": 10.448595999999998,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15532
+          },
+          {
+            "accepted": true,
+            "check_ms": 6.823984,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15680
+          },
+          {
+            "accepted": true,
+            "check_ms": 7.449521,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15616
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "accepted": true,
+            "check_ms": 7.096928,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15848
+          },
+          {
+            "accepted": true,
+            "check_ms": 7.585171,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15984
+          },
+          {
+            "accepted": true,
+            "check_ms": 10.279084000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15996
+          }
+        ]
+      },
+      "instructions": {
+        "before_d071ea5": 47006867,
+        "generic_overwrite": 47005821
+      },
+      "source_check": {
+        "before_d071ea5": [
+          {
+            "exit_code": 0,
+            "process_ms": 78.73935397947207,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.266495,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.9196200000000005,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.811473,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.969941,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 9.860624999999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 30.786931,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 15.543067,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.362217,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 69.06651799999999
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/logical_forall\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 121.40442995587364,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.11535999999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.085926,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9168689999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.738311,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.5770100000000005,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 82.579526,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 16.04441,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.023785,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 115.27931199999999
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/logical_forall\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 68.8527199672535,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.20943,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.117723,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.849339,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.258452,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.723998,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 27.019798,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 18.885632,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.024576999999999998,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 63.31322
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/logical_forall\n"
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "exit_code": 0,
+            "process_ms": 65.07740798406303,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.075301,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.207794,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8172919999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.9604999999999997,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.818666,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 28.112364,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 16.491822,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.018898,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 59.645628
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/logical_forall\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 73.56414099922404,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.0943,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.782196,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8507910000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.242958,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.629097,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 30.088282,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 21.406997,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.020210000000000002,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 68.31581800000001
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/logical_forall\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 91.29025600850582,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.098076,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.609081,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.01891,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.546368,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 14.049713,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 36.224827,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 22.542859,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.019619,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 83.60674
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/logical_forall\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "generic_defaults",
+      "source": "trait Good {\n    logic fn ok(n: Nat) -> Prop;\n    logic fn supplied(n: Nat) -> @(Self::ok(n));\n    logic fn law(n: Nat) -> @(Self::ok(n)) { Self::supplied(n) }\n    fn identity(x: u32) -> u32;\n}\nstruct Wrap<T> { value: T }\nimpl Good for u32 {\n    logic fn ok(n: Nat) -> Prop { n === n }\n    logic fn supplied(n: Nat) -> @(Self::ok(n)) {\n        rewrite Self::ok(n) => (n === n) using unfold!(Self::ok(n));\n        _\n    }\n    fn identity(x: u32) -> u32 { x }\n}\nimpl<T: Good> Good for Wrap<T> {\n    logic fn ok(n: Nat) -> Prop { T::ok(n) }\n    logic fn supplied(n: Nat) -> @(Self::ok(n)) {\n        rewrite Self::ok(n) => T::ok(n) using unfold!(Self::ok(n));\n        T::law(n)\n    }\n    fn identity(x: u32) -> u32 { T::identity(x) }\n}\nlogic fn good<T: Good>(n: Nat) -> Prop { T::ok(n) }\nfn certified(x: u32) -> (r: u32) gives(@(good<Wrap<u32>>(r))) {\n    rewrite good<Wrap<u32>>(x) => <Wrap<u32> as Good>::ok(x) using unfold!(good<Wrap<u32>>(x));\n    let proof: @(<Wrap<u32> as Good>::ok(x)) = <Wrap<u32> as Good>::law(x);\n    x\n}\nfn main() -> u32 { certified(<Wrap<u32> as Good>::identity(42)) }\n",
+      "elab": {
+        "before_d071ea5": [
+          {
+            "accepted": true,
+            "check_ms": 12.718065000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15332
+          },
+          {
+            "accepted": true,
+            "check_ms": 8.349304,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15320
+          },
+          {
+            "accepted": true,
+            "check_ms": 8.853832,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15204
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "accepted": true,
+            "check_ms": 10.151254999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15480
+          },
+          {
+            "accepted": true,
+            "check_ms": 20.321017,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15772
+          },
+          {
+            "accepted": true,
+            "check_ms": 9.548782000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 15412
+          }
+        ]
+      },
+      "instructions": {
+        "before_d071ea5": 51384148,
+        "generic_overwrite": 51383273
+      },
+      "source_check": {
+        "before_d071ea5": [
+          {
+            "exit_code": 0,
+            "process_ms": 90.54169699084014,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.929037,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.218033,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.043005,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.407449,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 11.189273,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 39.636604,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 18.833101000000003,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.026499,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 82.49085000000001
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_defaults\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 75.48371102893725,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.105666,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.697851,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.82343,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.796647,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.388743,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 34.119667,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 18.383626,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.025578,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 69.76811099999999
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_defaults\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 72.91911001084372,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.17394700000000002,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.672833,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9288270000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.60327,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.830979,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 31.641764000000002,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 17.904556,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.024627,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 67.254995
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_defaults\n"
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "exit_code": 0,
+            "process_ms": 106.16059799212962,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.16705699999999998,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.304963,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.205036,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 5.584997,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 11.029778,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 45.304764999999996,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 27.209155,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.025908,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 96.488343
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_defaults\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 80.03992604790255,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.112958,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.397106,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.11367,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.7380899999999997,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.836435999999999,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 36.127684,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 18.031835,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.025778,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 72.85670900000001
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_defaults\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 95.3386890469119,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.095362,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.541929,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.959161,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.45991,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 11.796558000000001,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 41.795234,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 24.839745,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.024805999999999998,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 88.052095
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_defaults\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unused_defaults",
+      "source": "trait Laws { logic fn base(n:Nat)->@(n === n); logic fn law0(n:Nat)->@(n === n) { Self::base(n) }logic fn law1(n:Nat)->@(n === n) { Self::base(n) }logic fn law2(n:Nat)->@(n === n) { Self::base(n) }logic fn law3(n:Nat)->@(n === n) { Self::base(n) }logic fn law4(n:Nat)->@(n === n) { Self::base(n) }logic fn law5(n:Nat)->@(n === n) { Self::base(n) }logic fn law6(n:Nat)->@(n === n) { Self::base(n) }logic fn law7(n:Nat)->@(n === n) { Self::base(n) }logic fn law8(n:Nat)->@(n === n) { Self::base(n) }logic fn law9(n:Nat)->@(n === n) { Self::base(n) }logic fn law10(n:Nat)->@(n === n) { Self::base(n) }logic fn law11(n:Nat)->@(n === n) { Self::base(n) }logic fn law12(n:Nat)->@(n === n) { Self::base(n) }logic fn law13(n:Nat)->@(n === n) { Self::base(n) }logic fn law14(n:Nat)->@(n === n) { Self::base(n) }logic fn law15(n:Nat)->@(n === n) { Self::base(n) } }",
+      "elab": {
+        "before_d071ea5": [
+          {
+            "accepted": true,
+            "check_ms": 6.226848,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13416
+          },
+          {
+            "accepted": true,
+            "check_ms": 8.858098,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13416
+          },
+          {
+            "accepted": true,
+            "check_ms": 7.089588,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13476
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "accepted": true,
+            "check_ms": 5.623525,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13872
+          },
+          {
+            "accepted": true,
+            "check_ms": 5.232314,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 14036
+          },
+          {
+            "accepted": true,
+            "check_ms": 5.157223,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13900
+          }
+        ]
+      },
+      "instructions": {
+        "before_d071ea5": 41412060,
+        "generic_overwrite": 41411043
+      },
+      "source_check": {
+        "before_d071ea5": [
+          {
+            "exit_code": 0,
+            "process_ms": 75.62815601704642,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.132967,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 9.640678,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 5.7315949999999996,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.8770180000000005,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.803025,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 24.179586,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 13.030221999999998,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.144284,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 67.776765
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/unused_defaults\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 50.90660200221464,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.115171,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.041242,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.1979950000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.9420649999999995,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 7.461424,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 15.327886000000001,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 11.34238,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.012879,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 45.860704000000005
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/unused_defaults\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 46.70749400975183,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.09629299999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.473157,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.85064,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.261676,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.142474,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 18.350617,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 8.260493,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.012499,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 41.848703
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/unused_defaults\n"
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "exit_code": 0,
+            "process_ms": 60.95557997468859,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.255949,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.829898,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.873094,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.575389,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.744305,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 26.533814999999997,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 10.100909999999999,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.008042,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 53.451619
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/unused_defaults\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 80.35589300561696,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.08649799999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 5.927135,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.9887450000000001,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.775406,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.84865,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 42.033847,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 13.942133,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.006069,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 73.955647
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/unused_defaults\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 45.80976301804185,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.085857,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.417395,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.7990039999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 4.935294,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.493324,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 16.654624,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 8.027908,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.008903,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 40.670936999999995
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/unused_defaults\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "generic_overwrite",
+      "source": "fn replace_copy<T: Copy>(a: T, b: T) -> (r: T) gives(@(r === b)) {\n    let mut x = a;\n    let old = prove(x === a);\n    x = b;\n    prove(a === a) by old;\n    prove(x === b);\n    x\n}\nfn replace_moved<T>(a: T, b: T) -> (r: T) gives(@(r === b)) {\n    let mut x = a;\n    x = b;\n    x\n}\nfn self_copy<T: Copy>(a: T) -> (r: T) gives(@(r === a)) {\n    let mut x = a;\n    x = x;\n    x\n}\nfn take_second<T>(a: T, b: T) -> (r: T) gives(@(r === b)) { b }\nfn replace_consumed<T>(a: T, b: T) -> (r: T) gives(@(r === b)) {\n    let mut x = a;\n    x = take_second<T>(x, b);\n    x\n}\nfn self_scalar(a: u32) -> (r: u32) gives(@(r === a)) {\n    let mut x = a;\n    x = x;\n    x\n}\nfn replace_loop<T: Copy>(a: T, b: T) -> (r: T) gives(@(r === b)) {\n    let mut x = a;\n    let mut again = false;\n    loop {\n        x = b;\n        if again { break; }\n        again = true;\n    }\n    x\n}\nstruct Value { value: u32 }\nfn replace_borrowed<T>(x: &mut T, y: T) { x = y; }\nfn self_borrowed<T: Copy>(x: &mut T) { x = x; }\n#[derive(Copy)]\nstruct CopyValue { value: u32 }\nfn main() -> u32 {\n    let copy = replace_copy<u32>(1, 8);\n    let moved = replace_moved<Value>(Value { value: 2 }, Value { value: 9 });\n    let same = self_copy<CopyValue>(CopyValue { value: 10 });\n    let consumed = replace_consumed<Value>(Value { value: 3 }, Value { value: 11 });\n    let mut borrowed = Value { value: 3 };\n    replace_borrowed<Value>(&mut borrowed, Value { value: 14 });\n    let mut same_borrowed = CopyValue { value: 15 };\n    self_borrowed<CopyValue>(&mut same_borrowed);\n    if copy == 8 && moved.value == 9 && same.value == 10\n        && consumed.value == 11 && self_scalar(12) == 12 && replace_loop<u32>(4, 13) == 13\n        && borrowed.value == 14 && same_borrowed.value == 15 { 42 } else { 0 }\n}\n",
+      "elab": {
+        "before_d071ea5": [
+          {
+            "accepted": true,
+            "check_ms": 1.355629,
+            "errors": 7,
+            "parse_ms": 0.0,
+            "rss_kb": 11868
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.692276,
+            "errors": 7,
+            "parse_ms": 0.0,
+            "rss_kb": 11716
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.6713049999999999,
+            "errors": 7,
+            "parse_ms": 0.0,
+            "rss_kb": 11688
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "accepted": true,
+            "check_ms": 3.600976,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13168
+          },
+          {
+            "accepted": true,
+            "check_ms": 3.7103990000000002,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13180
+          },
+          {
+            "accepted": true,
+            "check_ms": 11.00469,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13180
+          }
+        ]
+      },
+      "instructions": {
+        "before_d071ea5": 1933954,
+        "generic_overwrite": 21454083
+      },
+      "source_check": {
+        "before_d071ea5": [
+          {
+            "exit_code": 1,
+            "process_ms": 25.56443796493113,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.267547,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 7.042218,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.933173,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 10.413413,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 1.923791,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 21.033293
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:4:5\n  |\n4 |     x = b;\n  |     ^^^^^ here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:11:5\n   |\n11 |     x = b;\n   |     ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:16:5\n   |\n16 |     x = x;\n   |     ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:22:5\n   |\n22 |     x = take_second<T>(x, b);\n   |     ^^^^^^^^^^^^^^^^^^^^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:34:9\n   |\n34 |         x = b;\n   |         ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:41:43\n   |\n41 | fn replace_borrowed<T>(x: &mut T, y: T) { x = y; }\n   |                                           ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:42:40\n   |\n42 | fn self_borrowed<T: Copy>(x: &mut T) { x = x; }\n   |                                        ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n"
+          },
+          {
+            "exit_code": 1,
+            "process_ms": 18.237608950585127,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.11355900000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 8.202846999999998,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 2.045792,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.949383,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.7481089999999999,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 15.306144000000002
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:4:5\n  |\n4 |     x = b;\n  |     ^^^^^ here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:11:5\n   |\n11 |     x = b;\n   |     ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:16:5\n   |\n16 |     x = x;\n   |     ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:22:5\n   |\n22 |     x = take_second<T>(x, b);\n   |     ^^^^^^^^^^^^^^^^^^^^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:34:9\n   |\n34 |         x = b;\n   |         ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:41:43\n   |\n41 | fn replace_borrowed<T>(x: &mut T, y: T) { x = y; }\n   |                                           ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:42:40\n   |\n42 | fn self_borrowed<T: Copy>(x: &mut T) { x = x; }\n   |                                        ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n"
+          },
+          {
+            "exit_code": 1,
+            "process_ms": 11.921789031475782,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.085687,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.7929019999999998,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.946903,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.779261,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.732986,
+                  "stage": "elaborate"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 9.649270999999999
+            },
+            "diagnostics": "error[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:4:5\n  |\n4 |     x = b;\n  |     ^^^^^ here\n  |\n  = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n  = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:11:5\n   |\n11 |     x = b;\n   |     ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:16:5\n   |\n16 |     x = x;\n   |     ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:22:5\n   |\n22 |     x = take_second<T>(x, b);\n   |     ^^^^^^^^^^^^^^^^^^^^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:34:9\n   |\n34 |         x = b;\n   |         ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:41:43\n   |\n41 | fn replace_borrowed<T>(x: &mut T, y: T) { x = y; }\n   |                                           ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\nerror[P0300]: the compiler cannot translate an assignment that drops a value that is not plain to the core yet\n  --> /tmp/proverb-overwrite-perf/generic_overwrite/main.prvb:42:40\n   |\n42 | fn self_borrowed<T: Copy>(x: &mut T) { x = x; }\n   |                                        ^^^^^ here\n   |\n   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic\n   = the function is left out of the core program; the rest is still checked\n\n"
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "exit_code": 0,
+            "process_ms": 22.65078603522852,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.093378,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.5094420000000004,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.867055,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.609309,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 3.7480450000000003,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 3.686754,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 2.5850109999999997,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.304133,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.04065,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 19.676542
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_overwrite\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 65.21409895503893,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.08757000000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 30.664117,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 2.479976,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 7.929221999999999,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 8.315374,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 5.750432,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 3.5689699999999998,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.73421,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.102873,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 61.360382
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_overwrite\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 47.5310449837707,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.8905000000000001,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 7.009118,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.076085,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 6.063848,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 6.0560350000000005,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 10.188481,
+                  "stage": "source-proof-scopes"
+                },
+                {
+                  "ms": 4.2164589999999995,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 1.887017,
+                  "stage": "generic-dictionary+erase"
+                },
+                {
+                  "ms": 0.049984,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 38.285463
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/generic_overwrite\n"
+          }
+        ]
+      }
+    },
+    {
+      "name": "self_assignment",
+      "source": "fn same(n:u32)->u32 { let mut x=n; x=x; x }",
+      "elab": {
+        "before_d071ea5": [
+          {
+            "accepted": true,
+            "check_ms": 0.530426,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11248
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.47268,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11012
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.56048,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11136
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "accepted": true,
+            "check_ms": 0.49456200000000006,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11656
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.302228,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11588
+          },
+          {
+            "accepted": true,
+            "check_ms": 0.316048,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11764
+          }
+        ]
+      },
+      "instructions": {
+        "before_d071ea5": 426748,
+        "generic_overwrite": 433791
+      },
+      "source_check": {
+        "before_d071ea5": [
+          {
+            "exit_code": 1,
+            "process_ms": 15.478631015866995,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.10160999999999999,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.3948009999999997,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.805323,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.997625,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.610655,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.31397499999999995,
+                  "stage": "core-check+erase-prepare"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 11.036187
+            },
+            "diagnostics": "error[P0900]: core rejected the program: same: copy of a place that is not whole: x\n --> /tmp/proverb-overwrite-perf/self_assignment/main.prvb:1:4\n  |\n1 | fn same(n:u32)->u32 { let mut x=n; x=x; x }\n  |    ^^^^ in this declaration\nhelp: The checked-core boundary rejected this program. If it came from source, report this compiler bug with the saved core. Saved core: target/proverb-bugs/core-252034.json\n\n"
+          },
+          {
+            "exit_code": 1,
+            "process_ms": 11.748021002858877,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.103804,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.465296,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.766056,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.454961,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.334175,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.126338,
+                  "stage": "core-check+erase-prepare"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 8.567127000000001
+            },
+            "diagnostics": "error[P0900]: core rejected the program: same: copy of a place that is not whole: x\n --> /tmp/proverb-overwrite-perf/self_assignment/main.prvb:1:4\n  |\n1 | fn same(n:u32)->u32 { let mut x=n; x=x; x }\n  |    ^^^^ in this declaration\nhelp: The checked-core boundary rejected this program. If it came from source, report this compiler bug with the saved core. Saved core: target/proverb-bugs/core-252036.json\n\n"
+          },
+          {
+            "exit_code": 1,
+            "process_ms": 10.898531996645033,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.096603,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.506376,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8279169999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.357245,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.321967,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.11366899999999999,
+                  "stage": "core-check+erase-prepare"
+                }
+              ],
+              "success": false,
+              "threads": 1,
+              "total_ms": 8.844268000000001
+            },
+            "diagnostics": "error[P0900]: core rejected the program: same: copy of a place that is not whole: x\n --> /tmp/proverb-overwrite-perf/self_assignment/main.prvb:1:4\n  |\n1 | fn same(n:u32)->u32 { let mut x=n; x=x; x }\n  |    ^^^^ in this declaration\nhelp: The checked-core boundary rejected this program. If it came from source, report this compiler bug with the saved core. Saved core: target/proverb-bugs/core-252038.json\n\n"
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "exit_code": 0,
+            "process_ms": 12.77555403066799,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.085727,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 4.1577020000000005,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.915617,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.36732,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.53327,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.36287800000000003,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.014301000000000001,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.010246,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 9.696201
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/self_assignment\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 12.205029022879899,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.094039,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.4562619999999997,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 0.8056139999999999,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.843136,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.359433,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.172346,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.015823,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.010335,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 8.951305999999999
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/self_assignment\n"
+          },
+          {
+            "exit_code": 0,
+            "process_ms": 12.433878029696643,
+            "timings": {
+              "artifact": null,
+              "backend": "cranelift",
+              "command": "check",
+              "compiler": "0.0.0",
+              "emit": null,
+              "host": "x86_64-linux",
+              "profile": "dev",
+              "schema": 1,
+              "stages": [
+                {
+                  "ms": 0.082893,
+                  "stage": "read-input"
+                },
+                {
+                  "ms": 3.585284,
+                  "stage": "parse"
+                },
+                {
+                  "ms": 1.067161,
+                  "stage": "resolve"
+                },
+                {
+                  "ms": 3.8554739999999996,
+                  "stage": "typecheck"
+                },
+                {
+                  "ms": 0.306124,
+                  "stage": "elaborate"
+                },
+                {
+                  "ms": 0.189581,
+                  "stage": "core-check+erase-prepare"
+                },
+                {
+                  "ms": 0.017224999999999997,
+                  "stage": "erase"
+                },
+                {
+                  "ms": 0.011126,
+                  "stage": "backend-prepare"
+                }
+              ],
+              "success": true,
+              "threads": 1,
+              "total_ms": 9.519017
+            },
+            "diagnostics": "Checked /tmp/proverb-overwrite-perf/self_assignment\n"
+          }
+        ]
+      }
+    }
+  ],
+  "standard_package": {
+    "files": 7240,
+    "source_tree_sha256": "57c02485e0b9c50282d7a41e13b8017fec38366a9bbdc268306a98e5f8e77a57",
+    "samples": {
+      "before_d071ea5": [
+        {
+          "accepted": true,
+          "check_ms": 293.78371500000003,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110620
+        },
+        {
+          "accepted": true,
+          "check_ms": 163.869233,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110576
+        },
+        {
+          "accepted": true,
+          "check_ms": 116.30649,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 110728
+        }
+      ],
+      "generic_overwrite": [
+        {
+          "accepted": true,
+          "check_ms": 127.871185,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 111284
+        },
+        {
+          "accepted": true,
+          "check_ms": 191.73109,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 111080
+        },
+        {
+          "accepted": true,
+          "check_ms": 189.88466400000001,
+          "errors": 7481,
+          "parse_ms": 0.0,
+          "rss_kb": 111296
+        }
+      ]
+    },
+    "instructions": {
+      "before_d071ea5": 445457441,
+      "generic_overwrite": 445338673
+    }
+  },
+  "small_core_benchmarks": [
+    {
+      "commit": "d071ea5+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Generic-overwrite baseline d071ea5 frozen executable",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 1.722,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13912270,
+          "output_bytes": null,
+          "parse_ms": 3.616,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9592,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 4373959.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.112,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 4.679,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 9860,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 6772123.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.722,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.237,
+          "prepare_ms": 2.545452,
+          "program": "small",
+          "rss_kb": 12084,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 4374008.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.921,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.032,
+          "prepare_ms": 2.022627,
+          "program": "small",
+          "rss_kb": 13232,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 8180055.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.252,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 4.123,
+          "prepare_ms": 1.967706,
+          "program": "small",
+          "rss_kb": 12148,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 29918995.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.561,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.737,
+          "prepare_ms": 1.794519,
+          "program": "small",
+          "rss_kb": 12216,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 13415825.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.794,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 4.037,
+          "prepare_ms": 1.670566,
+          "program": "small",
+          "rss_kb": 12316,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 4197416.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.774,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 4.256,
+          "prepare_ms": 1.80155,
+          "program": "small",
+          "rss_kb": 12612,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 9732791.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    },
+    {
+      "commit": "d071ea5+changes",
+      "date": "2026-12-04",
+      "machine": {
+        "cores": 4,
+        "cpu": "AMD EPYC 9V74 80-Core Processor"
+      },
+      "note": "Generic-overwrite head frozen executable",
+      "results": [
+        {
+          "bytes": 312419,
+          "check_ms": 2.069,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": 13913353,
+          "output_bytes": null,
+          "parse_ms": 3.898,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10172,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 3639701.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.237,
+          "checker": "interned",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": null,
+          "parse_ms": 4.062,
+          "prepare_ms": null,
+          "program": "small",
+          "rss_kb": 10400,
+          "scoped": true,
+          "stage": "core-check",
+          "stmts": 7531,
+          "stmts_per_s": 6089234.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.347,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.262,
+          "prepare_ms": 2.0055720000000004,
+          "program": "small",
+          "rss_kb": 12652,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 5589549.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.695,
+          "checker": "erase",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.749,
+          "prepare_ms": 2.236084,
+          "program": "small",
+          "rss_kb": 13140,
+          "scoped": true,
+          "stage": "erase",
+          "stmts": 7531,
+          "stmts_per_s": 10836439.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.159,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.096,
+          "prepare_ms": 1.399184,
+          "program": "small",
+          "rss_kb": 12620,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 47223111.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.281,
+          "checker": "backend-prepare",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 0,
+          "parse_ms": 3.137,
+          "prepare_ms": 1.351322,
+          "program": "small",
+          "rss_kb": 12780,
+          "scoped": true,
+          "stage": "backend-prepare",
+          "stmts": 7531,
+          "stmts_per_s": 26795372.0,
+          "threads": 0,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 1.409,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.306,
+          "prepare_ms": 1.865855,
+          "program": "small",
+          "rss_kb": 13028,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 5343075.0,
+          "threads": 1,
+          "units": 7
+        },
+        {
+          "bytes": 312419,
+          "check_ms": 0.627,
+          "checker": "backend-c",
+          "fns": 100,
+          "instructions": null,
+          "output_bytes": 181602,
+          "parse_ms": 3.48,
+          "prepare_ms": 1.4975699999999998,
+          "program": "small",
+          "rss_kb": 13172,
+          "scoped": true,
+          "stage": "backend-c",
+          "stmts": 7531,
+          "stmts_per_s": 12008885.0,
+          "threads": 0,
+          "units": 7
+        }
+      ]
+    }
+  ],
+  "dictionary_erasure": [
+    {
+      "fixture": "generic-enum-models.prvb",
+      "source": "use std::logical::ModelOf;\n#[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }\n#[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }\n#[derive(Copy)] struct Wrap<T:Copy> { value:T }\nlogic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }\nfn keep<T:?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    rewrite same<ModelOf<T>>(x,x) => x === x using unfold!(same<ModelOf<T>>(x,x));\n    x\n}\nfn pass<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(same<ModelOf<Maybe<T>>>(x,r))) {\n    let y=keep<Maybe<T>>(x);\n    prove(same<ModelOf<Maybe<T>>>(x,y));\n    y\n}\nfn through<T:Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {\n    let y=keep<T>(x);\n    let h=prove(same<ModelOf<T>>(x,y));\n    let mut again=again;\n    while again { again=false; }\n    prove(same<ModelOf<T>>(x,y)) by h;\n    y\n}\nfn constructed()->Choice {\n    let c=Choice::One(42);\n    let y=keep<Choice>(c);\n    prove(same<ModelOf<Choice>>(c,y));\n    y\n}\ntrait View {\n    logic fn identity(x:ModelOf<Self>)->ModelOf<Self>;\n    logic fn forward(x:ModelOf<Self>)->ModelOf<Self> { Self::identity(x) }\n}\nimpl View for Choice { logic fn identity(x:ModelOf<Choice>)->ModelOf<Choice> { x } }\nlogic fn helper<T:View>(x:ModelOf<T>)->ModelOf<T> { T::forward(x) }\nlogic fn choice(x:ModelOf<Choice>)->ModelOf<Choice> { helper<Choice>(x) }\nfn inspect(x:Maybe<Choice>)->u32 {\n    match x {\n        Maybe::Nothing => 0,\n        Maybe::Value(c) => match c {\n            Choice::Empty => 0,\n            Choice::One(n) => n,\n            Choice::Other(n) => 99,\n        },\n    }\n}\nfn main()->u32 {\n    if inspect(pass<Choice>(Maybe::Nothing)) != 0 { return 1; }\n    if inspect(pass<Choice>(Maybe::Value(Choice::Other(7)))) != 99 { return 2; }\n    if inspect(pass<Choice>(Maybe::Value(Choice::Empty))) != 0 { return 3; }\n    let c=through<Choice>(constructed(),true);\n    let wrapper=Wrap { value:c };\n    let nested=pass<Wrap<Choice>>(Maybe::Value(wrapper));\n    match nested {\n        Maybe::Nothing => 0,\n        Maybe::Value(w) => match w.value {\n            Choice::Empty => 0,\n            Choice::One(n) => n,\n            Choice::Other(n) => 99,\n        },\n    }\n}\n",
+      "samples": {
+        "before_d071ea5": [
+          {
+            "accepted": true,
+            "check_ms": 32.73742,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 6.920501,
+            "prepare_ms": 82.10882699999999,
+            "rss_kb": 54236
+          },
+          {
+            "accepted": true,
+            "check_ms": 37.09201,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 11.846957,
+            "prepare_ms": 175.693722,
+            "rss_kb": 54560
+          },
+          {
+            "accepted": true,
+            "check_ms": 33.750969999999995,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 10.213528,
+            "prepare_ms": 175.271087,
+            "rss_kb": 54748
+          },
+          {
+            "accepted": true,
+            "check_ms": 37.400586,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 4.050739999999999,
+            "prepare_ms": 63.22000499999999,
+            "rss_kb": 54480
+          },
+          {
+            "accepted": true,
+            "check_ms": 31.954009,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 5.820481,
+            "prepare_ms": 58.371832999999995,
+            "rss_kb": 54584
+          }
+        ],
+        "generic_overwrite": [
+          {
+            "accepted": true,
+            "check_ms": 31.467677,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 5.585197,
+            "prepare_ms": 70.713803,
+            "rss_kb": 55088
+          },
+          {
+            "accepted": true,
+            "check_ms": 35.657697,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 4.212363,
+            "prepare_ms": 64.976941,
+            "rss_kb": 55072
+          },
+          {
+            "accepted": true,
+            "check_ms": 27.988321,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 10.516286,
+            "prepare_ms": 142.925846,
+            "rss_kb": 54848
+          },
+          {
+            "accepted": true,
+            "check_ms": 36.281752,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 4.632326,
+            "prepare_ms": 78.954016,
+            "rss_kb": 55152
+          },
+          {
+            "accepted": true,
+            "check_ms": 31.844524999999997,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 3.748185,
+            "prepare_ms": 52.249397,
+            "rss_kb": 55016
+          }
+        ]
+      },
+      "instructions": {
+        "before_d071ea5": 172914043,
+        "generic_overwrite": 172666744
+      },
+      "failures": {},
+      "core_file": "generic-overwrite-core/generic-enum-models.prvb.json.gz",
+      "core_sha256": "f27a76caba372ce97e127e13d97afa1e1f30d07fcd669578ba1e9e7a48dd9ef7"
+    },
+    {
+      "fixture": "generic-overwrite.prvb",
+      "source": "fn replace_copy<T: Copy>(a: T, b: T) -> (r: T) gives(@(r === b)) {\n    let mut x = a;\n    let old = prove(x === a);\n    x = b;\n    prove(a === a) by old;\n    prove(x === b);\n    x\n}\nfn replace_moved<T>(a: T, b: T) -> (r: T) gives(@(r === b)) {\n    let mut x = a;\n    x = b;\n    x\n}\nfn self_copy<T: Copy>(a: T) -> (r: T) gives(@(r === a)) {\n    let mut x = a;\n    x = x;\n    x\n}\nfn take_second<T>(a: T, b: T) -> (r: T) gives(@(r === b)) { b }\nfn replace_consumed<T>(a: T, b: T) -> (r: T) gives(@(r === b)) {\n    let mut x = a;\n    x = take_second<T>(x, b);\n    x\n}\nfn self_scalar(a: u32) -> (r: u32) gives(@(r === a)) {\n    let mut x = a;\n    x = x;\n    x\n}\nfn replace_loop<T: Copy>(a: T, b: T) -> (r: T) gives(@(r === b)) {\n    let mut x = a;\n    let mut again = false;\n    loop {\n        x = b;\n        if again { break; }\n        again = true;\n    }\n    x\n}\nstruct Value { value: u32 }\nfn replace_borrowed<T>(x: &mut T, y: T) { x = y; }\nfn self_borrowed<T: Copy>(x: &mut T) { x = x; }\n#[derive(Copy)]\nstruct CopyValue { value: u32 }\nfn main() -> u32 {\n    let copy = replace_copy<u32>(1, 8);\n    let moved = replace_moved<Value>(Value { value: 2 }, Value { value: 9 });\n    let same = self_copy<CopyValue>(CopyValue { value: 10 });\n    let consumed = replace_consumed<Value>(Value { value: 3 }, Value { value: 11 });\n    let mut borrowed = Value { value: 3 };\n    replace_borrowed<Value>(&mut borrowed, Value { value: 14 });\n    let mut same_borrowed = CopyValue { value: 15 };\n    self_borrowed<CopyValue>(&mut same_borrowed);\n    if copy == 8 && moved.value == 9 && same.value == 10\n        && consumed.value == 11 && self_scalar(12) == 12 && replace_loop<u32>(4, 13) == 13\n        && borrowed.value == 14 && same_borrowed.value == 15 { 42 } else { 0 }\n}\n",
+      "samples": {
+        "before_d071ea5": [],
+        "generic_overwrite": [
+          {
+            "accepted": true,
+            "check_ms": 1.11351,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 0.340144,
+            "prepare_ms": 3.060256,
+            "rss_kb": 9968
+          },
+          {
+            "accepted": true,
+            "check_ms": 1.2210089999999998,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 0.329128,
+            "prepare_ms": 3.3058889999999996,
+            "rss_kb": 9904
+          },
+          {
+            "accepted": true,
+            "check_ms": 1.562005,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 0.23238499999999998,
+            "prepare_ms": 3.9887710000000003,
+            "rss_kb": 10036
+          },
+          {
+            "accepted": true,
+            "check_ms": 1.228351,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 0.383849,
+            "prepare_ms": 3.213803,
+            "rss_kb": 9684
+          },
+          {
+            "accepted": true,
+            "check_ms": 1.168501,
+            "error": null,
+            "output_bytes": 0,
+            "parse_ms": 0.27865300000000004,
+            "prepare_ms": 2.879578,
+            "rss_kb": 10312
+          }
+        ]
+      },
+      "instructions": {
+        "generic_overwrite": 9439220
+      },
+      "failures": {
+        "before_d071ea5": {
+          "exit_code": 1,
+          "stderr": "error: dictionary local shadowing needs distinct slot identities\n"
+        }
+      },
+      "core_file": "generic-overwrite-core/generic-overwrite.prvb.json.gz",
+      "core_sha256": "f5be402ad4eddf7e5658486087879bbc08d575c5aed50c18f6bbf098c4e57999"
+    }
+  ]
+}

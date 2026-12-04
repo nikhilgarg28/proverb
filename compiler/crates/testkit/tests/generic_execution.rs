@@ -1,6 +1,50 @@
 use proverb_core::generics::specialize::Specialized;
 use proverb_testkit::{fixtures, run_program};
 
+/// Compiler strategy and backend optimization are different controls. Every
+/// release case must contain the rechecked specialized program, not merely an
+/// optimized dictionary body.
+struct ExecutionProfiles<'a> {
+    original: &'a proverb_core::Program,
+    specialized: Specialized<'a>,
+}
+impl<'a> ExecutionProfiles<'a> {
+    fn new(original: &'a proverb_core::Program) -> Self {
+        Self {
+            original,
+            specialized: Specialized::new(original).unwrap(),
+        }
+    }
+    fn cases(&self) -> [(&proverb_core::Program, bool); 2] {
+        let cases = [(self.original, false), (self.specialized.program(), true)];
+        assert!(
+            cases[1].0.generics.is_empty(),
+            "release coverage requires specialization"
+        );
+        cases
+    }
+}
+
+#[test]
+fn generic_overwrites_execute_in_both_profiles_and_all_backends() {
+    let source = include_str!("../../elab/tests/generic-overwrite.prvb");
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
+    assert!(
+        elaborated.diags.is_empty(),
+        "{}",
+        elaborated.render(&resolved)
+    );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
+    }
+}
+
 #[test]
 fn quantified_proofs_execute_in_both_profiles_and_all_backends() {
     let source = include_str!("../../elab/tests/generic-logical-forall.prvb");
@@ -14,15 +58,10 @@ fn quantified_proofs_execute_in_both_profiles_and_all_backends() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -39,15 +78,10 @@ fn logical_matches_execute_in_both_profiles_and_all_backends() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -64,15 +98,10 @@ fn logical_conditionals_execute_in_both_profiles_and_all_backends() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -89,15 +118,10 @@ fn bare_model_contracts_execute_in_both_profiles_and_all_backends() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -114,15 +138,10 @@ fn enum_shared_joins_execute_in_both_profiles_and_all_backends() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -145,15 +164,16 @@ fn enum_loop_certificates_execute_or_reject_changes() {
             rejected += 1;
             continue;
         }
-        for release in [false, true] {
+        let profiles = ExecutionProfiles::new(&fixture.program);
+        for (program, release) in profiles.cases() {
             assert_eq!(
-                run_program(&fixture.program, release, true).unwrap(),
+                run_program(program, release, true).unwrap(),
                 fixture.lean.outcome,
                 "{}: C",
                 fixture.name
             );
             assert_eq!(
-                run_native(&fixture.program, release).unwrap(),
+                run_native(program, release).unwrap(),
                 fixture.lean.outcome,
                 "{}: native",
                 fixture.name
@@ -177,15 +197,10 @@ fn enum_loops_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -208,15 +223,16 @@ fn enum_match_certificates_execute_or_reject_changes() {
             rejected += 1;
             continue;
         }
-        for release in [false, true] {
+        let profiles = ExecutionProfiles::new(&fixture.program);
+        for (program, release) in profiles.cases() {
             assert_eq!(
-                run_program(&fixture.program, release, true).unwrap(),
+                run_program(program, release, true).unwrap(),
                 fixture.lean.outcome,
                 "{}: C",
                 fixture.name
             );
             assert_eq!(
-                run_native(&fixture.program, release).unwrap(),
+                run_native(program, release).unwrap(),
                 fixture.lean.outcome,
                 "{}: native",
                 fixture.name
@@ -240,15 +256,10 @@ fn enum_matches_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -271,15 +282,16 @@ fn enum_core_certificates_preserve_tags_and_payloads() {
             rejected += 1;
             continue;
         }
-        for release in [false, true] {
+        let profiles = ExecutionProfiles::new(&fixture.program);
+        for (program, release) in profiles.cases() {
             assert_eq!(
-                run_program(&fixture.program, release, true).unwrap(),
+                run_program(program, release, true).unwrap(),
                 fixture.lean.outcome,
                 "{}: C",
                 fixture.name
             );
             assert_eq!(
-                run_native(&fixture.program, release).unwrap(),
+                run_native(program, release).unwrap(),
                 fixture.lean.outcome,
                 "{}: native",
                 fixture.name
@@ -303,15 +315,10 @@ fn enum_generic_models_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -334,15 +341,16 @@ fn aggregate_core_certificates_preserve_fields_and_nominal_models() {
             rejected += 1;
             continue;
         }
-        for release in [false, true] {
+        let profiles = ExecutionProfiles::new(&fixture.program);
+        for (program, release) in profiles.cases() {
             assert_eq!(
-                run_program(&fixture.program, release, true).unwrap(),
+                run_program(program, release, true).unwrap(),
                 fixture.lean.outcome,
                 "{}: C",
                 fixture.name
             );
             assert_eq!(
-                run_native(&fixture.program, release).unwrap(),
+                run_native(program, release).unwrap(),
                 fixture.lean.outcome,
                 "{}: native",
                 fixture.name
@@ -362,15 +370,16 @@ fn signed_core_certificates_preserve_exact_runtime_values() {
         {
             continue;
         }
-        for release in [false, true] {
+        let profiles = ExecutionProfiles::new(&fixture.program);
+        for (program, release) in profiles.cases() {
             assert_eq!(
-                run_program(&fixture.program, release, true).unwrap(),
+                run_program(program, release, true).unwrap(),
                 fixture.lean.outcome,
                 "{}: C",
                 fixture.name
             );
             assert_eq!(
-                run_native(&fixture.program, release).unwrap(),
+                run_native(program, release).unwrap(),
                 fixture.lean.outcome,
                 "{}: native",
                 fixture.name
@@ -394,15 +403,10 @@ fn signed_generic_models_execute_in_both_profiles_and_all_backends() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns -42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns -42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns -42");
+        assert_eq!(run_native(program, release).unwrap(), "returns -42");
     }
 }
 
@@ -916,15 +920,10 @@ fn checked_logical_files_erase_in_both_profiles_and_backends() {
         elaborated.render(&resolved)
     );
     assert!(!elaborated.program.logical_definitions.is_empty());
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -941,15 +940,10 @@ fn abstract_model_certificates_execute_in_both_profiles_and_backends() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -987,15 +981,10 @@ fn model_dependent_trait_evidence_erases_in_both_profiles_and_backends() {
             elaborated.render(&resolved)
         );
         assert!(!elaborated.program.logical_definitions.is_empty());
-        for release in [false, true] {
-            assert_eq!(
-                run_program(&elaborated.program, release, true).unwrap(),
-                "returns 42"
-            );
-            assert_eq!(
-                run_native(&elaborated.program, release).unwrap(),
-                "returns 42"
-            );
+        let profiles = ExecutionProfiles::new(&elaborated.program);
+        for (program, release) in profiles.cases() {
+            assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+            assert_eq!(run_native(program, release).unwrap(), "returns 42");
         }
     }
 }
@@ -1013,15 +1002,10 @@ fn scoped_generic_proofs_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1038,15 +1022,10 @@ fn joined_generic_proofs_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1104,15 +1083,10 @@ fn concrete_short_associated_source_executes_in_both_profiles_and_backends() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1140,15 +1114,10 @@ fn nested_generic_proofs_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1165,15 +1134,10 @@ fn kept_generic_proofs_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1190,15 +1154,10 @@ fn kept_generic_join_proofs_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1215,15 +1174,10 @@ fn historical_generic_proofs_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1240,15 +1194,10 @@ fn generic_kept_loops_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1265,15 +1214,10 @@ fn generic_while_conditions_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1290,15 +1234,10 @@ fn generic_proof_exports_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1315,15 +1254,10 @@ fn generic_compound_captures_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1340,15 +1274,10 @@ fn conditional_generic_proofs_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1365,15 +1294,10 @@ fn compound_generic_conditions_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1390,15 +1314,10 @@ fn aggregate_generic_models_execute_with_dictionary_and_specialized_calls() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
 
@@ -1415,14 +1334,9 @@ fn explicit_model_observers_execute_after_checked_unfolding() {
         "{}",
         elaborated.render(&resolved)
     );
-    for release in [false, true] {
-        assert_eq!(
-            run_program(&elaborated.program, release, true).unwrap(),
-            "returns 42"
-        );
-        assert_eq!(
-            run_native(&elaborated.program, release).unwrap(),
-            "returns 42"
-        );
+    let profiles = ExecutionProfiles::new(&elaborated.program);
+    for (program, release) in profiles.cases() {
+        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
+        assert_eq!(run_native(program, release).unwrap(), "returns 42");
     }
 }
