@@ -1,38 +1,49 @@
 //! Receipts for successful checks of runtime bodies in a prepared core program.
+use crate::intern::FxMap;
 use crate::syntax::{FnDecl, Program, TypeParameter};
-use serde::Serialize;
-use std::collections::BTreeSet;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+type Revision = [u8; 32];
+
+#[derive(Serialize, Deserialize)]
+pub struct CheckReceipt {
+    item: Revision,
+    signatures: BTreeMap<String, Option<Revision>>,
+}
 
 pub struct CheckMemo {
-    context: [u8; 32],
-    prior: BTreeSet<[u8; 32]>,
-    current: BTreeSet<[u8; 32]>,
+    context: Revision,
+    prior: FxMap<Revision, CheckReceipt>,
+    current: FxMap<Revision, CheckReceipt>,
     pub reused: usize,
     pub checked: usize,
 }
 
 impl CheckMemo {
-    pub fn new(context: [u8; 32], prior: BTreeSet<[u8; 32]>) -> Self {
+    pub fn new(context: Revision, prior: Vec<CheckReceipt>) -> Self {
         Self {
             context,
-            prior,
-            current: BTreeSet::new(),
+            prior: prior.into_iter().map(|r| (r.item, r)).collect(),
+            current: FxMap::default(),
             reused: 0,
             checked: 0,
         }
     }
 
     /// Retrieve receipts only after a successful program check.
-    pub fn receipts(self) -> BTreeSet<[u8; 32]> {
-        self.current
+    pub fn receipts(self) -> Vec<CheckReceipt> {
+        let mut receipts: Vec<_> = self.current.into_values().collect();
+        receipts.sort_unstable_by_key(|r| r.item);
+        receipts
     }
 
-    pub(crate) fn plan(
+    pub(crate) fn plan<'p>(
         &mut self,
-        program: &Program,
+        program: &'p Program,
         abstract_types: &[TypeParameter],
         discard_types: &[(String, bool)],
-    ) -> Vec<usize> {
+    ) -> CheckPlan<'p> {
         let mut environment = blake3::Hasher::new();
         environment.update(&self.context);
         let Program {
@@ -63,56 +74,115 @@ impl CheckMemo {
                 discard_types,
             ),
         );
-        for f in fns {
-            let FnDecl {
-                name,
-                linkage,
-                params,
-                lparams,
-                needs,
-                needs_p,
-                ret,
-                gives,
-                gives_p,
-                typed_postcondition,
-                body,
-                lresults,
-                ret_mode,
-            } = f;
-            encode(
-                &mut environment,
-                &(
-                    name,
-                    linkage,
-                    params,
-                    lparams,
-                    needs,
-                    needs_p,
-                    ret,
-                    gives,
-                    gives_p,
-                    typed_postcondition,
-                    body.is_some(),
-                    lresults,
-                    ret_mode,
-                ),
-            );
-        }
-        let mut pending = Vec::new();
-        for (index, f) in fns.iter().enumerate() {
+        let mut plan = CheckPlan {
+            signatures: FxMap::default(),
+            items: Vec::with_capacity(fns.len()),
+            pending: Vec::new(),
+        };
+        // Match the prepared checker's first-declaration lookup rule.
+        let signatures: Vec<_> = fns
+            .iter()
+            .map(|f| {
+                let revision = signature(f);
+                plan.signatures.entry(&f.name).or_insert(revision);
+                revision
+            })
+            .collect();
+        for (index, (f, signature)) in fns.iter().zip(signatures).enumerate() {
             let mut item = environment.clone();
-            encode(&mut item, &(index, &f.body));
+            item.update(&signature);
+            encode(&mut item, &f.body);
             let key = *item.finalize().as_bytes();
-            if self.prior.contains(&key) {
+            plan.items.push(key);
+            if self.current.get(&key).is_some_and(|r| plan.agrees(r)) {
                 self.reused += 1;
+            } else if let Some(receipt) = self.prior.remove(&key)
+                && plan.agrees(&receipt)
+            {
+                self.reused += 1;
+                self.current.insert(key, receipt);
             } else {
                 self.checked += 1;
-                pending.push(index);
+                plan.pending.push(index);
             }
-            self.current.insert(key);
         }
-        pending
+        plan
     }
+
+    pub(crate) fn record(&mut self, receipts: Vec<CheckReceipt>) {
+        self.current
+            .extend(receipts.into_iter().map(|r| (r.item, r)));
+    }
+}
+
+pub(crate) struct CheckPlan<'p> {
+    signatures: FxMap<&'p str, Revision>,
+    items: Vec<Revision>,
+    pub pending: Vec<usize>,
+}
+
+impl CheckPlan<'_> {
+    fn agrees(&self, receipt: &CheckReceipt) -> bool {
+        receipt
+            .signatures
+            .iter()
+            .all(|(name, previous)| self.signatures.get(name.as_str()).copied() == *previous)
+    }
+
+    pub(crate) fn receipt(
+        &self,
+        index: usize,
+        names: impl Iterator<Item = String>,
+    ) -> CheckReceipt {
+        CheckReceipt {
+            item: self.items[index],
+            signatures: names
+                .map(|name| {
+                    let revision = self.signatures.get(name.as_str()).copied();
+                    (name, revision)
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Hash the declaration fields used when constructing `decls::Sig`.
+/// Typed certificates are checked separately from the runtime memo.
+fn signature(f: &FnDecl) -> Revision {
+    let FnDecl {
+        name,
+        linkage,
+        params,
+        lparams,
+        needs,
+        needs_p,
+        ret,
+        gives,
+        gives_p,
+        typed_postcondition,
+        body: _,
+        lresults,
+        ret_mode,
+    } = f;
+    let mut hash = blake3::Hasher::new();
+    encode(
+        &mut hash,
+        &(
+            name,
+            linkage,
+            params,
+            lparams,
+            needs,
+            needs_p,
+            ret,
+            gives,
+            gives_p,
+            typed_postcondition.is_some(),
+            lresults,
+            ret_mode,
+        ),
+    );
+    *hash.finalize().as_bytes()
 }
 
 fn encode(hash: &mut blake3::Hasher, input: &impl Serialize) {

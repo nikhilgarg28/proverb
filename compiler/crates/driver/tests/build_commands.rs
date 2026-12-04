@@ -1770,6 +1770,52 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
 }
 
 #[test]
+fn warm_signature_edits_recheck_callers_without_rechecking_unrelated_bodies() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"replay\"\n");
+    w.write(
+        "src/lib.prvb",
+        "mod dependency; mod independent; pub fn caller() -> u32 { dependency::value(1u32) }",
+    );
+    w.write("src/independent.prvb", "pub fn other() -> u32 { 7u32 }");
+    let write_signature = |excluded: u32| {
+        w.write(
+            "src/dependency.prvb",
+            format!("pub fn value(x: u32) -> u32 needs(@(x != {excluded}u32)) {{ x }}"),
+        );
+    };
+    let check = || w.run(&["check", "--timings"]);
+    write_signature(0);
+    success(check());
+
+    write_signature(2);
+    let revised = success(check());
+    assert!(
+        text(&revised).contains("core-check                 1 reused, 2 recomputed"),
+        "{}",
+        text(&revised)
+    );
+
+    write_signature(1);
+    let rejected = check();
+    assert!(!rejected.status.success(), "{}", text(&rejected));
+    assert!(
+        text(&rejected).contains("call of replay::dependency::value"),
+        "{}",
+        text(&rejected)
+    );
+
+    write_signature(2);
+    let restored = success(check());
+    assert!(
+        text(&restored).contains("core-check                 3 reused, 0 recomputed"),
+        "{}",
+        text(&restored)
+    );
+}
+
+#[test]
 fn test_only_edits_preserve_production_and_list_still_checks_proofs() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

@@ -199,16 +199,17 @@ manifest behavior is diagnosed. Build progress is reviewed in PR #72.
 Manifest commands keep local artifacts in `target/proverb-cache` at the
 workspace or standalone package root. They reuse successful file parses,
 the frontend result when selected declaration text agrees, test registration
-when selected headers agree, and checks of unchanged core bodies against the
-same declarations. Production and test contexts have separate keys.
+when selected headers agree, and checks of unchanged core bodies when their
+checking inputs match. Production and test contexts have separate keys.
 
 On Linux x86-64, development tests compile the target with Cranelift and link
 a small C launcher. A changed body can reuse other functions' native code.
 A filter change can reuse the same native object. The linker and fresh test
 children still run. Use `proverb test --timings` to see phase times and reuse
 counts. Source signature, type and elaboration work still rerun when active
-declarations change. Core replay currently compares the full declaration
-environment, including logical definitions and implementation dependencies.
+declarations change. Core replay tracks the function signatures each check
+looked up, including when taking a function's address. It compares layouts,
+logical definitions and other non-function declarations as a shared environment.
 
 `abort!()` is available in source builds. It has type `!` and lowers to process
 termination in each backend. The compiler also supports `cfg!(...)` in selected
