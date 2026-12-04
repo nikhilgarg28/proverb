@@ -238,6 +238,7 @@ pub fn package(
                     .any(|(d, file, _)| matches!(d, Def::Code(m) if *file == i && m.span == span));
             let out = !is_code
                 && (item.kind() == Kind::MacroFnItem
+                    || item.kind() == Kind::DeriveItem
                     || is_macros_import(item, f.text)
                     || item.has_error()
                     || crate::names::item_name(item, f.text).is_some_and(|n| waiting.contains(n))
@@ -379,6 +380,14 @@ pub fn package(
                 }
             } else if out_items[i][k] || !keep[i][k] {
                 edits.push((span.start, span.end, crate::blank(item.text(f.text))));
+            } else {
+                // attributes are what macros read, and mean nothing to the
+                // code that runs them
+                def::walk(item, &mut |n: Node| {
+                    if n.kind() == Kind::Attr {
+                        edits.push((n.span().start, n.span().end, crate::blank(n.text(f.text))));
+                    }
+                });
             }
         }
         edits.sort_by_key(|e| (e.0, e.1));

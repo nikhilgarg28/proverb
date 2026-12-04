@@ -1,4 +1,4 @@
-# 44 fails, 42 not yet, 35 passes, 7 unparsed
+# 41 fails, 42 not yet, 38 passes, 7 unparsed
 passes    argument-names-template-local.reject
 not yet   argument-returns.accept
 passes    argument-type.reject
@@ -8,8 +8,8 @@ unparsed  assign-name.reject
 passes    assignment-in-braces.accept
 passes    assignment-needs-braces.reject
 fails     assume-index.reject
-fails     attribute-twice.reject
-fails     attribute-unknown-type.reject
+passes    attribute-twice.reject
+passes    attribute-unknown-type.reject
 fails     attribute-value.accept
 fails     bind-variant.accept
 fails     body-in-other-fn.reject
@@ -61,7 +61,7 @@ fails     literal-with-vec.reject
 passes    local-does-not-capture.accept
 passes    macro-as-value.reject
 unparsed  macro-in-template.reject
-fails     macro-on-field.reject
+passes    macro-on-field.reject
 not yet   macro-on-generated.accept
 passes    members-collide.reject
 not yet   mixed-element-types.reject

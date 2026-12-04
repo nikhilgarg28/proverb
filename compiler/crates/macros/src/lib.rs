@@ -102,6 +102,8 @@ fn has_macro_syntax(parsed: &Parsed, text: &str) -> bool {
                 | Kind::MacroType
                 | Kind::MacroPat
                 | Kind::Template
+                | Kind::Attr
+                | Kind::DeriveItem
         )
     }) || parsed
         .tree
@@ -214,6 +216,71 @@ pub fn expand_package_with(
                 Span::new(at, at + GENERATED.len_utf8() as u32),
                 "not allowed in a file that uses macros",
             ));
+        }
+    }
+    // the attributes of parts (`macro.attr`): of a declared type, one of a
+    // type on a part, and no macro on a field or a variant
+    for (i, f) in files.iter().enumerate() {
+        if !touched[i] {
+            continue;
+        }
+        let module = names::module_path(package, f.path);
+        let names = names::of_file(&module, &declared[&module], f.parsed, f.text);
+        for n in f.parsed.tree.all() {
+            if !matches!(
+                n.kind(),
+                Kind::Field | Kind::Variant | Kind::StructItem | Kind::EnumItem | Kind::FnItem
+            ) {
+                continue;
+            }
+            let part = n
+                .child(Kind::Ident)
+                .map_or(String::new(), |id| id.text(f.text).to_string());
+            let mut seen: Vec<String> = Vec::new();
+            for a in decl::attrs(n, f.text) {
+                let head = a.ty.rsplit("::").next().unwrap_or(&a.ty).to_string();
+                if names.path_of(&head).is_none() && !declared[&module].contains(&head) {
+                    diags[i].push(
+                        Diagnostic::new(
+                            codes::ATTR,
+                            format!("`{head}` is not declared"),
+                            a.span,
+                            "the type of this attribute",
+                        )
+                        .note("an attribute's value is a constant of a declared struct or enum"),
+                    );
+                } else if seen.contains(&head) {
+                    diags[i].push(
+                        Diagnostic::new(
+                            codes::ATTR,
+                            format!("`{part}` already has a `{head}`"),
+                            a.span,
+                            "a second value of the type",
+                        )
+                        .note("a part carries at most one value of a type"),
+                    );
+                } else {
+                    seen.push(head);
+                }
+            }
+            if matches!(n.kind(), Kind::Field | Kind::Variant) {
+                for a in n.children().filter(|c| c.kind() == Kind::Attr) {
+                    let Some(id) = a.children().find(|t| t.kind() == Kind::Ident) else {
+                        continue;
+                    };
+                    if macros.contains_key(id.text(f.text)) {
+                        diags[i].push(
+                            Diagnostic::new(
+                                codes::ATTR,
+                                format!("`{}` is a macro, and an attribute on a field is #[attr(..)]", id.text(f.text)),
+                                a.span(),
+                                "a macro is used on an item",
+                            )
+                            .note("`#[attr(v)]` attaches a value to a field, variant or parameter, which macros read; it has no other effect"),
+                        );
+                    }
+                }
+            }
         }
     }
     // what each module declares as written, for collisions

@@ -27,6 +27,8 @@ pub const DERIVE: Code = Code(414);
 pub const COLLISION: Code = Code(415);
 /// A macro whose code needs a name no macro that can run generates.
 pub const NOT_READY: Code = Code(416);
+/// An attribute of a part that is not as `macro.attr` says.
+pub const ATTR: Code = Code(417);
 
 /// Every code of this crate's range that it reports.
 pub const ALL: &[Code] = &[
@@ -46,6 +48,7 @@ pub const ALL: &[Code] = &[
     DERIVE,
     COLLISION,
     NOT_READY,
+    ATTR,
     // INELIGIBLE needs a static or a `trusted` function in the macro's
     // code, which elaboration does not translate yet: no case reaches it
 ];

@@ -105,7 +105,7 @@ fn field(f: Node, text: &str) -> Option<Part> {
 }
 
 /// The `#[attr(v)]` values on a node.
-fn attrs(n: Node, text: &str) -> Vec<Attr> {
+pub(crate) fn attrs(n: Node, text: &str) -> Vec<Attr> {
     let mut out = Vec::new();
     for a in n.children().filter(|c| c.kind() == Kind::Attr) {
         let toks: Vec<Node> = a.children().collect();
