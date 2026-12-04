@@ -793,6 +793,99 @@ fn explicit_modules_and_cfg_are_checked_from_manifest_roots() {
 }
 
 #[test]
+fn local_features_union_before_source_selection() {
+    let w = Workspace::new();
+    for package in ["app", "helper", "codec"] {
+        fs::create_dir_all(w.0.join(package).join("src")).unwrap();
+    }
+    w.write(
+        "app/Proverb.toml",
+        r#"[package]
+name = "app"
+[features]
+default = ["unwanted"]
+unwanted = []
+bundle = ["leaf"]
+leaf = ["bundle"]
+extra = []
+[dependencies]
+codec = { path = "../codec", default-features = false, features = ["left"] }
+helper = { path = "../helper" }
+[target.'cfg(any())'.dependencies]
+off = { path = "../codec", features = ["inactive"] }
+"#,
+    );
+    w.write(
+        "app/src/lib.prvb",
+        r#"#[cfg(all(feature = "leaf", feature = "extra", not(feature = "unwanted")))]
+pub fn check() { codec::left(); codec::right(); codec::defaults(); helper::check(); }
+#[cfg(feature = "extra")]
+#[test]
+fn selected() { check(); }
+"#,
+    );
+    w.write("app/src/main.prvb", "fn main() { app::check(); }");
+    w.write(
+        "helper/Proverb.toml",
+        r#"[package]
+name = "helper"
+[dependencies]
+renamed = { path = "../codec", features = ["right"] }
+"#,
+    );
+    w.write(
+        "helper/src/lib.prvb",
+        "pub fn check() { renamed::left(); renamed::right(); }",
+    );
+    let codec = r#"[package]
+name = "codec"
+[features]
+left = []
+right = []
+default = []
+inactive = []
+"#;
+    w.write("codec/Proverb.toml", codec);
+    w.write(
+        "codec/src/lib.prvb",
+        r#"#[cfg(feature = "left")]
+pub fn left() {}
+#[cfg(feature = "right")]
+pub fn right() {}
+#[cfg(all(feature = "default", not(feature = "inactive")))]
+pub fn defaults() {}
+"#,
+    );
+    let options = [
+        "--manifest-path",
+        "app/Proverb.toml",
+        "--features=bundle",
+        "--features",
+        "extra, bundle",
+        "--no-default-features",
+    ];
+    let mut check = vec!["check", "--bin", "app"];
+    check.extend(options);
+    success(w.run(&check));
+    let mut test = vec!["test", "--lib", "--no-run"];
+    test.extend(options);
+    success(w.run(&test));
+
+    check.extend(["--features", "unknown"]);
+    let out = w.run(&check);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("requested feature `unknown` is not declared"));
+
+    w.write(
+        "codec/Proverb.toml",
+        format!("{codec}unused = [\"unused\"]\n"),
+    );
+    let out = w.run(&["check", "--manifest-path", "codec/Proverb.toml"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("feature `unused` includes itself"));
+}
+
+#[test]
 fn workspace_members_inherit_selected_metadata_and_dependency_sources() {
     let w = Workspace::new();
     for dir in ["crates/app/src", "crates/wire/src", "crates/excluded/src"] {

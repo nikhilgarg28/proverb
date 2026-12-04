@@ -138,6 +138,7 @@ impl HarnessOptions {
 }
 
 const HELP: &str = "usage: proverb test [--manifest-path PATH] [--lib | --bin NAME | --test NAME] [FILTER] [--no-run]\n\
+    \x20      [--features NAMES] [--no-default-features]\n\
     \x20      [-- --exact --list --ignored --include-ignored --require-match --test-threads N --timeout D]\n";
 
 fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), String> {
@@ -153,12 +154,12 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--test" => {
                 integration = Some(args.next().ok_or("--test needs a target name")?.clone())
             }
-            "--lib" => build.push(arg.clone()),
+            "--lib" | "--no-default-features" => build.push(arg.clone()),
             "-j" | "--jobs" => {
                 build.push("--threads".into());
                 build.push(args.next().ok_or("--jobs needs a count")?.clone());
             }
-            "--bin" | "--manifest-path" | "--cfg" | "--profile" => {
+            "--bin" | "--manifest-path" | "--cfg" | "--profile" | "--features" => {
                 build.push(arg.clone());
                 build.push(
                     args.next()
@@ -166,6 +167,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                         .clone(),
                 );
             }
+            option if option.starts_with("--features=") => build.push(arg.clone()),
             name if !name.starts_with('-') && flags.filter.is_none() => {
                 flags.filter = Some(name.into())
             }

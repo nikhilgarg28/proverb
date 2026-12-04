@@ -17,6 +17,8 @@ Aliases: b = build, c = check, r = run.
   --manifest-path <path>      select an exact Proverb.toml
   --lib / --bin <name>         select a manifest crate target
   --cfg <option>              select a declared exact flag/value
+  --features <names>          enable package features (comma or space separated)
+  --no-default-features       opt out of the root package's default features
   --std <directory>           replace the built-in standard library
   --pointer-width 32|64       selected target pointer width (default: host)
   --endian little|big          selected target byte order (default: host)
@@ -98,6 +100,8 @@ pub struct Options {
     pub bin: Option<String>,
     pub integration: Option<String>,
     pub cfg: Vec<String>,
+    pub features: Vec<String>,
+    pub default_features: bool,
     pub test_build: bool,
     pub release: bool,
     pub backend: Backend,
@@ -135,6 +139,8 @@ impl Options {
             bin: None,
             integration: None,
             cfg: vec![],
+            features: vec![],
+            default_features: true,
             test_build: false,
             release: false,
             backend: Backend::C,
@@ -219,6 +225,13 @@ impl Options {
                 "--lib" => result.lib = true,
                 "--bin" => result.bin = Some(value()?.into()),
                 "--cfg" => result.cfg.push(value()?.into()),
+                "--features" => result.features.extend(
+                    value()?
+                        .split(|c: char| c == ',' || c.is_whitespace())
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned),
+                ),
+                "--no-default-features" => result.default_features = false,
                 "--threads" => {
                     result.threads = value()?
                         .parse()
@@ -253,7 +266,9 @@ impl Options {
             && (result.manifest.is_some()
                 || result.lib
                 || result.bin.is_some()
-                || !result.cfg.is_empty())
+                || !result.cfg.is_empty()
+                || !result.features.is_empty()
+                || !result.default_features)
         {
             return Err("package options cannot be combined with --core".into());
         }

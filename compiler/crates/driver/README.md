@@ -139,6 +139,11 @@ dependency definitions. Inherited dependency paths are workspace-relative.
 Active local path dependencies use direct aliases. Private development
 dependencies are selected for test crates only. Matching platform entries
 compose for one selected local instance. Disagreeing exact cfg selections fail.
+Manifest feature groups can be selected with repeated `--features` flags and
+`--no-default-features`, including through `proverb test`. Active local dependency
+requests combine before cfg selection, including requests from different aliases
+or transitive dependents. Default opt-out applies to the requesting edge. An
+implicit own-library edge uses the same feature set as the root.
 Library exposure checks follow public aliases and signature references into
 public fields and inherent methods of inferred types. Trait implementation
 ownership uses crate identities and normalized ordinary type heads. Exposure
@@ -158,7 +163,8 @@ proverb test --no-fail-fast -- --test-threads 2 --timeout 10s
 ```
 
 The current runner supports unit-returning tests without contracts. Termination
-and structured Result reports, remaining bang forms, workspace-wide selection and automatic membership, additive feature resolution,
+and structured Result reports, remaining bang forms, workspace-wide selection
+and automatic membership, optional dependencies and feature forwarding,
 Git and lock protocols, host tasks, and cross-invocation caches remain
 implementation work. Unsupported
 manifest behavior is diagnosed. Build progress is reviewed in PR #72.
