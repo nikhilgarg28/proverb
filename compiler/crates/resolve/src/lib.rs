@@ -12,6 +12,7 @@
 
 pub mod codes;
 pub mod names;
+pub mod organization;
 pub mod package;
 mod resolve;
 
@@ -125,7 +126,23 @@ pub fn resolve_parsed(
     parsed: Vec<Parsed>,
     threads: usize,
 ) -> Resolved {
-    let world = World::new(sources, parsed);
+    resolve_world(World::new(sources, parsed), threads)
+}
+
+/// Resolve module-indexed sources whose configuration was already selected.
+pub fn resolve_organized(
+    sources: Vec<PackageSource>,
+    parsed: Vec<Parsed>,
+    organization: Vec<Option<organization::ModuleInput>>,
+    threads: usize,
+) -> Resolved {
+    resolve_world(
+        World::with_organizations(sources, parsed, organization),
+        threads,
+    )
+}
+
+fn resolve_world(world: World, threads: usize) -> Resolved {
     let across = resolve::across_files(&world);
     let mut files: Vec<FileNames> = in_parallel(world.files.len(), threads, |i| {
         resolve::file(&world, FileId(i as u32))

@@ -885,6 +885,16 @@ impl<'w> R<'w> {
             if self.type_namespace
                 && let Some(&child) = m.children.get(text)
             {
+                if !self.w.module_visible(child, self.f.module) {
+                    self.error(Diagnostic::new(
+                        codes::NOT_VISIBLE,
+                        format!("module `{text}` is private"),
+                        name.span(),
+                        "this module binding is not visible here",
+                    ));
+                    self.used(name, Def::Unresolved);
+                    return Def::Unresolved;
+                }
                 self.used(name, Def::Module(child));
                 return Def::Module(child);
             }
@@ -1264,7 +1274,39 @@ impl<'w> R<'w> {
         };
         let final_namespace = self.type_namespace;
         self.type_namespace = final_namespace || names.len() > 1;
-        let mut def = if names.len() > 1
+        let anchor = if names.len() > 1 && self.w.organized_modules.contains_key(&self.f.module) {
+            let root = self.w.packages[self.w.module(self.f.module).package.0 as usize].root;
+            match self.text(first) {
+                "crate" => Some(Def::Module(root)),
+                "self" => Some(Def::Module(self.f.module)),
+                "super" => Some(
+                    self.w
+                        .parent_module(self.f.module)
+                        .map(Def::Module)
+                        .unwrap_or_else(|| {
+                            self.error(Diagnostic::new(
+                                codes::UNRESOLVED,
+                                "the crate root has no parent module",
+                                first.span(),
+                                "no `super` here",
+                            ));
+                            Def::Unresolved
+                        }),
+                ),
+                text => self
+                    .w
+                    .module(self.f.module)
+                    .children
+                    .get(text)
+                    .copied()
+                    .map(Def::Module),
+            }
+        } else {
+            None
+        };
+        let mut def = if let Some(anchor) = anchor {
+            anchor
+        } else if names.len() > 1
             && let Some(p) = self
                 .existing(self.text(first), false)
                 .filter(|d| self.proposition(*d))

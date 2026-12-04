@@ -55,7 +55,8 @@ impl Vis {
             None => Vis::File,
             Some(v) => match v.child(Kind::Ident).map(|i| i.text(text)) {
                 Some("mod") => Vis::Module,
-                Some("pkg") => Vis::Package,
+                Some("pkg" | "crate") => Vis::Package,
+                _ if v.child(Kind::SelfLower).is_some() => Vis::File,
                 _ => Vis::Public,
             },
         }
@@ -304,6 +305,8 @@ impl PackageSource {
 
 #[derive(Default)]
 pub struct World {
+    /// Organized module declarations carry visibility at their parent binding.
+    pub organized_modules: HashMap<ModuleId, (bool, bool)>,
     pub packages: Vec<Package>,
     pub modules: Vec<Module>,
     pub files: Vec<File>,
@@ -375,7 +378,16 @@ impl World {
 
     /// Build the world from parsed files. `parsed` has one entry per file,
     /// in the order of the sources.
-    pub fn new(sources: Vec<PackageSource>, mut parsed: Vec<Parsed>) -> World {
+    pub fn new(sources: Vec<PackageSource>, parsed: Vec<Parsed>) -> World {
+        Self::with_organizations(sources, parsed, Vec::new())
+    }
+
+    pub(crate) fn with_organizations(
+        sources: Vec<PackageSource>,
+        mut parsed: Vec<Parsed>,
+        organization: Vec<Option<crate::organization::ModuleInput>>,
+    ) -> World {
+        let mut organization = organization.into_iter();
         let mut world = World::default();
         parsed.reverse();
         for source in sources {
@@ -392,7 +404,17 @@ impl World {
             for (path, text) in source.files {
                 let mut dirs: Vec<&str> = path.split('/').collect();
                 dirs.pop();
-                let module = world.module_at(package, &dirs);
+                let module = if let Some(Some(input)) = organization.next() {
+                    let logical: Vec<&str> =
+                        input.logical_path.iter().map(String::as_str).collect();
+                    let module = world.module_at(package, &logical);
+                    world
+                        .organized_modules
+                        .insert(module, (input.public, input.crate_visible));
+                    module
+                } else {
+                    world.module_at(package, &dirs)
+                };
                 let id = FileId(world.files.len() as u32);
                 world.modules[module.0 as usize].files.push(id);
                 let shown = if under.is_empty() {
@@ -553,12 +575,43 @@ impl World {
         }
     }
 
+    pub fn is_descendant(&self, ancestor: ModuleId, child: ModuleId) -> bool {
+        let ancestor = self.module(ancestor);
+        let child = self.module(child);
+        ancestor.package == child.package && child.path.starts_with(&ancestor.path)
+    }
+
+    pub fn parent_module(&self, id: ModuleId) -> Option<ModuleId> {
+        let module = self.module(id);
+        let (_, path) = module.path.split_first()?;
+        let (_, ancestors) = path.split_last()?;
+        let mut parent = self.packages[module.package.0 as usize].root;
+        for name in ancestors {
+            parent = *self.module(parent).children.get(name)?;
+        }
+        Some(parent)
+    }
+
+    pub fn module_visible(&self, id: ModuleId, from: ModuleId) -> bool {
+        let Some(&(public, crate_visible)) = self.organized_modules.get(&id) else {
+            return true;
+        };
+        public
+            || (crate_visible && self.module(id).package == self.module(from).package)
+            || self
+                .parent_module(id)
+                .is_some_and(|parent| self.is_descendant(parent, from))
+    }
+
     /// Whether an item can be named from a file (`mod.vis`).
     pub fn visible(&self, item: &Item, from: FileId) -> bool {
         let here = self.file(from).module;
         item.file == from
             || match item.vis {
-                Vis::File => false,
+                Vis::File => {
+                    self.organized_modules.contains_key(&item.module)
+                        && self.is_descendant(item.module, here)
+                }
                 Vis::Module => item.module == here,
                 Vis::Package => self.module(item.module).package == self.module(here).package,
                 Vis::Public => true,
