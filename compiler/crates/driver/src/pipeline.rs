@@ -90,7 +90,12 @@ pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
         eprintln!("{}", proverb_syntax::render_text(&source, d));
     }
 }
-fn report_source(resolved: &proverb_resolve::Resolved, file: usize, d: &Diagnostic, json: bool) {
+pub(crate) fn report_source(
+    resolved: &proverb_resolve::Resolved,
+    file: usize,
+    d: &Diagnostic,
+    json: bool,
+) {
     let f = &resolved.world.files[file];
     let source = Source::new(&f.path, &f.text);
     if json {
@@ -170,6 +175,134 @@ pub struct PackageInput<'a> {
     pub root: usize,
 }
 
+struct ManifestSources {
+    sources: Vec<proverb_resolve::PackageSource>,
+    parsed: Vec<proverb_syntax::Parsed>,
+    organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
+    inputs: Vec<PathBuf>,
+    report_wrappers: crate::testing::ReportWrappers,
+}
+
+fn read_manifest_sources(
+    options: &Options,
+    package: &PackageInput<'_>,
+    units: Vec<&crate::manifest::Selected>,
+    timings: &mut Timings,
+    protected: &mut Vec<PathBuf>,
+) -> Result<ManifestSources> {
+    let mut organization = Vec::new();
+    let mut parsed = Vec::new();
+    let mut sources = Vec::new();
+    let mut report_wrappers = Vec::new();
+    let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
+    protected.extend(inputs.iter().cloned());
+    let mut parse_reused = 0;
+    let mut parse_recomputed = 0;
+    for (index, selected) in units.into_iter().enumerate() {
+        let dir = selected
+            .manifest
+            .parent()
+            .expect("absolute manifest has a parent");
+        let mut crate_input = timings
+            .measure("load-modules", || {
+                proverb_resolve::organization::read_crate_with_parser(
+                    dir,
+                    &selected.root,
+                    &selected.name,
+                    &selected.configuration,
+                    |file, text| {
+                        let (parsed, hit) =
+                            crate::cache::parse(&package.resolution.cache_root, file, text);
+                        parse_reused += usize::from(hit);
+                        parse_recomputed += usize::from(!hit);
+                        parsed
+                    },
+                )
+            })
+            .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
+        if index == 0 && options.test_build {
+            report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;
+        }
+        if index != 0 {
+            // Aliases govern user lookup. The index keeps same-named local
+            // instances distinct for generated names within this build.
+            crate_input.source.name = format!("{}#{}", crate_input.source.name, index);
+        }
+        inputs.extend(
+            crate_input
+                .modules
+                .iter()
+                .map(|module| module.physical_path.clone()),
+        );
+        inputs.extend(selected.workspace_manifest.iter().cloned());
+        inputs.push(selected.manifest.clone());
+        organization.extend(crate_input.modules.into_iter().map(Some));
+        parsed.extend(crate_input.parsed);
+        sources.push(crate_input.source);
+    }
+    timings.reuse("parse-files", parse_reused, parse_recomputed);
+
+    protected.extend(inputs.iter().cloned());
+    Ok(ManifestSources {
+        sources,
+        parsed,
+        organization,
+        inputs,
+        report_wrappers,
+    })
+}
+
+fn add_manifest_std(
+    options: &Options,
+    sources: &mut Vec<proverb_resolve::PackageSource>,
+    parsed: &mut Vec<proverb_syntax::Parsed>,
+    organization: &mut Vec<Option<proverb_resolve::organization::ModuleInput>>,
+) {
+    let standard = proverb_resolve::organized_standard(options.target);
+    organization.extend(standard.modules.into_iter().map(Some));
+    parsed.extend(standard.parsed);
+    sources.push(standard.source);
+}
+
+pub fn resolve_manifest(
+    options: &Options,
+    package: PackageInput<'_>,
+) -> Result<proverb_resolve::Resolved> {
+    check_manifest_std(options)?;
+    let (units, edges) = package.graph.reachable(package.root);
+    let ManifestSources {
+        mut sources,
+        mut parsed,
+        mut organization,
+        ..
+    } = read_manifest_sources(
+        options,
+        &package,
+        units,
+        &mut Timings::new(),
+        &mut Vec::new(),
+    )?;
+    add_manifest_std(options, &mut sources, &mut parsed, &mut organization);
+    Ok(proverb_resolve::resolve_organized(
+        sources,
+        parsed,
+        organization,
+        edges,
+        options.threads,
+    ))
+}
+
+fn check_manifest_std(options: &Options) -> Result<()> {
+    if options.standard.is_some() {
+        return Err(Failure::new(
+            903,
+            "--std is not supported in manifest builds",
+            "Use the compiler's standard library or select loose source inputs.",
+        ));
+    }
+    Ok(())
+}
+
 pub fn load(
     options: &Options,
     timings: &mut Timings,
@@ -210,82 +343,25 @@ pub fn load(
     let mut cache = None;
     let mut frontend_key = None;
     let (resolved, inputs) = if let Some(package) = package {
-        if options.standard.is_some() {
-            return Err(Failure::new(
-                903,
-                "--std is not supported in manifest builds",
-                "Use the compiler's standard library or select loose source inputs.",
-            ));
-        }
+        check_manifest_std(options)?;
         let (units, edges) = package.graph.reachable(package.root);
         cache = timings.measure("cache-context", || {
             crate::cache::TargetCache::new(package.resolution, &units, &edges, options)
         });
-        let mut organization = Vec::new();
-        let mut parsed = Vec::new();
-        let mut sources = Vec::new();
-        let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
-        let mut parse_reused = 0;
-        let mut parse_recomputed = 0;
-        protected.extend(inputs.iter().cloned());
-        for (index, selected) in units.into_iter().enumerate() {
-            let dir = selected
-                .manifest
-                .parent()
-                .expect("absolute manifest has a parent");
-            let mut crate_input = timings
-                .measure("load-modules", || {
-                    proverb_resolve::organization::read_crate_with_parser(
-                        dir,
-                        &selected.root,
-                        &selected.name,
-                        &selected.configuration,
-                        |file, text| {
-                            let (parsed, hit) =
-                                crate::cache::parse(&package.resolution.cache_root, file, text);
-                            parse_reused += usize::from(hit);
-                            parse_recomputed += usize::from(!hit);
-                            parsed
-                        },
-                    )
-                })
-                .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
-            if index == 0 && options.test_build {
-                report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;
-            }
-            if index != 0 {
-                // Aliases govern user lookup. The index keeps same-named local
-                // instances distinct for generated names within this build.
-                crate_input.source.name = format!("{}#{}", crate_input.source.name, index);
-            }
-            inputs.extend(
-                crate_input
-                    .modules
-                    .iter()
-                    .map(|module| module.physical_path.clone()),
-            );
-            inputs.extend(selected.workspace_manifest.iter().cloned());
-            inputs.push(selected.manifest.clone());
-            organization.extend(crate_input.modules.into_iter().map(Some));
-            parsed.extend(crate_input.parsed);
-            sources.push(crate_input.source);
-        }
-        timings.reuse("parse-files", parse_reused, parse_recomputed);
-        protected.extend(inputs.iter().cloned());
+        let ManifestSources {
+            mut sources,
+            mut parsed,
+            mut organization,
+            inputs,
+            report_wrappers: wrappers,
+        } = read_manifest_sources(options, &package, units, timings, protected)?;
+        report_wrappers = wrappers;
         if cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty()) {
             frontend_key = Some(timings.measure("selected-source-key", || {
                 selected_source_key(&sources, &parsed, &organization)
             }));
         }
-        let crate_count = sources.len();
-        let sources = proverb_resolve::with_std_for_target(sources, options.target);
-        for std_source in sources.iter().skip(crate_count) {
-            organization.extend((0..std_source.files.len()).map(|_| None));
-        }
-        parsed.extend(proverb_resolve::parse_all(
-            &sources[crate_count..],
-            options.threads,
-        ));
+        add_manifest_std(options, &mut sources, &mut parsed, &mut organization);
         if let (Some(key), Some(target_cache)) = (frontend_key, &cache) {
             let remembered: Option<Frontend> =
                 timings.measure("frontend-cache-read", || target_cache.read("frontend.json"));

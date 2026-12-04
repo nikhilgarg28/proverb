@@ -1,18 +1,14 @@
 # Proverb command
 
-`build`, `check` and `run` accept source paths, defaulting to the current
-directory (`.`) when none are supplied. A single directory input searches its
-ancestors for the nearest `Proverb.toml`. `--manifest-path` selects an exact
-manifest. A file input continues to use loose-source mode.
-Their aliases are `b`, `c` and `r`, with the same options and defaults.
-In loose-source mode, a directory is a package and a file is a package of one
-file. The first package supplies the executable entry. Source flows through parsing, resolution,
-typing, elaboration, core checking, erasure and runtime IR verification. Unsupported
-source constructs fail with their existing diagnostic; this CLI does not
-extend the elaborator's fragment. `--core` instead reads one raw core JSON
-program or exported fixture and checks it independently of the fixture label.
-It requires an explicit JSON file path; the directory default applies only to
-source compilation.
+`build`, `check` and `run` search for the nearest `Proverb.toml` from the
+current directory or the supplied directory. `--manifest-path` selects a
+manifest exactly. Their aliases are `b`, `c` and `r`. The developer stages
+`resolve`, `typecheck` and `elab` accept the same package and crate selectors.
+
+Passing a source file selects loose-source mode. Use `--loose` to inspect a
+legacy directory tree. In that mode each directory argument is a package,
+each file argument is a single-file package and the first input supplies
+the executable entry. `--core` takes an explicit core JSON file or fixture.
 
 ```sh
 proverb check
@@ -50,12 +46,12 @@ optimization. LLVM uses O0/O3. All preserve overflow checks, assertions and expl
 `--emit c` implies C, `--emit clif` implies Cranelift, and `--emit llvm-ir`
 implies LLVM; conflicting explicit
 backends are errors. Native objects use the host ISA, without source debug or
-unwind information. There is no target selection or incremental cache yet.
+unwind information. The native backends use the host ISA.
 
 The default path is `target/<profile>/<first-input-name>` with `.o`, `.c`,
 `.h`, `.clif` or `.ll` for non-executable artifacts. `-o` overrides it. `run` always
 builds an executable at the default path and forwards its status. Program
-arguments and build manifests are not supported. On Unix, a signal is
+arguments are currently unsupported. On Unix, a signal is
 reported as `128 + signal`; ordinary nonzero program statuses are not compiler
 errors. Build failures return 1, usage errors 2. A `u32` entry supplies its low
 eight bits as POSIX status; a unit entry returns success.
@@ -100,12 +96,6 @@ For reproducible synthetic measurements with tool versions and repeated
 samples, use `cargo xtask bench-backends --record`.
 
 
-The directory/file commands above remain loose-source compatibility inputs.
-They do not implement N16's normal manifest-backed package build. That
-entry awaits the exact package-formats decision in package-management PR
-#36; the frontend's `PackageSource::read_named` API already accepts explicit
-names and rejects invalid naming metadata independently of physical paths.
-
 ## Selected target assumptions
 
 `--pointer-width 32|64` and `--endian little|big` select source-checking
@@ -118,9 +108,23 @@ C compilation; both native backends currently require the host assumptions.
 
 This is not a cross-toolchain installer or a new Rust backend. `--emit c`
 can produce source for a different supported target, but compiling it needs
-a matching C toolchain. Artifacts carry the assumptions; no persistent
-proof/build cache is implemented. Any future cache must key them too.
+a matching C toolchain. Artifact and cache identities include these target assumptions.
 
+
+## Module migration
+
+Add a manifest and explicit crate root, declare each child with `mod`, and
+replace directory-derived paths with `crate`, `self`, `super` or a dependency
+alias. An item without a visibility modifier is private to its module and
+visible to its descendants. Use `pub(crate)` to share it across unrelated
+modules in the crate. Use `pub use` to publish an identity without publishing
+its containing module.
+
+The embedded standard crate and the runnable code-organization example use
+explicit module roots. The historical compiler and language litmus fixtures
+still use their original loose inputs so their decisions and diagnostic
+locations remain executable until the design migration lands. Manifest tests
+exercise the corresponding explicit module cases independently.
 
 ## RFC 0006 implementation progress
 
@@ -166,11 +170,17 @@ context. Production and test contexts compute their unions separately.
 Manifest builds produce an object for a selected library unless an explicit
 artifact kind is given. `run`, `--output` and `--timings-json` require one
 selected package.
-Library exposure checks follow public aliases and signature references into
-public fields and inherent methods of inferred types. Trait implementation
-ownership uses crate identities and normalized ordinary type heads. Exposure
-includes foreign traits implemented for reachable local nominal types. Associated
-outputs, other client-selectable impls and C layouts require subsequent work.
+Library exposure follows public aliases and declaration references through
+associated types, method signatures, models and contracts. The closure includes
+client-selectable implementations in private modules. Published C signatures and
+layouts have an independent check in libraries and executables, including
+private fields that the C header must lay out.
+
+`proverb features` prints the feature requests for the selected manifest
+graph. It shows root requests, local group inclusion and dependency and
+forwarding edges with the requesting target and manifest table. Use
+`--test` to compare the production and test graphs, or `--json` for structured
+output.
 
 `proverb test` checks production targets independently, then checks unit and
 integration targets with cfg(test), including when listing or filtering tests.

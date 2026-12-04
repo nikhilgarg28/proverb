@@ -45,7 +45,7 @@ fn dir(root: &Path) -> PathBuf {
 pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let path = dir(root).join("int.template");
     let template = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(INTS
+    let mut generated: Vec<_> = INTS
         .iter()
         .map(|&(name, width, signed)| {
             (
@@ -53,7 +53,19 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
                 proverb_std::integer_instance(&template, name, width, signed),
             )
         })
-        .collect())
+        .collect();
+    let names: Vec<_> = INTS
+        .iter()
+        .map(|(name, _, _)| format!("prim/{name}.prvb"))
+        .collect();
+    let combined = proverb_std::combined_primitives(
+        names
+            .iter()
+            .zip(&generated)
+            .map(|(path, (_, text))| (path.as_str(), text.as_str())),
+    );
+    generated.push((root.join("std/prim.prvb"), combined));
+    Ok(generated)
 }
 
 /// Write the generated files.

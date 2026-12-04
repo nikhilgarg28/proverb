@@ -396,6 +396,8 @@ impl World {
                 return self.std;
             }
             edges.aliases.get(name).map(|edge| edge.0)
+        } else if self.organized_modules.contains_key(&from) {
+            if name == "std" { self.std } else { None }
         } else {
             self.package_named(name)
         }
@@ -719,6 +721,28 @@ impl World {
         };
         self.parent_module(id)
             .is_none_or(|parent| self.module_scope_permits(visibility, parent, from))
+    }
+
+    /// Describe a declaration's audience using the vocabulary of its input mode.
+    pub fn visibility_reach(&self, vis: Vis, file: FileId) -> &'static str {
+        if self.organized_modules.contains_key(&self.file(file).module) {
+            match vis {
+                Vis::File | Vis::Module => "its module and descendants",
+                Vis::Ancestor(_) => "its specified ancestor module and descendants",
+                Vis::Package => "its crate",
+                Vis::Public => "every crate",
+            }
+        } else {
+            vis.reach()
+        }
+    }
+
+    pub(crate) fn visibility_written(&self, vis: Vis, file: FileId) -> &'static str {
+        if vis == Vis::Package && self.organized_modules.contains_key(&self.file(file).module) {
+            "`pub(crate)`"
+        } else {
+            vis.written()
+        }
     }
 
     pub fn visibility_of(&self, file: FileId, item: Node<'_>) -> Vis {

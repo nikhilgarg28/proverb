@@ -1,0 +1,5 @@
+#[test]
+fn counter_is_exported() {
+    let counter = module_example::Counter::new();
+    assert(counter.value() == 0u32);
+}

@@ -14,6 +14,7 @@ Aliases: b = build, c = check, r = run.
                               all except exe are libraries with no host launcher
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
   --core                      read core JSON instead of source (explicit file required)
+  --loose                     read explicitly selected legacy source directories
   --manifest-path <path>      select an exact Proverb.toml
   -p, --package <name>         select a workspace package (repeatable)
   --workspace                 select every workspace package
@@ -33,7 +34,7 @@ Aliases: b = build, c = check, r = run.
   --json                      render compiler diagnostics as JSON
   -h, --help                  show this help
 
-Source paths default to the current directory (.), without searching parents.
+With no source path, search from the current directory for Proverb.toml.
 `check` checks source through elaboration, core and runtime IR, without codegen
 or linking. `typecheck` retains the earlier source name/type-only command.
 `run` builds an executable and returns its process status; program arguments
@@ -97,6 +98,8 @@ pub struct Options {
     pub target: proverb_target::Target,
     pub target_given: bool,
     pub paths: Vec<PathBuf>,
+    pub default_source_path: bool,
+    pub loose: bool,
     pub manifest: Option<PathBuf>,
     pub packages: Vec<String>,
     pub workspace: bool,
@@ -139,6 +142,8 @@ impl Options {
             target: proverb_target::Target::host(),
             target_given: false,
             paths: vec![],
+            default_source_path: false,
+            loose: false,
             manifest: None,
             packages: vec![],
             workspace: false,
@@ -249,6 +254,7 @@ impl Options {
                 "--timings-json" => result.timings_json = Some(value()?.into()),
                 "--trust-report" => result.trust_report = Some(value()?.into()),
                 "--core" => result.core = true,
+                "--loose" => result.loose = true,
                 "--executable" => result.executable_check = true,
                 "--types" => result.types = true,
                 "--timings" => result.timings = true,
@@ -271,11 +277,12 @@ impl Options {
         if result.workspace && !result.packages.is_empty() {
             return Err("select packages with --workspace or --package".into());
         }
-        if result.manifest.is_some() && !result.paths.is_empty() {
+        if result.manifest.is_some() && (!result.paths.is_empty() || result.loose) {
             return Err("--manifest-path cannot be combined with loose source paths".into());
         }
         if result.core
-            && (result.manifest.is_some()
+            && (result.loose
+                || result.manifest.is_some()
                 || result.workspace
                 || !result.packages.is_empty()
                 || result.lib
@@ -291,6 +298,7 @@ impl Options {
                 return Err("--core requires an explicit JSON file path".into());
             }
             result.paths.push(".".into());
+            result.default_source_path = true;
         }
         if result.core && result.target_given {
             return Err("core input already carries target assumptions; select the target when compiling source".into());

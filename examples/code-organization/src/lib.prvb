@@ -1,0 +1,12 @@
+mod counter;
+
+pub use self::counter::Counter;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn new_is_zero() {
+        let counter = super::Counter::new();
+        assert(counter.value() == 0u32);
+    }
+}

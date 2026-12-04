@@ -731,9 +731,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn mismatch(&mut self, n: Node<'r>, exp: &Exp<'r>, found: Ty) {
         let (want, got) = (self.show(exp.ty), self.show(found));
+        let (kw, kg) = (self.kind(exp.ty), self.kind(found));
+        let mismatched_items = match (&kw, &kg) {
+            (Kind::Adt(want, _), Kind::Adt(got, _)) if want != got => {
+                let world = &self.cx.reader.resolved.world;
+                let (want, got) = (world.item(*want), world.item(*got));
+                let differing_crates =
+                    world.module(want.module).package != world.module(got.module).package;
+                (!world.crate_edges.is_empty() && differing_crates && want.name == got.name)
+                    .then_some((want, got))
+            }
+            _ => None,
+        };
+        let message = if let Some((_, got)) = mismatched_items {
+            format!(
+                "{} belongs to a different resolved package instance",
+                got.name
+            )
+        } else {
+            format!("expected `{want}`, found `{got}`")
+        };
         let mut d = Diagnostic::new(
             codes::MISMATCH,
-            format!("expected `{want}`, found `{got}`"),
+            message,
             n.span(),
             format!("this is `{got}`"),
         );
@@ -741,7 +761,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let text = why.reason.text(&want);
             d = self.point(d, why.file, why.span, text);
         }
-        let (kw, kg) = (self.kind(exp.ty), self.kind(found));
+        if let Some((want, got)) = mismatched_items {
+            d = self.point(
+                d,
+                want.file,
+                want.name_span,
+                "expected type declared here".into(),
+            );
+            d = self.point(
+                d,
+                got.file,
+                got.name_span,
+                "provided type declared here".into(),
+            );
+        }
         if let (Kind::Int(to), Kind::Int(from)) = (kw, kg) {
             d = self.int_help(d, n, from, to);
         }
@@ -3257,7 +3290,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         format!(
                             "the method `{name}` of `{}` is visible only in {}",
                             a.name,
-                            f.vis.reach()
+                            self.cx
+                                .reader
+                                .resolved
+                                .world
+                                .visibility_reach(f.vis, f.visibility_file)
                         ),
                         at.span(),
                         "used here, outside it",
@@ -3358,7 +3395,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 format!(
                     "the method `{name}` of `{}` is visible only in {}",
                     shown,
-                    f.vis.reach()
+                    self.cx
+                        .reader
+                        .resolved
+                        .world
+                        .visibility_reach(f.vis, f.visibility_file)
                 ),
                 at.span(),
                 "used here, outside it",
@@ -3593,12 +3634,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "the field `{}` of `{}` is visible only in {}",
                 f.name,
                 adt.name,
-                f.vis.reach()
+                self.cx
+                    .reader
+                    .resolved
+                    .world
+                    .visibility_reach(f.vis, adt.file)
             ),
             at.span(),
             "used here, outside it",
         );
         let label = match f.vis {
+            Vis::File
+                if self
+                    .cx
+                    .reader
+                    .resolved
+                    .world
+                    .organized_modules
+                    .contains_key(&self.cx.reader.resolved.world.file(adt.file).module) =>
+            {
+                "declared private to its module and descendants".into()
+            }
             Vis::File => "declared with no visibility, so for its file alone".to_string(),
             v => format!("declared {}", v.written()),
         };

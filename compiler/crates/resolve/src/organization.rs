@@ -8,12 +8,14 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone)]
 pub struct ModuleInput {
     pub logical_path: Vec<String>,
     pub physical_path: PathBuf,
     pub visibility: Vis,
 }
 
+#[derive(Clone)]
 pub struct OrganizedCrate {
     pub source: PackageSource,
     pub parsed: Vec<Parsed>,
@@ -22,6 +24,7 @@ pub struct OrganizedCrate {
 
 struct Loader<'a> {
     package: PathBuf,
+    embedded: Option<BTreeMap<PathBuf, String>>,
     configuration: &'a Configuration,
     out: OrganizedCrate,
     ancestors: Vec<PathBuf>,
@@ -36,10 +39,36 @@ fn invalid(message: impl Into<String>) -> io::Error {
 
 impl Loader<'_> {
     fn canonical_file(&self, file: &Path) -> io::Result<PathBuf> {
+        if let Some(embedded) = &self.embedded {
+            let mut canonical = PathBuf::new();
+            for component in file.components() {
+                match component {
+                    std::path::Component::CurDir => {}
+                    std::path::Component::ParentDir => {
+                        if !canonical.pop() {
+                            return Err(invalid("module file is outside its package"));
+                        }
+                    }
+                    component => canonical.push(component),
+                }
+            }
+            if !canonical.starts_with(&self.package) {
+                return Err(invalid("module file is outside its package"));
+            }
+            return embedded
+                .contains_key(&canonical)
+                .then_some(canonical)
+                .ok_or_else(|| {
+                    io::Error::new(
+                        ErrorKind::NotFound,
+                        format!("no module source at {}", file.display()),
+                    )
+                });
+        }
         let canonical = file.canonicalize()?;
         let relative = canonical.strip_prefix(&self.package).map_err(|_| {
             invalid(format!(
-                "module file {} is outside its package",
+                "module source is outside its package: {}",
                 file.display()
             ))
         })?;
@@ -73,7 +102,10 @@ impl Loader<'_> {
         let text = match self.texts.get(&canonical) {
             Some(text) => text.clone(),
             None => {
-                let text = fs::read_to_string(&canonical)?;
+                let text = match &self.embedded {
+                    Some(files) => files[&canonical].clone(),
+                    None => fs::read_to_string(&canonical)?,
+                };
                 self.texts.insert(canonical.clone(), text.clone());
                 text
             }
@@ -179,6 +211,15 @@ impl Loader<'_> {
                     child_dir
                 };
                 let source = dir.join(path);
+                if let Err(error) = self.canonical_file(&source) {
+                    if error.kind() == ErrorKind::NotFound {
+                        return Err(invalid(format!(
+                            "module path does not exist: {}",
+                            source.display()
+                        )));
+                    }
+                    return Err(error);
+                }
                 self.file(
                     &source,
                     source.parent().expect("module file has a parent"),
@@ -189,7 +230,17 @@ impl Loader<'_> {
                 let flat = child_dir.join(format!("{name}.prvb"));
                 let dir = child_dir.join(name);
                 let nested = dir.join("mod.prvb");
-                let source = match (flat.try_exists()?, nested.try_exists()?) {
+                let exists = |path: &Path| {
+                    if self.embedded.is_none() {
+                        return path.try_exists();
+                    }
+                    match self.canonical_file(path) {
+                        Ok(_) => Ok(true),
+                        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+                        Err(error) => Err(error),
+                    }
+                };
+                let source = match (exists(&flat)?, exists(&nested)?) {
                     (true, false) => flat,
                     (false, true) => nested,
                     (false, false) => {
@@ -267,7 +318,36 @@ pub fn read_crate_with_parser(
     cfg: &Configuration,
     mut parse: impl FnMut(&Path, &str) -> Parsed,
 ) -> io::Result<OrganizedCrate> {
-    let package = package.canonicalize()?;
+    load(package.canonicalize()?, root, name, None, cfg, &mut parse)
+}
+
+pub(crate) fn read_embedded_standard(
+    sources: Vec<(String, String)>,
+    cfg: &Configuration,
+) -> io::Result<OrganizedCrate> {
+    let package = PathBuf::from("std");
+    let embedded = sources
+        .into_iter()
+        .map(|(path, text)| (package.join(path), text))
+        .collect();
+    load(
+        package,
+        Path::new("lib.prvb"),
+        "std",
+        Some(embedded),
+        cfg,
+        &mut |_, text| parse_module(text),
+    )
+}
+
+fn load(
+    package: PathBuf,
+    root: &Path,
+    name: &str,
+    embedded: Option<BTreeMap<PathBuf, String>>,
+    cfg: &Configuration,
+    parse: &mut dyn FnMut(&Path, &str) -> Parsed,
+) -> io::Result<OrganizedCrate> {
     let root = package.join(root);
     let mut loader = Loader {
         package,
@@ -275,17 +355,18 @@ pub fn read_crate_with_parser(
         out: OrganizedCrate {
             source: PackageSource {
                 name: name.into(),
-                standard: false,
+                standard: embedded.is_some(),
                 shown_under: String::new(),
                 files: vec![],
             },
             parsed: vec![],
             modules: vec![],
         },
+        embedded,
         ancestors: vec![],
         definitions: BTreeSet::new(),
         texts: BTreeMap::new(),
-        parse: &mut parse,
+        parse,
     };
     loader.file(
         &root,

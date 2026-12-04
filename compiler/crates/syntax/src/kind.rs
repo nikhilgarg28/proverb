@@ -295,9 +295,16 @@ impl Kind {
     pub fn is_type_node(self) -> bool {
         matches!(
             self,
-            Self::PathType | Self::RefType | Self::ProofType | Self::ArrayType
-                | Self::SliceType | Self::TupleType | Self::FnType | Self::ClosureType
-                | Self::ArrowType | Self::QualifiedType
+            Self::PathType
+                | Self::RefType
+                | Self::ProofType
+                | Self::ArrayType
+                | Self::SliceType
+                | Self::TupleType
+                | Self::FnType
+                | Self::ClosureType
+                | Self::ArrowType
+                | Self::QualifiedType
         )
     }
 }

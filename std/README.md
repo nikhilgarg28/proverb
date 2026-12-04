@@ -1,6 +1,6 @@
 # The standard library
 
-The package `std` (`mod.std`), in Proverb. Its design is
+The crate `std` (`mod.std`), in Proverb. Its design is
 [design/standard-library.md](../design/standard-library.md); which of its
 names need no import is the table of `mod.prelude`.
 
@@ -35,12 +35,13 @@ programs import them from where they will be.
   specification states no contract yet, the declaration has none, and the
   gap is listed in the issue above: a missing contract promises less, and
   is never trusted.
-- **Generated files.** `prim/u8.prvb` to `prim/usize.prvb` are made from
-  `prim/int.template` by `cargo xtask std`. Edit the template, never a
-  generated file; `cargo xtask check` fails when they differ.
-- **Built in.** The compiler embeds this directory when it is built, and
-  reads it beside every program. `proverb check --std std` checks a copy
-  on disk instead, alone.
+- **Generated files.** `cargo xtask std` generates the `prim.prvb` module and
+  the per-integer files used by loose-source tools from `prim/int.template`.
+  Edit the template; `cargo xtask check` checks the generated files.
+- **Built in.** Manifest builds load the embedded crate from `lib.prvb` and
+  follow its module declarations. The primitive inherent implementations
+  share the `std::prim` module. `proverb typecheck --std std` checks
+  the on-disk library through the loose-source compatibility path.
 - **Checked.** `cargo test -p proverb-types` parses, resolves and type
   checks the package, and fails on any error; `cargo test -p
   proverb-resolve` fails if a name of the prelude is missing.

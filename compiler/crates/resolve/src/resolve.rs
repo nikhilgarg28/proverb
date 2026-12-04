@@ -1030,18 +1030,22 @@ impl<'w> R<'w> {
                 "the {} `{}` is visible only in {}",
                 item.kind.noun(),
                 item.name,
-                item.vis.reach()
+                self.w.visibility_reach(item.vis, item.file)
             ),
             at.span(),
             "used here, outside it",
         );
         let label = match item.vis {
+            Vis::File if self.w.organized_modules.contains_key(&item.module) => {
+                "declared private to its module and descendants".into()
+            }
             Vis::File => "declared with no visibility, so for its file alone".to_string(),
-            v => format!("declared {}", v.written()),
+            v => format!("declared {}", self.w.visibility_written(v, item.file)),
         };
-        let d = self
-            .at_declaration(d, item, label)
-            .help(format!("to use it here, declare it {}", needed.written()));
+        let d = self.at_declaration(d, item, label).help(format!(
+            "to use it here, declare it {}",
+            self.w.visibility_written(needed, item.file)
+        ));
         self.error(d);
     }
 
@@ -1393,21 +1397,24 @@ impl<'w> R<'w> {
             codes::SIGNATURE_EXPOSES,
             format!(
                 "{owner} is visible in {}, and its declaration mentions `{}`, which is visible only in {}",
-                vis.reach(),
+                self.w.visibility_reach(vis, self.id),
                 item.name,
-                item.vis.reach()
+                self.w.visibility_reach(item.vis, item.file)
             ),
             at.span(),
-            format!("visible only in {}", item.vis.reach()),
+            format!(
+                "visible only in {}",
+                self.w.visibility_reach(item.vis, item.file)
+            ),
         );
         let label = match item.vis {
             Vis::File => "declared with no visibility".to_string(),
-            v => format!("declared {}", v.written()),
+            v => format!("declared {}", self.w.visibility_written(v, item.file)),
         };
         let d = self.at_declaration(d, item, label).help(format!(
             "declare `{}` {}, or make {owner} less visible",
             item.name,
-            vis.written()
+            self.w.visibility_written(vis, self.id)
         ));
         self.error(d);
     }
@@ -2226,8 +2233,8 @@ impl<'w> R<'w> {
         self.error(d);
     }
 
-    fn record_trait_impl(&mut self, header: &[(Node<'w>, Def)], owner: Owner) {
-        let [(interface, Def::Item(trait_id)), (_, receiver)] = header else {
+    fn record_trait_impl(&mut self, header: &[(Node<'w>, Def)], owner: Owner, uses_from: usize) {
+        let [(interface, Def::Item(trait_id)), (self_type, receiver)] = header else {
             return;
         };
         let tr = self.w.item(*trait_id);
@@ -2237,18 +2244,26 @@ impl<'w> R<'w> {
         let krate = self.w.module(self.f.module).package;
         let receiver = self.canonical(*receiver);
         let mut inputs = vec![Def::Item(*trait_id), receiver];
-        // The first local ordinary trait argument can own the impl just as
-        // the receiver can. Unresolved/non-nominal inputs add no anchor.
-        for segment in interface.children().filter(|n| n.kind() == Kind::PathSeg) {
-            if let Some(args) = segment.child(Kind::GenericArgs) {
-                for argument in args.children().filter(|n| n.kind() == Kind::PathType) {
-                    let name = self.segments(argument).last().copied();
-                    if let Some(use_) =
-                        name.and_then(|name| self.uses.iter().rev().find(|u| u.at == name.index()))
-                    {
-                        inputs.push(self.canonical(use_.def));
-                    }
-                }
+        // Selection requires the client to have the trait and all the nominal
+        // identities in its application, including inside a structural receiver.
+        // Bounds and value terms do not make an implementation publicly selectable.
+        for reference in &self.signature_uses[uses_from..] {
+            let within = |node: Node<'_>| {
+                let span = node.span();
+                span.start <= reference.span.start && reference.span.end <= span.end
+            };
+            if reference.owner == owner
+                && (within(*interface) || within(*self_type))
+                && matches!(
+                    self.w.item(reference.target).kind,
+                    ItemKind::Struct
+                        | ItemKind::Enum
+                        | ItemKind::Union
+                        | ItemKind::Perm
+                        | ItemKind::Type
+                )
+            {
+                inputs.push(self.canonical(Def::Item(reference.target)));
             }
         }
         let mut local_inputs = Vec::new();
@@ -2293,6 +2308,7 @@ impl<'w> R<'w> {
                         .any(|item| self.w.visibility_of(self.id, item) == Vis::Public)
                 }));
         let impl_owner = Owner::Impl(self.id, n.index());
+        let uses_from = self.signature_uses.len();
         if n.kind() == Kind::ImplItem {
             self.signature = None;
         }
@@ -2331,7 +2347,7 @@ impl<'w> R<'w> {
                     self.implementation_header = false;
                     if record_impl {
                         if implements {
-                            self.record_trait_impl(&types, impl_owner);
+                            self.record_trait_impl(&types, impl_owner, uses_from);
                         } else if let Some((_, def)) = types.first()
                             && let Def::Item(id) = self.canonical(*def)
                             && self.w.item(id).vis == Vis::Public
@@ -2405,7 +2421,11 @@ impl<'w> R<'w> {
                             let method = Owner::ForeignMethod(self.id, member.index());
                             self.foreign_methods.push(member.index());
                             self.foreign_signature = Some(method);
-                            if let Some((receiver, Def::Item(target))) = types.last() {
+                            if member
+                                .child(Kind::Params)
+                                .is_some_and(|params| params.child(Kind::SelfParam).is_some())
+                                && let Some((receiver, Def::Item(target))) = types.last()
+                            {
                                 self.signature_uses.push(SignatureUse {
                                     owner: method,
                                     target: *target,

@@ -1,8 +1,16 @@
 # Examples
 
-Larger programs written against the specification. None has been run.
-Where a proof is long, its shape is given in a comment and the term is
-left as `..`.
+[code-organization](code-organization/) is a runnable manifest package. Its
+library re-exports a type from a private file module, groups unit tests under
+an inline `#[cfg(test)]` module and has a separate integration-test crate.
+
+Run its tests from the repository root with
+`proverb test --manifest-path examples/code-organization/Proverb.toml`.
+To inspect its module tree, use `proverb resolve --names` with the same
+manifest option.
+
+The single-file studies below are illustrative. Where a proof is long,
+its shape is given in a comment and the term is left as `..`.
 
 | File | What it shows |
 |---|---|
