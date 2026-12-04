@@ -109,3 +109,11 @@ Lean sequence paths; extra internal sequence nodes and duplicate equivalent
 block boundaries are canonicalized. Every actual source boundary in that shape
 must still agree. The matrix includes generic calls and primitive comparisons;
 source kept/exit replay remains a separate, unfinished frontend integration.
+
+Rust loop source/exit helpers have fixed tests against the independently written
+Lean source/exit suites. They cover checked invariant substitution, explicit
+current-version updates, lexical owners, dependent family binders, genuine
+backedges and one shared exit proof transported to different break contexts.
+Both sides admit the reconstructed generic certificates through ordinary core
+checking. These transitions are not yet serialized by `diff-proof-loop` and
+are not yet invoked by source traversal.

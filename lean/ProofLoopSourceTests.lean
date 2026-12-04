@@ -1,4 +1,5 @@
 import Proverb.ProofLoopSource
+import Proverb.Check
 
 open Proverb
 private def c (name : String) : ProofKernel.Term := .constant name []
@@ -35,7 +36,9 @@ def main : IO Unit := do
     (ProofLoop.check env [] identity.definition post [] parameters).isOk
   let f := {identity.definition with name := "through_loop",body := some (blk [
     .loop "L" (blk [
-      .assign (.loc "x") (.instance (.function "identity" [.param "T"] []) [.val (.move (.loc "x"))] [] []),
+      .var "result" (.param "T"),
+      .assign (.loc "result") (.instance (.function "identity" [.param "T"] []) [.val (.move (.loc "x"))] [] []),
+      .assign (.loc "x") (.use (.move (.loc "result"))),.end_ "result",
       .brk "L"]),.ret (.move (.loc "x")) []])}
   let trace ← checked (ProofLoopTrace.derive f post [] parameters [identity])
   let root ← pointAt trace.report [] .before
@@ -66,7 +69,7 @@ def main : IO Unit := do
     (!(ProofLoopSource.specialize env [] head [.seqLeft] "L" (c "True.intro")).isOk)
 
   let inner ← checked (entered.context.event env [] (.enter 0 1))
-  let rawCall ← pointAt trace.report [.seqLeft,.loopBody,.seqLeft] .after
+  let rawCall ← pointAt trace.report [.seqLeft,.loopBody,.seqRight,.seqRight,.seqRight,.seqLeft] .after
   let afterCall ← checked (ProofLoopSource.specialize env [] rawCall [.seqLeft] "L" entered.kept.predicate)
   let called ← checked (inner.advance env [] afterCall.point)
   let afterLoop ← checked (ProofLoopSource.specialize env []
@@ -89,7 +92,7 @@ def main : IO Unit := do
   let exported ← named exited 11
   require "an explicitly assigned outer kept proof survives while inner guarantees, anonymous facts and rewrites expire"
     (exited.source.facts.length == 1 && exited.source.rewrites.isEmpty && exported.owner == 0 &&
-      !(exited.source.facts.any (·.origin == .runtime (.callGuarantee [.seqLeft,.loopBody,.seqLeft]))))
+      !(exited.source.facts.any (·.origin == .runtime (.callGuarantee [.seqLeft,.loopBody,.seqRight,.seqLeft]))))
   require "exported kept evidence remains an ordinary checked proof after its private premises leave source scope"
     (ProofKernel.check env {
       term := exited.point.telescope.foldr (fun b body => .lam b.domain body) exported.proof
@@ -102,9 +105,13 @@ def main : IO Unit := do
   let proof := entry.point.telescope.foldr (fun b body => ProofKernel.Term.lam b.domain body) certificate
   require "source-kept specialization reconstructs an independently checked ordinary loop certificate"
     (ProofLoop.check env [] f {post with proof} [] parameters [identity]).isOk
+  require "the generic source-kept certificate also passes whole-program ownership and callee admission"
+    (checkProgram {genericFns := [identity,{parameters,definition := {f with typedPostcondition := some {post with proof}}}]} (some env)).isOk
 
   let recurring := {f with body := some (blk [.loop "L" (blk [
-    .assign (.loc "x") (.instance (.function "identity" [.param "T"] []) [.val (.move (.loc "x"))] [] []),
+    .var "result" (.param "T"),
+      .assign (.loc "result") (.instance (.function "identity" [.param "T"] []) [.val (.move (.loc "x"))] [] []),
+      .assign (.loc "x") (.use (.move (.loc "result"))),.end_ "result",
     .cont "L"]),.ret (.move (.loc "x")) []])}
   let recurrence ← checked (ProofLoopTrace.derive recurring post [] parameters [identity])
   let root ← pointAt recurrence.report [] .before
@@ -114,7 +121,7 @@ def main : IO Unit := do
   let recurrenceHead ← checked (ProofLoopSource.enterHead env [] entry recurrence.report.loops[0]!
     (← pointAt recurrence.report [.seqLeft,.loopBody] .before) [11])
   let atContinue ← checked (ProofLoopSource.specialize env []
-    (← pointAt recurrence.report [.seqLeft,.loopBody,.seqRight] .before) [.seqLeft] "L" recurrenceHead.kept.predicate)
+    (← pointAt recurrence.report [.seqLeft,.loopBody,.seqRight,.seqRight,.seqRight,.seqRight] .before) [.seqLeft] "L" recurrenceHead.kept.predicate)
   let continuing ← checked (recurrenceHead.context.advance env [] atContinue.point)
   let jump := recurrence.report.jumps[0]!
   require "continue must pass the stored kept value, not silently search for a replacement"
@@ -130,6 +137,8 @@ def main : IO Unit := do
   let proof := entry.point.telescope.foldr (fun binder proof => ProofKernel.Term.lam binder.domain proof) certificate
   require "an explicitly restored kept binding discharges the actual recurrence VC"
     (ProofLoop.check env [] recurring {post with proof} [] parameters [identity]).isOk
+  require "the restored generic recurrence passes ordinary whole-program admission"
+    (checkProgram {genericFns := [identity,{parameters,definition := {recurring with typedPostcondition := some {post with proof}}}]} (some env)).isOk
   require "a break cannot be passed off as a checked recurrence edge"
     (!(recurrenceHead.backedge env [] continuing {jump with kind := .break_}).isOk)
 

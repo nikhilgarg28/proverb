@@ -563,3 +563,46 @@ workspace clippy and formatting. Repository checks report 547 rules, 362 example
 105 issues, zero errors and two existing warnings; pr-check reports 140 changed
 files, zero errors and zero expectation changes. The inherited numeric fixture
 is now recorded as reporting its expected error on the expected line.
+
+### 2026-12-03, P2 checked Rust loop source and exit helpers
+
+Ported the existing independent Lean loop-source/exit model into Rust helpers.
+They specialize the exact actual invariant binder across dependent domains,
+models/evidence, current locals and frozen entry inputs. Explicit kept templates
+recover only selected declared names at the head. Assignment checks current
+captures while preserving the original lexical owner; a continue passes the
+stored named proofs, without silently searching for missing source updates.
+A shared source exit checks once under fresh values and explicit kept evidence,
+then transports into each supplied real break context. Source traversal remains
+responsible for enumerating every break and assembling the complete certificate.
+
+Nine Rust loop tests pass, including a template mixing a changed flag with
+a read-only generic capture. Generic identity/break and identity/continue helpers
+reconstruct certificates admitted by ordinary whole-program checking; the Lean
+source helper test now also uses a lawful runtime temporary and checks full
+ownership/callee admission. Focused Lean source/exit suites pass. Dependent
+family arguments retain their own binder identity when outer captures shift.
+Mutation controls fail when assignment checking, loop-exit separation, completed
+conditional separation or shared-source proof checking is removed. All guards
+are restored. This is fixed helper coverage, not randomized source-event replay
+or automatic typed source-loop support.
+
+Rebased the published branch again onto main 9cd0248, retaining 128-bit integer
+support. The full Lean suite, all 128-bit core fixture/random comparisons,
+1,232 loop trace requests and 6,436 actual-kernel requests pass on that rebase.
+Repository checks report 547 rules, 362 examples, 106 issues, zero errors and
+two existing warnings. P2–P9 remain open; no semantic decision was changed.
+
+The full Rust workspace passes on the 128-bit rebase with these helpers,
+including the existing generic execution matrix and inherited portable-int128
+runtime tests. Final focused loop tests (nine), workspace clippy and formatting
+also pass. The additional read-only-capture and dependent-family mutations fail
+as intended, and their original checks are restored. Repository checks remain
+at zero errors and two pre-existing warnings.
+
+`perf/generic-proof-loop-source.json` compares frozen 4ffc085 with the helper
+increment on the same machine: eight existing source workloads range from
+-0.15% to +0.002% elaboration instructions. Small-core checking changes from
+13,846,777 to 13,857,577 (+0.078%). Automatic source-loop traversal is still
+not enabled, so these are existing-path regression measurements, not helper
+throughput or typed source-loop runtime measurements.
