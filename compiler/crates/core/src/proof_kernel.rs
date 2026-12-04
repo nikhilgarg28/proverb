@@ -468,6 +468,17 @@ impl Kernel {
                 return Ok(Some(self.apps(value, &args[6..])));
             }
         }
+        if name == "PUnit.rec" && args.len() >= 3 {
+            let value = self.whnf(context, args[2])?;
+            // Lean's singleton record eta exposes the constructor for data
+            // PUnit. Its Prop instance has proof irrelevance, but a neutral
+            // proof does not trigger this data-recursion reduction.
+            if levels[1] > 0
+                || matches!(self.node(value), Node::Constant(n, _) if n == "PUnit.unit")
+            {
+                return Ok(Some(self.apps(args[1], &args[3..])));
+            }
+        }
         if name == "Bool.rec" && args.len() >= 4 {
             let value = self.whnf(context, args[3])?;
             let chosen = match self.node(value) {
@@ -627,6 +638,11 @@ impl Kernel {
             if self.equal(context, at, bt)? {
                 return Ok(true);
             }
+        }
+        let at_reduced = self.whnf(context, at)?;
+        if matches!(self.node(at_reduced), Node::Constant(n, _) if n == "PUnit") {
+            let bt = self.infer(context, b)?;
+            return self.equal(context, at, bt);
         }
         // The eta rule for the fixed dependent-pair record. Check the
         // complete record type before comparing its dependent projections.

@@ -17,6 +17,33 @@ use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::Kind as K;
 
 type Result<T> = std::result::Result<T, String>;
+trait ReadTypes {
+    fn read_kind(&self, t: Ty) -> Kind;
+    fn read_len(&self, l: crate::ty::List) -> usize;
+    fn read_at(&self, l: crate::ty::List, i: usize) -> Ty;
+}
+impl<T: Store> ReadTypes for T {
+    fn read_kind(&self, t: Ty) -> Kind {
+        self.kind(t)
+    }
+    fn read_len(&self, l: crate::ty::List) -> usize {
+        self.len(l)
+    }
+    fn read_at(&self, l: crate::ty::List, i: usize) -> Ty {
+        self.at(l, i)
+    }
+}
+impl ReadTypes for crate::ty::View<'_> {
+    fn read_kind(&self, t: Ty) -> Kind {
+        self.kind(t)
+    }
+    fn read_len(&self, l: crate::ty::List) -> usize {
+        self.list(l).len()
+    }
+    fn read_at(&self, l: crate::ty::List, i: usize) -> Ty {
+        self.list(l)[i]
+    }
+}
 fn trait_name(id: ItemId) -> String {
     format!("source trait {}", id.0)
 }
@@ -79,7 +106,7 @@ fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<core::TypeParamet
         })
         .collect()
 }
-impl<'a, 'r, S: Store> Builder<'a, 'r, S> {
+impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     fn new(reader: &'a Reader<'r>, sigs: &'a Sigs, store: &'a S) -> Self {
         Self {
             reader,
@@ -123,7 +150,7 @@ impl<'a, 'r, S: Store> Builder<'a, 'r, S> {
         self.pending.push(d);
     }
     fn encode(&mut self, t: Ty, trait_scope: bool) -> Result<core::Ty> {
-        Ok(match self.store.kind(t) {
+        Ok(match self.store.read_kind(t) {
             Kind::Int(i) => {
                 self.require(Dependency::Atom(i.name().into()));
                 core::Ty::Named(atom_name(i.name()))
@@ -134,7 +161,7 @@ impl<'a, 'r, S: Store> Builder<'a, 'r, S> {
                 core::Ty::Named(atom_name(&n))
             }
             Kind::Char | Kind::Never => {
-                let n = if self.store.kind(t) == Kind::Char {
+                let n = if self.store.read_kind(t) == Kind::Char {
                     "char"
                 } else {
                     "!"
@@ -145,7 +172,7 @@ impl<'a, 'r, S: Store> Builder<'a, 'r, S> {
             Kind::Bool => core::Ty::Bool,
             Kind::Param(i) => core::Ty::Param(parameter(trait_scope, i)),
             Kind::Tuple(l) => {
-                let n = self.store.len(l);
+                let n = self.store.read_len(l);
                 if n == 0 {
                     core::Ty::Unit
                 } else {
@@ -153,7 +180,7 @@ impl<'a, 'r, S: Store> Builder<'a, 'r, S> {
                     core::Ty::Apply(
                         format!("source tuple {n}"),
                         (0..n)
-                            .map(|i| self.encode(self.store.at(l, i), trait_scope))
+                            .map(|i| self.encode(self.store.read_at(l, i), trait_scope))
                             .collect::<Result<_>>()?,
                         vec![],
                     )
@@ -163,8 +190,8 @@ impl<'a, 'r, S: Store> Builder<'a, 'r, S> {
                 self.require(Dependency::Data(id));
                 core::Ty::Apply(
                     data_name(id),
-                    (0..self.store.len(l))
-                        .map(|i| self.encode(self.store.at(l, i), trait_scope))
+                    (0..self.store.read_len(l))
+                        .map(|i| self.encode(self.store.read_at(l, i), trait_scope))
                         .collect::<Result<_>>()?,
                     vec![],
                 )
@@ -180,25 +207,25 @@ impl<'a, 'r, S: Store> Builder<'a, 'r, S> {
                     .iter()
                     .find(|a| a.token == member)
                     .ok_or("unavailable associated member")?;
-                if a.indexed || self.store.len(l) == 0 {
+                if a.indexed || self.store.read_len(l) == 0 {
                     return Err("unrepresented associated identity".into());
                 }
                 let name = a.name.clone();
                 self.require(Dependency::Trait(id));
                 core::Ty::Assoc(
                     trait_name(id),
-                    Box::new(self.encode(self.store.at(l, 0), trait_scope)?),
-                    (1..self.store.len(l))
-                        .map(|i| self.encode(self.store.at(l, i), trait_scope))
+                    Box::new(self.encode(self.store.read_at(l, 0), trait_scope)?),
+                    (1..self.store.read_len(l))
+                        .map(|i| self.encode(self.store.read_at(l, i), trait_scope))
                         .collect::<Result<_>>()?,
                     vec![],
                     name,
                     vec![],
                 )
             }
-            Kind::Std(Std::Ptr, l) if self.store.len(l) == 1 => {
-                core::Ty::Ptr(Box::new(self.encode(self.store.at(l, 0), trait_scope)?))
-            }
+            Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => core::Ty::Ptr(Box::new(
+                self.encode(self.store.read_at(l, 0), trait_scope)?,
+            )),
             Kind::Array(t, Some(n)) => core::Ty::Array(Box::new(self.encode(t, trait_scope)?), n),
             Kind::Slice(t) => core::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
             _ => return Err("source query contains an unresolved or unrepresented type".into()),
@@ -789,6 +816,27 @@ pub fn class_evidence(
     resolved: &proverb_resolve::Resolved,
     sigs: &Sigs,
     store: &impl Store,
+    scope: &FnSig,
+    ty: Ty,
+) -> Result<(bool, bool)> {
+    query_class_evidence(resolved, sigs, store, scope, ty)
+}
+
+/// Query a checked body's immutable type view without copying its interner.
+pub fn class_evidence_in_body(
+    resolved: &proverb_resolve::Resolved,
+    sigs: &Sigs,
+    view: &crate::ty::View<'_>,
+    scope: &FnSig,
+    ty: Ty,
+) -> Result<(bool, bool)> {
+    query_class_evidence(resolved, sigs, view, scope, ty)
+}
+
+fn query_class_evidence(
+    resolved: &proverb_resolve::Resolved,
+    sigs: &Sigs,
+    store: &impl ReadTypes,
     scope: &FnSig,
     ty: Ty,
 ) -> Result<(bool, bool)> {

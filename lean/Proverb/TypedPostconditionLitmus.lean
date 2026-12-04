@@ -182,7 +182,45 @@ private def comparisonTests : List Test :=
         letv "answer" .bool (.prim "lt" (.copy (.loc "a")) (.bool true)),.ret (mv "answer") []])}]}}
   ]
 
-def tests : List Test := comparisonTests ++ [
+private def representationTests : List Test :=
+  let unitModel : LTerm := .constant "PUnit" [1]
+  let unitEq (a b : LTerm) := [.constant "PUnit" [1],a,b].foldl ProofKernel.Term.app (.constant "Eq" [1])
+  let unitIdentity : FnDecl := {
+    name := "unitIdentity",params := [{name := "x",mode := .val,ty := .unit}],ret := .unit
+    typedPostcondition := some {
+      condition := .lam unitModel (.lam unitModel (unitEq (.bound 0) (.bound 1)))
+      proof := .lam unitModel ([unitModel,.bound 0].foldl ProofKernel.Term.app (.constant "Eq.refl" [1]))}
+    body := some (.ret (mv "x") [])}
+  let uncontracted := {identity with typedPostcondition := none}
+  let caller := {forwarding with typedPostcondition := some {
+    condition := .lam (c "Nat") (.lam (c "Nat") (c "True"))
+    proof := .lam (c "Nat") (.lam (c "Nat") (c "True.intro"))}}
+  [
+    {name := "unit runtime results have a genuine logical singleton model",rule := "logic.capture",accept := true,
+      prog := {fns := [unitIdentity,{name := "main",ret := .unit,body := some (blk [
+        letv "answer" .unit (.call "unitIdentity" [.val .unit] [] []),.ret (mv "answer") []])}]},
+      run := some (.returned "()")},
+    {name := "an empty unit contract still checks its proof",rule := "logic.theory",accept := true,
+      prog := {fns := [{name := "main",ret := .unit,body := some (.ret .unit []),typedPostcondition := some {
+        condition := .lam unitModel (c "True"),proof := c "True.intro"}}]},run := some (.returned "()")},
+    {name := "unit cannot make an unproved proposition true",rule := "logic.theory",accept := false,
+      prog := {fns := [{name := "main",ret := .unit,body := some (.ret .unit []),typedPostcondition := some {
+        condition := .lam unitModel (c "False"),proof := c "True.intro"}}]}},
+    {name := "unit instantiates the ordinary generic model telescope",rule := "core.check.generic",accept := true,
+      prog := {genericFns := [genericIdentity],fns := [{name := "main",ret := .unit,body := some (blk [
+        letv "answer" .unit (.instance (.function "genericIdentity" [.unit] []) [.val .unit] [] []),
+        .ret (mv "answer") []])}]},run := some (.returned "()")},
+    {name := "an uncontracted scalar call supplies only an arbitrary result",rule := "core.check.call",accept := true,
+      prog := {(program caller) with fns := uncontracted :: (program caller).fns},run := some (.returned "42")},
+    {name := "an uncontracted call cannot expose its implementation equation",rule := "core.check.call",accept := false,
+      prog := {fns := [uncontracted,{forwarding with typedPostcondition := some {
+        condition := identity.typedPostcondition.get!.condition,
+        proof := .lam (c "Nat") (.lam (c "Nat") (refl (.bound 0)))}}]}},
+    {name := "an uncontracted call cannot invent a guarantee binder",rule := "core.check.call",accept := false,
+      prog := {fns := [uncontracted,forwarding]}}
+  ]
+
+def tests : List Test := comparisonTests ++ representationTests ++ [
   {name := "recursive generic runtime contract uses its declared guarantee",rule := "core.check.generic",accept := true,
     prog := recursiveProgram false,run := some (.returned "42")},
   {name := "recursive contract tracks the exact recursive call argument",rule := "core.check.generic",accept := false,

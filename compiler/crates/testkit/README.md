@@ -42,3 +42,11 @@ optimization modes under sanitizers. Source tests exercise carry and borrow,
 wide products and division, signed rounding, and shifts across the two-word
 boundary. The C observer prints high and low words for Rust to decode,
 independently of the generated wide division routine.
+
+`cargo xtask diff-proof-plan --fuzz 2000` compares straight-line runtime proof
+contexts with `lean/.lake/build/bin/proof-plan`. It compares exact predicate and
+obligation terms, binder domains, current locals/readability, immutable entry
+values, models and evidence. The independent adapter rejects unsupported
+declaration collections and runtime control flow explicitly. Source-to-core
+binding maps are covered separately by source regressions and mutations; this
+comparison is not a proof of source preservation.

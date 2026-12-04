@@ -502,10 +502,15 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
     let mut trait_members: HashMap<ItemId, Vec<proverb_core::GenericFnDecl>> = HashMap::default();
     let mut impl_members: HashMap<proverb_types::ImplId, Vec<proverb_core::GenericFnDecl>> =
         HashMap::default();
-    for (f, r) in sigs.fns.iter().zip(lowered) {
+    let mut proof_sites = HashMap::default();
+    for (i, (f, r)) in sigs.fns.iter().zip(lowered).enumerate() {
         match r {
-            Some(Ok((decl, literals))) => {
-                program.statics.extend(literals);
+            Some(Ok(lowered)) => {
+                let decl = lowered.definition;
+                program.statics.extend(lowered.literals);
+                if !lowered.proofs.statements.is_empty() {
+                    proof_sites.insert(FnId(i as u32), lowered.proofs);
+                }
                 let lw = lower::Types {
                     sigs,
                     names: &names,
@@ -830,7 +835,14 @@ pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elab
                 .unwrap_or_default(),
         });
     }
-    logic::elaborate(resolved, checked, &names, &mut program, &mut diags);
+    logic::elaborate(
+        resolved,
+        checked,
+        &names,
+        &proof_sites,
+        &mut program,
+        &mut diags,
+    );
     let bodies: Vec<_> = program
         .generics
         .functions

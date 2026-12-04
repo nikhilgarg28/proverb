@@ -694,7 +694,6 @@ introduces the strict result-below-divisor fact. Shifts take a u32 count,
 left shifts discard bits, and signed right shifts use floor division by 2^n.
 The width/sign/target litmus matrix and generated invalid operands exercise
 these obligations independently of frontend and native code generation.
-
 ## 128-bit fixed-width integers
 
 The runtime model, core checker, and source references include i128/u128.
@@ -702,3 +701,21 @@ The model retains mathematical values for both signed and unsigned bounds.
 The signed minimum, unsigned maximum, width-128 shift bounds, checked
 overflow, and rejected signed remainder pair are part of the fixture and
 fuzz comparisons.
+
+## Straight-line runtime proof contexts
+
+Typed postconditions now model runtime Unit with `PUnit.{1}` and allow a scalar
+call without a typed guarantee by introducing only its arbitrary result. They
+do not expose the callee body or fabricate a guarantee binder. Explicit proof
+terms admit the checked PUnit constructors/recursor with Lean's universe rules;
+neutral-major elimination at universe zero is deliberately not reduced.
+
+An optional independently written straight-line plan records exact requested
+runtime boundaries, telescope domains, current and immutable entry captures,
+model/evidence binders, and fresh-read availability. Moves preserve old captures
+while consuming readability. Erasing the plan recovers the original obligation.
+The JSON adapter rejects unsupported metadata rather than dropping it, and its
+comparison checks exact contexts rather than only verdicts. Branch joins,
+nested source scopes, aggregate/resource models and loops remain outside this
+plan. Seven additional litmus cases and plan/kernel/adapter rejection tests
+cover these boundaries; this is not a source-to-core preservation theorem.

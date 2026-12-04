@@ -1,0 +1,2 @@
+fn lose<T: ?Discard>(x: T) { x; }
+fn discard<T>(x: T) { x; }

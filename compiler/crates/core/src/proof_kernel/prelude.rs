@@ -5,9 +5,9 @@ use super::{Result, Term};
 
 pub(super) fn arity(name: &str) -> Option<usize> {
     Some(match name {
-        "Eq.rec" | "PSigma" | "PSigma.mk" | "PSigma.fst" | "PSigma.snd" => 2,
+        "Eq.rec" | "PSigma" | "PSigma.mk" | "PSigma.fst" | "PSigma.snd" | "PUnit.rec" => 2,
         "Nat.le" | "Nat.le.refl" | "Nat.le.step" | "Nat.le.rec" => 0,
-        "Nat.rec" | "Bool.rec" | "False.elim" | "Eq" | "Eq.refl" => 1,
+        "Nat.rec" | "Bool.rec" | "False.elim" | "Eq" | "Eq.refl" | "PUnit" | "PUnit.unit" => 1,
         "Nat" | "Nat.zero" | "Nat.succ" | "Nat.pred" | "Nat.add" | "Nat.mul" | "Nat.sub"
         | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro" | "False" | "And"
         | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr" | "Or.elim" => 0,
@@ -88,6 +88,19 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
     let binary_props = |body| pi("a", prop.clone(), pi("b", prop.clone(), body));
     let t = match name {
         "Nat" | "Bool" => T::Sort(1),
+        "PUnit" => T::Sort(u),
+        "PUnit.unit" => cu("PUnit", u),
+        "PUnit.rec" => {
+            let unit = cu("PUnit", levels[1]);
+            pi(
+                "motive",
+                arrow(unit.clone(), T::Sort(u)),
+                arrow(
+                    app(v("motive"), cu("PUnit.unit", levels[1])),
+                    pi("x", unit, app(v("motive"), v("x"))),
+                ),
+            )
+        }
         "True" | "False" => prop.clone(),
         "Nat.zero" => nat.clone(),
         "Nat.succ" | "Nat.pred" => arrow(nat.clone(), nat.clone()),

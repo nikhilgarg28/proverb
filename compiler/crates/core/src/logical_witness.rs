@@ -12,6 +12,12 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 fn model(ty: &Ty) -> Result<Term> {
+    if *ty == Ty::Unit {
+        return Ok(Term::Constant {
+            name: "PUnit".into(),
+            levels: vec![1],
+        });
+    }
     let name = match ty {
         Ty::Int(_) | Ty::TargetInt(_, false) => "Nat",
         Ty::Bool => "Bool",

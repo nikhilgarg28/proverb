@@ -389,7 +389,7 @@ impl Context<'_> {
         }
         Some(body.clone())
     }
-    pub(super) fn add_rewrite(&mut self, statement: Node<'_>) -> Result<()> {
+    pub(super) fn add_rewrite(&mut self, statement: Node<'_>) -> Result<(Term, Term)> {
         let parts = children(statement);
         let [left, right, rest @ ..] = parts.as_slice() else {
             return Err(unsupported(statement, "this rewrite"));
@@ -434,11 +434,11 @@ impl Context<'_> {
             left: left_term,
             right: right_term,
             ty,
-            equation,
+            equation: equation.clone(),
             level,
             parameters: self.parameters.len(),
         });
-        Ok(())
+        Ok((expected, equation))
     }
     pub(super) fn rewrite_steps(&mut self, goal: &Term) -> Option<(Term, Vec<(Rewrite, Term)>)> {
         let mut rewritten = self.comparison_form(goal)?;

@@ -1,0 +1,91 @@
+{
+  "base_revision": "7c4df1b",
+  "head": "P1 final",
+  "machine": "b038eec645a2",
+  "scope": "Elaboration of the unchanged first 20 copies of the standard package corpus; includes rejected inputs, errors recorded",
+  "binaries": {
+    "base": "7d5c5a858741d1e0b6148a4f26e59a61ae9a6a48e905d0f75108f64199f89d46",
+    "head": "1ab0382b8ec756644f23fb5b28f911a28e31550dc6fa7077d0c8d620e45d953d",
+    "optimized": "379342853e605f7d9532d974fadecbfd2719bfc342c85f6f8557201912299188"
+  },
+  "results": {
+    "base": {
+      "samples": [
+        {
+          "accepted": true,
+          "check_ms": 204.388773,
+          "errors": 7860,
+          "parse_ms": 0.0,
+          "rss_kb": 100732
+        },
+        {
+          "accepted": true,
+          "check_ms": 192.879869,
+          "errors": 7860,
+          "parse_ms": 0.0,
+          "rss_kb": 100852
+        },
+        {
+          "accepted": true,
+          "check_ms": 102.59162500000001,
+          "errors": 7860,
+          "parse_ms": 0.0,
+          "rss_kb": 100796
+        }
+      ],
+      "instructions": 449375290
+    },
+    "head": {
+      "samples": [
+        {
+          "accepted": true,
+          "check_ms": 99.997171,
+          "errors": 7860,
+          "parse_ms": 0.0,
+          "rss_kb": 102512
+        },
+        {
+          "accepted": true,
+          "check_ms": 126.64356299999999,
+          "errors": 7860,
+          "parse_ms": 0.0,
+          "rss_kb": 102648
+        },
+        {
+          "accepted": true,
+          "check_ms": 111.28003100000001,
+          "errors": 7860,
+          "parse_ms": 0.0,
+          "rss_kb": 102384
+        }
+      ],
+      "instructions": 475677370
+    },
+    "optimized": {
+      "samples": [
+        {
+          "accepted": true,
+          "check_ms": 96.28389,
+          "errors": 7860,
+          "parse_ms": 0.0,
+          "rss_kb": 102416
+        },
+        {
+          "accepted": true,
+          "check_ms": 107.441845,
+          "errors": 7860,
+          "parse_ms": 0.0,
+          "rss_kb": 102360
+        },
+        {
+          "accepted": true,
+          "check_ms": 100.053837,
+          "errors": 7860,
+          "parse_ms": 0.0,
+          "rss_kb": 102404
+        }
+      ],
+      "instructions": 313219832
+    }
+  }
+}

@@ -260,10 +260,21 @@ the separate finite-instantiation check. These certificates establish partial
 correctness at returns, not termination. Failed elaboration restores prior
 annotations rather than exposing temporary declarations or unfinished proofs.
 
-Runtime equation bindings and rewrites currently support a contiguous
-function-entry proof prefix, checked against entry captures. Proof operations
-after calls, assignments or inside runtime
-branches remain unsupported; they are not silently erased. Closed static member
+Runtime proof bindings, explicit `prove`, equation values and rewrites can follow
+locals, assignments and calls in the represented straight-line root block.
+Private lowering metadata maps each proof to its actual runtime boundary. An
+optional core plan supplies the current model values and declared call evidence;
+its erased goal must equal the ordinary core obligation. Immutable equations keep
+their earlier captures across subsequent binders and assignments, while fresh
+reads of moved values fail. Checked lets retain unused proof expressions for core
+admission. Functions without a guarantee use a constant-True internal predicate;
+this does not supply a caller with a new fact. Unit uses genuine `PUnit.{1}`,
+and an uncontracted call introduces only an unknown result of its model type.
+
+The existing entry-only path also supports branching certificates. Later proof
+sites inside or after runtime branches/nested scopes and loops remain unsupported
+pending source join/scope reconstruction; unreachable proof-bearing subtrees
+are explicitly rejected rather than silently omitted. Closed static member
 predicates and their supplied/default certificates are supported. Generic runtime
 implementations retain the public trait condition while separately applying the
 implementation's private certificate models and bounds. Value and shared receivers bind their
@@ -350,8 +361,8 @@ another logical declaration or another parameter still fails conformance.
 Unused model binders are removed only after checking their complete remaining
 predicate, or both certificate and derived obligation. Aggregate model values,
 mutable/resource receivers and indexed evidence still require further work.
-Later-call equality transport through new captures remains outside the current
-entry-prefix proof-statement bridge.
+Straight-line later-call equality transport uses the proof-site bridge described
+above. Control-flow joins and richer runtime models remain separate work.
 
 ### Basic integer operations
 

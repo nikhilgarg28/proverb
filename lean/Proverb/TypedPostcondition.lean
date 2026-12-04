@@ -19,6 +19,7 @@ private def modelType (models : Models) : Ty → Except String LTerm
     | none => .error "typed postcondition: unbound model parameter"
   | .int _ | .targetInt _ false => .ok (c "Nat")
   | .bool => .ok (c "Bool")
+  | .unit => .ok (.constant "PUnit" [1])
   | _ => .error "typed postcondition: this runtime model type is not represented"
 
 private def value (locals : Locals) : Operand → Except String LTerm
@@ -31,6 +32,7 @@ private def value (locals : Locals) : Operand → Except String LTerm
     if n < 0 then .error "typed postcondition: negative unsigned literal"
     else .ok (.nat (toString n.toNat))
   | .bool b => .ok (c (if b then "Bool.true" else "Bool.false"))
+  | .unit => .ok (.constant "PUnit.unit" [1])
   | _ => .error "typed postcondition: this operand is not represented"
 
 private def shift (n : Nat) (t : LTerm) : LTerm :=
@@ -152,8 +154,10 @@ private partial def body (p : Program) (context : Generics.Scope) (models : Mode
   | .assign (.loc x) call :: rest => do
     if (locals.lookup x).isNone then throw s!"typed postcondition: undeclared local {x}"
     let (callee,args) ← callee p call
-    let some contract := callee.typedPostcondition
-      | throw "typed postcondition: the callee has no typed guarantee"
+    unless callee.lparams.isEmpty && callee.lresults.isEmpty && callee.needs.isEmpty &&
+        callee.needsP.isEmpty && callee.gives.isEmpty && callee.givesP.isEmpty &&
+        callee.retMode == .val && callee.params.all (fun p => p.mode != .mut) do
+      throw "typed postcondition: this call signature is not represented"
     unless callee.params.length == args.length do throw "typed postcondition: wrong call arity"
     let arguments ← args.mapM fun a => match a with
       | .val o => value locals o
@@ -161,9 +165,15 @@ private partial def body (p : Program) (context : Generics.Scope) (models : Mode
       | _ => throw "typed postcondition: mutable or projected call argument"
     let resultType ← modelType models callee.ret
     let result := ProofKernel.Term.bound 0
+    let next := (x,some result)::(shiftLocals locals).filter (fun p => p.1 != x)
+    let some contract := callee.typedPostcondition | do
+      -- An ordinary signature supplies a result of its type, not a fact
+      -- about that result or a permission to inspect its implementation.
+      let goal ← body p context (shiftModels 1 models) (shiftEvidence 1 evidence) types next
+        (inputs.map (shift 1)) (shift 1 post) rest
+      return .pi resultType goal
     let condition ← applyEvidence p context models evidence contract contract.condition
     let guarantee := (arguments.map (shift 1) ++ [result]).foldl ProofKernel.Term.app (shift 1 condition)
-    let next := (x,some result)::(shiftLocals locals).filter (fun p => p.1 != x)
     let goal ← body p context (shiftModels 2 models) (shiftEvidence 2 evidence) types (shiftLocals next) (inputs.map (shift 2)) (shift 2 post) rest
     return .pi resultType (.pi guarantee goal)
   | .drop (.loc x) :: rest => do
@@ -244,5 +254,210 @@ def check (env : Lean.Environment) (definitions : List ProofKernel.Definition)
   -- certificate. This is stronger than accepting an arbitrary typed value.
   ProofKernel.check env {definitions,term := goal,type := .sort 0}
   ProofKernel.check env {definitions,term := close proof,type := goal}
+
+/-- Compiler-only addresses within the original sequence tree. They are not
+part of serialized core and do not grant a source name any scope or access. -/
+inductive PathStep where
+  | seqLeft | seqRight
+  deriving BEq, Repr, Inhabited
+abbrev StatementPath := List PathStep
+inductive PointPhase where
+  | before | after
+  deriving BEq, Repr, Inhabited
+structure Boundary where
+  path : StatementPath
+  phase : PointPhase
+  deriving BEq, Repr, Inhabited
+
+inductive BinderOrigin where
+  | model (name : String)
+  | logicalEvidence (application : TraitApplication)
+  | parameter (name : String) (ty : Ty)
+  | callResult (site : StatementPath) (name : String) (ty : Ty)
+  | callGuarantee (site : StatementPath)
+  | comparisonResult (site : StatementPath) (name : String)
+  | comparisonFacts (site : StatementPath)
+  deriving BEq, Repr, Inhabited
+structure PlanBinder where
+  origin : BinderOrigin
+  /-- This type is scoped over the preceding telescope prefix. -/
+  domain : LTerm
+  deriving BEq, Repr, Inhabited
+structure LocalModel where
+  name : String
+  ty : Ty
+  value : Option LTerm
+  deriving BEq, Repr, Inhabited
+structure PointState where
+  telescope : List PlanBinder
+  models : Models
+  evidence : Evidence
+  entryInputs : List (String × LTerm)
+  locals : List LocalModel
+  /-- Source captures require readability in addition to a symbolic value.
+  A moved value can still occur in an earlier immutable logical capture. -/
+  readable : List String
+  deriving BEq, Repr, Inhabited
+
+def PointState.capture (s : PointState) (name : String) : Except String LTerm := do
+  unless s.readable.contains name do throw "proof-site plan: place is not readable"
+  let some binding := s.locals.find? (·.name == name) | throw "proof-site plan: unknown place"
+  let some value := binding.value | throw "proof-site plan: place is uninitialized"
+  return value
+
+inductive Plan where
+  | goal (type : LTerm)
+  | intro (binder : PlanBinder) (next : Plan)
+  | split (yes no : Plan)
+  | point (boundary : Boundary) (state : PointState) (next : Plan)
+  deriving Inhabited
+
+/-- Metadata erasure reproduces an ordinary typed certificate obligation. -/
+def Plan.erase : Plan → LTerm
+  | .goal t => t
+  | .intro b next => .pi b.domain next.erase
+  | .split yes no => andP yes.erase no.erase
+  | .point _ _ next => next.erase
+
+def Plan.points : Plan → List (Boundary × PointState)
+  | .goal _ => []
+  | .intro _ next => next.points
+  | .split yes no => yes.points ++ no.points
+  | .point boundary state next => (boundary,state) :: next.points
+
+structure ObligationPlan where
+  conditionType : LTerm
+  plan : Plan
+
+private def PointState.symbols (s : PointState) : Locals := s.locals.map fun l => (l.name,l.value)
+private def PointState.types (s : PointState) : Types := s.locals.map fun l => (l.name,l.ty)
+private def PointState.enter (s : PointState) (binder : PlanBinder) : PointState :=
+  {s with
+    telescope := s.telescope ++ [binder]
+    models := shiftModels 1 s.models
+    evidence := shiftEvidence 1 s.evidence
+    entryInputs := s.entryInputs.map fun (n,t) => (n,shift 1 t)
+    locals := s.locals.map fun l => {l with value := l.value.map (shift 1)}}
+private def PointState.assign (s : PointState) (name : String) (value : Option LTerm) : PointState :=
+  {s with
+    locals := s.locals.map fun l => if l.name == name then {l with value} else l
+    readable := (if value.isSome then [name] else []) ++ s.readable.filter (· != name)}
+
+private def consumeOperand (s : PointState) : Operand → Except String PointState
+  | .copy (.loc name) => do discard <| s.capture name; return s
+  | .move (.loc name) => do
+    discard <| s.capture name
+    return {s with readable := s.readable.filter (· != name)}
+  | o => do discard <| value s.symbols o; return s
+
+/-- Optional proof-site traversal. The separate symbolic obligation still
+decides what must be proved. P1 deliberately does not expose path facts past
+source joins: branches, loops and their lexical source scopes await P2. -/
+private partial def planBody (p : Program) (context : Generics.Scope) (s : PointState) (post : LTerm) :
+    List (StatementPath × Stmt) → Except String Plan
+  | [] => throw "proof-site plan: the body does not return a value"
+  | (path,.seq a b) :: rest => planBody p context s post ((path ++ [.seqLeft],a)::(path ++ [.seqRight],b)::rest)
+  | (path,code) :: rest => do
+    let before := Plan.point {path,phase := .before} s
+    let after (state : PointState) (condition : LTerm) : Except String Plan := do
+      return .point {path,phase := .after} state (← planBody p context state condition rest)
+    let next ← match code with
+      | .skip => after s post
+      | .var x ty => do
+        discard <| modelType s.models ty
+        if (s.locals.find? (·.name == x)).isSome then throw "proof-site plan: duplicate local"
+        after {s with locals := {name := x,ty,value := none} :: s.locals} post
+      | .assign (.loc x) (.use o) => do
+        if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared destination"
+        let captured ← value s.symbols o
+        let consumed ← consumeOperand s o
+        after (consumed.assign x (some captured)) post
+      | .assign (.loc x) (.prim op a b) => do
+        unless s.types.lookup x == some .bool do throw "proof-site plan: comparison destination is not bool"
+        let ty ← operandType s.types a
+        unless ty == (← operandType s.types b) do throw "proof-site plan: comparison operand types differ"
+        let left ← value s.symbols a
+        let right ← value s.symbols b
+        let consumed ← consumeOperand (← consumeOperand s a) b
+        let result : PlanBinder := {origin := .comparisonResult path x,domain := c "Bool"}
+        let first := (consumed.enter result).assign x (some (.bound 0))
+        let fact : PlanBinder := {
+          origin := .comparisonFacts path
+          domain := ← comparisonFacts op ty (shift 1 left) (shift 1 right) (.bound 0)}
+        let next ← after (first.enter fact) (shift 2 post)
+        pure (.intro result (.intro fact next))
+      | .assign (.loc x) call => do
+        if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared destination"
+        let (callee,args) ← callee p call
+        unless callee.lparams.isEmpty && callee.lresults.isEmpty && callee.needs.isEmpty &&
+            callee.needsP.isEmpty && callee.gives.isEmpty && callee.givesP.isEmpty &&
+            callee.retMode == .val && callee.params.all (fun p => p.mode != .mut) do
+          throw "proof-site plan: this call signature is not represented"
+        unless callee.params.length == args.length do throw "proof-site plan: wrong call arity"
+        let mut consumed := s
+        let mut arguments : List LTerm := []
+        for arg in args do
+          let o ← match arg with
+            | .val o => pure o
+            | .shr (.loc x) => pure (.copy (.loc x))
+            | _ => throw "proof-site plan: mutable or projected call argument"
+          arguments := arguments ++ [← value s.symbols o]
+          consumed ← consumeOperand consumed o
+        let result : PlanBinder := {
+          origin := .callResult path x callee.ret
+          domain := ← modelType s.models callee.ret}
+        let first := (consumed.enter result).assign x (some (.bound 0))
+        match callee.typedPostcondition with
+        | none => pure (.intro result (← after first (shift 1 post)))
+        | some contract =>
+          let condition ← applyEvidence p context s.models s.evidence contract contract.condition
+          let fact : PlanBinder := {
+            origin := .callGuarantee path
+            domain := (arguments.map (shift 1) ++ [ProofKernel.Term.bound 0]).foldl ProofKernel.Term.app (shift 1 condition)}
+          let next ← after (first.enter fact) (shift 2 post)
+          pure (.intro result (.intro fact next))
+      | .drop (.loc x) => do
+        if (s.locals.find? (·.name == x)).isNone then throw "proof-site plan: undeclared disposed local"
+        after (s.assign x none) post
+      | .end_ x => after {s with locals := s.locals.filter (·.name != x),readable := s.readable.filter (· != x)} post
+      | .ret o [] => do
+        discard <| consumeOperand s o
+        pure (.goal ((s.entryInputs.map Prod.snd ++ [← value s.symbols o]).foldl ProofKernel.Term.app post))
+      | .caseE .. | .loop .. | .brk .. | .cont .. =>
+        throw "proof-site plan: source branch, join and loop scopes are not represented"
+      | _ => throw "proof-site plan: this runtime statement is not represented"
+    return before next
+
+/-- Read-only, opt-in metadata for source proof production. It never adds a
+premise or changes the core's acceptance path; erased plans must equal the
+ordinary independently derived obligation exactly. Source lexical scopes,
+visibility and captured logical bindings are separate frontend metadata. -/
+def obligationPlan (functions : List FnDecl) (f : FnDecl) (post : Proverb.TypedPostcondition)
+    (parameters : List TypeParameter := []) (genericFns : List GenericFnDecl := [])
+    (program : Program := {}) (bounds : List TraitApplication := []) : Except String ObligationPlan := do
+  let p := {program with fns := functions,genericFns}
+  let (scope,domains,_) ← contractScope p f parameters bounds
+  let names := parameters.map (fun p => BinderOrigin.model p.name) ++
+    scope.evidence.map (fun (a,_) => BinderOrigin.logicalEvidence a) ++
+    f.params.map (fun p => BinderOrigin.parameter p.name p.ty)
+  let allDomains := scope.domains ++ domains
+  unless names.length == allDomains.length do throw "proof-site plan: entry telescope provenance mismatch"
+  let telescope := (names.zip allDomains).map fun (origin,domain) => ({origin,domain} : PlanBinder)
+  let locals := f.params.zipIdx.map fun (p,i) =>
+    ({name := p.name,ty := p.ty,value := some (.bound (f.params.length-1-i))} : LocalModel)
+  let s : PointState := {
+    telescope
+    models := shiftModels f.params.length scope.models
+    evidence := shiftEvidence f.params.length scope.evidence
+    entryInputs := locals.map (fun l => (l.name,l.value.get!))
+    locals
+    readable := f.params.map (·.name)}
+  let condition ← applyEvidence p {parameters,bounds} s.models s.evidence post post.condition
+  let some code := f.body | throw "proof-site plan: a checked body is required"
+  let result ← planBody p {parameters,bounds} s condition [([],code)]
+  let result := telescope.foldr Plan.intro result
+  let (conditionType,goal) ← obligation functions f post parameters genericFns program bounds
+  unless result.erase == goal do throw "proof-site plan: metadata changed the ordinary obligation"
+  return {conditionType,plan := result}
 
 end Proverb.TypedPostcondition

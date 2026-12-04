@@ -29,9 +29,64 @@ fn operand_effects(n: Node<'_>) -> bool {
 
 type R<T> = Result<T, Box<Diagnostic>>;
 
+/// Erased source statements are checked at the boundary where runtime lowering
+/// encountered them. This map is private compiler data, not core evidence.
+#[derive(Default)]
+pub(crate) struct ProofSites {
+    pub statements: Vec<(usize, u32)>,
+    pub locals: HashMap<u32, String>,
+    pub origins: Vec<(std::ops::Range<usize>, Span)>,
+}
+
+pub(crate) struct LoweredFunction {
+    pub definition: FnDecl,
+    pub literals: Vec<proverb_core::StaticDecl>,
+    pub proofs: ProofSites,
+}
+
 /// A construct not elaborated yet, as an error of this module.
 fn ny(at: Span, label: &str, what: &str) -> Box<Diagnostic> {
     Box::new(not_yet(at, label, what))
+}
+
+fn reject_unvisited_proofs(
+    resolved: &Resolved,
+    checked: &Checked,
+    body: &Body,
+    file: FileId,
+    nodes: &[Node<'_>],
+) -> R<()> {
+    fn first<'n>(
+        resolved: &Resolved,
+        checked: &Checked,
+        body: &Body,
+        file: FileId,
+        node: Node<'n>,
+    ) -> Option<Node<'n>> {
+        if node.kind() == K::FnItem {
+            return None;
+        }
+        if crate::logic::runtime_proof_statement(resolved, checked, Some(body), file, node)
+            || matches!(node.kind(), K::ProveExpr | K::UnfoldExpr)
+        {
+            return Some(node);
+        }
+        node.children()
+            .filter(|n| !n.is_token())
+            .find_map(|n| first(resolved, checked, body, file, n))
+    }
+    if let Some(node) = nodes
+        .iter()
+        .copied()
+        .find_map(|n| first(resolved, checked, body, file, n))
+    {
+        return Err(ny(
+            node.span(),
+            "this proof is not reached",
+            "a proof statement in unreachable source",
+        ));
+    }
+    Ok(())
 }
 
 /// What is needed to turn a type into the core's.
@@ -199,6 +254,7 @@ impl Types<'_> {
 }
 
 struct Lw<'a> {
+    current: FnId,
     resolved: &'a Resolved,
     checked: &'a Checked,
     tys: Types<'a>,
@@ -234,9 +290,11 @@ struct Lw<'a> {
     flows: Vec<(Opened, Vec<Opened>)>,
     /// the name in the source of each core name, for messages
     shown: HashMap<String, String>,
-    /// Prefix openings are checked by typed contract elaboration against entry
-    /// captures. Other positions fail closed until their captures are retained.
+    /// Root-block proof statements selected for checked certificate generation.
     logical_rewrites: FastSet<u32>,
+    proof_sites: Vec<(usize, u32)>,
+    proof_origins: Vec<(std::ops::Range<usize>, Span)>,
+    discard_evidence: HashMap<Ty, bool>,
 }
 
 /// An alias, `let x = &p;` or `let x = &mut p;` (`values.alias`): in the
@@ -420,7 +478,7 @@ pub(crate) fn function(
     id: FnId,
     f: &FnSig,
     body: &Body,
-) -> R<(FnDecl, Vec<proverb_core::StaticDecl>)> {
+) -> R<LoweredFunction> {
     let world = &resolved.world;
     let file = world.file(f.file);
     let tree = &file.parsed.tree;
@@ -460,6 +518,7 @@ pub(crate) fn function(
         }
     }
     let mut lw = Lw {
+        current: id,
         resolved,
         checked,
         tys,
@@ -486,12 +545,17 @@ pub(crate) fn function(
                 .into_iter()
                 .flat_map(|b| b.children())
                 .filter(|n| !n.is_token())
-                .take_while(|n| crate::logic::entry_proof_statement(*n))
+                .filter(|n| {
+                    crate::logic::runtime_proof_statement(resolved, checked, Some(body), f.file, *n)
+                })
                 .map(|n| n.index())
                 .collect()
         } else {
             FastSet::default()
         },
+        proof_sites: Vec::new(),
+        proof_origins: Vec::new(),
+        discard_evidence: HashMap::default(),
     };
     let mut params = Vec::new();
     let core_mode = |m: Mode| match m {
@@ -563,30 +627,45 @@ pub(crate) fn function(
         }
     }
     let stmts = lw.blocks.pop().unwrap_or_default();
+    if let Some(node) = lw
+        .logical_rewrites
+        .iter()
+        .find(|node| !lw.proof_sites.iter().any(|(_, visited)| visited == *node))
+    {
+        return Err(ny(
+            tree.node(*node).span(),
+            "this proof is not reached",
+            "a proof statement in unreachable source",
+        ));
+    }
     let _ = id;
-    let mut text_literals = lw.text_literals.into_iter().collect::<Vec<_>>();
-    text_literals.sort_unstable_by_key(|(node, _)| *node);
-    Ok((
-        FnDecl {
-            lresults: Vec::new(),
-            ret_mode: proverb_core::Mode::Val,
-            typed_postcondition: None,
-            linkage: crate::linkage(decl, f.vis, &f.name),
-            name: names.fns[&id].clone(),
-            params,
-            lparams: Vec::new(),
-            needs: Vec::new(),
-            needs_p,
-            ret,
-            gives: Vec::new(),
-            gives_p,
-            body: block.map(|_| Stmt::Block(stmts)),
-        },
-        text_literals
-            .into_iter()
-            .map(|(_, literal)| literal)
-            .collect(),
-    ))
+    let definition = FnDecl {
+        lresults: Vec::new(),
+        ret_mode: proverb_core::Mode::Val,
+        typed_postcondition: None,
+        linkage: crate::linkage(decl, f.vis, &f.name),
+        name: names.fns[&id].clone(),
+        params,
+        lparams: Vec::new(),
+        needs: Vec::new(),
+        needs_p,
+        ret,
+        gives: Vec::new(),
+        gives_p,
+        body: block.map(|_| Stmt::Block(stmts)),
+    };
+    let proofs = if lw.proof_sites.is_empty() {
+        ProofSites::default()
+    } else {
+        ProofSites {
+            statements: lw.proof_sites,
+            locals: lw.names,
+            origins: lw.proof_origins,
+        }
+    };
+    let mut literals = lw.text_literals.into_iter().collect::<Vec<_>>();
+    literals.sort_unstable_by_key(|(node, _)| *node);
+    Ok(LoweredFunction { definition, proofs, literals: literals.into_iter().map(|(_, literal)| literal).collect() })
 }
 
 impl<'a> Lw<'a> {
@@ -2142,11 +2221,18 @@ impl<'a> Lw<'a> {
             .last()
             .copied()
             .filter(|s| s.kind() == K::ExprStmt && s.child(K::Semi).is_none());
-        for s in &stmts {
+        for (index, s) in stmts.iter().enumerate() {
             if tail.is_some_and(|t| t.index() == s.index()) {
                 break;
             }
             if !self.statement(*s)? {
+                reject_unvisited_proofs(
+                    self.resolved,
+                    self.checked,
+                    self.body,
+                    self.file,
+                    &stmts[index + 1..],
+                )?;
                 return Ok(true);
             }
         }
@@ -2186,11 +2272,25 @@ impl<'a> Lw<'a> {
             .last()
             .copied()
             .filter(|s| s.kind() == K::ExprStmt && s.child(K::Semi).is_none());
-        for s in &stmts {
+        for (index, s) in stmts.iter().enumerate() {
             if tail.is_some_and(|t| t.index() == s.index()) {
                 break;
             }
-            if !self.statement(*s)? {
+            let root_start = (self.blocks.len() == 1 && !self.logical_rewrites.is_empty())
+                .then(|| self.blocks[0].len());
+            let continuing = self.statement(*s)?;
+            if let Some(start) = root_start {
+                self.proof_origins
+                    .push((start..self.blocks[0].len(), s.span()));
+            }
+            if !continuing {
+                reject_unvisited_proofs(
+                    self.resolved,
+                    self.checked,
+                    self.body,
+                    self.file,
+                    &stmts[index + 1..],
+                )?;
                 return Ok(None);
             }
         }
@@ -2222,7 +2322,13 @@ impl<'a> Lw<'a> {
     /// A statement; whether control can reach the end of it.
     fn statement(&mut self, s: Node<'a>) -> R<bool> {
         match s.kind() {
-            _ if self.logical_rewrites.contains(&s.index()) => Ok(true),
+            _ if self.logical_rewrites.contains(&s.index()) => {
+                // Only direct children of the function's root block were
+                // selected above. Nested scopes get their own map separately.
+                debug_assert_eq!(self.blocks.len(), 1);
+                self.proof_sites.push((self.blocks[0].len(), s.index()));
+                Ok(true)
+            }
             K::FnItem => Ok(true),
             K::LetStmt => {
                 self.let_stmt(s)?;
@@ -2308,6 +2414,9 @@ impl<'a> Lw<'a> {
             K::Block => {
                 self.open();
                 let v = self.block_value(e)?;
+                if let Some(value) = &v {
+                    self.discard_operand(e, value.clone())?;
+                }
                 let b = self.close(v.is_none());
                 self.emit(b);
                 Ok(())
@@ -2362,10 +2471,59 @@ impl<'a> Lw<'a> {
             }
             _ => {
                 let o = self.operand(e)?;
-                let _ = o;
-                Ok(())
+                self.discard_operand(e, o)
             }
         }
+    }
+
+    fn discard_operand(&mut self, e: Node<'_>, value: Operand) -> R<()> {
+        if matches!(value, Operand::Unit) {
+            return Ok(());
+        }
+        let ty = self.ty_of(e)?;
+        let discard = if matches!(
+            self.tys.kind(ty),
+            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_)
+        ) {
+            true
+        } else if let Some(discard) = self.discard_evidence.get(&ty) {
+            *discard
+        } else {
+            let (_, discard) = proverb_types::class_evidence_in_body(
+                self.resolved,
+                &self.checked.sigs,
+                &View {
+                    global: &self.checked.sigs.interner,
+                    local: &self.body.local,
+                },
+                &self.checked.sigs.fns[self.current.0 as usize],
+                ty,
+            )
+            .map_err(|_| {
+                ny(
+                    e.span(),
+                    "this value is discarded",
+                    "Discard evidence for this expression type",
+                )
+            })?;
+            self.discard_evidence.insert(ty, discard);
+            discard
+        };
+        if !discard {
+            return Err(Box::new(Diagnostic::new(crate::codes::DISCARD_REQUIRED,
+                format!("`{}` cannot be discarded", e.text(self.text)), e.span(), "this expression's value is discarded")
+                .note("the value's type is not known to satisfy `Discard`")
+                .help("return the value, pass it to a consuming function, or require `Discard` when discarding is intended")));
+        }
+        // Copy leaves its source readable. Moving consumes it even when the
+        // discarded value has no runtime payload. Keep that transfer in core.
+        if matches!(value, Operand::Move(_)) {
+            let core = self.core_ty(ty, e.span())?;
+            let temp = self.temp(core);
+            self.emit(Stmt::Assign(Place::Loc(temp.clone()), RVal::Use(value)));
+            self.emit(Stmt::Drop(Place::Loc(temp)));
+        }
+        Ok(())
     }
 
     // ---- propositions ------------------------------------------------------
@@ -2995,7 +3153,13 @@ impl<'a> Lw<'a> {
             }
             None => {
                 if e.kind() == K::Block {
-                    self.block_value(e)?.is_none()
+                    match self.block_value(e)? {
+                        Some(value) => {
+                            self.discard_operand(e, value)?;
+                            false
+                        }
+                        None => true,
+                    }
                 } else {
                     self.effect(e)?;
                     let ty = self.ty_of(e)?;

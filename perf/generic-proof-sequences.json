@@ -1,0 +1,528 @@
+{
+  "base_revision": "7c4df1b",
+  "head": "P1 working tree",
+  "machine": "b038eec645a2",
+  "purpose": "elaboration only; unsupported baseline cases are not equivalent checking work",
+  "binaries": {
+    "base": {
+      "sha256": "7d5c5a858741d1e0b6148a4f26e59a61ae9a6a48e905d0f75108f64199f89d46"
+    },
+    "head": {
+      "sha256": "379342853e605f7d9532d974fadecbfd2719bfc342c85f6f8557201912299188"
+    }
+  },
+  "cases": [
+    {
+      "name": "existing_prefix_40",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f0(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f1(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f2(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f3(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f4(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f5(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f6(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f7(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f8(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f9(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f10(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f11(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f12(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f13(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f14(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f15(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f16(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f17(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f18(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f19(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f20(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f21(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f22(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f23(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f24(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f25(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f26(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f27(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f28(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f29(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f30(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f31(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f32(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f33(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f34(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f35(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f36(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f37(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f38(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f39(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }",
+      "samples": {
+        "base": [
+          {
+            "wall_ms": 16.370177996577695,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 5.633989,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10348
+          },
+          {
+            "wall_ms": 14.444405998801813,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 5.427994,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10320
+          },
+          {
+            "wall_ms": 14.583462005248293,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 5.186696,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10300
+          }
+        ],
+        "head": [
+          {
+            "wall_ms": 15.105584025150165,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 5.3661710000000005,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11040
+          },
+          {
+            "wall_ms": 16.828997991979122,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 7.1724190000000005,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11032
+          },
+          {
+            "wall_ms": 15.149699000176042,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 5.454843,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11104
+          }
+        ]
+      }
+    },
+    {
+      "name": "existing_forward_40",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f0(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f1(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f2(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f3(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f4(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f5(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f6(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f7(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f8(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f9(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f10(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f11(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f12(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f13(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f14(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f15(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f16(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f17(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f18(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f19(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f20(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f21(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f22(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f23(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f24(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f25(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f26(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f27(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f28(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f29(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f30(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f31(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f32(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f33(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f34(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f35(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f36(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f37(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f38(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }\nfn f39(x: u32) -> (r: u32) gives(@(same(x,r))) { identity(x) }",
+      "samples": {
+        "base": [
+          {
+            "wall_ms": 17.008499009534717,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 6.9235299999999995,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10120
+          },
+          {
+            "wall_ms": 16.511291993083432,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 7.357482999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10156
+          },
+          {
+            "wall_ms": 16.007311001885682,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 6.811674999999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 9968
+          }
+        ],
+        "head": [
+          {
+            "wall_ms": 16.460672981338575,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 7.2817810000000005,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10896
+          },
+          {
+            "wall_ms": 16.13233599346131,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 6.77568,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10856
+          },
+          {
+            "wall_ms": 15.788977005286142,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 6.8006969999999995,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10972
+          }
+        ]
+      }
+    },
+    {
+      "name": "sparse_8",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let h7: @(same(x,y7)) = _; y7 }",
+      "samples": {
+        "base": [
+          {
+            "wall_ms": 15.242301975376904,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.91782,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9316
+          },
+          {
+            "wall_ms": 9.890978020848706,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.842428,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9416
+          },
+          {
+            "wall_ms": 9.593605995178223,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.838042,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9384
+          }
+        ],
+        "head": [
+          {
+            "wall_ms": 10.589726007310674,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 1.579571,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10464
+          },
+          {
+            "wall_ms": 10.580469010164961,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 1.7044160000000002,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10428
+          },
+          {
+            "wall_ms": 11.089017993072048,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 1.5548140000000001,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10304
+          }
+        ]
+      }
+    },
+    {
+      "name": "dense_8",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let h0: @(same(x,y0)) = _; let y1 = identity(x); let h1: @(same(x,y1)) = _; let y2 = identity(x); let h2: @(same(x,y2)) = _; let y3 = identity(x); let h3: @(same(x,y3)) = _; let y4 = identity(x); let h4: @(same(x,y4)) = _; let y5 = identity(x); let h5: @(same(x,y5)) = _; let y6 = identity(x); let h6: @(same(x,y6)) = _; let y7 = identity(x); let h7: @(same(x,y7)) = _; y7 }",
+      "samples": {
+        "base": [
+          {
+            "wall_ms": 10.472788009792566,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.85731,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9276
+          },
+          {
+            "wall_ms": 11.282282997854054,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 1.1104559999999999,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9348
+          },
+          {
+            "wall_ms": 10.909256001468748,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.896729,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9284
+          }
+        ],
+        "head": [
+          {
+            "wall_ms": 16.34597301017493,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 3.33372,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10860
+          },
+          {
+            "wall_ms": 13.330610003322363,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 2.927819,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10740
+          },
+          {
+            "wall_ms": 15.800438995938748,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 3.5010380000000003,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 10656
+          }
+        ]
+      }
+    },
+    {
+      "name": "sparse_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let y8 = identity(x); let y9 = identity(x); let y10 = identity(x); let y11 = identity(x); let y12 = identity(x); let y13 = identity(x); let y14 = identity(x); let y15 = identity(x); let y16 = identity(x); let y17 = identity(x); let y18 = identity(x); let y19 = identity(x); let y20 = identity(x); let y21 = identity(x); let y22 = identity(x); let y23 = identity(x); let y24 = identity(x); let y25 = identity(x); let y26 = identity(x); let y27 = identity(x); let y28 = identity(x); let y29 = identity(x); let y30 = identity(x); let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "samples": {
+        "base": [
+          {
+            "wall_ms": 10.506243008421734,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.871552,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9236
+          },
+          {
+            "wall_ms": 10.627422976540402,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.8780209999999999,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9356
+          },
+          {
+            "wall_ms": 10.380673018516973,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.9785499999999999,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9236
+          }
+        ],
+        "head": [
+          {
+            "wall_ms": 13.187883014325052,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 4.215217,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11524
+          },
+          {
+            "wall_ms": 13.273724995087832,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 4.15702,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11424
+          },
+          {
+            "wall_ms": 15.356435993453488,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 4.8602929999999995,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 11412
+          }
+        ]
+      }
+    },
+    {
+      "name": "dense_32",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let h0: @(same(x,y0)) = _; let y1 = identity(x); let h1: @(same(x,y1)) = _; let y2 = identity(x); let h2: @(same(x,y2)) = _; let y3 = identity(x); let h3: @(same(x,y3)) = _; let y4 = identity(x); let h4: @(same(x,y4)) = _; let y5 = identity(x); let h5: @(same(x,y5)) = _; let y6 = identity(x); let h6: @(same(x,y6)) = _; let y7 = identity(x); let h7: @(same(x,y7)) = _; let y8 = identity(x); let h8: @(same(x,y8)) = _; let y9 = identity(x); let h9: @(same(x,y9)) = _; let y10 = identity(x); let h10: @(same(x,y10)) = _; let y11 = identity(x); let h11: @(same(x,y11)) = _; let y12 = identity(x); let h12: @(same(x,y12)) = _; let y13 = identity(x); let h13: @(same(x,y13)) = _; let y14 = identity(x); let h14: @(same(x,y14)) = _; let y15 = identity(x); let h15: @(same(x,y15)) = _; let y16 = identity(x); let h16: @(same(x,y16)) = _; let y17 = identity(x); let h17: @(same(x,y17)) = _; let y18 = identity(x); let h18: @(same(x,y18)) = _; let y19 = identity(x); let h19: @(same(x,y19)) = _; let y20 = identity(x); let h20: @(same(x,y20)) = _; let y21 = identity(x); let h21: @(same(x,y21)) = _; let y22 = identity(x); let h22: @(same(x,y22)) = _; let y23 = identity(x); let h23: @(same(x,y23)) = _; let y24 = identity(x); let h24: @(same(x,y24)) = _; let y25 = identity(x); let h25: @(same(x,y25)) = _; let y26 = identity(x); let h26: @(same(x,y26)) = _; let y27 = identity(x); let h27: @(same(x,y27)) = _; let y28 = identity(x); let h28: @(same(x,y28)) = _; let y29 = identity(x); let h29: @(same(x,y29)) = _; let y30 = identity(x); let h30: @(same(x,y30)) = _; let y31 = identity(x); let h31: @(same(x,y31)) = _; y31 }",
+      "samples": {
+        "base": [
+          {
+            "wall_ms": 10.616812010994181,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.885482,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9340
+          },
+          {
+            "wall_ms": 10.54008401115425,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.8982410000000001,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9392
+          },
+          {
+            "wall_ms": 11.087859980762005,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.9736220000000001,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9400
+          }
+        ],
+        "head": [
+          {
+            "wall_ms": 40.476525988196954,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 30.950364,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 16784
+          },
+          {
+            "wall_ms": 44.92343601305038,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 33.295941,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 16824
+          },
+          {
+            "wall_ms": 41.874296992318705,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 32.027601000000004,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 16804
+          }
+        ]
+      }
+    },
+    {
+      "name": "sparse_64",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let y1 = identity(x); let y2 = identity(x); let y3 = identity(x); let y4 = identity(x); let y5 = identity(x); let y6 = identity(x); let y7 = identity(x); let y8 = identity(x); let y9 = identity(x); let y10 = identity(x); let y11 = identity(x); let y12 = identity(x); let y13 = identity(x); let y14 = identity(x); let y15 = identity(x); let y16 = identity(x); let y17 = identity(x); let y18 = identity(x); let y19 = identity(x); let y20 = identity(x); let y21 = identity(x); let y22 = identity(x); let y23 = identity(x); let y24 = identity(x); let y25 = identity(x); let y26 = identity(x); let y27 = identity(x); let y28 = identity(x); let y29 = identity(x); let y30 = identity(x); let y31 = identity(x); let y32 = identity(x); let y33 = identity(x); let y34 = identity(x); let y35 = identity(x); let y36 = identity(x); let y37 = identity(x); let y38 = identity(x); let y39 = identity(x); let y40 = identity(x); let y41 = identity(x); let y42 = identity(x); let y43 = identity(x); let y44 = identity(x); let y45 = identity(x); let y46 = identity(x); let y47 = identity(x); let y48 = identity(x); let y49 = identity(x); let y50 = identity(x); let y51 = identity(x); let y52 = identity(x); let y53 = identity(x); let y54 = identity(x); let y55 = identity(x); let y56 = identity(x); let y57 = identity(x); let y58 = identity(x); let y59 = identity(x); let y60 = identity(x); let y61 = identity(x); let y62 = identity(x); let y63 = identity(x); let h63: @(same(x,y63)) = _; y63 }",
+      "samples": {
+        "base": [
+          {
+            "wall_ms": 11.909182998351753,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.979311,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9460
+          },
+          {
+            "wall_ms": 10.750701010692865,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.9312600000000001,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9424
+          },
+          {
+            "wall_ms": 10.980873019434512,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 1.014494,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9428
+          }
+        ],
+        "head": [
+          {
+            "wall_ms": 23.13583402428776,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 12.940175,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 12840
+          },
+          {
+            "wall_ms": 23.060523002641276,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 11.826936,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13028
+          },
+          {
+            "wall_ms": 20.249897002940997,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 9.570683,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 13092
+          }
+        ]
+      }
+    },
+    {
+      "name": "dense_64",
+      "source": "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nfn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x }\nfn f(x: u32) -> (r: u32) gives(@(same(x,r))) {let y0 = identity(x); let h0: @(same(x,y0)) = _; let y1 = identity(x); let h1: @(same(x,y1)) = _; let y2 = identity(x); let h2: @(same(x,y2)) = _; let y3 = identity(x); let h3: @(same(x,y3)) = _; let y4 = identity(x); let h4: @(same(x,y4)) = _; let y5 = identity(x); let h5: @(same(x,y5)) = _; let y6 = identity(x); let h6: @(same(x,y6)) = _; let y7 = identity(x); let h7: @(same(x,y7)) = _; let y8 = identity(x); let h8: @(same(x,y8)) = _; let y9 = identity(x); let h9: @(same(x,y9)) = _; let y10 = identity(x); let h10: @(same(x,y10)) = _; let y11 = identity(x); let h11: @(same(x,y11)) = _; let y12 = identity(x); let h12: @(same(x,y12)) = _; let y13 = identity(x); let h13: @(same(x,y13)) = _; let y14 = identity(x); let h14: @(same(x,y14)) = _; let y15 = identity(x); let h15: @(same(x,y15)) = _; let y16 = identity(x); let h16: @(same(x,y16)) = _; let y17 = identity(x); let h17: @(same(x,y17)) = _; let y18 = identity(x); let h18: @(same(x,y18)) = _; let y19 = identity(x); let h19: @(same(x,y19)) = _; let y20 = identity(x); let h20: @(same(x,y20)) = _; let y21 = identity(x); let h21: @(same(x,y21)) = _; let y22 = identity(x); let h22: @(same(x,y22)) = _; let y23 = identity(x); let h23: @(same(x,y23)) = _; let y24 = identity(x); let h24: @(same(x,y24)) = _; let y25 = identity(x); let h25: @(same(x,y25)) = _; let y26 = identity(x); let h26: @(same(x,y26)) = _; let y27 = identity(x); let h27: @(same(x,y27)) = _; let y28 = identity(x); let h28: @(same(x,y28)) = _; let y29 = identity(x); let h29: @(same(x,y29)) = _; let y30 = identity(x); let h30: @(same(x,y30)) = _; let y31 = identity(x); let h31: @(same(x,y31)) = _; let y32 = identity(x); let h32: @(same(x,y32)) = _; let y33 = identity(x); let h33: @(same(x,y33)) = _; let y34 = identity(x); let h34: @(same(x,y34)) = _; let y35 = identity(x); let h35: @(same(x,y35)) = _; let y36 = identity(x); let h36: @(same(x,y36)) = _; let y37 = identity(x); let h37: @(same(x,y37)) = _; let y38 = identity(x); let h38: @(same(x,y38)) = _; let y39 = identity(x); let h39: @(same(x,y39)) = _; let y40 = identity(x); let h40: @(same(x,y40)) = _; let y41 = identity(x); let h41: @(same(x,y41)) = _; let y42 = identity(x); let h42: @(same(x,y42)) = _; let y43 = identity(x); let h43: @(same(x,y43)) = _; let y44 = identity(x); let h44: @(same(x,y44)) = _; let y45 = identity(x); let h45: @(same(x,y45)) = _; let y46 = identity(x); let h46: @(same(x,y46)) = _; let y47 = identity(x); let h47: @(same(x,y47)) = _; let y48 = identity(x); let h48: @(same(x,y48)) = _; let y49 = identity(x); let h49: @(same(x,y49)) = _; let y50 = identity(x); let h50: @(same(x,y50)) = _; let y51 = identity(x); let h51: @(same(x,y51)) = _; let y52 = identity(x); let h52: @(same(x,y52)) = _; let y53 = identity(x); let h53: @(same(x,y53)) = _; let y54 = identity(x); let h54: @(same(x,y54)) = _; let y55 = identity(x); let h55: @(same(x,y55)) = _; let y56 = identity(x); let h56: @(same(x,y56)) = _; let y57 = identity(x); let h57: @(same(x,y57)) = _; let y58 = identity(x); let h58: @(same(x,y58)) = _; let y59 = identity(x); let h59: @(same(x,y59)) = _; let y60 = identity(x); let h60: @(same(x,y60)) = _; let y61 = identity(x); let h61: @(same(x,y61)) = _; let y62 = identity(x); let h62: @(same(x,y62)) = _; let y63 = identity(x); let h63: @(same(x,y63)) = _; y63 }",
+      "samples": {
+        "base": [
+          {
+            "wall_ms": 12.758255994413048,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.837341,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9488
+          },
+          {
+            "wall_ms": 10.483364982064813,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.89746,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9500
+          },
+          {
+            "wall_ms": 10.661879001418129,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 0.906423,
+            "errors": 1,
+            "parse_ms": 0.0,
+            "rss_kb": 9420
+          }
+        ],
+        "head": [
+          {
+            "wall_ms": 154.37713600113057,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 143.70047399999999,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 43208
+          },
+          {
+            "wall_ms": 149.76888700039126,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 139.68560499999998,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 43108
+          },
+          {
+            "wall_ms": 148.61198200378567,
+            "exit_code": 0,
+            "accepted": true,
+            "check_ms": 138.079139,
+            "errors": 0,
+            "parse_ms": 0.0,
+            "rss_kb": 43384
+          }
+        ]
+      }
+    }
+  ]
+}

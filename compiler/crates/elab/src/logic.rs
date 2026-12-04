@@ -11,6 +11,7 @@ mod equality;
 mod opening;
 mod runtime;
 mod search;
+mod sequence;
 mod traits;
 use traits::{Receiver, Traits};
 
@@ -80,11 +81,76 @@ pub(super) fn entry_proof_statement(n: Node<'_>) -> bool {
         return true;
     }
     if matches!(n.kind(), K::LetStmt | K::ExprStmt) {
-        return children(n)
-            .iter()
-            .any(|c| matches!(c.kind(), K::UnfoldExpr | K::ProveExpr));
+        fn proof_expression(n: Node<'_>) -> bool {
+            matches!(n.kind(), K::UnfoldExpr | K::ProveExpr)
+                || (n.kind() == K::ParenExpr && children(n).into_iter().any(proof_expression))
+        }
+        return children(n).into_iter().any(proof_expression);
     }
     false
+}
+
+fn logical_call_statement(
+    resolved: &Resolved,
+    checked: &Checked,
+    body: Option<&proverb_types::Body>,
+    file: FileId,
+    n: Node<'_>,
+) -> bool {
+    if !matches!(n.kind(), K::LetStmt | K::ExprStmt) {
+        return false;
+    }
+    fn logical_call(
+        resolved: &Resolved,
+        checked: &Checked,
+        body: Option<&proverb_types::Body>,
+        file: FileId,
+        n: Node<'_>,
+    ) -> bool {
+        if n.kind() == K::ParenExpr {
+            return children(n)
+                .into_iter()
+                .any(|n| logical_call(resolved, checked, body, file, n));
+        }
+        if !matches!(n.kind(), K::CallExpr | K::MethodCall) {
+            return false;
+        }
+        if let Some(call) = body.and_then(|b| b.calls.get(&n.index())) {
+            return checked.sigs.fns[call.function.0 as usize].logic;
+        }
+        let Some(target) = children(n).into_iter().find(|n| n.kind() != K::Args) else {
+            return false;
+        };
+        let Some(token) = target
+            .children()
+            .filter(|n| n.kind() == K::PathSeg)
+            .last()
+            .and_then(|n| n.child(K::Ident))
+        else {
+            return false;
+        };
+        let def = resolved_at(resolved, file, token.index());
+        let id = match def {
+            Some(Def::Item(item)) => checked.sigs.fn_of_item.get(&item),
+            Some(Def::Local(local)) => checked.sigs.local_fns.get(&(file, local.decl)),
+            _ => None,
+        };
+        id.is_some_and(|id| checked.sigs.fns[id.0 as usize].logic)
+            || equality::helper_name(def).is_some()
+    }
+    children(n)
+        .into_iter()
+        .any(|n| logical_call(resolved, checked, body, file, n))
+}
+
+pub(super) fn runtime_proof_statement(
+    resolved: &Resolved,
+    checked: &Checked,
+    body: Option<&proverb_types::Body>,
+    file: FileId,
+    n: Node<'_>,
+) -> bool {
+    entry_proof_statement(n) || logical_call_statement(resolved, checked, body, file, n)
 }
 
 struct Context<'a> {
@@ -107,6 +173,7 @@ struct Context<'a> {
     /// were checked. Substitution preserves ordinary let reduction during
     /// proof search instead of turning a known value into an arbitrary input.
     local_values: Vec<(u32, Term, usize)>,
+    runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
 }
 impl<'a> Context<'a> {
     fn new(
@@ -135,6 +202,7 @@ impl<'a> Context<'a> {
             environment,
             rewrites: vec![],
             local_values: vec![],
+            runtime_values: BTreeMap::new(),
         }
     }
     fn bind_model(&mut self, receiver: Receiver) {
@@ -327,6 +395,25 @@ impl<'a> Context<'a> {
                     (self.parameters.len() - depth) as u32,
                     0,
                 ))
+            }
+            Some(Def::Local(local)) if self.runtime_values.contains_key(&local.decl) => {
+                match &self.runtime_values[&local.decl] {
+                    sequence::RuntimeValue::Available(value, depth) => Ok(traits::shifted(
+                        value,
+                        (self.parameters.len() - depth) as u32,
+                        0,
+                    )),
+                    sequence::RuntimeValue::Moved(at) => Err(Box::new(codes::used_moved(
+                        token.text(self.text),
+                        n.span(),
+                        *at,
+                    ))),
+                    sequence::RuntimeValue::Uninitialized => Err(Box::new(codes::not_assigned(
+                        token.text(self.text),
+                        n.span(),
+                        None,
+                    ))),
+                }
             }
             Some(Def::Local(local)) => self
                 .parameters
@@ -598,8 +685,9 @@ impl<'a> Context<'a> {
             let Some((tail, prefix)) = statements.split_last() else {
                 return Err(unsupported(block, "an empty logical body"));
             };
+            let mut checks = Vec::new();
             for statement in prefix {
-                self.logical_statement(*statement)?;
+                checks.push(self.logical_statement(*statement)?);
             }
             if let Some(semi) = tail.child(K::Semi) {
                 return Err(Box::new(
@@ -613,26 +701,34 @@ impl<'a> Context<'a> {
                     .help("remove the final semicolon to return the value"),
                 ));
             }
-            self.logical_value(one(*tail)?, expected, result)
+            let mut value = self.logical_value(one(*tail)?, expected, result)?;
+            for (ty, checked) in checks.into_iter().rev() {
+                value = sequence::checked_let(ty, checked, value);
+            }
+            Ok(value)
         })();
         self.local_values.truncate(local_values);
         self.rewrites.truncate(rewrites);
         answer
     }
-    fn logical_statement(&mut self, statement: Node<'_>) -> Result<()> {
+    fn logical_statement(&mut self, statement: Node<'_>) -> Result<(Term, Term)> {
         match statement.kind() {
-            K::RewriteStmt => self.add_rewrite(statement)?,
+            K::RewriteStmt => self.add_rewrite(statement),
             K::ExprStmt => {
-                let expression = one(statement)?;
+                let mut expression = one(statement)?;
+                while expression.kind() == K::ParenExpr {
+                    expression = one(expression)?;
+                }
                 let value = self.expr(expression)?;
                 let ty = self.infer(value.clone(), expression)?;
-                if !self.check(ty, Term::Sort { level: 0 }) {
+                if !self.check(ty.clone(), Term::Sort { level: 0 }) {
                     return Err(unsupported(statement, "this non-proof logical statement"));
                 }
                 if expression.kind() == K::ProveExpr {
                     self.local_values
-                        .push((u32::MAX, value, self.parameters.len()));
+                        .push((u32::MAX, value.clone(), self.parameters.len()));
                 }
+                Ok((ty, value))
             }
             K::LetStmt => {
                 let name = statement
@@ -655,7 +751,7 @@ impl<'a> Context<'a> {
                     .skip_while(|n| n.kind() != K::Colon)
                     .skip(1)
                     .find(|n| !n.is_token());
-                let (_ty, value) = if let Some(annotation) = annotation {
+                let (ty, value) = if let Some(annotation) = annotation {
                     let ty = self.ty(annotation)?;
                     let value = self.logical_value(value, &ty, annotation)?;
                     (ty, value)
@@ -665,11 +761,11 @@ impl<'a> Context<'a> {
                     (ty, value_term)
                 };
                 self.local_values
-                    .push((name.index(), value, self.parameters.len()));
+                    .push((name.index(), value.clone(), self.parameters.len()));
+                Ok((ty, value))
             }
-            _ => return Err(unsupported(statement, "this logical statement")),
+            _ => Err(unsupported(statement, "this logical statement")),
         }
-        Ok(())
     }
     fn proof_base(&mut self, original_goal: &Term) -> Option<Term> {
         let reduced = self
@@ -768,7 +864,61 @@ pub(crate) fn typed_postcondition(resolved: &Resolved, checked: &Checked, id: Fn
         return false;
     }
     let file = resolved.world.file(f.file);
-    let Some(gives) = file.parsed.tree.node(f.node).child(K::Gives) else {
+    let decl = file.parsed.tree.node(f.node);
+    let logical_use = |n: Node<'_>| {
+        let span = n.span();
+        resolved.files[f.file.0 as usize].uses.iter().any(|u| {
+            let at = file.parsed.tree.node(u.at).span();
+            if at.start < span.start || at.end > span.end {
+                return false;
+            }
+            match u.def {
+                Def::Member => true,
+                Def::Item(item) => checked
+                    .sigs
+                    .fn_of_item
+                    .get(&item)
+                    .is_some_and(|id| checked.sigs.fns[id.0 as usize].logic),
+                Def::Builtin(i) => matches!(
+                    proverb_resolve::names::BUILTIN[i as usize].0,
+                    "True" | "False"
+                ),
+                _ => false,
+            }
+        })
+    };
+    // Explicit equation/proof values need the typed certificate path even
+    // when the function exports no guarantee. Bare arithmetic `prove` retains
+    // its existing core-search path unless another construct selects this one.
+    if decl.child(K::Block).is_some_and(|block| {
+        children(block).into_iter().any(|n| {
+            n.kind() == K::RewriteStmt
+                || logical_call_statement(
+                    resolved,
+                    checked,
+                    checked.bodies[id.0 as usize].as_ref(),
+                    f.file,
+                    n,
+                )
+                || (n.kind() == K::LetStmt && n.child(K::ProofType).is_some())
+                || children(n).iter().any(|c| {
+                    let mut c = *c;
+                    while c.kind() == K::ParenExpr && children(c).len() == 1 {
+                        c = children(c)[0];
+                    }
+                    c.kind() == K::UnfoldExpr
+                        || (c.kind() == K::ProveExpr
+                            && (n.kind() == K::LetStmt
+                                || children(c)
+                                    .iter()
+                                    .any(|n| !matches!(n.kind(), K::ParenExpr | K::Hole))
+                                || logical_use(c)))
+                })
+        })
+    }) {
+        return true;
+    }
+    let Some(gives) = decl.child(K::Gives) else {
         return false;
     };
     let span = gives.span();
@@ -822,6 +972,7 @@ pub(crate) fn elaborate(
     resolved: &Resolved,
     checked: &Checked,
     names: &Names,
+    proof_sites: &crate::HashMap<FnId, crate::lower::ProofSites>,
     program: &mut proverb_core::Program,
     diags: &mut Vec<(FileId, Diagnostic)>,
 ) -> BTreeSet<u32> {
@@ -839,13 +990,15 @@ pub(crate) fn elaborate(
         if f.logic || !names.fns.contains_key(&id) {
             continue;
         }
-        let Some(target) = runtime::Target::find(checked, names, program, id) else {
-            continue;
-        };
         if typed_postcondition(resolved, checked, id)
             || runtime::declared_member(checked, id)
                 .is_some_and(|declared| typed_postcondition(resolved, checked, declared))
         {
+            // Most runtime functions do not carry typed proof code. Avoid a
+            // program-wide declaration search for each such ordinary function.
+            let Some(target) = runtime::Target::find(checked, names, program, id) else {
+                continue;
+            };
             typed.insert(id.0);
             runtime_targets.insert(id.0, target);
             traits.tasks.insert(
@@ -998,10 +1151,10 @@ pub(crate) fn elaborate(
                         postcondition(
                             &mut cx,
                             decl,
-                            f,
                             &mut core,
                             program,
                             &scope,
+                            proof_sites.get(&fid),
                             matches!(part, Predicate(_)),
                         )
                     })
@@ -1289,13 +1442,14 @@ fn function(cx: &mut Context<'_>, decl: Node<'_>, name: String) -> Result<(Defin
 fn postcondition(
     cx: &mut Context<'_>,
     decl: Node<'_>,
-    f: &proverb_types::FnSig,
     core: &mut proverb_core::FnDecl,
     program: &proverb_core::Program,
     scope: &proverb_core::generics::environment::Scope,
+    proof_sites: Option<&crate::lower::ProofSites>,
     declaration_only: bool,
 ) -> Result<(Definition, u32)> {
     use proverb_core::{Ty, TypedPostcondition};
+    let f = &cx.checked.sigs.fns[cx.current.0 as usize];
     let generic = &scope.parameters;
     let bounds = &scope.bounds;
     for source in &f.generics {
@@ -1354,6 +1508,7 @@ fn postcondition(
             }),
         Ty::Int(_) | Ty::TargetInt(_, false) => Some(c("Nat")),
         Ty::Bool => Some(c("Bool")),
+        Ty::Unit => Some(cu("PUnit", vec![1])),
         _ => None,
     };
     if decl.child(K::Needs).is_some() {
@@ -1382,27 +1537,33 @@ fn postcondition(
             .ok_or_else(|| unsupported(decl, "this runtime snapshot type"))?;
         cx.parameters.push((source, ty));
     }
-    let gives = decl.child(K::Gives).expect("selected typed guarantee");
+    let gives = decl.child(K::Gives).unwrap_or(decl);
     let mut post = if declaration_only {
         let result = decl
             .child(K::Ret)
             .and_then(|n| n.child(K::NamedRet))
             .map(children)
             .unwrap_or_default();
-        let [result] = result.as_slice() else {
-            return Err(unsupported(
-                decl,
-                "a typed postcondition without one named result",
-            ));
+        let result = match result.as_slice() {
+            [result] => Some(
+                result
+                    .child(K::Ident)
+                    .ok_or_else(|| unsupported(*result, "this result binder"))?,
+            ),
+            _ if decl.child(K::Gives).is_none() => None,
+            _ => {
+                return Err(unsupported(
+                    decl,
+                    "a typed postcondition without one named result",
+                ));
+            }
         };
-        let result = result
-            .child(K::Ident)
-            .ok_or_else(|| unsupported(*result, "this result binder"))?;
         let result_ty = model(&core.ret, cx.parameters.len())
-            .ok_or_else(|| unsupported(result, "this runtime result snapshot"))?;
-        cx.parameters.push((result.index(), result_ty));
+            .ok_or_else(|| unsupported(result.unwrap_or(decl), "this runtime result snapshot"))?;
+        cx.parameters
+            .push((result.map_or(u32::MAX, |n| n.index()), result_ty));
         let mut propositions = vec![];
-        for item in children(gives) {
+        for item in decl.child(K::Gives).map(children).unwrap_or_default() {
             if item.child(K::If).is_some() {
                 return Err(unsupported(item, "a conditional typed contract"));
             }
@@ -1414,7 +1575,7 @@ fn postcondition(
         let proposition = propositions
             .into_iter()
             .reduce(|a, b| apps(c("And"), [a, b]))
-            .ok_or_else(|| unsupported(gives, "an empty typed contract"))?;
+            .unwrap_or_else(|| c("True"));
         if !cx.check(proposition.clone(), Term::Sort { level: 0 }) {
             return Err(cx.mismatch(gives));
         }
@@ -1459,41 +1620,57 @@ fn postcondition(
         core.typed_postcondition = Some(post);
         return Ok((definition, *level));
     }
-    if let Some(block) = decl.child(K::Block) {
-        for statement in children(block)
-            .into_iter()
-            .take_while(|n| entry_proof_statement(*n))
-        {
-            cx.logical_statement(statement)?;
-            if statement.kind() == K::LetStmt {
-                let (_, value, _) = cx.local_values.last().expect("checked logical binding");
-                let ty = cx.infer(value.clone(), statement)?;
-                if !cx.check(ty, Term::Sort { level: 0 }) {
-                    return Err(unsupported(
-                        statement,
-                        "a non-proof binding in the erased proof prefix",
-                    ));
-                }
-            }
-        }
-    }
     let (_, goal) =
         proverb_core::typed_postcondition::obligation_in(program, core, &post, generic, bounds)
             .map_err(|_| unsupported(decl, "this runtime body in a typed postcondition"))?;
-    let mut body_goal = &goal;
-    for _ in &cx.parameters {
-        let Term::Pi { body, .. } = body_goal else {
-            return Err(cx.mismatch(gives));
-        };
-        body_goal = body;
-    }
-    let proof = cx.proof(body_goal).ok_or_else(|| {
-        Box::new(codes::postcondition_proof(
-            gives.span(),
-            gives.text(cx.text),
-            decl.child(K::Block).unwrap_or(decl).span(),
-        ))
-    })?;
+    let proof = if let Some(sites) =
+        proof_sites.filter(|sites| sites.statements.iter().any(|(at, _)| *at != 0))
+    {
+        let points = sites
+            .statements
+            .iter()
+            .map(|(at, _)| *at)
+            .collect::<Vec<_>>();
+        let plan = proverb_core::typed_postcondition::plan::straight_line(
+            program, core, &post, generic, bounds, &points,
+        )
+        .map_err(|_| unsupported(decl, "this runtime control flow around proof statements"))?;
+        if plan.goal != goal {
+            return Err(Box::new(codes::core_rejected(
+                decl.span(),
+                "source proof plan disagrees with the independently derived obligation",
+            )));
+        }
+        sequence::prove(
+            cx,
+            &plan,
+            sites,
+            gives,
+            decl.child(K::Block).unwrap_or(decl),
+        )?
+    } else {
+        // Use the map, not take_while: a nested declaration can emit zero core
+        // statements before a valid entry proof. Every selected site is checked.
+        let checks = sequence::prefix(cx, proof_sites)?;
+        let mut body_goal = &goal;
+        for _ in &cx.parameters {
+            let Term::Pi { body, .. } = body_goal else {
+                return Err(cx.mismatch(gives));
+            };
+            body_goal = body;
+        }
+        let mut proof = cx.proof(body_goal).ok_or_else(|| {
+            Box::new(codes::postcondition_proof(
+                gives.span(),
+                gives.text(cx.text),
+                decl.child(K::Block).unwrap_or(decl).span(),
+            ))
+        })?;
+        for (ty, value) in checks.into_iter().rev() {
+            proof = sequence::checked_let(ty, value, proof);
+        }
+        proof
+    };
     let name = if f.owner.is_some() || f.trait_owner.is_some() {
         format!("$source postcondition member {}", cx.current.0)
     } else {

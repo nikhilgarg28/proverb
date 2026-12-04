@@ -161,6 +161,42 @@
       },
       "lresults": [],
       "ret_mode": "Val"
+    },
+    {
+      "name": "written",
+      "params": [
+        {
+          "name": "a",
+          "mode": "Val",
+          "ty": {
+            "Int": 32
+          }
+        }
+      ],
+      "lparams": [],
+      "needs": [],
+      "needs_p": [],
+      "ret": {
+        "Int": 32
+      },
+      "gives": [],
+      "gives_p": [],
+      "body": {
+        "Block": [
+          {
+            "Ret": [
+              {
+                "Copy": {
+                  "Loc": "a"
+                }
+              },
+              []
+            ]
+          }
+        ]
+      },
+      "lresults": [],
+      "ret_mode": "Val"
     }
   ],
   "scopes": [],

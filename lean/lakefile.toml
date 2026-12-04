@@ -22,3 +22,7 @@ root = "ReferenceMain"
 [[lean_exe]]
 name = "proof-kernel"
 root = "ProofKernelMain"
+
+[[lean_exe]]
+name = "proof-plan"
+root = "ProofPlanMain"
